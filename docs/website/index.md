@@ -1,13 +1,48 @@
-# Understand your Linux attack surface
+# Know your Linux attack surface.
 
-<div class="lasa-intro" markdown>
+<div class="lasa-lead" markdown>
 
 **LASA connects local runtime metadata to evidence-backed security findings.**
 
 See what was observed, why it matters, where visibility was restricted and what to investigate next. Scans run locally, without a cloud account or telemetry.
 
-[Install LASA](installation.md){ .md-button .md-button--primary }
+</div>
+
+<div class="lasa-actions" markdown>
+
+[Run your first scan](installation.md){ .md-button .md-button--primary }
+[Explore LASA](product-guide.md){ .md-button }
 [What does it access?](data-and-privacy.md){ .md-button }
+
+</div>
+
+## Choose your next step
+
+<div class="lasa-cards" markdown>
+
+-   [Install LASA](installation.md)
+
+    Install LASA and complete your first scan.
+
+-   [Automate scans](cli-reference.md)
+
+    Choose scan options, export formats and exit codes.
+
+-   [Understand findings](results.md)
+
+    Read severity, evidence, uncertainty and next steps.
+
+-   [Understand data access](data-and-privacy.md)
+
+    See what LASA reads, stores and which permissions it needs.
+
+-   [Operate Linux systems](operations.md)
+
+    Schedule scans and manage report retention.
+
+-   [Troubleshoot](troubleshooting.md)
+
+    Understand permission errors, incomplete collection and diagnostics.
 
 </div>
 
