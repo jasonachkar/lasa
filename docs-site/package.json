@@ -11,7 +11,8 @@
     "preview": "astro preview --host 127.0.0.1",
     "precheck": "python3 ../scripts/prepare-docs.py",
     "check": "astro check",
-    "test": "playwright test"
+    "test": "playwright test",
+    "audit:live": "node scripts/visual-audit.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.42.10",

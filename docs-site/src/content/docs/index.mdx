@@ -3,7 +3,7 @@ title: Know your Linux attack surface.
 description: Use LASA to understand local Linux attack surface, collection scope, evidence, privacy and operational limits.
 template: splash
 hero:
-  tagline: LASA connects local runtime metadata to evidence-backed security findings. See what was observed, why it matters, where visibility was restricted and what to investigate next. Scans run locally, without a cloud account or telemetry.
+  tagline: Inspect processes, sockets and file permissions. Understand local security findings and review the evidence behind them. No cloud account or telemetry required.
   actions:
     - text: Run your first scan
       link: ./installation/
@@ -20,18 +20,18 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 ## From installation to your first report
 
 <CardGrid>
-  <Card title="1. Check your system">
+  <Card title="1. Install and check">
     [Install LASA](./installation/) with APT, the Linux Homebrew tap or a verified release binary. Run `lasa doctor` as your ordinary user to check platform support and visibility.
   </Card>
-  <Card title="2. Understand the evidence">
+  <Card title="2. Scan your system">
     Run `lasa scan` for a bounded, read-only snapshot. [Interpret the evidence](./results/), including unknowns and collection errors.
   </Card>
-  <Card title="3. Review and follow through">
+  <Card title="3. Review your findings">
     Save a private JSON or self-contained HTML report when you need to share or compare results.
   </Card>
 </CardGrid>
 
-```bash
+```bash title="Your first LASA scan"
 lasa doctor
 lasa scan
 lasa scan --format json --output first.report.json

@@ -1,16 +1,18 @@
 name: Customer documentation
 on:
   workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
   docs:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
@@ -18,5 +20,53 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - name: Select visual audit
+        id: visual
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          enabled=false
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            enabled=true
+          elif [[ "$EVENT" == pull_request && -n "$BASE_SHA" ]]; then
+            changed=$(git diff --name-only "$BASE_SHA" HEAD)
+            if grep -Eq '^(docs-site/|docs/customer/|scripts/(prepare|publish|stage)-docs|test/docs.sh|\.github/workflows/docs.yml)' <<< "$changed"; then
+              enabled=true
+            fi
+          fi
+          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
       - run: npm --prefix docs-site ci --ignore-scripts --no-audit
       - run: bash test/docs.sh
+        env:
+          LASA_DOCS_TEST_SITE: ${{ steps.visual.outputs.enabled == 'true' && format('{0}/.build/docs-test-site', github.workspace) || '' }}
+      - name: Install Chromium
+        if: steps.visual.outputs.enabled == 'true'
+        working-directory: docs-site
+        run: npx --no-install playwright install --with-deps chromium
+      - name: Capture current public documentation (baseline)
+        if: steps.visual.outputs.enabled == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: docs-site
+        env:
+          LASA_DOCS_SCREENSHOTS: ${{ github.workspace }}/.build/docs-screenshots/live
+        run: npm run audit:live
+      - name: Verify candidate documentation and capture screenshots
+        if: steps.visual.outputs.enabled == 'true'
+        working-directory: docs-site
+        env:
+          LASA_DOCS_TEST_SITE: ${{ github.workspace }}/.build/docs-test-site
+          LASA_DOCS_SCREENSHOTS: ${{ github.workspace }}/.build/docs-screenshots/candidate
+        run: npm test
+      - name: Upload visual audit evidence
+        if: always() && steps.visual.outputs.enabled == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: docs-visual-audit
+          path: |
+            .build/docs-screenshots/
+            docs-site/test-results/
+          include-hidden-files: true
+          retention-days: 7
+          if-no-files-found: warn
