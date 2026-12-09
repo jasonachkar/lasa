@@ -17,6 +17,8 @@ lasa version
 
 ```sh
 lasa scan --profile standard --timeout 30s
+lasa scan --min-severity high
+lasa scan --verbose
 lasa scan --format json --output host.report.json --strict
 lasa scan --format sarif --output host.sarif --fail-on high
 ```
@@ -32,6 +34,8 @@ lasa scan --format sarif --output host.sarif --fail-on high
 | `--roots` | See privacy guide | Comma-separated explicit metadata roots, replaces defaults; relative paths are resolved against the working directory |
 | `--sensor-duration` | `3s` | Optional event window, 1ms–10m, only used by sensor profile |
 | `--format` | `terminal` | `terminal`, `json`, `html`, `sarif` |
+| `--verbose` | false | Full terminal report with evidence, risk, remediation commands and diagnostic groups |
+| `--min-severity` | all | Filter the compact terminal view; does not change scanning, saved JSON or exit codes. Cannot be combined with `--verbose`. |
 | `--output` | stdout | Atomic private destination; existing regular files are replaced. The directory must be owned by you or root, or, for a scan run with sudo, by the invoking user (the report is then assigned to that user) |
 | `--rules` | none | Explicit additional local YAML rule pack; builtin IDs cannot be overridden |
 | `--suppressions` | none | Explicit versioned local JSON suppression file |
@@ -97,6 +101,8 @@ lasa diff before.json after.json --fail-on-new high
 ## `lasa report --input <path> --format <format>`
 
 ```sh
+lasa report --input host.report.json --verbose
+lasa report --input host.report.json --min-severity high
 lasa report --input host.report.json --format html --output host.report.html
 lasa report --input host.report.json --format sarif --output host.sarif
 ```

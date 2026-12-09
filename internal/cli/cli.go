@@ -252,6 +252,9 @@ func scanCommand() *cobra.Command {
 		if !validFormat(format) {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal, json, html or sarif", format))
 		}
+		if e := validateTerminalView(c, format); e != nil {
+			return e
+		}
 		if threshold != "" && rules.SeverityRank(threshold) < 0 {
 			return failure("CONFIG_INVALID", "validate", "--fail-on", fmt.Errorf("invalid severity %q; use informational, low, medium, high or critical", threshold))
 		}
@@ -296,6 +299,7 @@ func scanCommand() *cobra.Command {
 		return nil
 	}}
 	configFlags(c, &cfg)
+	terminalViewFlags(c)
 	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
 	c.Flags().StringVar(&output, "output", "", "private atomic report destination; parent must exist and contain no symlinks")
 	c.Flags().StringVar(&custom, "rules", "", "explicit local custom YAML rule pack (adds to builtins)")
@@ -304,9 +308,37 @@ func scanCommand() *cobra.Command {
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
 	return c
 }
+// terminalViewFlags configures presentation-only options for scan and report.
+func terminalViewFlags(c *cobra.Command) {
+	c.Flags().Bool("verbose", false, "show full terminal findings, evidence and diagnostics")
+	c.Flags().String("min-severity", "", "filter compact terminal findings by minimum severity")
+}
+
+func validateTerminalView(c *cobra.Command, format string) error {
+	verbose, _ := c.Flags().GetBool("verbose")
+	minimum, _ := c.Flags().GetString("min-severity")
+	if format != "terminal" && (verbose || minimum != "") {
+		return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("--verbose and --min-severity require terminal output"))
+	}
+	if minimum != "" {
+		switch minimum {
+		case "informational", "low", "medium", "high", "critical":
+		default:
+			return failure("CONFIG_INVALID", "validate", "--min-severity", fmt.Errorf("invalid severity %q; use informational, low, medium, high or critical", minimum))
+		}
+		if verbose {
+			return failure("CONFIG_INVALID", "validate", "--min-severity", fmt.Errorf("--min-severity filters the compact view; omit --verbose"))
+		}
+	}
+	return nil
+}
+
 func reportCommand() *cobra.Command {
 	var input, format, output string
 	c := &cobra.Command{Use: "report", Short: "Render a saved report without rescanning", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if e := validateTerminalView(c, format); e != nil {
+			return e
+		}
 		s, e := readReport(c, input)
 		if e != nil {
 			return e
@@ -317,6 +349,7 @@ func reportCommand() *cobra.Command {
 		}
 		return write(c, b, output)
 	}}
+	terminalViewFlags(c)
 	c.Flags().StringVar(&input, "input", "", "saved JSON report, or - for standard input")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
 	c.Flags().StringVar(&output, "output", "", "private atomic destination")

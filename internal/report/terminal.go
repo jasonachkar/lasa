@@ -10,8 +10,10 @@ import (
 
 // TerminalOptions controls presentation without changing the report data.
 type TerminalOptions struct {
-	Width int
-	Color bool
+	Width           int
+	Color           bool
+	Compact         bool
+	MinimumSeverity string
 }
 
 // RenderTerminal renders a report with the capabilities of its destination.
@@ -45,6 +47,9 @@ func newTerminal(options TerminalOptions) *terminalReport {
 }
 
 func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
+	if options.Compact {
+		return renderCompact(s, options)
+	}
 	t := newTerminal(options)
 	v := newView(s)
 	ids := ShortIDs(s.Findings)
