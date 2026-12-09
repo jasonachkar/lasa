@@ -133,6 +133,7 @@ bash scripts/publish-distribution.sh "$site" "$assets" "${tag#v}" \
   "$GITHUB_REPOSITORY" https://lasa.secureobs.com/apt
 git -C "$site" add .
 git -C "$site" commit -m "Stage LASA $tag packages"
+npm --prefix docs-site ci --ignore-scripts
 bash scripts/publish-docs.sh "$site" "${tag#v}"
 ```
 
@@ -149,11 +150,28 @@ For local package validation use `VERSION=0.0.0 make packages` and `VERSION=0.0.
 
 ## Customer website and documentation versions
 
-The website uses pinned MkDocs 1.6.1, Material 9.7.7 and Mike 2.2.0, with all Python dependencies pinned in `requirements-docs.txt`. `mkdocs.yml` enables local search, mobile navigation, light/dark modes and a release version selector. Fonts are served through the browser's system font stack; no analytics, remote font CDN or account login is included.
+The website uses Astro Starlight, with dependencies pinned in `docs-site/package-lock.json`. It includes Pagefind search, responsive navigation, light and dark themes, and a release version picker. The site uses system fonts and serves its search index from the documentation domain.
 
-`scripts/prepare-docs.py` copies an explicit allowlist: `docs/customer/*.md`, `docs/website/`, public schemas and systemd examples. It never copies `docs/maintainer/` or the root README, and rejects unresolved maintainer links. This prevents accidental publication through this build; it does not make a public Git source repository private. The website contains collection/source paths, exclusions, storage/permissions, reports, all CLI operations, installation/updates, compatibility, troubleshooting and the current SecureObs export boundary.
+`scripts/prepare-docs.py` stages customer Markdown from `docs/customer/` and assets from the public schemas and systemd example directories. Homepage and theme sources live in `docs-site/`. The build verifies internal URLs and anchors, and the integration test checks that maintainer pages are excluded.
 
-For a verified release, `scripts/publish-docs.sh` builds the docs in strict mode and uses Mike to stage `/VERSION/`, update the `latest` and `current` redirects, and generate `versions.json`. The domain root redirects to `latest`. Earlier release documentation is retained. Integration tests use actual Git trees to check the APT pool, formula and CNAME through the update.
+`scripts/publish-docs.sh` stages the built site under `/VERSION/`, updates the `latest` and `current` redirects and writes `versions.json`. Both aliases also serve schema and systemd downloads. The domain root leads to `latest`. Older releases retain their original documentation. The release workflow builds the site before loading package publishing credentials and stages it alongside the verified packages. A release retry keeps any documentation refresh already published for that version.
+
+### Publish a documentation-only update
+
+After the documentation PR passes its required checks and merges, use a clean checkout of `main` with Node.js 24, Python 3.12 or later, and the owner's authorized GitHub session. Read the deployed `latest` version from the Pages checkout. Review the staged changes and push a fast-forward update through the assigned Pages branch.
+
+```bash
+npm --prefix docs-site ci --ignore-scripts
+site=$(mktemp -d)
+git clone --branch main https://github.com/jasonachkar/homebrew-lasa.git "$site"
+version=$(jq -er '.[] | select(.aliases | index("latest")) | .version' "$site/versions.json")
+bash scripts/publish-docs.sh "$site" "$version"
+git -C "$site" diff --stat origin/main HEAD
+git -C "$site" diff --exit-code origin/main HEAD -- apt Formula install-apt.sh CNAME .nojekyll
+git -C "$site" push origin main:main
+```
+
+Check the Pages build and compare the served `/$version/build-info.json` with the staged file. This republishes the current documentation version without creating a release tag or loading signing keys.
 
 ## GoDaddy custom domain authorization
 
@@ -166,12 +184,18 @@ Credentials are used through a temporary `0600` header file inside a private dir
 To develop the site locally:
 
 ```bash
-python3 -m venv .build/docs-venv
-.build/docs-venv/bin/pip install --require-hashes --only-binary=:all: -r requirements-docs.txt
-python3 scripts/prepare-docs.py
-.build/docs-venv/bin/mkdocs build --strict
-# With the virtual environment activated:
-bash test/docs.sh
+npm --prefix docs-site ci --ignore-scripts
+npm --prefix docs-site run dev
 ```
 
-`test/docs.sh` checks strict builds, customer-only content, local search and real multi-version deployments preserving the package repository. `test/domain.sh` tests GoDaddy/Pages creation, reuse, conflicting DNS and API denial through mocked external boundaries. `test/bootstrap-distribution.sh` uses a real fixture signing key with mocked GitHub APIs; CI runs it and domain/version tests using macOS's system Bash. These tests do not prove that your accounts permit a live deployment; the bootstrap/live workflows provide that final evidence.
+To verify the versioned output and run the browser suite locally:
+
+```bash
+LASA_DOCS_TEST_SITE=$(mktemp -d)
+export LASA_DOCS_TEST_SITE
+bash test/docs.sh
+(cd docs-site && npx playwright install chromium)
+npm --prefix docs-site test
+```
+
+`test/docs.sh` checks the customer-only build, local search assets and two versioned deployments against a local Git remote with package files. Playwright checks every current page at 390, 768, 1024, 1440 and 1920 pixels in light and dark mode, including search, theme switching, sidebar navigation, code copying and older-version navigation. Set `LASA_DOCS_SCREENSHOTS` to save the full-page captures. `test/domain.sh` and `test/bootstrap-distribution.sh` cover domain configuration and signing setup with mocked external services.

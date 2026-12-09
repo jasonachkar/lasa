@@ -3,7 +3,7 @@
 # Homebrew formula and installer, deploy the versioned documentation, and push
 # the distribution site. Runs in the release workflow's protected environment.
 #
-#   publish-site.sh VERSION ASSET_DIR
+#   publish-site.sh VERSION ASSET_DIR DOCS_DIR
 #
 # Environment (secrets come only from the `release` environment):
 #   APT_SIGNING_SUBKEY               armored secret export of ONLY the CI signing subkey
@@ -16,8 +16,9 @@
 set -euo pipefail
 umask 077
 trap 'printf "Site publication failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
-version=${1:?Usage: publish-site.sh VERSION ASSET_DIR}
+version=${1:?Usage: publish-site.sh VERSION ASSET_DIR DOCS_DIR}
 assets=$(cd "${2:?Missing asset directory}" && pwd)
+docs=$(cd "${3:?Missing built documentation directory}" && pwd)
 root=$(cd "$(dirname "$0")/../.." && pwd)
 : "${APT_SIGNING_SUBKEY:?}" "${DISTRIBUTION_DEPLOY_KEY:?}" "${APT_SIGNING_FINGERPRINT:?}" "${APT_SIGNING_SUBKEY_FINGERPRINT:?}"
 : "${DISTRIBUTION_REPOSITORY:?}" "${DISTRIBUTION_BRANCH:?}" "${APT_REPOSITORY_URL:?}" "${GITHUB_REPOSITORY:?}"
@@ -99,8 +100,24 @@ if ! git -C "$site" diff --cached --quiet; then
   git -C "$site" commit --quiet -m "Publish LASA v$version packages"
 fi
 
-# 4. Versioned documentation (Mike commits to the same branch).
-bash "$root/scripts/publish-docs.sh" "$site" "$version"
+# 4. Stage the documentation built before loading publishing credentials.
+# Release retries keep documentation-only updates for the same version.
+if [[ -s "$site/$version/index.html" && -s "$site/latest/index.html" && -s "$site/current/index.html" ]] &&
+    python3 -I - "$site/versions.json" "$version" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+index, version = Path(sys.argv[1]), sys.argv[2]
+versions = json.loads(index.read_text()) if index.is_file() else []
+sys.exit(0 if any(entry["version"] == version and {"latest", "current"} <= set(entry["aliases"])
+                  for entry in versions) else 1)
+PY
+then
+  echo "Keeping published LASA $version documentation"
+else
+  bash "$root/scripts/publish-docs.sh" "$site" "$version" "$docs"
+fi
 
 # 5. Fast-forward push; the distribution ruleset rejects anything else.
 after=$(git -C "$site" rev-parse HEAD)

@@ -1,0 +1,80 @@
+---
+title: Know your Linux attack surface.
+description: Use LASA to understand local Linux attack surface, collection scope, evidence, privacy and operational limits.
+template: splash
+hero:
+  tagline: LASA connects local runtime metadata to evidence-backed security findings. See what was observed, why it matters, where visibility was restricted and what to investigate next. Scans run locally, without a cloud account or telemetry.
+  actions:
+    - text: Run your first scan
+      link: ./installation/
+      variant: primary
+    - text: Explore LASA
+      link: ./product-guide/
+      variant: secondary
+---
+
+import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
+
+<span id="understand-your-linux-attack-surface" class="legacy-heading-anchor" />
+
+## From installation to your first report
+
+<CardGrid>
+  <Card title="1. Check your system">
+    [Install LASA](./installation/) with APT, the Linux Homebrew tap or a verified release binary. Run `lasa doctor` as your ordinary user to check platform support and visibility.
+  </Card>
+  <Card title="2. Understand the evidence">
+    Run `lasa scan` for a bounded, read-only snapshot. [Interpret the evidence](./results/), including unknowns and collection errors.
+  </Card>
+  <Card title="3. Review and follow through">
+    Save a private JSON or self-contained HTML report when you need to share or compare results.
+  </Card>
+</CardGrid>
+
+```bash
+lasa doctor
+lasa scan
+lasa scan --format json --output first.report.json
+lasa report --input first.report.json --format html --output first.report.html
+```
+
+## Choose your next step
+
+<CardGrid>
+  <LinkCard title="Install LASA" description="Install LASA and complete your first scan." href="./installation/" />
+  <LinkCard title="Automate scans" description="Choose scan options, export formats and exit codes." href="./cli-reference/" />
+  <LinkCard title="Understand findings" description="Read severity, evidence, uncertainty and next steps." href="./results/" />
+  <LinkCard title="Understand data access" description="See what LASA reads, stores and which permissions it needs." href="./data-and-privacy/" />
+  <LinkCard title="Operate Linux systems" description="Schedule scans and manage report retention." href="./operations/" />
+  <LinkCard title="Troubleshoot" description="Understand permission errors, incomplete collection and diagnostics." href="./troubleshooting/" />
+</CardGrid>
+
+## Know what runs on your machine
+
+| Question | Read this |
+| --- | --- |
+| What does LASA read, and which paths does it inspect? | [Collection, access and privacy](./data-and-privacy/) |
+| Does it read passwords, private keys or network payloads? | [What LASA does not collect](./data-and-privacy/#what-lasa-does-not-collect-or-do) |
+| Where do reports go, and who can read them? | [Storage and permissions](./data-and-privacy/#what-is-stored) |
+| When is elevated access needed? | [Installation and elevated views](./installation/#elevated-and-container-views) |
+| What does a finding prove? | [Results and uncertainty](./results/) |
+| How do I automate scans and retention? | [Operations](./operations/) |
+| Why did a collection or command fail? | [Troubleshooting](./troubleshooting/) |
+
+<Aside title="Linux is required for scanning">
+  LASA targets Linux AMD64 and ARM64 with `openat2` support, normally kernel 5.6 or later. Publishing can be managed from a Mac, but native macOS and Windows scans are not supported. Windows users can run the Linux package inside a compatible WSL distribution. The Homebrew formula requires Linux.
+</Aside>
+
+## Read-only collection, explicit limits
+
+LASA reads process, socket, namespace, mount, permission and selected kernel metadata. It does not exploit the host, remediate findings, collect full command arguments or process environments, capture traffic payloads, or upload reports. Metadata can still reveal sensitive infrastructure details; reports need appropriate access controls.
+
+A finding is a conditional risk assessment with supporting evidence. It is not proof of successful exploitation. Missing evidence remains unknown. A finding-free or incomplete scan is not a security certification. Read [compatibility and limits](./compatibility/) before deploying it across a fleet.
+
+## Packages and documentation versions
+
+Releases supply Linux AMD64/ARM64 binaries, `.deb` packages, archives, checksums, SBOMs and build attestations. APT verifies signed repository metadata and package hashes; the Homebrew tap pins archive checksums. See [installation](./installation/) for download verification and updates.
+
+The version selector keeps documentation for published releases. `latest` follows the newest release; report schema versions are separate from executable versions. Choose the documentation matching `lasa version` when operating an older installation.
+
+[Website third-party notices](./assets/licenses/NOTICE.txt) cover the documentation tools and theme. Scanner dependency notices accompany release packages.

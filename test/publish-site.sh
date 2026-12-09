@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end test of CI site publication (scripts/release/publish-site.sh)
 # with real GnuPG keys, real packages, a real Git remote and a real isolated
-# APT client. Only Mike (documentation) is replaced by a recording stub.
+# APT client. The documentation build is supplied as a static fixture.
 # Requires built packages: VERSION=0.0.0 make packages
 set -euo pipefail
 umask 077
@@ -58,30 +58,10 @@ git -C "$temp/seed" -c user.name=Test -c user.email=test@example.invalid add -A
 git -C "$temp/seed" -c user.name=Test -c user.email=test@example.invalid commit -qm seed
 git -C "$temp/seed" push -q "$temp/remote.git" main
 
-# ---- recording Mike stub: writes the version tree and commits like Mike would
-mkdir "$temp/bin"
-cat > "$temp/bin/mike" <<'MIKE'
-#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$*" >> "$MIKE_LOG"
-command=$1; shift
-positional=()
-while [ "$#" -gt 0 ]; do
-  case $1 in --config-file|--branch|--remote|--alias-type) shift 2;; --*) shift;; *) positional+=("$1"); shift;; esac
-done
-case $command in
-  delete) rm -rf "${positional[0]}"; python3 -c 'import json,sys; v=[x for x in json.load(open("versions.json")) if x["version"]!=sys.argv[1]]; json.dump(v,open("versions.json","w"))' "${positional[0]}";;
-  deploy)
-    mkdir -p "${positional[0]}"; printf 'docs %s\n' "${positional[0]}" > "${positional[0]}/index.html"
-    for alias in "${positional[@]:1}"; do mkdir -p "$alias"; printf 'redirect to %s\n' "${positional[0]}" > "$alias/index.html"; done
-    python3 -c 'import json,sys; v=[x for x in json.load(open("versions.json")) if x["version"]!=sys.argv[1]]; [x.__setitem__("aliases",[a for a in x["aliases"] if a not in sys.argv[2:]]) for x in v]; v.append({"version":sys.argv[1],"title":sys.argv[1],"aliases":sys.argv[2:]}); json.dump(v,open("versions.json","w"))' "${positional[@]}";;
-  set-default) ;;
-  *) echo "unexpected mike command $command" >&2; exit 1;;
-esac
-git add -A && git commit -qm "mike $command" || true
-MIKE
-chmod +x "$temp/bin/mike"
-export PATH="$temp/bin:$PATH" MIKE_LOG="$temp/mike.log"
+# ---- versioned output from the separate documentation build step
+mkdir "$temp/docs"
+printf '<h1>LASA %s</h1>\n' "$version" > "$temp/docs/index.html"
+printf '{"version":"%s"}\n' "$version" > "$temp/docs/build-info.json"
 
 publish() { # publish SOURCE_DIR [extra env...]
   local source=$1; shift
@@ -90,7 +70,7 @@ publish() { # publish SOURCE_DIR [extra env...]
     DISTRIBUTION_REPOSITORY=example/homebrew-lasa DISTRIBUTION_BRANCH=main \
     APT_REPOSITORY_URL=https://lasa.secureobs.com/apt GITHUB_REPOSITORY=example/lasa \
     DISTRIBUTION_REMOTE="$temp/remote.git" SERVED_SITE_URL= "$@" \
-    bash "$source/scripts/release/publish-site.sh" "$version" "$source/dist"
+    bash "$source/scripts/release/publish-site.sh" "$version" "$source/dist" "$temp/docs"
 }
 reject() { if "$@" > "$temp/rejected" 2>&1; then fail "unexpected success: $*"; fi; }
 
@@ -128,13 +108,15 @@ bash scripts/release/check-keyring.sh "$site/apt/lasa-signing-key.asc" "$primary
 grep -qx "APT_FINGERPRINT=$primary" "$site/install-apt.sh" || fail 'installer does not pin the primary fingerprint'
 grep -q "version \"$version\"" "$site/Formula/lasa.rb" || fail 'formula not updated'
 git -C "$site" show HEAD:CNAME | grep -qx lasa.secureobs.com || fail 'CNAME lost'
-grep -q '^delete .* current$' "$MIKE_LOG" || fail 'legacy "current" version not migrated'
-grep -q "^deploy .* $version latest current\$" "$MIKE_LOG" || fail 'docs not deployed with latest/current aliases'
+cmp "$temp/docs/index.html" "$site/$version/index.html"
+for alias in latest current preview; do
+  grep -Fq "/$version/" "$site/$alias/index.html" || fail "documentation alias $alias lost"
+done
 python3 - "$site/versions.json" "$version" <<'PY'
 import json, sys
 versions = {v["version"]: v for v in json.load(open(sys.argv[1]))}
 assert set(versions) == {sys.argv[2]}, versions
-assert sorted(versions[sys.argv[2]]["aliases"]) == ["current", "latest"], versions
+assert sorted(versions[sys.argv[2]]["aliases"]) == ["current", "latest", "preview"], versions
 PY
 git -C "$site" log --format=%an | grep -qx 'LASA release automation' || fail 'commits not attributed to release automation'
 
@@ -152,9 +134,16 @@ apt_run update > "$temp/apt.log" 2>&1 || { cat "$temp/apt.log" >&2; fail 'APT re
 (cd "$temp/downloads" && apt_run download "lasa:amd64=$version" > /dev/null 2>&1) || fail 'APT could not download the package'
 cmp "$temp/downloads/lasa_${version}_amd64.deb" "$assets/lasa_${version}_amd64.deb"
 
-# ---- retry is a no-op and never rewrites history
+# ---- a package retry preserves a separately refreshed documentation version
+mkdir "$temp/refreshed"
+cp "$temp/docs/build-info.json" "$temp/refreshed/"
+printf '<h1>Refreshed LASA %s documentation</h1>\n' "$version" > "$temp/refreshed/index.html"
+git -C "$site" config user.name Test
+git -C "$site" config user.email test@example.invalid
+bash scripts/publish-docs.sh "$site" "$version" "$temp/refreshed"
+git -C "$site" push -q origin main
 pushed=$(git -C "$temp/remote.git" rev-parse main)
 publish "$temp/src" > "$temp/retry.log"
-grep -q 'nothing to push\|Pushed' "$temp/retry.log" || fail 'retry produced no outcome'
-git -C "$temp/remote.git" merge-base --is-ancestor "$pushed" main || fail 'retry rewrote distribution history'
+grep -q 'Keeping published LASA' "$temp/retry.log" || fail 'retry rebuilt published documentation'
+[ "$(git -C "$temp/remote.git" rev-parse main)" = "$pushed" ] || fail 'retry changed the distribution tree'
 echo 'PASS: CI publication signs with only the subkey, refuses primary secrets, foreign or stale keyrings and tampered packages, keeps history fast-forward, migrates /current/ docs, and serves a repository real APT trusts through the packaged keyring'

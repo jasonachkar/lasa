@@ -39,7 +39,7 @@ func TestDocumentedCommandsAndFlagsExist(t *testing.T) {
 	}
 	walk(root, "")
 	pages, _ := filepath.Glob("../../docs/customer/*.md")
-	pages = append(pages, "../../docs/website/index.md")
+	pages = append(pages, "../../docs-site/src/content/docs/index.mdx")
 	if len(pages) < 2 {
 		t.Fatal("customer documentation not found")
 	}

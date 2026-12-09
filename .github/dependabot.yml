@@ -18,8 +18,8 @@ updates:
       default-days: 7
     schedule:
       interval: weekly
-  - package-ecosystem: pip
-    directory: /
+  - package-ecosystem: npm
+    directory: /docs-site
     cooldown:
       default-days: 7
     schedule:

@@ -5,4 +5,5 @@
 /go.mod @jasonachkar
 /go.sum @jasonachkar
 /Makefile @jasonachkar
-/requirements-docs.txt @jasonachkar
+/docs-site/package.json @jasonachkar
+/docs-site/package-lock.json @jasonachkar

@@ -1,30 +1,96 @@
 #!/usr/bin/env python3
-"""Create an explicit customer-only input tree; never copy the docs parent."""
-from pathlib import Path
+"""Stage the customer Markdown and public downloads used by Starlight."""
 import hashlib
 import json
+import os
+from pathlib import Path
+import re
 import shutil
 import subprocess
+import unicodedata
 
 root = Path(__file__).resolve().parent.parent
-destination = root / ".build/public-docs"
-if destination.exists():
-    shutil.rmtree(destination)
-shutil.copytree(root / "docs/website", destination)
+site = root / "docs-site"
+content = site / "src/content/docs"
+pages = content / "customer"
+public = root / ".build/docs-public"
+version = os.environ.get("LASA_DOCS_VERSION", "")
+base = "/" + version
+base = base.rstrip("/") + "/"
+
+
+def legacy_heading(text):
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
+    return re.sub(r"[-\s]+", "-", re.sub(r"[^\w\s-]", "", text).strip().lower())
+
+
+def legacy_anchor(identifier):
+    return f'<div id="{identifier}" class="legacy-heading-anchor"></div>\n'
+
+
+def site_links(text):
+    text = text.replace("](../../README.md)", f"]({base})")
+    text = text.replace("](../../deploy/systemd/", f"]({base}assets/systemd/")
+    text = text.replace("](../../schemas/", f"]({base}assets/schemas/")
+    return re.sub(r"\]\(([a-z0-9-]+)\.md(?=[)#])", rf"]({base}\1/", text)
+
+
+for path in (pages, public):
+    if path.exists():
+        shutil.rmtree(path)
+    path.mkdir(parents=True)
+
 for source in sorted((root / "docs/customer").glob("*.md")):
-    text = source.read_text()
-    text = text.replace("[Documentation home](../../README.md)", "[Documentation home](index.md)")
-    text = text.replace("../../deploy/systemd/", "assets/systemd/")
-    text = text.replace("../../schemas/", "assets/schemas/")
-    if "../maintainer/" in text or "../../README.md" in text:
-        raise SystemExit(f"Customer page links to private maintainer content: {source}")
-    (destination / source.name).write_text(text)
+    if source.is_symlink():
+        raise SystemExit(f"Customer page must be a regular file: {source}")
+    heading, _, markdown = source.read_text(encoding="utf-8").partition("\n")
+    if not heading.startswith("# "):
+        raise SystemExit(f"Customer page must start with its title: {source}")
+    title = heading.removeprefix("# ")
+    markdown = site_links(markdown)
+    if "../maintainer/" in markdown or "../../README.md" in markdown:
+        raise SystemExit(f"Customer page links to maintainer content: {source}")
+    if source.stem == "cli-reference":
+        for heading in ("lasa explain <finding-id> --report <path>", "lasa report --input <path> --format <format>"):
+            marker = f"\n## `{heading}`\n"
+            markdown = markdown.replace(marker, "\n" + legacy_anchor(legacy_heading(heading)) + marker)
+    frontmatter = f"---\ntitle: {json.dumps(title)}\nslug: {source.stem}\n---\n"
+    (pages / source.name).write_text(frontmatter + legacy_anchor(legacy_heading(title)) + markdown, encoding="utf-8")
+
 for name, source in (("systemd", root / "deploy/systemd"), ("schemas", root / "schemas")):
-    shutil.copytree(source, destination / "assets" / name)
+    shutil.copytree(source, public / "assets" / name)
+shutil.copyfile(site / "src/assets/logo.svg", public / "assets/logo.svg")
+
+licenses = public / "assets/licenses"
+licenses.mkdir()
+with (licenses / "NOTICE.txt").open("w", encoding="utf-8") as notice:
+    notice.write("LASA documentation website licenses\n")
+    for package in ("astro", "@astrojs/starlight", "@expressive-code/core", "pagefind", "shiki"):
+        directory = site / "node_modules" / package
+        package_version = json.loads((directory / "package.json").read_text(encoding="utf-8"))["version"]
+        notice.write(f"\n--- {package} {package_version} ---\n\n")
+        license_path = directory / "LICENSE"
+        files = sorted(license_path.iterdir()) if license_path.is_dir() else [license_path]
+        for file in files:
+            notice.write(file.read_text(encoding="utf-8") + "\n")
+    notice.write("\n\nEarlier LASA documentation assets\n\n")
+    notice.write((site / "legacy-notices.txt").read_text(encoding="utf-8"))
+
 digest = hashlib.sha256()
-for file in sorted(destination.rglob("*")):
-    if file.is_file():
-        digest.update(file.relative_to(destination).as_posix().encode() + b"\0" + file.read_bytes())
+for directory in (site / "src", site / "plugins", public):
+    for file in sorted(directory.rglob("*")):
+        if file.is_file():
+            name = file.relative_to(root).as_posix()
+            digest.update(name.encode() + b"\0" + file.read_bytes())
+for file in (site / "astro.config.mjs", site / "package-lock.json"):
+    digest.update(file.name.encode() + b"\0" + file.read_bytes())
 revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
-(destination / "build-info.json").write_text(json.dumps({"source_revision": revision, "content_sha256": digest.hexdigest()}, sort_keys=True) + "\n")
-print(f"Prepared {len(list(destination.glob('*.md')))} customer pages; maintainer docs excluded")
+(public / "build-info.json").write_text(
+    json.dumps({
+        "source_revision": revision,
+        "content_sha256": digest.hexdigest(),
+        "version": version,
+    }, sort_keys=True) + "\n",
+    encoding="utf-8",
+)
+print(f"Prepared {1 + len(list(pages.glob('*.md')))} customer pages")

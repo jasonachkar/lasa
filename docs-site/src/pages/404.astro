@@ -1,0 +1,19 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+const base = import.meta.env.BASE_URL;
+---
+
+<StarlightPage
+  frontmatter={{
+    title: 'Page not found',
+    template: 'splash',
+    pagefind: false,
+    head: [
+      { tag: 'meta', attrs: { name: 'robots', content: 'noindex' } },
+      { tag: 'link', attrs: { rel: 'canonical', href: `https://lasa.secureobs.com${base}404.html` } },
+    ],
+  }}
+>
+  <p>Use Search to find a topic or return to the <a href={base}>LASA documentation home</a>.</p>
+</StarlightPage>
