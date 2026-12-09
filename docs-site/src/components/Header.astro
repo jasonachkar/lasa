@@ -1,0 +1,36 @@
+---
+import Default from '@astrojs/starlight/components/Header.astro';
+import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+import VersionSelect from './VersionSelect.astro';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<div class:list={['lasa-header', { splash: !hasSidebar }]}>
+  <Default><slot /></Default>
+  {!hasSidebar && (
+    <div class="splash-preferences">
+      <VersionSelect />
+      <ThemeSelect />
+    </div>
+  )}
+</div>
+
+<style>
+  .lasa-header { height: 100%; }
+  .splash-preferences { display: none; }
+
+  @media (max-width: 49.999rem) {
+    .splash {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 0.5rem;
+      align-items: center;
+    }
+    .splash-preferences {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+  }
+</style>

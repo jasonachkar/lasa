@@ -1,0 +1,162 @@
+import { expect, test, type Page } from '@playwright/test';
+import AxeBuilder from '@axe-core/playwright';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+
+const site = resolve(process.env.LASA_DOCS_TEST_SITE ?? '../.build/docs-test-site');
+const versions = JSON.parse(readFileSync(join(site, 'versions.json'), 'utf8')) as {
+  version: string;
+  aliases: string[];
+  routes: string[];
+}[];
+const current = versions.find(entry => entry.aliases.includes('latest'))!.version;
+const root = `/${current}/`;
+const versionDir = join(site, current);
+const pages = ['', '404.html', ...readdirSync(versionDir, { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && existsSync(join(versionDir, entry.name, 'index.html')))
+  .map(entry => `${entry.name}/`)];
+
+const wcag = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
+const audit = (page: Page) => new AxeBuilder({ page }).withTags(wcag).analyze();
+const browserErrors = new WeakMap<Page, string[]>();
+
+test.beforeEach(async ({ page }) => {
+  const errors: string[] = [];
+  browserErrors.set(page, errors);
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  page.on('response', response => {
+    if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`);
+  });
+});
+test.afterEach(({ page }) => expect(browserErrors.get(page)).toEqual([]));
+
+for (const path of pages) {
+  test(`renders ${path || 'home'} with accessible, responsive content`, async ({ page, colorScheme }, info) => {
+    const response = await page.goto(root + path);
+    expect(response?.ok()).toBe(true);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme!);
+    await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
+    const layout = await page.evaluate(() => {
+      const visible = (element: Element) =>
+        element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
+      const controls = [...document.querySelectorAll('header :is(a, button, select)')].filter(visible);
+      const bounds = controls.map(element => element.getBoundingClientRect());
+      const overlap = bounds.some((a, index) => bounds.slice(index + 1).some(b =>
+        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
+      ));
+      const clipped = [...document.querySelectorAll('main :is(h1, h2, h3, .tagline, .sl-link-card), header :is(a, button, select)')]
+        .filter(visible)
+        .filter(element => {
+          const box = element.getBoundingClientRect();
+          return box.left < -1 || box.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1;
+        }).map(element => element.textContent?.trim());
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        overlappingControls: overlap,
+        clipped,
+        missingImages: Array.from(document.images)
+          .filter(image => !image.complete || !image.naturalWidth)
+          .map(image => image.src),
+      };
+    });
+    expect(layout).toEqual({ overflow: 0, overlappingControls: false, clipped: [], missingImages: [] });
+
+    if (process.env.LASA_DOCS_SCREENSHOTS) {
+      await page.screenshot({
+        path: join(process.env.LASA_DOCS_SCREENSHOTS, `${info.project.name}-${path.replace(/\/$/, '') || 'home'}.png`),
+        fullPage: true,
+        animations: 'disabled',
+      });
+    }
+    expect((await audit(page)).violations).toEqual([]);
+  });
+}
+
+test('the homepage action, local search and keyboard shortcut work', async ({ page }) => {
+  await page.goto('/');
+  await expect(page).toHaveURL(new RegExp(`${root}$`));
+  await page.getByRole('link', { name: 'Run your first scan', exact: true }).click();
+  await expect(page).toHaveURL(root + 'installation/');
+
+  const search = page.getByRole('button', { name: /^Search\b/ });
+  await page.keyboard.press('Control+k');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toBeVisible();
+  const input = dialog.getByPlaceholder('Search', { exact: true });
+  await expect(input).toBeFocused();
+  await input.fill('zzznomatchingresultzzz');
+  await expect(dialog.getByText(/no results/i)).toBeVisible();
+  await input.fill('permission diagnosis');
+  const result = dialog.getByRole('link', { name: /Troubleshooting and diagnostic reference/ }).first();
+  await expect(result).toBeVisible();
+  expect((await audit(page)).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(search).toBeFocused();
+  await search.click();
+  await input.fill('permission diagnosis');
+  await result.click();
+  await expect(page).toHaveURL(new RegExp(`${root}troubleshooting/`));
+  await expect(page.getByRole('main')).toContainText('Permission diagnosis');
+});
+
+test('sidebar, theme changes and deep alias links preserve navigation', async ({ page, viewport, colorScheme }) => {
+  await page.goto('/current/installation/?source=bookmark#requirements');
+  await expect(page).toHaveURL(root + 'installation/?source=bookmark#requirements');
+  const sidebar = page.locator('#starlight__sidebar');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (viewport!.width < 800) {
+    await expect(sidebar).toBeHidden();
+    await menu.click();
+    await expect(page.locator('#starlight__sidebar:popover-open')).toBeVisible();
+  }
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.locator('[aria-current="page"]')).toHaveText('Install LASA');
+  const theme = colorScheme === 'light' ? 'dark' : 'light';
+  await page.getByRole('combobox', { name: 'Select theme' }).filter({ visible: true }).selectOption(theme);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  await sidebar.getByRole('link', { name: 'Write custom rules', exact: true }).click();
+  await expect(page).toHaveURL(root + 'custom-rules/');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+  if (viewport!.width < 800) await expect(sidebar).toBeHidden();
+});
+
+test('the version picker opens the same page in a previous release', async ({ page }) => {
+  const older = versions.find(entry => entry.version !== current && existsSync(join(site, entry.version, 'installation/index.html')));
+  test.skip(!older, 'The published snapshot contains one release.');
+  await page.goto('/latest/installation/?source=bookmark#requirements');
+  const menu = page.getByRole('button', { name: 'Menu', exact: true });
+  if (await menu.isVisible()) await menu.click();
+  const version = page.getByRole('combobox', { name: 'Documentation version' }).filter({ visible: true });
+  await expect(version).toHaveValue(current);
+  await version.selectOption(older!.version);
+  await expect(page).toHaveURL(`/${older!.version}/installation/?source=bookmark#requirements`);
+  const homeOnly = versions.find(entry => entry.routes.length === 1 && entry.routes[0] === '/');
+  if (homeOnly) {
+    if (await menu.isVisible()) await menu.click();
+    await version.selectOption(homeOnly.version);
+    await expect(page).toHaveURL(`/${homeOnly.version}/?source=bookmark`);
+  }
+});
+
+test('wide examples scroll locally and the code copy control works', async ({ page, context, viewport }) => {
+  test.skip(viewport!.width !== 390);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto(root + 'installation/');
+  const example = page.locator('.expressive-code pre').first();
+  await expect(example).toHaveAttribute('tabindex', '0');
+  expect(await example.evaluate(pre => pre.scrollWidth > pre.clientWidth)).toBe(true);
+  await page.getByRole('button', { name: 'Copy to clipboard' }).first().click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install-apt.sh');
+  await page.goto(root + 'troubleshooting/');
+  const table = page.locator('.sl-markdown-content table').first();
+  await expect(table).toBeVisible();
+  expect(await table.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(true);
+  await expect(table).toHaveAttribute('tabindex', '0');
+  await table.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(() => table.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});

@@ -1,0 +1,34 @@
+---
+import Default from '@astrojs/starlight/components/Search.astro';
+---
+
+<Default {...Astro.props} />
+
+<script>
+  const dialog = document.querySelector<HTMLDialogElement>('site-search dialog');
+  const open = document.querySelector<HTMLButtonElement>('site-search [data-open-modal]');
+
+  if (dialog && open) {
+    const searchLabel = open.getAttribute('aria-label')!;
+    const desktop = matchMedia('(min-width: 50rem)');
+    const labelSearch = () => {
+      const visibleLabel = open.innerText.trim().replace(/\s+/g, ' ');
+      open.setAttribute('aria-label', visibleLabel || searchLabel);
+    };
+    labelSearch();
+    desktop.addEventListener('change', labelSearch);
+
+    // Pagefind loads on idle. Focus its input if the dialog was opened first.
+    const observer = new MutationObserver(() => {
+      const input = dialog.querySelector('input');
+      if (!input) return;
+      observer.disconnect();
+      if (dialog.open) input.focus();
+    });
+    if (!dialog.querySelector('input')) observer.observe(dialog, { childList: true, subtree: true });
+
+    dialog.addEventListener('close', () => {
+      if (document.activeElement === document.body) open.focus();
+    });
+  }
+</script>

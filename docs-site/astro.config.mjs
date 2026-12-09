@@ -1,0 +1,51 @@
+import { defineConfig } from 'astro/config';
+import starlight from '@astrojs/starlight';
+import focusableCodeBlocks from './plugins/focusable-code-blocks.mjs';
+
+const version = process.env.LASA_DOCS_VERSION;
+if (version && !/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+  throw new Error('LASA_DOCS_VERSION must be a stable release number.');
+}
+const base = version ? `/${version}/` : '/';
+
+export default defineConfig({
+  site: 'https://lasa.secureobs.com',
+  base,
+  trailingSlash: 'always',
+  publicDir: '../.build/docs-public',
+  integrations: [starlight({
+    title: 'LASA',
+    description: 'A field guide to local Linux attack surface, evidence, collection scope, and operational limits.',
+    disable404Route: true,
+    logo: { src: './src/assets/logo.svg', replacesTitle: false },
+    favicon: '/assets/logo.svg',
+    customCss: ['./src/styles/custom.css'],
+    expressiveCode: { plugins: [focusableCodeBlocks()] },
+    social: [{ icon: 'github', label: 'Source code', href: 'https://github.com/jasonachkar/lasa' }],
+    components: {
+      Header: './src/components/Header.astro',
+      MarkdownContent: './src/components/MarkdownContent.astro',
+      Search: './src/components/Search.astro',
+      SocialIcons: './src/components/SocialIcons.astro',
+    },
+    sidebar: [
+      { label: 'Start here', items: [
+        { label: 'Welcome', slug: 'index' },
+        { label: 'Product guide', slug: 'product-guide' },
+        { label: 'Install LASA', slug: 'installation' },
+      ] },
+      { label: 'Use LASA', items: [
+        { label: 'CLI reference', slug: 'cli-reference' },
+        { label: 'Understand results', slug: 'results' },
+        { label: 'Operate and deploy', slug: 'operations' },
+        { label: 'Write custom rules', slug: 'custom-rules' },
+        { label: 'Troubleshoot', slug: 'troubleshooting' },
+      ] },
+      { label: 'Trust and scope', items: [
+        { label: 'Collection, access and privacy', slug: 'data-and-privacy' },
+        { label: 'Compatibility and limits', slug: 'compatibility' },
+        { label: 'SecureObs and local exports', slug: 'secureobs' },
+      ] },
+    ],
+  })],
+});

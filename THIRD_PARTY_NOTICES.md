@@ -16,4 +16,4 @@ The embedded BPF program declares `Dual MIT/GPL` to the kernel and its LASA sour
 
 ## Documentation website
 
-The optional customer website uses the Python dependencies pinned in `requirements-docs.txt`; these are build tools, not scanner runtime dependencies. Exact MkDocs, Material, Mike and Material icon license texts for the pinned website version are retained in `docs/website/assets/licenses/NOTICE.txt` and copied into the published site. Retain upstream license comments in the generated theme JavaScript/CSS as well. Review and refresh these notices when upgrading the theme or its bundled assets.
+The customer website uses Astro, Starlight, Expressive Code and Pagefind, pinned in `docs-site/package-lock.json`. The build publishes their applicable licenses with the documentation at `assets/licenses/NOTICE.txt`. It also includes the notices in `docs-site/legacy-notices.txt` for earlier documentation assets.
