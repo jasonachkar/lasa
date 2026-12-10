@@ -1,15 +1,14 @@
 #!/usr/bin/env bash
-# Decide whether a main commit is a release commit and print its version.
+# Wrapper around scripts/release/plan.py preserving legacy modes (push, dispatch,
+# identify) while adding full automated release planning (auto).
 #
-#   plan.sh push COMMIT        release when COMMIT raised the newest versioned
-#                              CHANGELOG heading (a merged release PR)
-#   plan.sh dispatch COMMIT V  manual retry: V must be COMMIT's newest heading
-#   plan.sh identify          read CHANGELOG.md from standard input
-#
-# Prints MAJOR.MINOR.PATCH for a release and nothing otherwise. A tag for the
-# version may already exist only if it points at COMMIT (an interrupted run).
+#   plan.sh auto COMMIT [--releases-json F] [--prs-json F] [--site-versions-json F] [--site-manifest-json F]
+#   plan.sh push COMMIT        legacy CHANGELOG-based release check
+#   plan.sh dispatch COMMIT V  manual retry/override for version V
+#   plan.sh identify           read CHANGELOG.md from standard input
 set -euo pipefail
-mode=${1:?Usage: plan.sh push|dispatch COMMIT [VERSION], or plan.sh identify}
+root=$(cd "$(dirname "$0")" && pwd)
+mode=${1:?Usage: plan.sh auto|push|dispatch COMMIT [ARGS...], or plan.sh identify}
 semver='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 identify() {
   sed -n -E "s/^## ($semver) — .+ \\([0-9]{4}-[0-9]{2}-[0-9]{2}\\)\$/\\1/p" | sed -n '1p'
@@ -17,6 +16,11 @@ identify() {
 if [[ $mode == identify ]]; then
   identify
   exit
+fi
+if [[ $mode == auto ]]; then
+  commit=${2:?Missing commit}
+  shift 2
+  exec python3 -I "$root/plan.py" --commit "$commit" --mode auto "$@"
 fi
 commit=$(git rev-parse --verify "${2:?Missing commit}^{commit}")
 newest() { git show "$1:CHANGELOG.md" 2>/dev/null | identify; }
@@ -33,6 +37,9 @@ case $mode in
   dispatch)
     requested=${3:?Missing version}
     [[ $requested =~ ^$semver$ ]] || { echo "Invalid version: $requested" >&2; exit 1; }
+    if [[ -n ${LASA_AUTO_DISPATCH:-} ]]; then
+      exec python3 -I "$root/plan.py" --commit "$commit" --mode dispatch --requested-version "$requested" --format version
+    fi
     [[ $current == "$requested" ]] || { echo "Commit's newest CHANGELOG release is ${current:-none}, not $requested" >&2; exit 1; }
     ;;
   *) echo "Unknown mode: $mode" >&2; exit 1;;

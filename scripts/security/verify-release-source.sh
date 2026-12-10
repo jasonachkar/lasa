@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
-# A release may use only the exact protected-main commit that started this run:
-# a merged release PR (push to main) or a manual retry dispatched from main.
+# A release may use only an exact protected-main commit that passed the
+# canonical CI verification gate and required CodeQL analysis:
+# a workflow_run triggered by Linux verification on main, a push to main, or
+# a manual workflow_dispatch from main.
+#
 # Usage: verify-release-source.sh TAG [--tag-may-be-absent]
-# The automated pipeline verifies before it creates the tag, so the tag may be
-# missing then; an existing tag must still identify exactly this commit.
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}" "${GITHUB_REF:?}" "${GITHUB_EVENT_NAME:?}"
 tag=${1:?Specify the release tag}
@@ -13,15 +14,28 @@ case ${2:-} in
   --tag-may-be-absent) tag_may_be_absent=true;;
   *) echo "Unknown option: $2" >&2; exit 1;;
 esac
-[[ ($GITHUB_EVENT_NAME == workflow_dispatch || $GITHUB_EVENT_NAME == push) && $GITHUB_REF == refs/heads/main ]] || {
-  echo 'Release source must be a push to main or a manual dispatch from main.' >&2
+[[ ($GITHUB_EVENT_NAME == workflow_dispatch || $GITHUB_EVENT_NAME == push || $GITHUB_EVENT_NAME == workflow_run) && $GITHUB_REF == refs/heads/main ]] || {
+  echo 'Release source must be a verified main workflow_run, push to main, or manual dispatch from main.' >&2
   exit 1
 }
+if [[ $GITHUB_EVENT_NAME == workflow_run ]]; then
+  [[ ${WORKFLOW_RUN_REPO:-} == "$GITHUB_REPOSITORY" ]] || { echo 'workflow_run repository mismatch.' >&2; exit 1; }
+  [[ ${WORKFLOW_RUN_HEAD_REPO:-} == "$GITHUB_REPOSITORY" ]] || { echo 'workflow_run head repository mismatch (fork rejected).' >&2; exit 1; }
+  [[ ${WORKFLOW_RUN_PATH:-} == '.github/workflows/ci.yml' ]] || { echo 'workflow_run must originate from .github/workflows/ci.yml.' >&2; exit 1; }
+  [[ ${WORKFLOW_RUN_EVENT:-} == 'push' ]] || { echo 'workflow_run triggering event must be push.' >&2; exit 1; }
+  [[ ${WORKFLOW_RUN_HEAD_BRANCH:-} == 'main' ]] || { echo 'workflow_run head branch must be main.' >&2; exit 1; }
+  [[ ${WORKFLOW_RUN_CONCLUSION:-} == 'success' ]] || { echo 'workflow_run triggering workflow did not succeed.' >&2; exit 1; }
+  if [[ -n ${WORKFLOW_RUN_HEAD_SHA:-} && ${WORKFLOW_RUN_HEAD_SHA} != "$GITHUB_SHA" ]]; then
+    echo "workflow_run head_sha ($WORKFLOW_RUN_HEAD_SHA) differs from release commit ($GITHUB_SHA)." >&2
+    exit 1
+  fi
+fi
 [[ $GITHUB_SHA =~ ^[a-f0-9]{40}$ && $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || {
   echo 'Expected a full source SHA and stable release tag.' >&2
   exit 1
 }
-[[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || { echo 'Checkout differs from dispatch commit.' >&2; exit 1; }
+[[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]] || { echo 'Checkout differs from release commit.' >&2; exit 1; }
+
 # matching-refs answers 200 with an empty list for a missing tag, so an API
 # failure is never mistaken for absence.
 existing=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq "[.[] | select(.ref == \"refs/tags/$tag\")] | length")
@@ -52,3 +66,17 @@ run_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
 gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
   --jq '[.jobs[] | select(.name == "LASA verification gate") | .conclusion] | join(" ")')
 [[ $gate == success ]] || { echo 'The canonical verification gate did not pass.' >&2; exit 1; }
+
+# Require successful CodeQL analysis on the exact main commit unless explicitly
+# disabled for private repositories without a CodeQL license.
+if [[ ${REQUIRE_CODEQL:-true} == true ]]; then
+  codeql_run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/codeql.yml/runs" \
+    -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=20 --jq "$query")
+  [[ $codeql_run =~ ^[0-9]+$ ]] || { echo 'No successful CodeQL run for this main commit.' >&2; exit 1; }
+  codeql_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$codeql_run" \
+    --jq '[.head_repository.full_name,.head_sha,.head_branch,.event,.conclusion,.path] | join(" ")')
+  [[ $codeql_state == "$GITHUB_REPOSITORY $GITHUB_SHA main push success .github/workflows/codeql.yml" ]] || {
+    echo 'CodeQL run metadata does not match the release source.' >&2
+    exit 1
+  }
+fi

@@ -1,0 +1,47 @@
+{
+  "schema": "lasa.platform-matrix/v1",
+  "platforms": [
+    {
+      "os": "linux",
+      "arch": "amd64",
+      "linux_arch": "x86_64",
+      "enabled": true,
+      "formats": ["binary", "tar.gz", "deb", "rpm", "arch", "apk", "homebrew", "sbom"]
+    },
+    {
+      "os": "linux",
+      "arch": "arm64",
+      "linux_arch": "aarch64",
+      "enabled": true,
+      "formats": ["binary", "tar.gz", "deb", "rpm", "arch", "apk", "homebrew", "sbom"]
+    },
+    {
+      "os": "darwin",
+      "arch": "amd64",
+      "enabled": false,
+      "formats": ["binary", "tar.gz", "homebrew", "sbom"],
+      "note": "Planned future target; LASA does not currently support native macOS scanning."
+    },
+    {
+      "os": "darwin",
+      "arch": "arm64",
+      "enabled": false,
+      "formats": ["binary", "tar.gz", "homebrew", "sbom"],
+      "note": "Planned future target; LASA does not currently support native macOS scanning."
+    },
+    {
+      "os": "windows",
+      "arch": "amd64",
+      "enabled": false,
+      "formats": ["binary", "zip", "winget", "sbom"],
+      "note": "Planned future target; LASA does not currently support native Windows scanning."
+    },
+    {
+      "os": "windows",
+      "arch": "arm64",
+      "enabled": false,
+      "formats": ["binary", "zip", "winget", "sbom"],
+      "note": "Planned future target; LASA does not currently support native Windows scanning."
+    }
+  ]
+}

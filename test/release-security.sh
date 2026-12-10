@@ -31,6 +31,10 @@ case "$*" in
     echo "example/lasa $GITHUB_SHA main push ${RUN_RESULT-success} .github/workflows/ci.yml";;
   'api repos/example/lasa/actions/runs/42/jobs?filter=latest&per_page=100 --jq '*)
     echo "${GATE_RESULT-success}";;
+  'api --method GET repos/example/lasa/actions/workflows/codeql.yml/runs -f event=push -f branch=main -f head_sha='"$GITHUB_SHA"' -F per_page=20 --jq '*)
+    echo "${CODEQL_RUN-43}";;
+  'api repos/example/lasa/actions/runs/43 --jq '*)
+    echo "example/lasa $GITHUB_SHA main push ${CODEQL_RESULT-success} .github/workflows/codeql.yml";;
   'api repos/example/lasa/actions/runs/55')
     printf '{"head_repository":{"full_name":"example/lasa"},"head_sha":"%s","head_branch":"%s","path":".github/workflows/release.yml","event":"push","status":"%s"}\n' "$GITHUB_SHA" "${APPROVAL_BRANCH:-main}" "${APPROVAL_RUN_STATUS:-waiting}";;
   'api repos/example/lasa/actions/runs/55/jobs?filter=all&per_page=100 --jq '*)
@@ -67,9 +71,41 @@ export CREATED_MARKER="$temp/created"
 export APPROVED_MARKER="$temp/approved"
 verify v1.2.3
 GITHUB_EVENT_NAME=push verify v1.2.3
+# Hardened workflow_run validation: accepts exact main push of ci.yml, rejects untrusted origins.
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=example/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/ci.yml WORKFLOW_RUN_EVENT=push \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=success \
+  WORKFLOW_RUN_HEAD_SHA="$GITHUB_SHA" verify v1.2.3
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=attacker/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/ci.yml WORKFLOW_RUN_EVENT=push \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=success \
+  WORKFLOW_RUN_HEAD_SHA="$GITHUB_SHA" reject verify v1.2.3
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=example/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/ci.yml WORKFLOW_RUN_EVENT=pull_request \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=success \
+  WORKFLOW_RUN_HEAD_SHA="$GITHUB_SHA" reject verify v1.2.3
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=example/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/other.yml WORKFLOW_RUN_EVENT=push \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=success \
+  WORKFLOW_RUN_HEAD_SHA="$GITHUB_SHA" reject verify v1.2.3
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=example/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/ci.yml WORKFLOW_RUN_EVENT=push \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=failure \
+  WORKFLOW_RUN_HEAD_SHA="$GITHUB_SHA" reject verify v1.2.3
+GITHUB_EVENT_NAME=workflow_run \
+  WORKFLOW_RUN_REPO=example/lasa WORKFLOW_RUN_HEAD_REPO=example/lasa \
+  WORKFLOW_RUN_PATH=.github/workflows/ci.yml WORKFLOW_RUN_EVENT=push \
+  WORKFLOW_RUN_HEAD_BRANCH=main WORKFLOW_RUN_CONCLUSION=success \
+  WORKFLOW_RUN_HEAD_SHA=0000000000000000000000000000000000000000 reject verify v1.2.3
+CODEQL_RUN='' reject verify v1.2.3
+CODEQL_RESULT=failure reject verify v1.2.3
 GITHUB_REF=refs/heads/feature reject verify v1.2.3
 GITHUB_EVENT_NAME=pull_request reject verify v1.2.3
-GITHUB_EVENT_NAME=workflow_run reject verify v1.2.3
 # Automated releases verify before the tag exists; a missing tag is otherwise fatal.
 TAG_EXISTS=0 reject verify v1.2.3
 TAG_EXISTS=0 verify v1.2.3 --tag-may-be-absent
@@ -88,6 +124,12 @@ reject create_tag v1.2.3-rc1 "$GITHUB_SHA"
 reject create_tag v1.2.3 main
 ACTOR_LOGIN=github-actions TAG_EXISTS=0 reject create_tag v1.2.3 "$GITHUB_SHA"
 GITHUB_ACTIONS=true TAG_EXISTS=0 reject create_tag v1.2.3 "$GITHUB_SHA"
+# Automated tag creation allowed ONLY inside release.yml@refs/heads/main.
+GITHUB_ACTIONS=true GITHUB_WORKFLOW_REF=example/lasa/.github/workflows/release.yml@refs/heads/main TAG_EXISTS=0 create_tag v1.2.3 "$GITHUB_SHA" --automated
+test -e "$CREATED_MARKER"
+rm "$CREATED_MARKER"
+GITHUB_ACTIONS=true GITHUB_WORKFLOW_REF=example/lasa/.github/workflows/ci.yml@refs/heads/main TAG_EXISTS=0 reject create_tag v1.2.3 "$GITHUB_SHA" --automated
+GITHUB_ACTIONS=true GITHUB_REF=refs/heads/feature GITHUB_WORKFLOW_REF=example/lasa/.github/workflows/release.yml@refs/heads/main TAG_EXISTS=0 reject create_tag v1.2.3 "$GITHUB_SHA" --automated
 approve() { bash "$root/scripts/release/approve.sh" 55 "$@"; }
 APPROVAL_BRANCH=other TAG_EXISTS=0 reject approve v1.2.3
 BUILD_RESULT=failure TAG_EXISTS=0 reject approve v1.2.3
