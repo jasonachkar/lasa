@@ -35,6 +35,43 @@ def site_links(text):
     return re.sub(r"\]\(([a-z0-9-]+)\.md(?=[)#])", rf"]({base}\1/", text)
 
 
+def convert_tabs(markdown: str) -> tuple[str, bool]:
+    """Convert <!-- lasa:tabs --> blocks into Starlight <Tabs>/<TabItem> MDX."""
+    if "<!-- lasa:tabs -->" not in markdown:
+        return markdown, False
+
+    out = []
+    lines = markdown.splitlines(keepends=True)
+    in_tabs = False
+    in_item = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped == "<!-- lasa:tabs -->":
+            out.append("<Tabs>\n")
+            in_tabs = True
+            in_item = False
+            continue
+        if in_tabs and stripped.startswith("<!-- lasa:tab:") and stripped.endswith("-->"):
+            label = stripped[len("<!-- lasa:tab:"):-len("-->")].strip()
+            if in_item:
+                out.append("</TabItem>\n")
+            out.append(f'<TabItem label={json.dumps(label)}>\n\n')
+            in_item = True
+            continue
+        if in_tabs and stripped == "<!-- lasa:endtabs -->":
+            if in_item:
+                out.append("</TabItem>\n")
+                in_item = False
+            out.append("</Tabs>\n")
+            in_tabs = False
+            continue
+        # Skip duplicate ### heading right after a tab marker so the tab label isn't repeated.
+        if in_item and stripped.startswith("### "):
+            continue
+        out.append(line)
+    return "".join(out), True
+
+
 for path in (pages, public):
     if path.exists():
         shutil.rmtree(path)
@@ -57,8 +94,11 @@ for source in sorted((root / "docs/customer").glob("*.md")):
         for heading in ("lasa explain <finding-id> --report <path>", "lasa report --input <path> --format <format>"):
             marker = f"\n## `{heading}`\n"
             markdown = markdown.replace(marker, "\n" + legacy_anchor(legacy_heading(heading)) + marker)
+    markdown, has_tabs = convert_tabs(markdown)
     frontmatter = f"---\ntitle: {json.dumps(title)}\nslug: {source.stem}\n---\n"
-    (pages / source.name).write_text(frontmatter + legacy_anchor(legacy_heading(title)) + "\n" + markdown, encoding="utf-8")
+    imports = "import { Tabs, TabItem } from '@astrojs/starlight/components';\n\n" if has_tabs else ""
+    dest_name = f"{source.stem}.mdx" if has_tabs else source.name
+    (pages / dest_name).write_text(frontmatter + imports + legacy_anchor(legacy_heading(title)) + "\n" + markdown, encoding="utf-8")
 
 for name, source in (("systemd", root / "deploy/systemd"), ("schemas", root / "schemas")):
     shutil.copytree(source, public / "assets" / name)
@@ -96,4 +136,4 @@ revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=
     }, sort_keys=True) + "\n",
     encoding="utf-8",
 )
-print(f"Prepared {1 + len(list(pages.glob('*.md')))} customer pages")
+print(f"Prepared {1 + len(list(pages.glob('*.md*')))} customer pages")

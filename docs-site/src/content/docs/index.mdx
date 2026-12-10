@@ -10,34 +10,45 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 <span id="understand-your-linux-attack-surface" class="legacy-heading-anchor" />
 
-## From installation to your first report
+## Install LASA
+
+Install LASA with the universal Linux installer or configure a signed native package repository for **Debian, Ubuntu, Fedora, RHEL/Rocky/AlmaLinux, Amazon Linux 2023, openSUSE, Arch, Alpine, Linux Homebrew**, or a verified standalone archive.
+
+```bash title="Download, inspect, and run the universal Linux installer"
+curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
+less install-lasa.sh
+bash install-lasa.sh
+```
 
 <CardGrid>
   <Card title="1. Install and check">
-    [Install LASA](./installation/) with APT, Linux Homebrew, or a verified release binary. Run `lasa doctor` to check what the scanner can access.
+    [Install LASA](./installation/) on Linux AMD64 or ARM64. Run `lasa doctor` to check what the scanner can access.
   </Card>
   <Card title="2. Scan your system">
     Run `lasa scan`. The terminal shows the highest-priority findings and any gaps in collection.
   </Card>
-  <Card title="3. Review your findings">
-    [Review the findings](./results/) and save a private JSON report or a self-contained HTML report.
+  <Card title="3. Review and update">
+    [Review findings](./results/) in terminal, JSON, HTML, or SARIF. Keep LASA current with `lasa update`.
   </Card>
 </CardGrid>
 
-```bash title="Your first LASA scan"
+```bash title="Get started and stay updated"
 lasa doctor
 lasa scan
 lasa scan --format json --output first.report.json
 lasa report --input first.report.json --format html --output first.report.html
+lasa update --check
 ```
 
 ## Choose your next step
 
 <CardGrid>
+  <LinkCard title="Install by distribution" description="APT, DNF, Zypper, Pacman, APK, Homebrew, and standalone archives." href="./installation/#install-by-distribution" />
+  <LinkCard title="Update LASA" description="Package-aware upgrades and verified standalone self-updates." href="./installation/#update-lasa" />
+  <LinkCard title="Verify a release" description="Pinned OpenPGP fingerprints, SHA-256 digests, and GitHub attestations." href="./installation/#verify-a-release" />
+  <LinkCard title="Supported distributions" description="Tested Linux releases, kernel requirements, and boundaries." href="./compatibility/#linux-distribution-support-matrix" />
   <LinkCard title="Configure a scan" description="Set scope, report formats, and exit codes." href="./cli-reference/" />
-  <LinkCard title="Read a finding" description="Trace the risk, priority, and affected resource to recorded evidence." href="./results/" />
-  <LinkCard title="Schedule scans" description="Configure systemd and report retention." href="./operations/" />
-  <LinkCard title="Troubleshoot collection" description="Diagnose permissions and missing evidence." href="./troubleshooting/" />
+  <LinkCard title="Troubleshoot" description="Diagnose installation, update, permissions, and missing evidence." href="./troubleshooting/" />
 </CardGrid>
 
 <span id="know-what-runs-on-your-machine" class="legacy-heading-anchor" />
@@ -52,19 +63,15 @@ lasa report --input first.report.json --format html --output first.report.html
 | When is elevated access needed? | [Installation and elevated views](./installation/#elevated-and-container-views) |
 | What does a finding prove? | [Results and uncertainty](./results/) |
 | How do I automate scans and retention? | [Operations](./operations/) |
-| Why did a collection or command fail? | [Troubleshooting](./troubleshooting/) |
+| Why did a collection, install, or update fail? | [Troubleshooting](./troubleshooting/) |
 
 <Aside title="Linux is required for scanning">
-  LASA runs on Linux AMD64 and ARM64 with `openat2`, usually kernel 5.6 or later. The Linux package can also run inside a compatible WSL distribution.
+  LASA runs on Linux AMD64 and ARM64 with `openat2`, usually kernel 5.6 or later (including Enterprise Linux 9/10). The Linux package can also run inside a compatible WSL2 distribution. Ordinary scans never make network requests.
 </Aside>
-
-## Read-only collection, explicit limits
-
-LASA reads metadata locally. Review [what it collects and stores](./data-and-privacy/) before sharing a report. Use [coverage and platform limits](./compatibility/) to assess which parts of a system the scan could inspect.
 
 ## Packages and documentation versions
 
-Releases supply Linux AMD64/ARM64 binaries, `.deb` packages, archives, checksums, SBOMs and build attestations. APT verifies signed repository metadata and package hashes; the Homebrew tap pins archive checksums. See [installation](./installation/) for download verification and updates.
+Releases supply reproducible Linux AMD64/ARM64 binaries, signed `.deb`, `.rpm`, Arch `.pkg.tar.zst`, and Alpine `.apk` packages, verified `.tar.gz` archives, checksums, SBOMs, and GitHub build attestations. See [installation](./installation/) for verification and update commands.
 
 The version selector keeps documentation for published releases. `latest` follows the newest release; report schema versions are separate from executable versions. Choose the documentation matching `lasa version` when operating an older installation.
 

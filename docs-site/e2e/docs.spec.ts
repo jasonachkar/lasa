@@ -172,7 +172,12 @@ test('wide examples scroll locally and the code copy control works', async ({ pa
   await expect(example).toHaveAttribute('tabindex', '0');
   expect(await example.evaluate(pre => pre.scrollWidth > pre.clientWidth)).toBe(true);
   await page.getByRole('button', { name: 'Copy to clipboard' }).first().click();
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install-apt.sh');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('install.sh');
+  const fedoraTab = page.getByRole('tab', { name: 'Fedora / RHEL' });
+  await expect(fedoraTab).toBeVisible();
+  await fedoraTab.click();
+  await expect(fedoraTab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('tabpanel')).toContainText('sudo dnf install lasa');
   await page.goto(root + 'troubleshooting/');
   const table = page.locator('.sl-markdown-content table').first();
   await expect(table).toBeVisible();

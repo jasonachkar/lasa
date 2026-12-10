@@ -20,6 +20,10 @@ var externalFlags = map[string]bool{
 	"--no-create-home": true, "--shell": true, "--now": true, "--rm": true, "--read-only": true,
 	"--cap-drop": true, "--security-opt": true, "--privileged": true, "--help": true,
 	"--repo": true, "--network": true, "--batch": true, "--verify": true,
+	"--method": true, "--allow-untrusted": true, "--allow-unauthenticated": true, "--nogpgcheck": true,
+	"--signer-workflow": true, "--source-ref": true, "--deny-self-hosted-runners": true,
+	"--ignore-missing": true, "--show-keys": true, "--with-fingerprint": true,
+	"--dearmor": true, "--keyring": true, "--configure": true,
 }
 
 // TestDocumentedCommandsAndFlagsExist keeps customer documentation from
