@@ -16,7 +16,7 @@ export default defineConfig({
     reducedMotion: 'reduce',
     trace: 'retain-on-failure',
   },
-  projects: [320, 390, 768, 1024, 1440, 1920].flatMap(width =>
+  projects: [320, 375, 390, 430, 768, 1024, 1280, 1440, 1920, 2560].flatMap(width =>
     (['light', 'dark'] as const).map(colorScheme => ({
       name: `${width}-${colorScheme}`,
       use: { colorScheme, viewport: { width, height: 900 } },

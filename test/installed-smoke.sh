@@ -96,7 +96,7 @@ check "compact report retains findings and omits expanded evidence" bash -c "gre
 render fx.json 110 --verbose > fx.txt
 check "findings show mode and owner" grep -q 'mode 0666 (rw-rw-rw-), owner uid' fx.txt
 check "findings use rule-specific risk text" bash -c "grep -q 'add its own SSH key' fx.txt && ! grep -q 'If an attacker first gains control' fx.txt"
-check "permission findings offer a copyable command" grep -q "\$ sudo chmod go-w -- '" fx.txt
+check "permission findings offer a copyable command" grep -q "^  sudo chmod go-w -- '" fx.txt
 check "file findings show exposure n/a" grep -q 'exposure n/a' fx.txt
 lasa report --input fx.json --format sarif --output fx.sarif
 check "SARIF names the file with a file:// location" bash -c "grep -q 'file://' fx.sarif && grep -q 'etc/sudoers.d/evil' fx.sarif"

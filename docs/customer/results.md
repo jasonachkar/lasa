@@ -4,11 +4,11 @@
 
 ## Start with scope and coverage
 
-A report is a record of what LASA could inspect within a declared scope and resource budget. Read `host.scope`, `profile`, `coverage`, `complete` and `diagnostics` before interpreting its findings.
+Before reviewing a finding, check the scan scope, profile and coverage. In JSON, see `host.scope`, `profile`, `coverage`, `complete` and `diagnostics`.
 
-Coverage counters describe enumerated work: attempted items, successful metadata collection, skipped entries, unsupported (not applicable) entries and inconclusive checks. Skipped and inconclusive work makes a collector partial. Unsupported work is an established absence that does not: a symbolic link excluded by policy, a configured root that does not exist, or a kernel control the running kernel does not provide. They are not a percentage of all possible host vulnerabilities or all assets on a network. A process can have a successfully collected status while its descriptors remain inaccessible; therefore successful and inconclusive counts can refer to different subchecks on the same process. The counters are not interchangeable denominators.
+Coverage records attempted, successful, skipped, unsupported and inconclusive checks. Skipped or inconclusive work makes a collector partial. An established absence, such as an excluded symlink, missing root or unavailable kernel control, counts as unsupported. One process can contribute to several counters when LASA reads its status but cannot read its descriptors. Read the counters per collector and subcheck.
 
-Ordinary user scans frequently encounter permission restrictions. Inaccessible kernel paths, process exits or resource limits also result in partial coverage. A control is only treated as not provided by the kernel when its parent interface is visible and populated; when securityfs is not mounted, for example, LSM controls remain unknown. LASA does not silently convert those gaps into secure conditions.
+Permissions, process exits and resource limits can leave checks incomplete. LASA marks a control unsupported only when it can inspect the populated parent interface. For example, if securityfs is unmounted, LSM controls stay unknown.
 
 ## Observation states
 
@@ -19,7 +19,7 @@ Ordinary user scans frequently encounter permission restrictions. Inaccessible k
 | `unknown` | Missing, inaccessible, conflicting, truncated or otherwise inadequate evidence |
 | `not_applicable` | This check does not apply to the subject or value type |
 
-An unknown observation does not mean false. A rule requiring unknown evidence does not produce a confirmed match. Reports preserve rule evaluation outcomes so the absence of a finding can be distinguished from an evaluated negative result.
+Use the saved rule evaluations to distinguish a negative result from a rule that lacked evidence.
 
 ## Three independent risk dimensions
 
@@ -36,7 +36,7 @@ IPv6 wildcard bindings do not establish that IPv4 traffic will be accepted. LASA
 
 A finding includes a fingerprint, versioned rule identity, affected subject, severity/confidence/exposure, supporting observation references, prerequisites, a conditional scenario, uncertainties, remediation and a transparent priority score. Related process instances can share a stable finding identity; their evidence is retained rather than treated as separate scan executions.
 
-Use `lasa explain` to inspect the recorded evidence. No explanation proves that compromise occurred. A remediation is advice to review, not an action LASA executes. For example, enabling a seccomp mode may require workload-specific testing and does not by itself establish that a useful attack surface was removed.
+Use `lasa explain` to inspect the recorded evidence. Findings describe conditions and possible consequences. Review suggested changes against the workload before applying them. LASA leaves remediation to the operator.
 
 ## Priority scores
 
@@ -79,4 +79,7 @@ Apply with `--suppressions exceptions.json`. A unique fingerprint and nonempty j
 
 ## Report formats
 
-JSON is the complete versioned interchange form; empty collections are encoded as `[]` or `{}`, never `null`. Terminal output defaults to a compact list with severity totals, coverage, finding IDs, priority, affected resources and remediation. Add `--verbose` to `lasa scan` or `lasa report` for the full evidence and suggested commands. Use `--min-severity high` to narrow the compact view without changing scan results or exit codes. Diagnostics are grouped into collection gaps and items not inspected by design; the compact view shows counts and up to three groups in each category, while verbose output shows every group and JSON retains every diagnostic. Color is used on terminals only; control it with `--color auto|always|never` or `NO_COLOR`. HTML is a static self-contained report with the same structure, per-finding evidence and collapsed full evidence. SARIF 2.1.0 names the affected resource in each result and logical location, and gives file findings a `file://` artifact location; it never fabricates source-code positions. Some GitHub code scanning views require repository physical locations and may omit or poorly display host findings; retain the JSON/HTML report as the operational record.
+- **Terminal** shows counts, collection gaps and the highest-priority findings. Add `--verbose` for evidence and commands, `--min-severity high` to filter the display, or `--limit 0` to show all findings.
+- **JSON** preserves every observation, finding and diagnostic in a versioned schema. Empty collections use `[]` or `{}`.
+- **HTML** opens offline in a browser. Expand a finding for recorded evidence or use the section links to review coverage and diagnostics.
+- **SARIF 2.1.0** uses logical locations for affected resources and `file://` artifact locations for files. GitHub views that require repository locations may omit host findings. Keep JSON or HTML as the operational record.

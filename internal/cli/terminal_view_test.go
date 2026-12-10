@@ -10,7 +10,7 @@ import (
 func TestTerminalViewFlagsRejectInvalidCombinations(t *testing.T) {
 	for _, args := range [][]string{
 		{"scan", "--min-severity", "bogus"},
-		{"scan", "--min-severity", "high", "--verbose"},
+		{"scan", "--limit", "-1"},
 		{"scan", "--format", "json", "--verbose"},
 		{"report", "--input", "missing.json", "--format", "sarif", "--min-severity", "high"},
 	} {

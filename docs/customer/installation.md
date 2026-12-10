@@ -4,13 +4,13 @@
 
 ## Requirements
 
-Use Linux on AMD64 or ARM64. LASA uses `openat2` to constrain metadata paths; Linux 5.6 introduced this syscall, but kernel configuration, seccomp and container policy can still make it unavailable. Procfs must be mounted and the scanner's own metadata must be visible. No database, runtime control socket, API key, SecureObs account or outbound network access is required for scanning.
+Use Linux on AMD64 or ARM64 with procfs mounted and `openat2` available. Linux 5.6 introduced the syscall. Seccomp and container policy can block it on newer kernels. LASA scans locally without a database or account.
 
-Build with the supported Go 1.27.4 patch release. CGO is disabled for release binaries. A C compiler is needed only for race tests and a pinned Clang/libbpf toolchain only for regenerating the optional eBPF object. The object is already embedded in normal builds.
+To build from source, use Go 1.27.4. Release binaries disable CGO and include the optional eBPF object.
 
 ## APT and Homebrew packages
 
-These commands require a successfully published release and distribution site; the presence of workflow source alone does not mean packages are live.
+Install a published release with APT or Linux Homebrew.
 
 On Debian/Ubuntu Linux AMD64 or ARM64, the installer configures a repository-specific signing key, verifies its fingerprint and installs the package:
 

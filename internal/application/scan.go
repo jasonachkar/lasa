@@ -31,6 +31,19 @@ type Engine struct {
 }
 
 func (e Engine) Scan(parent context.Context, c config.Config) (domain.Snapshot, error) {
+	return e.ScanWithProgress(parent, c, nil)
+}
+
+type ScanPhase uint8
+
+const (
+	ScanCollecting ScanPhase = iota + 1
+	ScanEvaluating
+)
+
+// ScanWithProgress reports phase changes. The callback should return promptly
+// because collection has the same deadline as Scan.
+func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progress func(ScanPhase)) (domain.Snapshot, error) {
 	s := domain.Snapshot{}
 	if err := c.Validate(); err != nil {
 		return s, fmt.Errorf("CONFIG_INVALID: %w", err)
@@ -45,6 +58,9 @@ func (e Engine) Scan(parent context.Context, c config.Config) (domain.Snapshot, 
 		return s, fmt.Errorf("scan identity entropy: %w", err)
 	}
 	s = domain.Snapshot{Schema: domain.SchemaVersion, ScannerVersion: domain.Version, ScanID: hex.EncodeToString(id[:]), Started: time.Now().UTC(), Profile: c.Profile, Host: e.Host, Complete: len(e.Diagnostics) == 0, Diagnostics: append([]domain.Diagnostic(nil), e.Diagnostics...)}
+	if progress != nil {
+		progress(ScanCollecting)
+	}
 	for _, stage := range e.Stages {
 		collectors := stage(&s)
 		if len(collectors) > 8 {
@@ -72,6 +88,9 @@ func (e Engine) Scan(parent context.Context, c config.Config) (domain.Snapshot, 
 		s.Diagnostics = append(s.Diagnostics, diagnostics.New("scan", "collect", s.ScanID, ctx.Err()))
 	}
 	s.Completed = time.Now().UTC()
+	if progress != nil {
+		progress(ScanEvaluating)
+	}
 	for i := range s.RuntimeEvents {
 		e := &s.RuntimeEvents[i]
 		for _, p := range s.Processes {

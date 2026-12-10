@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>LASA · Scan report</title>
+  <style>{{/* REPORT_STYLES */}}</style>
+</head>
+<body>
+  <a class="skip" href="#scan-content">Skip to report</a>
+  <header class="top">
+    <div class="shell top-inner">
+      <span class="brand"><span aria-hidden="true"></span> LASA</span>
+      <span class="version">Scanner {{safe .Version}}</span>
+    </div>
+  </header>
+  <main class="shell" id="scan-content">
+    <header class="report-intro">
+      <div class="title-line">
+        <h1>Linux attack surface report</h1>
+        <span class="coverage {{.Coverage}}">{{.Coverage}} coverage</span>
+      </div>
+      {{if .S.Host.Scope}}<p class="scope">{{safe .S.Host.Scope}}</p>{{end}}
+      <dl class="metadata">
+        <div><dt>Profile</dt><dd>{{safe .S.Profile}}</dd></div>
+        {{if .Started}}<div><dt>Recorded</dt><dd>{{safe .Started}}</dd></div>{{end}}
+        {{if .Duration}}<div><dt>Scan duration</dt><dd>{{safe .Duration}}</dd></div>{{end}}
+        <div><dt>Scan ID</dt><dd><code>{{safe .S.ScanID}}</code></dd></div>
+      </dl>
+      <p class="scope-counts">{{.Scope}}</p>
+    </header>
+    <nav class="report-nav" aria-label="Report sections">
+      <a href="#findings">Findings</a>
+      <a href="#coverage">Coverage</a>
+      <a href="#diagnostics">Diagnostics</a>
+      <a href="#all-evidence">Evidence</a>
+    </nav>
+    <section id="findings">
+      <div class="section-title">
+        <h2>Findings</h2>
+        <p>{{len .Findings}} total · {{.Active}} active · {{.Suppressed}} suppressed</p>
+      </div>
+      <div class="distribution">
+        <ul class="severity-list" aria-label="Severity distribution">
+          {{range .Counts}}<li class="{{.Severity}}"><span>{{.Severity}}</span><strong>{{.Count}}</strong></li>{{end}}
+        </ul>
+        {{if .Findings}}<div class="severity-bar" aria-hidden="true">{{range .Counts}}{{if .Count}}<span class="{{.Severity}}" style="--count:{{.Count}}"></span>{{end}}{{end}}</div>{{end}}
+      </div>
+      {{if not .Findings}}<p class="empty">No findings in the collected evidence.{{if not .S.Complete}} Some checks could not be completed.{{end}}</p>{{end}}
+      <div class="finding-list">
+      {{range .Findings}}
+        <article class="finding {{.Finding.Severity}}" id="finding-{{.Index}}">
+          <header class="finding-header">
+            <div class="finding-meta">
+              <span class="severity">{{.Finding.Severity}}</span>
+              <span>Priority {{.Finding.Priority}}/100</span>
+              {{if .Finding.Suppressed}}<span class="suppressed">Suppressed</span>{{end}}
+            </div>
+            <h3>{{safe .Finding.Title}}</h3>
+            <div class="finding-resource"><code class="identifier">{{safe .Short}}</code><code>{{safe .Subject}}</code></div>
+          </header>
+          {{if .Finding.Suppressed}}<p class="suppression-note"><strong>Suppressed</strong> {{safe .Finding.SuppressionReason}}</p>{{end}}
+          {{if .Finding.Remediation}}<p class="action"><strong>Remediation</strong> {{safe .Finding.Remediation}}</p>{{end}}
+          <details>
+            <summary>Technical details <span>{{len .Evidence}} observations</span></summary>
+            <div class="details-body">
+              <dl class="properties">
+                {{if .Why}}<dt>Why</dt><dd>{{safe .Why}}</dd>{{end}}
+                {{if and .Finding.Description (ne .Finding.Description .Why) (ne .Finding.Description .Finding.Path.ConditionalStep)}}
+                  <dt>Description</dt><dd>{{safe .Finding.Description}}</dd>
+                {{end}}
+                {{if .Finding.Path.ConditionalStep}}<dt>Conditional risk</dt><dd>{{safe .Finding.Path.ConditionalStep}}</dd>{{end}}
+                {{if .Impact}}<dt>Potential impact</dt><dd>{{safe .Impact}}</dd>{{end}}
+                {{if .Finding.Prerequisites}}<dt>Prerequisites</dt><dd><ul>{{range .Finding.Prerequisites}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
+                <dt>Assessment</dt><dd>Confidence {{safe .Finding.Confidence}} · exposure {{safe .Exposure}}</dd>
+                <dt>Rule</dt><dd><code>{{safe .Finding.RuleID}} v{{safe .Finding.RuleVersion}}</code></dd>
+                <dt>Fingerprint</dt><dd><code>{{safe .Finding.ID}}</code></dd>
+                {{if .Finding.Factors}}
+                <dt>Priority factors</dt><dd><ul>{{range .Finding.Factors}}<li>{{printf "%+d" .Contribution}} {{safe .Name}} · {{safe .Reason}}</li>{{end}}</ul></dd>
+                {{end}}
+                {{range .Caveats}}<dt>Caveat</dt><dd>{{safe .}}</dd>{{end}}
+              </dl>
+              {{if .Suggestion}}<h4>Suggested command</h4><p>Review before running.</p><pre tabindex="0" aria-label="Suggested command"><code>{{safe .Suggestion}}</code></pre>{{end}}
+              {{if .Evidence}}
+              <div class="table-scroll" role="region" tabindex="0" aria-label="Recorded observations">
+                <table><caption>Recorded observations</caption>
+                  <thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">State</th><th scope="col">Source</th></tr></thead>
+                  <tbody>{{range .Evidence}}<tr><th scope="row">{{safe .Key}}</th><td><code>{{safe .Value}}</code></td><td>{{safe .State}}</td><td><code>{{safe .Source}}</code></td></tr>{{end}}</tbody>
+                </table>
+              </div>
+              {{end}}
+            </div>
+          </details>
+        </article>
+      {{end}}
+      </div>
+      {{if .Notes}}<details class="collection"><summary>Interpretation notes</summary><ul>{{range .Notes}}<li>{{safe .}}</li>{{end}}</ul></details>{{end}}
+    </section>
+    <section id="coverage">
+      <div class="section-title"><h2>Coverage</h2><p>{{len .S.Coverage}} collectors</p></div>
+      {{if .S.Coverage}}
+      <div class="table-scroll panel" role="region" tabindex="0" aria-label="Collector coverage">
+        <table><caption>Collector coverage</caption>
+          <thead><tr><th scope="col">Collector</th><th scope="col">Status</th><th scope="col">Attempted</th><th scope="col">Successful</th><th scope="col">Skipped</th><th scope="col">Not applicable</th><th scope="col">Inconclusive</th></tr></thead>
+          <tbody>{{range .S.Coverage}}<tr><th scope="row">{{safe .Collector}}</th><td>{{if .Complete}}Complete{{else}}Partial{{end}}</td><td>{{.Attempted}}</td><td>{{.Successful}}</td><td>{{.Skipped}}</td><td>{{.Unsupported}}</td><td>{{.Inconclusive}}</td></tr>{{end}}</tbody>
+        </table>
+      </div>
+      {{else}}<p class="empty">No collector coverage was recorded.</p>{{end}}
+    </section>
+    <section id="diagnostics">
+      <div class="section-title"><h2>Diagnostics</h2><p>{{len .S.Diagnostics}} recorded</p></div>
+      {{if .Gaps}}
+      <h3>Collection gaps</h3>
+      <dl class="panel group-list">{{range .Gaps}}<div><dt>{{safe .Component}} · {{.Count}} {{safe .Summary}}</dt>
+        <dd>{{safe .Action}}{{range .Examples}}<code>{{safe .}}</code>{{end}}</dd></div>{{end}}</dl>
+      {{end}}
+      {{if .Expected}}
+      <h3>Outside the scan scope</h3>
+      <dl class="panel group-list">{{range .Expected}}<div><dt>{{safe .Component}} · {{.Count}} {{safe .Summary}}</dt>
+        <dd>{{safe .Action}}{{range .Examples}}<code>{{safe .}}</code>{{end}}</dd></div>{{end}}</dl>
+      {{end}}
+      {{if .S.Diagnostics}}
+      <details class="collection"><summary>All diagnostics <span>{{len .S.Diagnostics}}</span></summary>
+        <div class="table-scroll" role="region" tabindex="0" aria-label="All diagnostics">
+          <table><caption>All diagnostics</caption><thead><tr><th scope="col">Code</th><th scope="col">Target</th><th scope="col">Cause</th><th scope="col">Action</th></tr></thead>
+            <tbody>{{range .S.Diagnostics}}<tr><th scope="row">{{safe .Code}}</th><td><code>{{safe .Target}}</code></td><td>{{safe .Cause}}</td><td>{{safe .Remediation}}</td></tr>{{end}}</tbody>
+          </table>
+        </div>
+      </details>
+      {{else}}<p class="empty">No collection diagnostics were recorded.</p>{{end}}
+    </section>
+    <section id="all-evidence">
+      <div class="section-title"><h2>Recorded evidence</h2><p>{{len .S.Observations}} observations</p></div>
+      {{if .S.Observations}}
+      <details class="collection"><summary>All observations <span>{{len .S.Observations}}</span></summary>
+        <div class="table-scroll" role="region" tabindex="0" aria-label="All observations">
+          <table><caption>All observations</caption><thead><tr><th scope="col">ID</th><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">State and source</th></tr></thead>
+            <tbody>{{range .S.Observations}}<tr><th scope="row"><code>{{safe .ID}}</code></th><td>{{safe .Key}}</td><td><code>{{safe .Value}}</code></td><td>{{safe .State}} / {{safe .Source}}</td></tr>{{end}}</tbody>
+          </table>
+        </div>
+      </details>
+      {{else}}<p class="empty">No observations were recorded.</p>{{end}}
+    </section>
+    <footer><strong>Handle as sensitive.</strong> This report contains system metadata. Findings describe conditional risks.</footer>
+  </main>
+</body>
+</html>

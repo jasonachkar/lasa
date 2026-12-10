@@ -1,4 +1,6 @@
 github.com/cilium/ebpf
+github.com/clipperhouse/displaywidth
+github.com/clipperhouse/uax29/v2
 github.com/jasonachkar/lasa
 github.com/spf13/cobra
 github.com/spf13/pflag

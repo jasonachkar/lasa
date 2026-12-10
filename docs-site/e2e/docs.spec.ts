@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { inspectLayout } from '../scripts/inspect-layout.mjs';
 
 const site = resolve(process.env.LASA_DOCS_TEST_SITE ?? '../.build/docs-test-site');
 const versions = JSON.parse(readFileSync(join(site, 'versions.json'), 'utf8')) as {
@@ -37,30 +38,7 @@ for (const path of pages) {
     expect(response?.ok()).toBe(true);
     await expect(page.locator('html')).toHaveAttribute('data-theme', colorScheme!);
     await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
-    const layout = await page.evaluate(() => {
-      const visible = (element: Element) =>
-        element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible';
-      const controls = [...document.querySelectorAll('header :is(a, button, select)')].filter(visible);
-      const bounds = controls.map(element => element.getBoundingClientRect());
-      const overlap = bounds.some((a, index) => bounds.slice(index + 1).some(b =>
-        Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
-        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1
-      ));
-      const clipped = [...document.querySelectorAll('main :is(h1, h2, h3, .tagline, .sl-link-card), header :is(a, button, select)')]
-        .filter(visible)
-        .filter(element => {
-          const box = element.getBoundingClientRect();
-          return box.left < -1 || box.right > innerWidth + 1 || element.scrollWidth > element.clientWidth + 1;
-        }).map(element => element.textContent?.trim());
-      return {
-        overflow: document.documentElement.scrollWidth - innerWidth,
-        overlappingControls: overlap,
-        clipped,
-        missingImages: Array.from(document.images)
-          .filter(image => !image.complete || !image.naturalWidth)
-          .map(image => image.src),
-      };
-    });
+    const layout = await page.evaluate(inspectLayout);
     expect(layout).toEqual({ overflow: 0, overlappingControls: false, clipped: [], missingImages: [] });
 
     if (process.env.LASA_DOCS_SCREENSHOTS) {
@@ -107,7 +85,8 @@ test('sidebar, theme changes and deep alias links preserve navigation', async ({
   await expect(page).toHaveURL(root + 'installation/?source=bookmark#requirements');
   const sidebar = page.locator('#starlight__sidebar');
   const menu = page.getByRole('button', { name: 'Menu', exact: true });
-  if (viewport!.width < 800) {
+  const isMobile = viewport!.width < 800;
+  if (isMobile) {
     await expect(sidebar).toBeHidden();
     await menu.click();
     await expect(page.locator('#starlight__sidebar:popover-open')).toBeVisible();
@@ -120,7 +99,49 @@ test('sidebar, theme changes and deep alias links preserve navigation', async ({
   await sidebar.getByRole('link', { name: 'Write custom rules', exact: true }).click();
   await expect(page).toHaveURL(root + 'custom-rules/');
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-  if (viewport!.width < 800) await expect(sidebar).toBeHidden();
+  if (isMobile) await expect(sidebar).toBeHidden();
+});
+
+test('homepage display settings leave focus at the opener', async ({ page, viewport, colorScheme }) => {
+  test.skip(viewport!.width >= 800);
+  await page.goto(root);
+  await expect(page.getByRole('link', { name: 'LASA', exact: true })).toBeVisible();
+  const settings = page.getByRole('button', { name: 'Display settings' });
+  const preferences = page.locator('#lasa-display-settings');
+  await settings.focus();
+  await page.keyboard.press('Enter');
+  await expect(preferences).toBeVisible();
+  const version = preferences.getByRole('combobox', { name: 'Documentation version' });
+  await expect(version).toHaveValue(current);
+  await page.keyboard.press('Tab');
+  await expect(version).toBeFocused();
+  const other = colorScheme === 'light' ? 'dark' : 'light';
+  await preferences.getByRole('combobox', { name: 'Select theme' }).selectOption(other);
+  await expect(page.locator('html')).toHaveAttribute('data-theme', other);
+  expect((await audit(page)).violations).toEqual([]);
+  await page.keyboard.press('Escape');
+  await expect(preferences).toBeHidden();
+  await expect(settings).toBeFocused();
+});
+
+test('heading links, browser history and downloads remain usable', async ({ page, viewport }) => {
+  await page.goto(root + 'installation/');
+  if (viewport!.width < 1152) {
+    await page.locator('#starlight__mobile-toc summary').click();
+  }
+  const requirements = page.locator('nav:visible').getByRole('link', { name: 'Requirements', exact: true }).first();
+  await requirements.click();
+  await expect(page).toHaveURL(root + 'installation/#requirements');
+  await page.goBack();
+  await expect(page).toHaveURL(root + 'installation/');
+  await page.goForward();
+  await expect(page).toHaveURL(root + 'installation/#requirements');
+  const schema = await page.request.get(root + 'assets/schemas/report-v1.schema.json');
+  expect(schema.ok()).toBe(true);
+  expect(await schema.json()).toHaveProperty('$schema');
+  const service = await page.request.get(root + 'assets/systemd/lasa.service');
+  expect(service.ok()).toBe(true);
+  expect(await service.text()).toContain('[Service]');
 });
 
 test('the version picker opens the same page in a previous release', async ({ page }) => {
@@ -166,7 +187,7 @@ test('motion improves feedback without preventing reduced-motion use', async ({ 
   test.skip(![390, 1440].includes(viewport!.width));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto(root);
-  const hero = page.locator('.hero .copy');
+  const hero = page.locator('.lasa-hero-copy h1');
   await expect(hero).toBeVisible();
   expect(await hero.evaluate(el => getComputedStyle(el).animationName)).toContain('lasa-enter');
   await expect.poll(() => hero.evaluate(el => getComputedStyle(el).opacity)).toBe('1');

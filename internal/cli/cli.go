@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -102,10 +103,49 @@ func WriteError(w io.Writer, e error, jsonMode bool) {
 		_, _ = fmt.Fprintln(w, report.Safe(e.Error()))
 	}
 }
+
+// WriteCommandError keeps redirected diagnostics stable and formats errors
+// for interactive terminals using the same color and width as other commands.
+func WriteCommandError(c *cobra.Command, e error) {
+	var exit *ExitError
+	if errors.As(e, &exit) && exit.Err == nil {
+		return
+	}
+	mode, _ := c.PersistentFlags().GetString("diagnostics-format")
+	out := c.ErrOrStderr()
+	_, tty := terminalWidth(out)
+	if mode == "json" || !tty || os.Getenv("TERM") == "dumb" {
+		WriteError(out, e, mode == "json")
+		return
+	}
+	color, _ := c.PersistentFlags().GetString("color")
+	if errors.Is(e, context.Canceled) {
+		_, _ = out.Write(report.RenderText("Interrupted", "", nil, terminalAppearance(out, color)))
+		return
+	}
+	problem := report.TerminalItem{Status: "FAIL", Title: e.Error()}
+	next := cliHints["CONFIG_INVALID"]
+	var diagnostic domain.Diagnostic
+	if errors.As(e, &diagnostic) && diagnostic.Component == "cli" {
+		problem.Title, problem.Detail = diagnostic.Code, diagnostic.Cause
+		if diagnostic.Target != "" {
+			problem.Detail += " [" + diagnostic.Operation + " " + diagnostic.Target + "]"
+		}
+		next = diagnostic.Remediation
+	}
+	sections := []report.TerminalSection{{Items: []report.TerminalItem{problem}}}
+	if next != "" {
+		sections = append(sections, report.TerminalSection{Title: "Next step", Items: []report.TerminalItem{{Title: next}}})
+	}
+	_, _ = out.Write(report.RenderText("Command failed", "", sections, terminalAppearance(out, color)))
+}
+
 func New(out, errOut io.Writer) *cobra.Command {
-	root := &cobra.Command{Use: "lasa", Short: "Evidence-backed, local Linux attack surface analysis", SilenceErrors: true, SilenceUsage: true, Version: domain.Version}
+	root := &cobra.Command{Use: "lasa", Short: "Inspect the attack surface of a Linux system", Example: "  lasa doctor\n  lasa scan\n  lasa scan --format json --output scan.json", SilenceErrors: true, SilenceUsage: true, Version: domain.Version}
 	root.SetOut(out)
 	root.SetErr(errOut)
+	defaultHelp := root.HelpFunc()
+	root.SetHelpFunc(func(c *cobra.Command, args []string) { terminalHelp(c, defaultHelp, args) })
 	root.PersistentFlags().String("diagnostics-format", "text", "stderr diagnostics: text or json")
 	root.PersistentFlags().String("color", "auto", "terminal color: auto (terminals only; honors NO_COLOR), always or never")
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
@@ -119,6 +159,9 @@ func New(out, errOut io.Writer) *cobra.Command {
 		return nil
 	}
 	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), daemonCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if interactive(c) {
+			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
+		}
 		_, e := fmt.Fprintln(c.OutOrStdout(), domain.Version)
 		return e
 	}})
@@ -273,7 +316,9 @@ func scanCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		s, e := engine.Scan(c.Context(), cfg)
+		progress, stopProgress := scanProgress(c, format, output)
+		s, e := engine.ScanWithProgress(c.Context(), cfg, progress)
+		stopProgress()
 		if e != nil {
 			return failure("SCAN_FAILED", "scan", "local host", e)
 		}
@@ -308,27 +353,26 @@ func scanCommand() *cobra.Command {
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
 	return c
 }
+
 // terminalViewFlags configures presentation-only options for scan and report.
 func terminalViewFlags(c *cobra.Command) {
 	c.Flags().Bool("verbose", false, "show full terminal findings, evidence and diagnostics")
-	c.Flags().String("min-severity", "", "filter compact terminal findings by minimum severity")
+	c.Flags().String("min-severity", "", "display findings at or above this severity")
+	c.Flags().Int("limit", 20, "limit displayed findings (0 shows all; verbose shows all by default)")
 }
 
 func validateTerminalView(c *cobra.Command, format string) error {
 	verbose, _ := c.Flags().GetBool("verbose")
 	minimum, _ := c.Flags().GetString("min-severity")
-	if format != "terminal" && (verbose || minimum != "") {
-		return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("--verbose and --min-severity require terminal output"))
+	limit, _ := c.Flags().GetInt("limit")
+	if format != "terminal" && (verbose || minimum != "" || c.Flags().Changed("limit")) {
+		return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("--verbose, --min-severity and --limit require terminal output"))
 	}
-	if minimum != "" {
-		switch minimum {
-		case "informational", "low", "medium", "high", "critical":
-		default:
-			return failure("CONFIG_INVALID", "validate", "--min-severity", fmt.Errorf("invalid severity %q; use informational, low, medium, high or critical", minimum))
-		}
-		if verbose {
-			return failure("CONFIG_INVALID", "validate", "--min-severity", fmt.Errorf("--min-severity filters the compact view; omit --verbose"))
-		}
+	if minimum != "" && rules.SeverityRank(minimum) < 0 {
+		return failure("CONFIG_INVALID", "validate", "--min-severity", fmt.Errorf("invalid severity %q; use informational, low, medium, high or critical", minimum))
+	}
+	if limit < 0 {
+		return failure("CONFIG_INVALID", "validate", "--limit", fmt.Errorf("use a non-negative finding count"))
 	}
 	return nil
 }
@@ -428,7 +472,7 @@ func diffCommand() *cobra.Command {
 		}
 		var raw []byte
 		if format == "terminal" {
-			raw = report.RenderDiff(a, b, report.DiffView{New: d.New, Changed: d.Changed, Resolved: d.Resolved, Unknown: d.Unknown, Continuing: len(d.Continuing), UnknownReasons: d.UnknownReasons}, terminalOptions(c))
+			raw = report.RenderDiff(a, b, report.DiffView{New: d.New, Changed: d.Changed, Resolved: d.Resolved, Unknown: d.Unknown, Continuing: d.Continuing, UnknownReasons: d.UnknownReasons}, terminalOptions(c))
 		} else if raw, e = json.MarshalIndent(d, "", "  "); e != nil {
 			return e
 		}
@@ -464,6 +508,16 @@ func rulesCommand() *cobra.Command {
 		if format != "terminal" {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal or json", format))
 		}
+		if interactive(c) {
+			section := report.TerminalSection{Title: "Rule catalog"}
+			for _, rule := range pack {
+				section.Items = append(section.Items, report.TerminalItem{
+					Title: rule.Title, Detail: fmt.Sprintf("%s v%s · %s · %s", rule.ID, rule.Version, rule.Category, rule.Description),
+					Status: strings.ToUpper(rule.Severity),
+				})
+			}
+			return show(c, "Rules", fmt.Sprintf("%d available rules", len(pack)), section)
+		}
 		for _, r := range pack {
 			if _, e = fmt.Fprintf(c.OutOrStdout(), "%s v%s [%s/%s] %s\n  %s\n", report.Safe(r.ID), r.Version, report.Safe(r.Category), r.Severity, report.Safe(r.Title), report.Safe(r.Description)); e != nil {
 				return e
@@ -486,6 +540,13 @@ func rulesCommand() *cobra.Command {
 		for _, r := range pack[len(builtinPack):] {
 			ids = append(ids, r.ID)
 		}
+		if interactive(c) {
+			section := report.TerminalSection{Title: "Validation", Items: []report.TerminalItem{
+				{Title: args[0], Status: "VALID", Detail: fmt.Sprintf("%d custom rules · %d builtin rules", len(ids), len(builtinPack))},
+				{Title: strings.Join(ids, ", ")},
+			}}
+			return show(c, "Rule pack", "", section)
+		}
 		_, e = fmt.Fprintf(c.OutOrStdout(), "%s: valid, %d custom rules (%s) alongside %d builtin rules\n", report.Safe(args[0]), len(ids), report.Safe(strings.Join(ids, ", ")), len(builtinPack))
 		return e
 	}}
@@ -501,6 +562,15 @@ func rulesCommand() *cobra.Command {
 		}
 		if predicateFormat != "terminal" {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal or json", predicateFormat))
+		}
+		if interactive(c) {
+			section := report.TerminalSection{Title: "Predicate catalog"}
+			for _, predicate := range list {
+				section.Items = append(section.Items, report.TerminalItem{
+					Title: predicate.Name, Detail: fmt.Sprintf("%s · %s · %s", predicate.Subject, predicate.Type, predicate.Description),
+				})
+			}
+			return show(c, "Rule predicates", fmt.Sprintf("%d predicates", len(list)), section)
 		}
 		var b strings.Builder
 		for _, p := range list {
@@ -540,6 +610,13 @@ func daemonCommand() *cobra.Command {
 			}
 			return s, e
 		}}
+		if interactive(c) {
+			mode, _ := c.Flags().GetString("diagnostics-format")
+			if _, tty := terminalWidth(c.ErrOrStderr()); tty && mode == "text" {
+				message := fmt.Sprintf("Profile %s · interval %s · retain %d snapshots", cfg.Profile, interval, retention)
+				_, _ = c.ErrOrStderr().Write(report.RenderText("Daemon session", message, nil, terminalOptions(c)))
+			}
+		}
 		if e = d.Run(c.Context()); e != nil {
 			return failure("DAEMON_FAILED", "run", dir, e)
 		}

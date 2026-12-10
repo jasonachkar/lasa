@@ -4,11 +4,11 @@
 
 ## Platform targets
 
-LASA targets Linux AMD64 and ARM64 little-endian systems. Native macOS and Windows scans are unsupported. Build the Linux binaries from a suitable Linux toolchain and use real Linux hosts/VMs for kernel-sensitive testing. ARM64 cross-compilation alone does not validate an ARM64 kernel at runtime.
+LASA scans little-endian Linux systems on AMD64 or ARM64. Use a Linux host or VM to test collection and kernel features.
 
-`openat2`, procfs, visible namespaces and permission-compatible metadata access are required for the intended static workflow. Kernels predating `openat2`, hardened syscall filters and procfs restrictions can prevent collection. No insecure path-following fallback is used. The scanner reports failures rather than pretending that a version string establishes compatibility.
+Static scans require `openat2`, procfs and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels. Run `lasa doctor` to check access on the target system.
 
-Static collection and report workflows were exercised on a Debian 13.6 AMD64 cloud host. Both target architectures have reproducible build checks. Privileged eBPF attachment/event delivery, the full host/container namespace matrix and live systemd deployment still require target-host validation. CI configuration is a plan for repeatable checks; an unexecuted CI job is not a verified compatibility claim.
+Static collection and report workflows were exercised on Debian 13.6 AMD64. Test privileged eBPF attachment, namespace visibility and systemd service behavior on your deployment target.
 
 ## Capability matrix
 

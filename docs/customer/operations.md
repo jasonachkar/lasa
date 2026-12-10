@@ -4,9 +4,7 @@
 
 ## One-shot operation
 
-Prefer a scoped ordinary-user scan for initial evaluation. Record the scanner version, profile, roots, time and visibility limitations with the report. Treat finding thresholds as operational policy rather than a substitute for review.
-
-Do not grant broad capabilities to suppress diagnostics. Check the failing operation and namespace first. A rootless container, restricted procfs mount or host ptrace policy can legitimately prevent observation. A deep profile is an explicit decision to inspect more metadata; it is not an automatic escalation feature.
+Start with a scoped scan as an ordinary user. Keep the scanner version, profile, roots and coverage with each report. Investigate the failing operation and namespace before changing permissions. Rootless containers, restricted procfs mounts and host ptrace policy can limit collection. Choose the deep profile when you have approval to inspect a wider scope.
 
 ## Daemon lifecycle
 

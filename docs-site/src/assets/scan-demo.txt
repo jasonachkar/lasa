@@ -1,0 +1,15 @@
+$ lasa scan --profile container --roots /tmp/etc/sudoers.d
+LASA 0.2.2 · Scan report
+container profile · Scan 4df75972 · 2ms · 10 Dec 2026 00:41 UTC
+  Scope       1 process · 0 sockets · 3 files
+  …
+  Coverage    Partial
+
+FINDINGS
+  2 total · 2 active · 0 suppressed
+  CRITICAL 0  HIGH 2  MEDIUM 0  LOW 0  INFORMATIONAL 0
+  Collection incomplete. Some findings may be missing.
+
+  HIGH  Sudoers configuration has unsafe write metadata
+  ID 78567eff · Priority 55/100
+  /tmp/etc/sudoers.d/backup

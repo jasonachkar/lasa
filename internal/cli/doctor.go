@@ -88,6 +88,25 @@ func doctorCommand() *cobra.Command {
 			if e = write(c, raw, ""); e != nil {
 				return e
 			}
+		} else if interactive(c) {
+			section := report.TerminalSection{Title: "Checks"}
+			for _, check := range checks {
+				detail := check.Detail
+				if check.Required {
+					detail = "Required · " + detail
+				}
+				if d := check.Diagnostic; d != nil && d.Remediation != "" {
+					detail += " " + d.Remediation
+				}
+				section.Items = append(section.Items, report.TerminalItem{Title: strings.ReplaceAll(check.Name, "_", " "), Detail: detail, Status: doctorStatus(check)})
+			}
+			summary := "Static scan prerequisites are available."
+			if !requiredOK {
+				summary = "Some required checks could not be completed."
+			}
+			if e := show(c, "Doctor", summary, section); e != nil {
+				return e
+			}
 		} else {
 			var b strings.Builder
 			fmt.Fprintf(&b, "LASA doctor: static prerequisites available=%t\n", requiredOK)
@@ -113,6 +132,22 @@ func doctorCommand() *cobra.Command {
 	}}
 	returnCommand.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	return returnCommand
+}
+
+func doctorStatus(check DoctorCheck) string {
+	if check.Diagnostic != nil && check.Diagnostic.Code == "HOST_UNSUPPORTED" {
+		return "UNSUPPORTED"
+	}
+	switch check.State {
+	case domain.Observed:
+		return "PASS"
+	case domain.NotObserved:
+		return "FAIL"
+	case domain.NotApplicable:
+		return "UNSUPPORTED"
+	default:
+		return "UNAVAILABLE"
+	}
 }
 
 // openat2Check probes the constrained path resolution every collector uses.

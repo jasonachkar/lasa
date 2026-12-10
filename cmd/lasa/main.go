@@ -22,8 +22,7 @@ func main() {
 	root := cli.New(os.Stdout, os.Stderr)
 	err := root.ExecuteContext(ctx)
 	if err != nil {
-		mode, _ := root.PersistentFlags().GetString("diagnostics-format")
-		cli.WriteError(os.Stderr, err, mode == "json")
+		cli.WriteCommandError(root, err)
 	}
 	os.Exit(cli.ExitCode(err))
 }

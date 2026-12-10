@@ -1,6 +1,7 @@
 ---
 import Default from '@astrojs/starlight/components/Header.astro';
 import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
+import { Icon } from '@astrojs/starlight/components';
 import VersionSelect from './VersionSelect.astro';
 
 const { hasSidebar } = Astro.locals.starlightRoute;
@@ -10,8 +11,11 @@ const { hasSidebar } = Astro.locals.starlightRoute;
   <Default><slot /></Default>
   {!hasSidebar && (
     <div class="splash-preferences">
-      <VersionSelect />
-      <ThemeSelect />
+      <button aria-label="Display settings" popovertarget="lasa-display-settings"><Icon name="setting" /></button>
+      <div id="lasa-display-settings" popover>
+        <VersionSelect />
+        <ThemeSelect />
+      </div>
     </div>
   )}
 </div>
@@ -30,7 +34,34 @@ const { hasSidebar } = Astro.locals.starlightRoute;
     .splash-preferences {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
+    }
+    .splash-preferences button {
+      width: 2.75rem;
+      height: 2.75rem;
+      border: 0;
+      background: transparent;
+      color: var(--sl-color-text);
+      border-radius: .4rem;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      font-size: 1.18rem;
+    }
+    #lasa-display-settings {
+      position: fixed;
+      inset: calc(var(--sl-nav-height) + .35rem) .75rem auto auto;
+      margin: 0;
+      padding: .65rem;
+      background: var(--sl-color-bg-nav);
+      color: var(--sl-color-text);
+      border: 1px solid var(--lasa-border);
+      border-radius: .6rem;
+      box-shadow: var(--lasa-shadow);
+    }
+    #lasa-display-settings:popover-open {
+      display: flex;
+      align-items: center;
+      gap: .7rem;
     }
   }
 </style>

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/jasonachkar/lasa/internal/diagnostics"
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -70,26 +69,25 @@ func terminalFixture() domain.Snapshot {
 func TestTerminalFindings(t *testing.T) {
 	s := terminalFixture()
 	plain := string(RenderTerminal(s, TerminalOptions{Width: 140}))
-	table, details, _ := strings.Cut(plain, "\nDETAILS\n")
-	high, _, _ := strings.Cut(table, "Local listener")
+	high, _, _ := strings.Cut(plain, "Local listener")
 	if !strings.Contains(high, "Writable sudoers") {
 		t.Fatal("the findings table must list findings in priority order")
 	}
 	for _, want := range []string{
-		"2 total: 1 high, 1 low · 1 suppressed", "aaaaaaaa", "/etc/sudoers.d/evil",
-		"Local listener [suppressed]", "/usr/bin/redis (pid 812)",
+		"2 total · 1 active · 1 suppressed", "aaaaaaaa", "/etc/sudoers.d/evil",
+		"Local listener", "/usr/bin/redis (pid 812)",
 	} {
-		if !strings.Contains(table, want) {
-			t.Errorf("findings table is missing %q", want)
+		if !strings.Contains(plain, want) {
+			t.Errorf("findings view is missing %q", want)
 		}
 	}
 	for _, want := range []string{
 		"mode 0666 (rw-rw-rw-), owner uid 1000, group gid 1000; writable by any local user and members of group 1000",
 		"listens on tcp 0.0.0.0:6379", "Reviewed exception", "An account can grant itself sudo.", "Root access.",
-		"$ sudo chmod go-w -- '/etc/sudoers.d/evil' && sudo visudo -cf '/etc/sudoers.d/evil'",
+		"sudo chmod go-w -- '/etc/sudoers.d/evil' && sudo visudo -cf '/etc/sudoers.d/evil'",
 		"exposure n/a", "ACL visibility is incomplete.", `Restrict write access.\x1b[9m`,
 	} {
-		if !strings.Contains(details, want) {
+		if !strings.Contains(plain, want) {
 			t.Errorf("finding details are missing %q", want)
 		}
 	}
@@ -115,7 +113,7 @@ func TestTerminalFindings(t *testing.T) {
 	for _, width := range []int{44, 80} {
 		narrow := string(RenderTerminal(s, TerminalOptions{Width: width}))
 		for _, line := range strings.Split(narrow, "\n") {
-			if utf8.RuneCountInString(line) > width && !strings.Contains(line, "$ ") {
+			if visible(line) > width && !strings.HasPrefix(strings.TrimSpace(line), "sudo chmod ") {
 				t.Errorf("line exceeds %d columns: %q", width, line)
 			}
 		}
@@ -127,7 +125,7 @@ func TestTerminalFindings(t *testing.T) {
 
 func TestCleanPartialScanIsNotPresentedAsSecure(t *testing.T) {
 	out := string(RenderTerminal(domain.Snapshot{ScanID: "s"}, TerminalOptions{}))
-	if !strings.Contains(out, "No findings") || !strings.Contains(out, "not a clean bill of health") || !strings.Contains(out, "partial") {
+	if !strings.Contains(out, "No findings") || !strings.Contains(out, "Collection incomplete") || !strings.Contains(out, "Partial") {
 		t.Fatalf("an incomplete clean scan must say coverage is partial:\n%s", out)
 	}
 }

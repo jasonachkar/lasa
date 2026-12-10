@@ -4,7 +4,7 @@
 
 ## Data collection contract
 
-LASA reads local Linux metadata through a fixed set of collectors. It does not recursively search the entire disk by default. Explicit roots expand only filesystem metadata scope, not permission to read their file contents.
+LASA reads metadata from the sources below. The filesystem collector inspects bounded paths. Set `--roots` to change which paths it inspects.
 
 | Source | Data read | Purpose and what appears in a report |
 | --- | --- | --- |

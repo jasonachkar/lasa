@@ -13,5 +13,5 @@ class Handler(SimpleHTTPRequestHandler):
 
 
 handler = partial(Handler, directory=os.environ["LASA_DOCS_TEST_SITE"])
-with Server(("127.0.0.1", 4500), handler) as server:
+with Server(("127.0.0.1", int(os.environ.get("LASA_DOCS_PORT", "4500"))), handler) as server:
     server.serve_forever()

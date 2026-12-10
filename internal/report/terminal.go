@@ -3,8 +3,9 @@ package report
 import (
 	"fmt"
 	"strings"
-	"unicode/utf8"
+	"time"
 
+	"github.com/clipperhouse/displaywidth"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
@@ -12,20 +13,23 @@ import (
 type TerminalOptions struct {
 	Width           int
 	Color           bool
+	TrueColor       bool
+	LightBackground bool
 	Compact         bool
 	MinimumSeverity string
+	Limit           int
 }
 
 // RenderTerminal renders a report with the capabilities of its destination.
 func RenderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
-	s.Sort()
 	return renderTerminal(s, options)
 }
 
 type terminalReport struct {
 	strings.Builder
-	width int
-	color bool
+	width  int
+	color  bool
+	accent string
 }
 
 var severityColors = map[string]string{
@@ -33,7 +37,7 @@ var severityColors = map[string]string{
 	"high":          "1;31",
 	"medium":        "1;33",
 	"low":           "1;36",
-	"informational": "2",
+	"informational": "1",
 }
 
 var severityOrder = []string{"critical", "high", "medium", "low", "informational"}
@@ -43,105 +47,116 @@ func newTerminal(options TerminalOptions) *terminalReport {
 	if width <= 0 {
 		width = 100
 	}
-	return &terminalReport{width: min(140, max(32, width)), color: options.Color}
+	accent := "1;36"
+	if options.TrueColor {
+		accent = "1;38;2;110;222;202"
+		if options.LightBackground {
+			accent = "1;38;2;0;105;95"
+		}
+	}
+	return &terminalReport{width: min(180, max(20, width)), color: options.Color, accent: accent}
 }
 
 func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
-	if options.Compact {
-		return renderCompact(s, options)
-	}
 	t := newTerminal(options)
 	v := newView(s)
 	ids := ShortIDs(s.Findings)
 	t.header(s)
-	t.summary(s)
-	if len(s.Findings) > 0 {
-		t.table(v, s.Findings, ids)
-		t.section("Details")
-		common := commonWarnings(s.Findings)
-		for _, f := range s.Findings {
-			t.details(v, f, ids[f.ID], common)
+	findings := t.findings(s, options)
+	if options.Compact {
+		t.compactFindings(v, findings, ids)
+		t.compactDiagnostics(s)
+		t.section("Next steps")
+		t.wrapped("  ", "  ", "Use --verbose to read evidence and full diagnostics.")
+		t.wrapped("  ", "  ", "Save with --format json --output scan.json to inspect findings with lasa explain.")
+		return []byte(t.String())
+	}
+	common := commonWarnings(findings)
+	observations := make(map[string]domain.Observation, len(s.Observations))
+	for _, item := range s.Observations {
+		observations[item.ID] = item
+	}
+	for _, finding := range findings {
+		t.details(v, finding, ids[finding.ID], common)
+		if len(finding.Evidence) > 0 {
+			t.styled("1", "  ", "  ", "RECORDED EVIDENCE")
+		}
+		for _, id := range finding.Evidence {
+			if observation, ok := observations[id]; ok {
+				t.wrapped("    ", "      ", fmt.Sprintf("%s = %s · %s · %s", observation.Key, observation.Value, observation.State, observation.Source))
+			}
 		}
 	}
+	t.collectorCoverage("Collector coverage", s.Coverage)
 	t.gaps(s)
+	s.Findings = findings
 	t.notes(s)
 	return []byte(t.String())
 }
 
 func (t *terminalReport) header(s domain.Snapshot) {
-	scan := s.ScanID
-	if len(scan) > 8 {
-		scan = scan[:8]
+	t.styled(t.accent, "", "", "LASA "+scannerVersion(s)+" · Scan report")
+	line := fmt.Sprintf("%s profile · Scan %s", s.Profile, short(s.ScanID))
+	if elapsed := scanDuration(s); elapsed != "" {
+		line += " · " + elapsed
 	}
-	line := fmt.Sprintf("LASA %s · %s profile · scan %s", domain.Version, s.Profile, scan)
 	if !s.Started.IsZero() {
-		line += " · " + s.Started.UTC().Format("2006-01-02 15:04 UTC")
+		line += " · " + s.Started.UTC().Format("02 Jan 2006 15:04 UTC")
 	}
-	t.styled("1", "", "  ", line)
-	t.wrapped("", "", fmt.Sprintf("Scope: %d processes · %d sockets · %d files", len(s.Processes), len(s.Sockets), len(s.Files)))
-	coverage := t.style("1;32", "complete")
-	if !s.Complete {
-		coverage = t.style("1;33", "partial") + " (see Collection gaps)"
-	}
-	t.WriteString("Coverage: " + coverage + "\n")
+	t.wrapped("", "", line)
+	t.field("Scope", scanScope(s))
+	t.field("Visibility", s.Host.Scope)
+	t.field("Coverage", coverageStatus(s))
 }
 
-func (t *terminalReport) summary(s domain.Snapshot) {
-	t.section("Findings")
-	if len(s.Findings) == 0 {
-		msg := "No findings in the collected evidence."
-		if !s.Complete {
-			msg += " Coverage is partial, so this is not a clean bill of health."
-		}
-		t.wrapped("  ", "  ", msg)
-		return
-	}
-	counts := map[string]int{}
-	suppressed := 0
-	for _, f := range s.Findings {
-		counts[f.Severity]++
-		if f.Suppressed {
-			suppressed++
-		}
-	}
-	var parts []string
-	for _, sev := range severityOrder {
-		if counts[sev] > 0 {
-			parts = append(parts, t.style(severityColors[sev], fmt.Sprintf("%d %s", counts[sev], sev)))
-		}
-	}
-	t.WriteString(fmt.Sprintf("  %d total: %s · %d suppressed\n\n", len(s.Findings), strings.Join(parts, ", "), suppressed))
+func scanScope(s domain.Snapshot) string {
+	return strings.Join([]string{
+		quantity(len(s.Processes), "process", "processes"),
+		quantity(len(s.Sockets), "socket", "sockets"),
+		quantity(len(s.Files), "file", "files"),
+	}, " · ")
 }
 
-func (t *terminalReport) table(v view, findings []domain.Finding, ids map[string]string) {
-	idWidth := 8
-	for _, id := range ids {
-		idWidth = max(idWidth, len(id))
+func quantity(count int, singular, plural string) string {
+	if count == 1 {
+		return "1 " + singular
 	}
-	const sevWidth, priWidth = 8, 3
-	fixed := 2 + idWidth + 2 + sevWidth + 2 + priWidth + 2
-	space := t.width - fixed - 2
-	if space < 40 {
-		// Stacked layout for narrow terminals: no column truncation.
-		for _, f := range findings {
-			t.WriteString("  " + t.style("2", Safe(ids[f.ID])) + "  " + t.severity(f.Severity, 0) + fmt.Sprintf("  %d\n", f.Priority))
-			t.wrapped("    ", "    ", title(f))
-			t.wrapped("    ", "    ", v.subject(f))
+	return fmt.Sprintf("%d %s", count, plural)
+}
+
+func scannerVersion(s domain.Snapshot) string {
+	if s.ScannerVersion != "" {
+		return s.ScannerVersion
+	}
+	return domain.Version
+}
+
+func scanDuration(s domain.Snapshot) string {
+	if s.Started.IsZero() || !s.Completed.After(s.Started) {
+		return ""
+	}
+	elapsed := s.Completed.Sub(s.Started)
+	if elapsed < time.Millisecond {
+		return "<1 ms"
+	}
+	return elapsed.Round(time.Millisecond).String()
+}
+
+func coverageStatus(s domain.Snapshot) string {
+	if s.Complete {
+		return "Complete"
+	}
+	attempted := 0
+	for _, coverage := range s.Coverage {
+		if coverage.Successful > 0 || coverage.Complete {
+			return "Partial"
 		}
-		return
+		attempted += coverage.Attempted
 	}
-	titleWidth := max(20, space*45/100)
-	subjectWidth := space - titleWidth
-	head := fmt.Sprintf("  %-*s  %-*s  %*s  %-*s  %s", idWidth, "ID", sevWidth, "SEVERITY", priWidth, "PRI", titleWidth, "FINDING", "AFFECTED")
-	t.WriteString(t.style("1", head) + "\n")
-	for _, f := range findings {
-		row := fmt.Sprintf("  %s  %s  %*d  %s  %s",
-			t.style("2", fmt.Sprintf("%-*s", idWidth, Safe(ids[f.ID]))),
-			t.severity(f.Severity, sevWidth), priWidth, f.Priority,
-			pad(truncateRight(Safe(title(f)), titleWidth), titleWidth),
-			truncateLeft(Safe(v.subject(f)), subjectWidth))
-		t.WriteString(strings.TrimRight(row, " ") + "\n")
+	if attempted > 0 {
+		return "Failed"
 	}
+	return "Partial"
 }
 
 func title(f domain.Finding) string {
@@ -155,8 +170,15 @@ func (t *terminalReport) details(v view, f domain.Finding, id string, common map
 	t.WriteByte('\n')
 	t.wrapped(t.severity(f.Severity, 0)+"  ", "  ", f.Title)
 	t.field("ID", id+" (rule "+f.RuleID+" v"+f.RuleVersion+")")
+	if id != f.ID {
+		t.field("Fingerprint", f.ID)
+	}
 	t.field("Affected", v.subject(f))
-	t.field("Why", v.why(f))
+	why := v.why(f)
+	t.field("Why", why)
+	if f.Description != why && f.Description != f.Path.ConditionalStep {
+		t.field("Description", f.Description)
+	}
 	if f.Suppressed {
 		status := "suppressed"
 		if f.SuppressionReason != "" {
@@ -173,10 +195,13 @@ func (t *terminalReport) details(v view, f domain.Finding, id string, common map
 	if cmd := v.suggestion(f); cmd != "" {
 		// Commands are never wrapped so they stay copyable; suggestion only
 		// offers paths that need no display escaping.
-		t.field("Suggested", "review first; LASA never runs commands")
-		t.WriteString("              " + t.style("1", "$ "+cmd) + "\n")
+		t.field("Suggested", "Review this command before running it.")
+		t.WriteString("  " + cmd + "\n")
 	}
 	t.field("Assessment", fmt.Sprintf("priority %d/100 · confidence %s · exposure %s", f.Priority, f.Confidence, v.exposure(f)))
+	for _, factor := range f.Factors {
+		t.field("Score", fmt.Sprintf("%+d %s · %s", factor.Contribution, factor.Name, factor.Reason))
+	}
 	for _, w := range f.Warnings {
 		if !common[w] {
 			t.field("Caveat", w)
@@ -196,7 +221,7 @@ func (t *terminalReport) gaps(s domain.Snapshot) {
 	}
 	if len(gaps) > 0 {
 		t.section("Collection gaps")
-		t.dim("  ", "  ", "Checks LASA could not complete. Unknown never counts as secure.")
+		t.dim("  ", "  ", "Some checks could not be completed.")
 		for _, g := range gaps {
 			t.group(g, true)
 		}
@@ -208,14 +233,26 @@ func (t *terminalReport) gaps(s domain.Snapshot) {
 		}
 	}
 	if len(s.Diagnostics) > 0 {
-		t.dim("  ", "  ", fmt.Sprintf("%d diagnostics in total; use --format json for the complete list.", len(s.Diagnostics)))
+		t.section("Diagnostic details")
+		for _, d := range s.Diagnostics {
+			heading := d.Code + " · " + d.Component
+			if d.Operation != "" {
+				heading += " · " + d.Operation
+			}
+			t.styled("1", "  ", "  ", heading)
+			t.field("Target", d.Target)
+			t.field("Cause", d.Cause)
+			t.field("Requirement", d.Requirement)
+			t.field("Impact", d.Impact)
+			t.field("Action", d.Remediation)
+		}
 	}
 }
 
 func (t *terminalReport) group(g diagnosticGroup, action bool) {
 	examples := make([]string, len(g.Examples))
 	for i, e := range g.Examples {
-		examples[i] = truncateLeft(Safe(e), 48)
+		examples[i] = Safe(e)
 	}
 	more := ""
 	if g.Count > len(g.Examples) {
@@ -271,17 +308,22 @@ func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domai
 			relevant = append(relevant, c)
 		}
 	}
-	if len(relevant) > 0 {
-		t.section("Coverage of these collectors")
-		for _, c := range relevant {
-			status := "complete"
-			if !c.Complete {
-				status = "partial"
-			}
-			t.wrapped("  ", "    ", fmt.Sprintf("%s: %s · %d attempted, %d successful, %d skipped, %d not applicable, %d inconclusive", c.Collector, status, c.Attempted, c.Successful, c.Skipped, c.Unsupported, c.Inconclusive))
-		}
-	}
+	t.collectorCoverage("Coverage of these collectors", relevant)
 	return []byte(t.String())
+}
+
+func (t *terminalReport) collectorCoverage(title string, coverage []domain.Coverage) {
+	if len(coverage) == 0 {
+		return
+	}
+	t.section(title)
+	for _, c := range coverage {
+		status := "complete"
+		if !c.Complete {
+			status = "partial"
+		}
+		t.wrapped("  ", "    ", fmt.Sprintf("%s: %s · %d attempted, %d successful, %d skipped, %d not applicable, %d inconclusive", c.Collector, status, c.Attempted, c.Successful, c.Skipped, c.Unsupported, c.Inconclusive))
+	}
 }
 
 func (t *terminalReport) severity(sev string, width int) string {
@@ -308,35 +350,15 @@ func (t *terminalReport) field(label, value string) {
 		return
 	}
 	if t.width < 50 {
-		fmt.Fprintln(&t.Builder, "  "+t.style("2", label))
+		fmt.Fprintln(&t.Builder, "  "+t.style("1", label))
 		t.wrapped("    ", "    ", value)
 		return
 	}
-	t.wrapped("  "+t.style("2", fmt.Sprintf("%-11s", label))+" ", "              ", value)
-}
-
-func truncateRight(s string, width int) string {
-	if utf8.RuneCountInString(s) <= width {
-		return s
-	}
-	r := []rune(s)
-	return string(r[:max(0, width-1)]) + "…"
-}
-
-func truncateLeft(s string, width int) string {
-	if utf8.RuneCountInString(s) <= width {
-		return s
-	}
-	r := []rune(s)
-	return "…" + string(r[len(r)-max(0, width-1):])
-}
-
-func pad(s string, width int) string {
-	return s + strings.Repeat(" ", max(0, width-utf8.RuneCountInString(s)))
+	t.wrapped("  "+t.style("1", fmt.Sprintf("%-11s", label))+" ", "              ", value)
 }
 
 // dim wraps value and renders each line in the secondary style.
-func (t *terminalReport) dim(prefix, indent, value string) { t.styled("2", prefix, indent, value) }
+func (t *terminalReport) dim(prefix, indent, value string) { t.wrapped(prefix, indent, value) }
 
 // styled wraps value and applies a formatter-owned style to each line.
 func (t *terminalReport) styled(code, prefix, indent, value string) {
@@ -352,42 +374,34 @@ func (t *terminalReport) styled(code, prefix, indent, value string) {
 
 // visible measures printed width, ignoring formatter-owned color escapes.
 func visible(s string) int {
-	n, escape := 0, false
-	for _, r := range s {
-		switch {
-		case escape:
-			escape = r != 'm'
-		case r == '\x1b':
-			escape = true
-		default:
-			n++
-		}
-	}
-	return n
+	return (displaywidth.Options{ControlSequences: true}).String(s)
 }
 
 // wrapped prefers word boundaries and keeps long values visible by splitting
 // them at rune boundaries. The continuation indent is the visible prefix width.
 func (t *terminalReport) wrapped(prefix, indent, value string) {
 	value = Safe(value)
-	width := max(1, t.width-max(visible(prefix), visible(indent)))
+	width := max(2, t.width-max(visible(prefix), visible(indent)))
 	for {
 		end, next := len(value), len(value)
-		space, column := -1, 0
-		for offset, char := range value {
-			if column == width {
+		space, column, offset := -1, 0, 0
+		graphemes := displaywidth.StringGraphemes(value)
+		for graphemes.Next() {
+			cluster := graphemes.Value()
+			if column+graphemes.Width() > width {
 				end, next = offset, offset
-				if char == ' ' {
+				if cluster == " " {
 					next++
 				} else if space > 0 {
 					end, next = space, space+1
 				}
 				break
 			}
-			if char == ' ' {
+			if cluster == " " {
 				space = offset
 			}
-			column++
+			offset += len(cluster)
+			column += graphemes.Width()
 		}
 		t.WriteString(prefix)
 		t.WriteString(value[:end])
