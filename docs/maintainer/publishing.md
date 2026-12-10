@@ -2,200 +2,133 @@
 
 [Maintainer index](README.md) · [Licensing](distribution.md) · [Customer installation](../customer/installation.md)
 
-## Provision the package repository
+## Overview: fully automated release lifecycle
 
-Run `bash scripts/bootstrap-distribution.sh` from macOS or Linux with GitHub CLI, GnuPG, and jq installed. The source defaults to `jasonachkar/lasa` and the package site to `jasonachkar/homebrew-lasa`. Bootstrap creates or verifies the local APT signing identity, public package metadata, and Pages configuration. On a new machine, restore the original signing identity from the owner's backup. The first generation of a new signing key uses GnuPG pinentry. Add `--configure-domain` when provisioning the custom domain.
+Normal LASA releases require **no manual version edits, no release PRs, no manual tag creation, and no recurring deployment approvals**. When a pull request passes required checks and squash-merges into protected `main`:
 
-## Enable automated publishing
+1. `Linux verification` (`.github/workflows/ci.yml`) and `CodeQL` (`.github/workflows/codeql.yml`) run on the merged `main` commit.
+2. On successful completion of `Linux verification`, `.github/workflows/release.yml` runs automatically via a hardened `workflow_run` trigger (restricted to `push` events on `main` from `jasonachkar/lasa`'s `.github/workflows/ci.yml` — never PRs or forks, and never downloading artifacts from the triggering run).
+3. The unprivileged `plan` job evaluates all commits and changed paths since the latest published stable release via `scripts/release/plan.py` and chooses one of three actions:
+   - `release`: build, verify, attest, tag, and publish a new (or resumed) release across GitHub Releases, APT, RPM, Arch, Alpine (when configured), Homebrew, `install.sh`, `releases/stable.json(.asc)`, and versioned Astro Starlight documentation.
+   - `docs-only`: rebuild and publish only the Astro Starlight site for the currently deployed scanner version without rebuilding binaries, creating tags, or loading signing keys.
+   - `none`: internal, test-only, or already-published commits perform no publication.
 
-After the publishing workflow is on `main`, run this from that checkout on the machine holding the primary APT key. Sign in to `gh` as the repository owner first.
+## Automatic versioning policy and release eligibility
+
+`scripts/release/plan.py` compares the verified `main` commit against the highest numerically published stable release (never relying on lexicographical ordering or GitHub API list order). It inspects **all accumulated changes** since the previous published release so changes from an earlier failed release are never lost behind a later docs merge.
+
+| Change category | PR label override | Version bump | Binary release |
+| --- | --- | --- | --- |
+| Bug fix, security patch, performance fix, non-breaking terminal/HTML UI improvement, compatible runtime dependency update | `release:patch` | Patch | Yes |
+| New CLI command, new backwards-compatible scanner/updater capability, new Linux distribution family, `feat:` commit | `release:minor` | Minor | Yes |
+| Breaking public contract or CLI change (`BREAKING CHANGE:` / `!:`) | `release:major` | Pre-1.0 (`0.x`): Minor (or `1.0.0` with `release:major`); `>=1.0.0`: Major | Yes |
+| Website or customer docs only (`docs-site/`, `docs/customer/`) | — | Preserves current version | No (`docs-only` publish) |
+| Tests, maintainer docs, CI/workflow maintenance | `release:none` | None | No (`none`) |
+
+- **Release notes**: `scripts/release/notes.py` generates sanitized customer-facing Markdown notes organized into `Breaking changes`, `Added`, `Improved`, `Fixed`, `Security`, `Deprecated`, and `Maintenance` from `## Unreleased` entries and reviewed merged PRs/commits since the previous release. HTML tags, control characters, secret patterns, and internal CI noise are stripped; empty release notes are rejected.
+- **Single source of truth**: The planned version flows explicitly into `make packages`, `lasa version`, DEB/RPM/Arch/APK metadata, SBOMs, `SHA256SUMS`, `Formula/lasa.rb`, `releases/stable.json(.asc)`, and documentation `versions.json` / `build-info.json`, verified by `scripts/release/verify-version-consistency.py`.
+- **Future platforms**: `scripts/release/platform-matrix.json` defines the supported platform matrix (`linux/amd64` and `linux/arm64` enabled; `darwin/*` and `windows/*` explicitly disabled placeholders until native support exists).
+
+## Security architecture, credentials, and rulesets
+
+### Job and credential isolation
+
+- **`plan`, `build`, and `build-docs-only`** run with read-only permissions and **zero environment secrets**. Go compilation, package generation, `npm ci --ignore-scripts`, and Astro Starlight builds all finish before any publishing credential is loaded.
+- **`publish`** runs in the `release` environment (locked by GitHub's deployment branch policy to `main` only, `can_admins_bypass: false`). It re-verifies the exact `main` commit, canonical CI gate, CodeQL run, and `SHA256SUMS` before attesting provenance (`actions/attest-build-provenance`), minting a short-lived App token, creating the immutable `vX.Y.Z` tag, publishing the GitHub Release, and pushing signed package repositories + docs.
+- **`publish-docs-only`** runs in the `release` environment with `permissions: {}` and receives **only** `DISTRIBUTION_DEPLOY_KEY` (never `APT_SIGNING_SUBKEY`, `ALPINE_SIGNING_KEY`, or `RELEASE_APP_PRIVATE_KEY`). `scripts/release/publish-docs-only.sh` asserts via `git diff --exit-code` that `apt/`, `rpm/`, `arch/`, `alpine/`, `Formula/`, `releases/`, `install.sh`, `install-apt.sh`, `CNAME`, and `.nojekyll` are untouched before pushing.
+
+### Dedicated release identity (`LASA Release Automation` GitHub App)
+
+Repository rulesets on `jasonachkar/lasa` enforce strict separation of duties:
+
+| Ruleset | Target | Rules | Authorized bypass |
+| --- | --- | --- | --- |
+| `LASA main history integrity` (`28017227`) | `main` | deletion, non-FF, squash PR, `LASA verification gate`, `CodeQL` | **None** |
+| `LASA owner-only branch writes` (`27697708`) | All branches | creation, update, deletion, non-FF | Owner only |
+| `LASA owner-only non-release tags` (`28017230`) | Non-`v*` tags | creation, update, deletion | Owner only |
+| `LASA release tag creation` (`27698918`) | `refs/tags/v*` | creation | Owner + `LASA Release Automation` App |
+| `LASA release tag integrity` (`27698916`) | `refs/tags/v*` | update, deletion, non-FF | **None** |
+
+`LASA Release Automation` is installed **only** on `jasonachkar/lasa` with `Contents: Read & write` and `Metadata: Read-only`. Because rulesets are enforced independently of App permissions, the App can create new `refs/tags/v*` tags and publish releases, but **cannot** push to `main`, create branches, create non-release tags, move or delete any `v*` tag, or change repository settings. Its private key (`RELEASE_APP_PRIVATE_KEY`) lives exclusively in the `main`-only `release` environment and is exchanged for a short-lived installation token via SHA-pinned `actions/create-github-app-token`.
+
+### Removing recurring manual deployment approval
+
+When `required_reviewers` is removed from the `release` environment via `scripts/release/bootstrap-automation.sh --remove-manual-approval`, routine releases publish without human clicks. Protection rests on:
+- GitHub-enforced `main`-only deployment branch policy (`can_admins_bypass: false`).
+- `LASA main history integrity` (no direct pushes; squash PRs must pass `LASA verification gate` + `CodeQL`; `.github/CODEOWNERS` covers `.github/`, `scripts/`, `deploy/`, `Makefile`, `go.mod`).
+- Exact-SHA verification of `ci.yml` + `codeql.yml` and immutable OIDC build attestations.
+- Immutable `v*` tag integrity (`bypass_actors: []`).
+
+**Residual risk**: Without a human reviewer on the `release` environment (or an external GitHub Enterprise custom deployment protection rule), any PR merged into `main` that modifies `.github/workflows/release.yml` or `scripts/release/` and passes CI can execute with `release` environment secrets once on `main`. Mitigate this by reviewing every PR touching `.github/` or `scripts/` carefully and keeping the primary offline APT signing key off GitHub.
+
+## One-time bootstrap configuration
+
+### 1. Provision distribution and signing keys (already done for `jasonachkar/lasa`)
+
+- `bash scripts/bootstrap-distribution.sh` creates or verifies the offline primary OpenPGP signing key and Pages config.
+- `bash scripts/setup-ci-publishing.sh` creates the dedicated CI signing subkey (`APT_SIGNING_SUBKEY`) and `homebrew-lasa` deploy key (`DISTRIBUTION_DEPLOY_KEY`).
+- `bash scripts/setup-alpine-signing.sh` (optional) bootstraps the RSA-4096 Alpine APK signing key (`ALPINE_SIGNING_KEY` secret + `deploy/alpine/` public key and SHA-256 pin).
+
+### 2. Configure fully automated tagging and zero-click releases
+
+Print the minimal GitHub App setup instructions:
 
 ```bash
-bash scripts/setup-ci-publishing.sh
+bash scripts/release/bootstrap-automation.sh --print-app-instructions
 ```
 
-The script verifies the protected `release` environment, asks for the APT key passphrase, generates a dedicated signing subkey, and registers a deployment key for the package-site repository. It submits the public keyring update and first release as protected PRs and waits for the required checks. At the prompt, your authenticated owner session tags the tested commit and approves deployment. Run the same command again after a recoverable failure. Use `--rotate` to replace the CI signing subkey and deployment key, or `--skip-release` to configure publishing and defer the first release.
+After creating and installing `LASA Release Automation` on `jasonachkar/lasa`, run:
 
-The first automated release carries the new public keyring in its DEBs. The setup script adds a primary-key signature to that release's APT index so existing clients can upgrade using their original keyring. Later releases use the CI subkey. A client that misses the first release may need to rerun the fingerprint-verifying installer at `https://lasa.secureobs.com/install-apt.sh` to refresh its keyring. Rotate the CI subkey before expiry and repeat the migration for the new subkey.
+```bash
+bash scripts/release/bootstrap-automation.sh \
+  --app-id <APP_ID> \
+  --app-key-file /path/to/lasa-release-automation.private-key.pem \
+  --ensure-labels \
+  --remove-manual-approval
+```
 
-## Artifacts and pipeline
+Run a read-only security and readiness audit at any time:
 
-`scripts/package-release.sh` creates one `.deb` and one archive for each Linux architecture, with `/usr/bin/lasa` in the DEB and `bin/lasa` in the archive. The packages include licenses, third-party notices and customer documentation; DEBs also carry systemd examples with `/usr/bin/lasa` paths. They do not create users, install active units, start services or scan during installation. DEBs contain no maintainer scripts. The static binary requires no Go runtime or libc package dependency.
+```bash
+bash scripts/release/bootstrap-automation.sh --verify-only
+```
 
-`VERSION=0.0.0 make packages` builds local verification packages and needs Linux, the project's pinned Go and SBOM tools, GNU tar/gzip and `dpkg-deb`. Packages and archives normalize timestamps and ownership using the tagged commit's timestamp. Reports, local state and maintainer documents are not included. Customer Markdown is provided as reference files; the online documentation provides the complete navigation links.
+## Concurrency, partial failure recovery, and emergency controls
 
-The GitHub-hosted build requires a new version in `CHANGELOG.md` and a successful canonical CI push run for that exact `main` commit. It builds both architectures, archives, SBOMs and a checksum manifest with read-only credentials. The owner creates the immutable version tag and approves the `release` environment. CI verifies the tag, attests the manifest, verifies the provenance and publishes the assets.
+- **Concurrency**: `concurrency: { group: lasa-release, cancel-in-progress: false }` serializes all releases and docs-only updates so distribution metadata is never corrupted. If multiple PRs merge while a release is running, intermediate pending runs collapse into the latest verified `main` commit, whose planner compares against the last published release and bundles all accumulated changes together.
+- **Idempotent retries**: Once `vX.Y.Z` is created on a commit, re-running failed jobs or dispatching `release.yml` with `version=X.Y.Z` reuses the exact commit and tag, verifies and reuses any already-uploaded GitHub Release assets, preserves published packages/docs when already current, and never allocates a duplicate version or moves an immutable tag.
+- **Emergency release pause**:
+  ```bash
+  bash scripts/release/bootstrap-automation.sh --pause     # sets RELEASE_AUTOMATION_PAUSED=true
+  bash scripts/release/bootstrap-automation.sh --unpause   # sets RELEASE_AUTOMATION_PAUSED=false
+  ```
+- **Manual dispatch / dry-run / recovery**:
+  ```bash
+  gh workflow run release.yml --repo jasonachkar/lasa --ref main -f mode=dry-run
+  gh workflow run release.yml --repo jasonachkar/lasa --ref main -f mode=release -f version=X.Y.Z
+  gh workflow run release.yml --repo jasonachkar/lasa --ref main -f mode=docs-only
+  ```
+- **Key rotation**: Run `bash scripts/setup-ci-publishing.sh --rotate` before the 2-year CI subkey expires (CI fails closed within 14 days of expiry). Rotate the `LASA Release Automation` App private key by generating a new PEM in GitHub App settings, running `bootstrap-automation.sh --app-id <ID> --app-key-file <NEW_PEM>`, and revoking the old key.
 
-`scripts/publish-distribution.sh` retains prior DEB bytes, signs indexes for both architectures, and generates the key-pinning installer and the checksum-pinned Homebrew formula. The release workflow stages the packages and versioned docs together, pushes one fast-forward update and verifies the signed index and version list served by Pages.
-
-## Trust and storage
+## Trust and storage summary
 
 | Item | Location | Purpose |
 | --- | --- | --- |
-| Owner's local GnuPG keyring | Mac: `~/Library/Application Support/lasa-distribution/OWNER_REPO/gnupg`. Linux: `${XDG_STATE_HOME:-~/.local/state}/lasa-distribution/OWNER_REPO/gnupg` | APT signing |
-| `APT_SIGNING_FINGERPRINT` | Source Actions variable | Public pin for the expected OpenPGP key |
-| `APT_SIGNING_SUBKEY_FINGERPRINT` | Source Actions variable | Public fingerprint of the dedicated CI signer |
-| `APT_SIGNING_SUBKEY`, `DISTRIBUTION_DEPLOY_KEY` | Protected `release` environment secrets | Sign APT metadata and push the package site after owner approval |
-| `DISTRIBUTION_REPOSITORY`, `DISTRIBUTION_BRANCH` | Source Actions variables | Public destination and branch |
-| `APT_REPOSITORY_URL`, `DOCS_SITE_URL` | Source Actions variables | Public endpoint configuration |
-| DEBs, APT indexes, public key, formula, installer | Public distribution Git repository and Pages | Customer downloads and verification |
-| Binaries, notices, SBOMs, hashes, attestations | Source GitHub Releases and attestation service | Immutable release artifacts |
+| Primary OpenPGP key | Owner offline machine | Root trust anchor (`93C97405D749DF2D46D803DD5A6DF1D212A34CA4`) |
+| `APT_SIGNING_SUBKEY` | `release` environment secret | Signs APT, RPM, Arch metadata & `releases/stable.json.asc` |
+| `ALPINE_SIGNING_KEY` | `release` environment secret (optional) | Signs Alpine `.apk` packages & `APKINDEX.tar.gz` |
+| `DISTRIBUTION_DEPLOY_KEY` | `release` environment secret | Fast-forward SSH push to `jasonachkar/homebrew-lasa` |
+| `RELEASE_APP_PRIVATE_KEY` | `release` environment secret | Mints short-lived token for `refs/tags/v*` creation only |
+| `RELEASE_APP_ID`, `RELEASE_AUTOMATION_PAUSED`, `PUBLISHING_PROVIDER`, `APT_SIGNING_FINGERPRINT`, `APT_SIGNING_SUBKEY_FINGERPRINT`, `DISTRIBUTION_REPOSITORY`, `DISTRIBUTION_BRANCH`, `APT_REPOSITORY_URL`, `DOCS_SITE_URL` | Repository Actions variables | Non-secret release configuration & kill switch |
 
-Keep the primary private key and an encrypted backup in owner-controlled storage. The environment gets only the dedicated signing subkey and the package-site deploy key. Protect access to the `release` environment and revoke or rotate either delegated credential if it is compromised.
-
-APT trusts the configured signing key and package/index checksums, while Homebrew pins archive SHA-256 hashes. A freshly downloaded installer and key originate from the same HTTPS site; the initial trust decision is in that site and the reviewed installer. Compare its fingerprint against your independently supplied release channel where your deployment policy requires it. Nothing uses `apt-key` or disables signature checks.
-
-APT metadata can include a signed `Valid-Until` field by setting the local environment variable `APT_VALIDITY_DAYS` to a value from 1 through 90. Enable it only after establishing and testing a signed metadata refresh before expiry and alerting on refresh failure. By default the field is omitted so low-frequency repositories keep working. An attacker with control of a mirror could replay older signed metadata in that default mode. Review the validity and protection of the local signing identity independently of index expiry. Key revocation and rotation require distributing a replacement trust anchor to installed clients.
-
-GitHub Pages has site size, bandwidth and build limits. Packages and historical by-hash indexes are retained; this is suitable for the initial release stream, not an unlimited package CDN. Move the same signed APT layout to managed object storage before approaching the applicable Pages limits. No RPM/YUM repository, native macOS scanner, Windows MSI, WinGet manifest, paid licensing server or upstream distro/core formula review is provided by this automation.
-
-## Customer commands after successful publishing
-
-On Debian/Ubuntu:
+## Local testing and dry-run
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install-apt.sh
-bash install-lasa.sh
-# Subsequent updates use the ordinary OS package workflow:
-sudo apt-get update
-sudo apt-get install --only-upgrade lasa
+VERSION=0.0.0 LASA_ALL_PACKAGES=1 make packages verify-packages
+VERSION=0.0.0 make distribution-dry-run
+python3 -I test/release-planner.py -v
+bash test/release-automation.sh
+bash test/release-security.sh
+bash test/docs-only-publish.sh
+LASA_DOCS_TEST_SITE=$(mktemp -d) bash test/docs.sh
 ```
-
-The installer fetches the public key, verifies its primary fingerprint, installs a repository-specific keyring and `signed-by` source, then installs LASA. It may require sudo for package installation. It never starts a scan as root.
-
-On a Linux machine with Homebrew:
-
-```bash
-brew install jasonachkar/lasa/lasa
-brew upgrade lasa
-```
-
-That shorthand automatically uses the `jasonachkar/homebrew-lasa` tap. Homebrew running on macOS rejects the formula's Linux requirement. You can **publish** from a Mac; the scanner itself still needs a Linux kernel. WinGet is not configured because a native Windows Linux-kernel scanner would be misleading. WSL users can run the Linux APT installer inside their supported Linux distribution. Upstream APT distribution archives, Homebrew core and WinGet community listings each have review processes that cannot be guaranteed by a script; the independent repository/tap does not require their listing approval.
-
-## Authorize a release from main
-
-Update `CHANGELOG.md` under `## Unreleased`, then run `bash scripts/release/prepare.sh X.Y.Z 'release title'` in the release branch. Open a PR and merge it after the required checks pass. Once the `main` build passes, review the run and use the approval command in its build summary. For example, for run `123456789` and tag `vX.Y.Z`:
-
-```bash
-bash scripts/release/approve.sh 123456789 vX.Y.Z
-```
-
-The command validates the run and its changelog, creates the tag through your owner login, and approves deployment. To retry the version at the current tip of `main`:
-
-```sh
-gh workflow run release.yml --repo jasonachkar/lasa --ref main -f version=X.Y.Z
-```
-
-If `main` has advanced since the release commit, use **Re-run failed jobs** on the original release run to retry the exact source commit.
-
-## Manual publication and recovery
-
-With `PUBLISHING_PROVIDER=local`, the workflow stops after building and attesting. Create `vX.Y.Z` through the owner account on the exact successfully verified `main` commit used by the run. The version must already be in that commit's changelog. Wait for the attestation run to succeed and copy its numeric run ID from the Actions URL.
-
-```sh
-gh workflow run release.yml --repo jasonachkar/lasa --ref main -f version=X.Y.Z
-```
-
-Publish from an owner-controlled Linux environment with Bash, GitHub CLI, GnuPG, jq, `apt-utils`, `dpkg-dev`, and the pinned docs dependencies installed. From a clean checkout at the release tag, set the tag and run ID to the ones you just verified.
-
-```bash
-tag=vX.Y.Z
-run_id=123456789
-export GITHUB_REPOSITORY=jasonachkar/lasa GITHUB_REF=refs/heads/main
-GITHUB_SHA=$(git rev-parse HEAD)
-export GITHUB_SHA
-
-run_info=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id")
-jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
-  .head_sha == $sha and .head_repository.full_name == $repo and
-  .head_branch == "main" and (.event == "workflow_dispatch" or .event == "push") and
-  .path == ".github/workflows/release.yml" and .conclusion == "success"
-' <<< "$run_info"
-GITHUB_EVENT_NAME=$(jq -er .event <<< "$run_info")
-export GITHUB_EVENT_NAME
-attempt=$(jq -er .run_attempt <<< "$run_info")
-assets=$(mktemp -d)
-gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
-  --name "release-assets-$attempt" --dir "$assets"
-bash scripts/security/verify-release-source.sh "$tag"
-python3 scripts/security/verify-release-assets.py "$assets" "${tag#v}"
-bash scripts/security/verify-release-attestation.sh "$assets/SHA256SUMS"
-```
-
-Run the remaining commands only after those checks pass. Point `GNUPGHOME` at the restored local signing keyring and configure Git to authenticate as the owner. Check the configured fingerprint against your local record.
-
-```bash
-APT_SIGNING_FINGERPRINT=$(gh variable get APT_SIGNING_FINGERPRINT --repo "$GITHUB_REPOSITORY")
-export APT_SIGNING_FINGERPRINT
-site=$(mktemp -d)
-git clone --branch main https://github.com/jasonachkar/homebrew-lasa.git "$site"
-bash scripts/publish-distribution.sh "$site" "$assets" "${tag#v}" \
-  "$GITHUB_REPOSITORY" https://lasa.secureobs.com/apt
-git -C "$site" add .
-git -C "$site" commit -m "Stage LASA $tag packages"
-npm --prefix docs-site ci --ignore-scripts
-bash scripts/publish-docs.sh "$site" "${tag#v}"
-```
-
-Review the staged commits and confirm that the package and documentation trees match the intended release. Publish the immutable assets first, then push the package site from the owner's session.
-
-```bash
-bash scripts/security/publish-release-assets.sh "$tag" "$assets"
-git -C "$site" push origin main:main
-```
-
-Check GitHub Pages for the new build. Compare served `/apt/dists/stable/InRelease` and `/versions.json` with the committed bytes before announcing availability. To resume an interrupted publication, reuse the same verified artifacts and review the published state. Existing release assets must match the manifest, and the package site only accepts a fast-forward push.
-
-For local package validation use `VERSION=0.0.0 make packages` and `VERSION=0.0.0 bash test/distribution.sh` on Linux. These commands create disposable fixture artifacts, test a local APT repository with a throwaway key, and require no publishing credentials.
-
-## Customer website and documentation versions
-
-The website uses Astro Starlight, with dependencies pinned in `docs-site/package-lock.json`. It includes Pagefind search, responsive navigation, light and dark themes, and a release version picker. The site uses system fonts and serves its search index from the documentation domain.
-
-`scripts/prepare-docs.py` stages customer Markdown from `docs/customer/` and assets from the public schemas and systemd example directories. Homepage and theme sources live in `docs-site/`. The build verifies internal URLs and anchors, and the integration test checks that maintainer pages are excluded.
-
-`scripts/publish-docs.sh` stages the built site under `/VERSION/`, updates the `latest` and `current` redirects and writes `versions.json`. Both aliases also serve schema and systemd downloads. The domain root leads to `latest`. Older releases retain their original documentation. The release workflow builds the site before loading package publishing credentials and stages it alongside the verified packages. A release retry keeps any documentation refresh already published for that version.
-
-### Publish a documentation-only update
-
-After the documentation PR passes its required checks and merges, use a clean checkout of `main` with Node.js 24, Python 3.12 or later, and the owner's authorized GitHub session. Read the deployed `latest` version from the Pages checkout. Review the staged changes and push a fast-forward update through the assigned Pages branch.
-
-```bash
-npm --prefix docs-site ci --ignore-scripts
-site=$(mktemp -d)
-git clone --branch main https://github.com/jasonachkar/homebrew-lasa.git "$site"
-version=$(jq -er '.[] | select(.aliases | index("latest")) | .version' "$site/versions.json")
-bash scripts/publish-docs.sh "$site" "$version"
-git -C "$site" diff --stat origin/main HEAD
-git -C "$site" diff --exit-code origin/main HEAD -- apt Formula install-apt.sh CNAME .nojekyll
-git -C "$site" push origin main:main
-```
-
-Check the Pages build and compare the served `/$version/build-info.json` with the staged file. This republishes the current documentation version without creating a release tag or loading signing keys.
-
-## GoDaddy custom domain authorization
-
-The DNS provider must actually host the authoritative `secureobs.com` DNS zone. `scripts/configure-domain.sh` creates only the `lasa` CNAME pointing at the distribution owner's `OWNER.github.io`. It does not change nameservers or unrelated records, and refuses existing conflicting records rather than replacing a live site. It checks public CNAME resolution first, so a correctly configured record needs no further GoDaddy credentials.
-
-For a new record, provide `GODADDY_API_KEY` and `GODADDY_API_SECRET` in the local environment or enter them at the script's masked terminal prompts. Production credentials come from [GoDaddy's developer account](https://developer.godaddy.com/keys); the repository cannot issue credentials on behalf of your account. GoDaddy can restrict DNS API access by account eligibility. HTTP 401/403 is reported explicitly with the account/access requirement; no browser automation bypass or unrelated DNS deletion is attempted. This one-time authorization cannot be supplied by an unauthenticated coding environment.
-
-Credentials are used through a temporary `0600` header file inside a private directory, deleted on exit, and never stored in either repository or Actions. GitHub account authorization is independently needed for Pages configuration. The script associates the domain with Pages and waits up to 30 minutes for GitHub's certificate, then enables HTTPS enforcement. DNS propagation/certificate issuance can outlast that window; rerunning the same bootstrap retries without moving a tag or changing signing identity. No TLS checks are disabled. `--configure-only` can prepare the repositories/keys before domain access is available, but does not publish the requested custom-domain site.
-
-To develop the site locally:
-
-```bash
-npm --prefix docs-site ci --ignore-scripts
-npm --prefix docs-site run dev
-```
-
-To verify the versioned output and run the browser suite locally:
-
-```bash
-LASA_DOCS_TEST_SITE=$(mktemp -d)
-export LASA_DOCS_TEST_SITE
-bash test/docs.sh
-(cd docs-site && npx playwright install chromium)
-npm --prefix docs-site test
-```
-
-`test/docs.sh` checks the customer-only build, local search assets and two versioned deployments against a local Git remote with package files. Playwright checks every current page at 390, 768, 1024, 1440 and 1920 pixels in light and dark mode, including search, theme switching, sidebar navigation, code copying and older-version navigation. Set `LASA_DOCS_SCREENSHOTS` to save the full-page captures. `test/domain.sh` and `test/bootstrap-distribution.sh` cover domain configuration and signing setup with mocked external services.
