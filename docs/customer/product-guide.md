@@ -4,9 +4,9 @@
 
 ## The problem LASA helps investigate
 
-Linux security depends on combinations of conditions. A listener, a root process and an enabled kernel feature have very different implications depending on how they relate. LASA organizes local evidence so an operator can prioritize combinations that deserve attention: for example, a potentially reachable process that also carries powerful initial-user-namespace capabilities.
+LASA connects local Linux metadata so you can review findings in context. For example, a process that accepts connections and holds powerful capabilities may deserve attention before a similar process with fewer privileges.
 
-LASA is useful for host posture reviews, workload privilege reviews, pre-deployment checks, incident triage and tracking the effect of hardening changes. It is a point-in-time evidence tool, not an incident response verdict, vulnerability exploit framework, malware detector or replacement for a firewall policy review.
+Use a scan to review host or workload configuration. Compare saved scans to check the effect of hardening changes. For interpretation and coverage limits, see [understanding results](results.md).
 
 ## What happens during a scan
 

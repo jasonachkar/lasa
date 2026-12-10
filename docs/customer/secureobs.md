@@ -4,7 +4,7 @@
 
 ## Current integration boundary
 
-LASA is independently usable. It requires no SecureObs credentials, APIs, database or frontend. The integration artifact is the local JSON snapshot with schema `lasa.report/v1`. No automatic upload or background remote transmission is implemented.
+LASA writes a local JSON snapshot using `lasa.report/v1`. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports.
 
 A SecureObs-side adapter can ingest authorized reports from a controlled file transfer, deployment agent or ingestion service. That adapter owns authentication, transport, tenant authorization, encryption, retention and audit logging. Never infer authorization from the report's host ID alone.
 

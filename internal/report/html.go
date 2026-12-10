@@ -1,0 +1,99 @@
+package report
+
+import (
+	"bytes"
+	_ "embed"
+	"fmt"
+	"html/template"
+	"strings"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+//go:embed html_report.gohtml
+var reportMarkup string
+
+//go:embed html_report.css
+var reportStyles string
+
+var htmlTemplate = template.Must(template.New("report").Funcs(template.FuncMap{
+	"safe": func(value any) string { return Safe(fmt.Sprint(value)) },
+}).Parse(strings.Replace(reportMarkup, "{{/* REPORT_STYLES */}}", reportStyles, 1)))
+
+type htmlFinding struct {
+	Index                                     int
+	Finding                                   domain.Finding
+	Short, Subject, Why, Suggestion, Exposure string
+	Impact                                    string
+	Caveats                                   []string
+	Evidence                                  []domain.Observation
+}
+
+type severityCount struct {
+	Severity string
+	Count    int
+}
+
+func html(s domain.Snapshot) ([]byte, error) {
+	v := newView(s)
+	ids := ShortIDs(s.Findings)
+	common := commonWarnings(s.Findings)
+	observations := make(map[string]domain.Observation, len(s.Observations))
+	for _, o := range s.Observations {
+		observations[o.ID] = o
+	}
+	totals := summarizeFindings(s.Findings)
+	data := struct {
+		S                                           domain.Snapshot
+		Version, Started, Duration, Coverage, Scope string
+		Active, Suppressed                          int
+		Findings                                    []htmlFinding
+		Counts                                      []severityCount
+		Gaps, Expected                              []diagnosticGroup
+		Notes                                       []string
+	}{
+		S: s, Version: scannerVersion(s), Duration: scanDuration(s), Coverage: coverageStatus(s), Scope: scanScope(s),
+		Active: totals.active, Suppressed: totals.suppressed,
+	}
+	if !s.Started.IsZero() {
+		data.Started = s.Started.UTC().Format("02 Jan 2006, 15:04 UTC")
+	}
+	for index, f := range sortedFindings(s.Findings) {
+		h := htmlFinding{Index: index + 1, Finding: f, Short: ids[f.ID], Subject: v.subject(f), Why: v.why(f), Suggestion: v.suggestion(f), Exposure: v.exposure(f)}
+		if f.Path.PotentialImpact != f.Description && f.Path.PotentialImpact != f.Path.ConditionalStep {
+			h.Impact = f.Path.PotentialImpact
+		}
+		for _, warning := range f.Warnings {
+			if !common[warning] {
+				h.Caveats = append(h.Caveats, warning)
+			}
+		}
+		for _, id := range f.Evidence {
+			if observation, ok := observations[id]; ok {
+				h.Evidence = append(h.Evidence, observation)
+			}
+		}
+		data.Findings = append(data.Findings, h)
+	}
+	for _, severity := range severityOrder {
+		data.Counts = append(data.Counts, severityCount{severity, totals.bySeverity[severity]})
+	}
+	for _, group := range groupDiagnostics(s.Diagnostics) {
+		if group.Expected {
+			data.Expected = append(data.Expected, group)
+		} else {
+			data.Gaps = append(data.Gaps, group)
+		}
+	}
+	for _, finding := range s.Findings {
+		for _, warning := range finding.Warnings {
+			if common[warning] {
+				data.Notes = append(data.Notes, warning)
+				delete(common, warning)
+			}
+		}
+	}
+	var out bytes.Buffer
+	err := htmlTemplate.Execute(&out, data)
+	return out.Bytes(), err
+}

@@ -4,7 +4,9 @@
 
 ## Conventions and global options
 
-Run `lasa --help` or `lasa COMMAND --help` for help generated from the implementation. `--diagnostics-format text|json` controls fatal command diagnostics on stderr. In text mode a command error is one line, `lasa: CODE: cause [operation target]`, followed by a `hint:` line with the next step. `--color auto|always|never` controls terminal color; `auto` colors terminals only and honors `NO_COLOR` and `TERM=dumb`. When an output format is selected, stdout contains that output only. If `--output` is provided, the report is written privately to that path instead of stdout. Commands that read a saved report accept `-` to read it from standard input.
+Run `lasa --help` or `lasa COMMAND --help` for command options. Fatal errors go to stderr. Use `--diagnostics-format json` for structured errors. Text errors include a code, the cause and a next step when available.
+
+`--color auto|always|never` controls terminal color. The default honors `NO_COLOR` and `TERM=dumb`. By default, reports go to stdout. Use `--output` to write a private file. Commands that read a saved report accept `-` for standard input.
 
 Packages install the `lasa(1)` manual page and bash, zsh and fish completions. With other installation methods, generate completions yourself:
 
@@ -18,7 +20,7 @@ lasa version
 ```sh
 lasa scan --profile standard --timeout 30s
 lasa scan --min-severity high
-lasa scan --verbose
+lasa scan --verbose --min-severity medium
 lasa scan --format json --output host.report.json --strict
 lasa scan --format sarif --output host.sarif --fail-on high
 ```
@@ -35,14 +37,17 @@ lasa scan --format sarif --output host.sarif --fail-on high
 | `--sensor-duration` | `3s` | Optional event window, 1ms–10m, only used by sensor profile |
 | `--format` | `terminal` | `terminal`, `json`, `html`, `sarif` |
 | `--verbose` | false | Full terminal report with evidence, risk, remediation commands and diagnostic groups |
-| `--min-severity` | all | Filter the compact terminal view; does not change scanning, saved JSON or exit codes. Cannot be combined with `--verbose`. |
+| `--min-severity` | all | Show findings at or above this severity in the terminal report. Applies to compact and verbose output. |
+| `--limit` | 20 compact, unlimited verbose | Maximum findings to display. Use `--limit 0` to display all matching findings. |
 | `--output` | stdout | Atomic private destination; existing regular files are replaced. The directory must be owned by you or root, or, for a scan run with sudo, by the invoking user (the report is then assigned to that user) |
 | `--rules` | none | Explicit additional local YAML rule pack; builtin IDs cannot be overridden |
 | `--suppressions` | none | Explicit versioned local JSON suppression file |
 | `--strict` | false | Incomplete collection yields exit 3 after report output |
 | `--fail-on` | disabled | Unsuppressed severity threshold: informational, low, medium, high, critical |
 
-Timeouts are cooperative, checked between bounded operations. A blocked kernel or remote-filesystem syscall may not return immediately at the deadline. Root `/`, traversal paths, unnormalized roots and more than 128 roots are rejected. Other fixed internal budgets bound namespaces, tables, graph edges, rule size and report input; hitting them produces a diagnostic.
+Display filters leave collection, suppression, exports and exit codes intact. Interactive terminal scans show the current phase on stderr when collection takes longer than a moment.
+
+Timeouts are checked between bounded operations. A blocked kernel or remote-filesystem syscall can outlast the deadline. Use at most 128 normalized roots. LASA rejects `/` and traversal paths. Limits on namespaces, tables, graph edges, rule size and report input produce diagnostics when reached.
 
 ## Exit codes
 
@@ -86,7 +91,7 @@ lasa explain LASA-013 --report host.report.json --format json
 lasa scan --format json | lasa explain 5601ae00 --report -
 ```
 
-Accepts the full fingerprint, a unique prefix of at least 6 characters (the ID column of `lasa report`), or a rule ID when the report has exactly one finding for that rule. Shows the finding, its recorded evidence, the rule evaluation and the coverage of the collectors behind that evidence. It does not rescan or test exploitability. No match produces `FINDING_NOT_FOUND`; several matches produce `FINDING_AMBIGUOUS` with the candidate IDs. JSON output uses `lasa.explanation/v1`.
+Pass the full fingerprint, a unique prefix of at least six characters (the ID shown by `lasa report`), or a rule ID with exactly one matching finding. The explanation shows the saved finding, observations, rule evaluation and collector coverage. No match produces `FINDING_NOT_FOUND`. Multiple matches produce `FINDING_AMBIGUOUS` with the candidate IDs. JSON output uses `lasa.explanation/v1`.
 
 ## `lasa diff <previous-report> <current-report>`
 
@@ -96,13 +101,13 @@ lasa diff before.json after.json --format terminal
 lasa diff before.json after.json --fail-on-new high
 ```
 
-`--format json` (default) produces JSON; `--format terminal` prints counts and the new, changed, resolved and unknown findings with the reason each unknown could not be resolved. `--fail-on-new SEVERITY` exits 1 when a new unsuppressed finding is at or above the severity. The JSON output has with `new`, `continuing`, `changed`, `resolved` and `unknown` categories plus `unknown_reasons`, which explains each unknown finding. Different host identities are rejected. Unavailable assets, a changed profile, incomplete evidence collectors or a missing explicit negative evaluation keep old findings in `unknown`. LASA deliberately favors uncertainty over a false resolution claim.
+`--format terminal` groups new, changed, resolved, continuing and unknown findings. The default JSON output includes every finding and gives reasons for unknown results in `unknown_reasons`. Reports must have matching host identities. `--fail-on-new SEVERITY` exits 1 if a new unsuppressed finding meets the threshold. See [comparing snapshots](results.md#comparing-snapshots) for the criteria LASA uses to mark a finding resolved.
 
 ## `lasa report --input <path> --format <format>`
 
 ```sh
 lasa report --input host.report.json --verbose
-lasa report --input host.report.json --min-severity high
+lasa report --input host.report.json --min-severity high --limit 0
 lasa report --input host.report.json --format html --output host.report.html
 lasa report --input host.report.json --format sarif --output host.sarif
 ```

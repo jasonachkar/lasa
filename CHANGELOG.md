@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `lasa scan` and `lasa report` show compact, prioritized findings. Use `--verbose` for recorded evidence, `--min-severity` to filter the display and `--limit 0` to show every matching finding.
+- Interactive commands adapt to the terminal width and color preferences. Interactive scans report collection and rule evaluation on stderr when they take longer than a moment.
+- HTML reports add light and dark themes, expandable evidence, collector coverage, section navigation and print styles. Reports still open offline.
+- The customer site adds a revised homepage, responsive reading layouts, keyboard-friendly controls and reduced-motion support.
+
 ## 0.2.2 — automated publishing (2026-11-25)
 
 - APT metadata is signed in CI by a dedicated signing subkey; packages carry the APT keyring.

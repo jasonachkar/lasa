@@ -12,8 +12,8 @@ import Default from '@astrojs/starlight/components/Search.astro';
     const searchLabel = open.getAttribute('aria-label')!;
     const desktop = matchMedia('(min-width: 50rem)');
     const labelSearch = () => {
-      const visibleLabel = open.innerText.trim().replace(/\s+/g, ' ');
-      open.setAttribute('aria-label', visibleLabel || searchLabel);
+      const keys = [...open.querySelectorAll('kbd > kbd')].map(key => key.textContent?.trim()).filter(Boolean);
+      open.setAttribute('aria-label', desktop.matches && keys.length ? [searchLabel, ...keys].join(' ') : searchLabel);
     };
     labelSearch();
     desktop.addEventListener('change', labelSearch);

@@ -4,7 +4,7 @@
 
 ## Read the whole diagnostic
 
-Every structured collector diagnostic carries a code, component, operation, target, underlying cause, errno when available, evidence impact, remediation and recoverability. Some also identify a required feature or privilege. Use JSON for the complete diagnostic list; terminal summary output displays at most twelve diagnostics to avoid burying findings.
+Start with the failing component, operation and target. The cause explains what LASA could observe, and the suggested action points to the next check. The terminal shows grouped diagnostics. Use `--verbose` for group details or JSON for every diagnostic and its fields.
 
 ```sh
 lasa doctor --format json

@@ -60,6 +60,8 @@ The compiler and libbpf versions are explicit. Build-container regeneration was 
 
 See [publishing from a Mac](publishing.md) for semantic versioning, DEB/APT, Homebrew and the Starlight documentation site. Release versions are injected through `VERSION` into the Go binary; source builds default to `0.1.0-dev`. Use `VERSION=0.0.0 make packages` for local package verification, while the release workflows allocate production versions without editing source constants.
 
+Run the [presentation QA checks](presentation-qa.md) locally for changes to terminal output, HTML reports or the customer website.
+
 `ci.yml` configures native AMD64 and ARM64 Linux runners for formatting, vetting, tests, race, staticcheck, dependency allowlist/checksum verification, vulnerability scanning, fuzz smoke and repeated-build comparison. It builds architecture-appropriate container images and exercises doctor/scan/report in a read-only no-capability container view. Another job regenerates BPF with the pinned builder.
 
 The `LASA verification gate` job requires all hosted unit, race, fuzz, package, container, BPF regeneration, workflow security and docs jobs. Fork code runs with read-only repository access and no publishing credentials. `release.yml` starts through an explicit dispatch on `main` and requires successful push checks for the exact tagged commit. The optional sensor's live kernel tests use disposable Linux VMs outside GitHub Actions. See [repository security](repository-security.md) for verification and governance.

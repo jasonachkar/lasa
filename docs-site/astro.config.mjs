@@ -15,7 +15,7 @@ export default defineConfig({
   publicDir: '../.build/docs-public',
   integrations: [starlight({
     title: 'LASA',
-    description: 'A field guide to local Linux attack surface, evidence, collection scope, and operational limits.',
+    description: 'Install LASA, scan a Linux system, and review the findings and collection coverage.',
     disable404Route: true,
     logo: { src: './src/assets/logo.svg', replacesTitle: false },
     favicon: '/assets/logo.svg',
@@ -24,6 +24,7 @@ export default defineConfig({
     social: [{ icon: 'github', label: 'Source code', href: 'https://github.com/jasonachkar/lasa' }],
     components: {
       Header: './src/components/Header.astro',
+      Hero: './src/components/Hero.astro',
       MarkdownContent: './src/components/MarkdownContent.astro',
       Search: './src/components/Search.astro',
       SocialIcons: './src/components/SocialIcons.astro',
@@ -41,7 +42,7 @@ export default defineConfig({
         { label: 'Write custom rules', slug: 'custom-rules' },
         { label: 'Troubleshoot', slug: 'troubleshooting' },
       ] },
-      { label: 'Trust and scope', items: [
+      { label: 'Trust and scope', collapsed: true, items: [
         { label: 'Collection, access and privacy', slug: 'data-and-privacy' },
         { label: 'Compatibility and limits', slug: 'compatibility' },
         { label: 'SecureObs and local exports', slug: 'secureobs' },

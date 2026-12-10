@@ -1,0 +1,151 @@
+:root {
+  color-scheme: light;
+  --page: #f4f6fa;
+  --surface: #ffffff;
+  --soft: #edf1f7;
+  --text: #182336;
+  --muted: #526075;
+  --line: #cbd4e1;
+  --accent: #00645b;
+  --accent-bg: #d9f0ea;
+  --critical: #95173e;
+  --high: #a03124;
+  --medium: #785306;
+  --low: #175986;
+  --info: #4b5e75;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #10141d;
+    --surface: #171d29;
+    --soft: #202838;
+    --text: #e5edf8;
+    --muted: #a7b6cb;
+    --line: #3b485c;
+    --accent: #8de1d0;
+    --accent-bg: #203932;
+    --critical: #ffa7c0;
+    --high: #ff9b83;
+    --medium: #eed185;
+    --low: #8cccf8;
+    --info: #a7b6cb;
+  }
+}
+* { box-sizing: border-box }
+html { scroll-padding-block-start: 4.5rem }
+body { margin: 0; background: var(--page); color: var(--text); font: 1rem/1.55 system-ui, sans-serif }
+.shell { width: min(100% - 2rem, 72rem); margin-inline: auto }
+.top { border-bottom: 1px solid var(--line); background: var(--surface) }
+.top-inner { min-height: 3.5rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem }
+.brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 800; letter-spacing: .06em }
+.brand span { width: .75rem; height: .75rem; border: .19rem solid var(--accent); border-radius: .2rem; transform: rotate(45deg) }
+.version, .scope, .scope-counts, .section-title p, .finding-resource, footer { color: var(--muted) }
+.report-intro { padding: clamp(1.5rem, 5vw, 3.15rem) 0 1.5rem }
+.title-line, .section-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .7rem 1rem }
+h1, h2, h3, h4 { line-height: 1.18; margin: 0; text-wrap: pretty; overflow-wrap: anywhere }
+h1 { font-size: clamp(1.8rem, 4.25vw, 3.1rem); letter-spacing: -.045em }
+h2 { font-size: 1.65rem; letter-spacing: -.024em }
+h3 { font-size: 1.14rem; letter-spacing: -.014em }
+h4 { margin-top: 1.25rem }
+p { margin: .65rem 0 0; overflow-wrap: anywhere }
+.coverage { border: 1px solid currentColor; border-radius: .35rem; color: var(--accent); font-size: .86rem; font-weight: 700; padding: .32rem .65rem }
+.coverage.Partial { color: var(--medium) }
+.coverage.Failed { color: var(--high) }
+.metadata { margin: 1.5rem 0 .75rem; display: grid; grid-template-columns: .75fr 1.1fr .8fr 1.35fr; gap: .7rem 1rem }
+.metadata > div { border-top: 1px solid var(--line); padding-top: .55rem }
+.metadata dd, .properties dd, .group-list dd { margin: 0; min-width: 0; overflow-wrap: anywhere }
+.metadata dt, .properties dt { color: var(--muted); font-size: .83rem; font-weight: 650 }
+.metadata dd { font-weight: 650 }
+.scope-counts { font-variant-numeric: tabular-nums }
+.report-nav { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; gap: .15rem .75rem; border-block: 1px solid var(--line); background: var(--page); margin-bottom: 1.65rem }
+.report-nav a { color: var(--accent); padding: .56rem .2rem; font-weight: 650 }
+a { color: var(--accent); text-underline-offset: .19em }
+a:hover { text-decoration-thickness: 2px }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+.skip { position: absolute; top: .4rem; left: .6rem; transform: translateY(-160%); background: var(--surface); padding: .45rem; z-index: 5 }
+.skip:focus { transform: none }
+section { margin-block: 1.6rem 2.15rem }
+section > h3 { margin-top: 1.15rem }
+.section-title p { margin: 0; font-size: .91rem }
+.panel, .distribution, .empty, .finding, .collection { background: var(--surface); border: 1px solid var(--line); border-radius: .63rem }
+.distribution { margin-top: .8rem; padding: .8rem 1rem }
+.severity-list { list-style: none; display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); margin: 0; padding: 0; gap: .7rem }
+.severity-list li { display: flex; flex-direction: column; min-width: 0; padding: .25rem .45rem; color: var(--severity); border-inline-start: 2px solid currentColor }
+.severity-list li span { text-transform: capitalize; font-size: .84rem; overflow-wrap: anywhere }
+.severity-list li strong { font-size: 1.55rem; line-height: 1.15; font-variant-numeric: tabular-nums }
+.severity-bar { display: flex; height: .38rem; border-radius: .22rem; overflow: hidden; margin-top: .85rem; gap: .13rem }
+.severity-bar span { flex: var(--count) 1 0; background: var(--severity) }
+.critical { --severity: var(--critical) }
+.high { --severity: var(--high) }
+.medium { --severity: var(--medium) }
+.low { --severity: var(--low) }
+.informational { --severity: var(--info) }
+.finding-list { margin-top: .8rem; display: grid; gap: .72rem }
+.finding { border-inline-start: 3px solid var(--severity); min-width: 0 }
+.finding-header, .action, .suppression-note, .details-body { padding-inline: clamp(.75rem, 3vw, 1.2rem) }
+.finding-header { padding-top: .8rem }
+.finding-meta, .finding-resource { display: flex; flex-wrap: wrap; gap: .4rem .75rem; align-items: baseline; margin-bottom: .45rem; font-size: .86rem }
+.finding-meta { color: var(--muted) }
+.finding-resource { margin: .44rem 0 .68rem }
+.severity { color: var(--severity); text-transform: uppercase; font-weight: 800; letter-spacing: .025em }
+.suppressed { padding: .04rem .36rem; border: 1px solid var(--line); border-radius: .25rem }
+.identifier { font-weight: 700 }
+.finding-resource code { min-width: 0; overflow-wrap: anywhere }
+.action, .suppression-note { margin-block: .45rem .7rem; color: var(--muted) }
+.action strong, .suppression-note strong { color: var(--text); margin-right: .3rem }
+details { min-width: 0 }
+details summary { cursor: pointer; padding: .68rem .9rem; font-weight: 700; color: var(--accent); min-height: 2.75rem }
+details summary span { color: var(--muted); font-weight: 500; margin-inline-start: .5rem }
+.finding details { border-top: 1px solid var(--line) }
+.details-body { padding-bottom: 1rem }
+.properties { display: grid; grid-template-columns: minmax(7rem,.25fr) minmax(0,1fr); gap: .36rem .85rem; margin: 0 }
+.properties ul { margin: 0; padding-left: 1.25rem }
+code { font: .86em/1.55 ui-monospace, "SFMono-Regular", monospace; overflow-wrap: anywhere }
+pre { overflow: auto; background: var(--soft); border-radius: .35rem; padding: .7rem; white-space: pre; margin: .5rem 0 0 }
+.table-scroll { max-width: 100%; overflow: auto; margin-top: .7rem }
+table { width: 100%; border-collapse: collapse; font-size: .91rem; text-align: left; overflow-wrap: anywhere }
+caption { font-weight: 700; padding: .65rem .75rem; text-align: left }
+th, td { border-top: 1px solid var(--line); padding: .57rem .7rem; vertical-align: top }
+thead th { background: var(--soft) }
+.panel, .collection { margin-top: .7rem }
+.empty { padding: .85rem 1rem; color: var(--muted) }
+.collection > ul, .group-list { padding: .4rem 1rem .8rem 1.9rem }
+.group-list { display: grid; gap: .75rem; padding-inline: 1rem }
+.group-list dt { font-weight: 700 }
+.group-list dd code { display: block; color: var(--muted) }
+footer { border-top: 1px solid var(--line); padding: .95rem 0 1.85rem; font-size: .89rem }
+@media (max-width: 54rem) {
+  .metadata { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+}
+@media (max-width: 40rem) {
+  .report-intro { padding-bottom: 1rem }
+  .severity-list { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+  .properties { grid-template-columns: minmax(0,1fr); gap: .2rem }
+  .properties dd + dt { margin-top: .45rem }
+  .table-scroll table { min-width: 35rem }
+  .report-nav { gap: .1rem .52rem }
+}
+@media (max-width: 27rem) {
+  .metadata > div:last-child { grid-column: 1 / -1 }
+}
+@media print {
+  :root {
+    color-scheme: light;
+    --page: #fff; --surface: #fff; --soft: #f3f5f8; --text: #141c28; --muted: #3b485a; --line: #afb8c3;
+    --accent: #00574e; --critical: #861332; --high: #892918; --medium: #614503; --low: #124d75; --info: #445367;
+  }
+  body { font-size: 10pt }
+  .shell { width: 100% }
+  .report-nav, .skip { display: none }
+  .report-intro { padding: .6rem 0 }
+  .finding-header, h2, h3, summary { break-after: avoid }
+  tr { break-inside: avoid }
+  .table-scroll, pre { overflow: visible }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere }
+  .finding details::details-content,
+  .collection:not(:has(.table-scroll))::details-content { content-visibility: visible }
+  .collection:not([open]):has(.table-scroll),
+  #all-evidence:not(:has(details[open])) { display: none }
+  .table-scroll table { min-width: 0 }
+}

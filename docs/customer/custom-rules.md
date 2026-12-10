@@ -2,7 +2,7 @@
 
 [Documentation home](../../README.md) · [CLI reference](cli-reference.md) · [Understand results](results.md)
 
-Custom rules let you flag combinations of evidence that matter in your environment. A rule pack is a local YAML file that you pass explicitly with `--rules`. It adds to the builtin rules and can never replace one. LASA never downloads rule packs, and rules cannot run commands, templates or expressions.
+Use `--rules` to load a local YAML pack alongside the builtin rules. Custom rule IDs must be unique. Rules match recorded facts and cannot execute commands, templates or expressions.
 
 ## A minimal pack
 

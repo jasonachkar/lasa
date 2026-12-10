@@ -6,6 +6,7 @@ LASA's original source is under the repository [MIT license](LICENSE). Binary di
 | --- | --- |
 | Go standard library | BSD-style license in the supported Go distribution |
 | github.com/cilium/ebpf | MIT; see module LICENSE |
+| github.com/clipperhouse/displaywidth and github.com/clipperhouse/uax29/v2 | MIT; see each module LICENSE |
 | github.com/spf13/cobra | Apache-2.0; see module LICENSE.txt |
 | github.com/spf13/pflag | BSD-3-Clause; see module LICENSE |
 | golang.org/x/sys | BSD-3-Clause; see module LICENSE and PATENTS where applicable |
