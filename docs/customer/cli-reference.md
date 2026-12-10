@@ -137,3 +137,32 @@ lasa daemon --state-dir ./private-state --interval 15m --retention 96
 ```
 
 The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM; allow the in-progress scan and bounded filesystem operations time to finish. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
+
+## `lasa update`
+
+```sh
+lasa update
+lasa update --check
+lasa update --check --format json
+lasa update --dry-run
+lasa update --yes
+```
+
+Checks for and installs LASA updates using the package manager that owns the running executable, or the cryptographically signed release manifest for verified standalone binaries.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--check` | false | Check availability without modifying packages, repositories, services, or files |
+| `--dry-run` | false | Show planned repository and upgrade commands without modifying the system |
+| `--yes`, `-y` | false | Authorize updating LASA noninteractively (never authorizes unrelated OS upgrades) |
+| `--refresh` | false | Refresh local package-manager metadata during `--check` (may require root) |
+| `--format` | `terminal` | `terminal` or `json` |
+
+Ownership detection queries native package databases (`dpkg-query`, `rpm`, `pacman`, `apk`), Homebrew Cellar paths, and validated standalone install records. LASA never overwrites a package-manager-owned binary directly and refuses ambiguous ownership.
+
+- **Cached metadata**: Without `--refresh`, package-manager `--check` queries local package caches and reports `metadata_cached: true` so it never claims cached candidates are the latest upstream release.
+- **Holds, pins, and locks**: Respects APT holds (`apt-mark hold`), DNF versionlocks, Zypper locks, Alpine `/etc/apk/world` pins, Homebrew pins, and active package-manager locks.
+- **Arch Linux partial-upgrade safety**: When other system packages are pending updates, `lasa update` refuses an unsupported partial upgrade and instructs you to run `sudo pacman -Syu`.
+- **Standalone verification**: Authenticates `https://lasa.secureobs.com/releases/stable.json` via detached OpenPGP signature (`stable.json.asc`) against the embedded pinned keyring, verifies archive and binary SHA-256 digests, stages on the same filesystem, replaces atomically, verifies `lasa version`, and restores the previous known-good binary if verification fails.
+- **Offline scanning**: Only `lasa update` makes network requests. `lasa scan`, `lasa report`, `lasa explain`, `lasa diff`, and `lasa daemon` remain offline by default. Opt-in cached update notices (`LASA_UPDATE_NOTICE=1`) read local cache only and never appear in JSON, SARIF, or redirected output.
+- **Daemons**: Existing configuration, suppression policies, and saved reports are preserved. Restart any running `lasa daemon` after updating so it runs the new executable.

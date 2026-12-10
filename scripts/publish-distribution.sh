@@ -126,6 +126,10 @@ class Lasa < Formula
 
   def install
     bin.install "bin/lasa"
+    man1.install "share/man/man1/lasa.1.gz"
+    bash_completion.install "share/completions/lasa.bash" => "lasa"
+    zsh_completion.install "share/completions/_lasa"
+    fish_completion.install "share/completions/lasa.fish"
     doc.install Dir["share/doc/lasa/*"]
   end
 
@@ -135,19 +139,82 @@ class Lasa < Formula
   end
 end
 EOF
-# The installer pins the expected key rather than trusting any downloaded key.
+# Optional cross-distribution repositories (RPM, Arch, Alpine) when their
+# verified release packages and required tools/keys are present.
+script_dir=$(cd "$(dirname "$0")" && pwd)
+primary_signer=${signing_keys[0]}
+site_base_url=${apt_url%/apt}
+
+if [[ -s "$assets/lasa-${version}-1.x86_64.rpm" && -s "$assets/lasa-${version}-1.aarch64.rpm" ]] &&
+    command -v rpm >/dev/null && command -v rpmsign >/dev/null && command -v createrepo_c >/dev/null; then
+  bash "$script_dir/repo-rpm.sh" "$site" "$assets" "$version" "$primary_signer" "$APT_SIGNING_FINGERPRINT"
+fi
+
+if [[ -s "$assets/lasa-${version}-1-x86_64.pkg.tar.zst" && -s "$assets/lasa-${version}-1-aarch64.pkg.tar.zst" ]] &&
+    command -v zstd >/dev/null && command -v python3 >/dev/null; then
+  bash "$script_dir/repo-arch.sh" "$site" "$assets" "$version" "$primary_signer" "$APT_SIGNING_FINGERPRINT"
+fi
+
+alpine_key_name=${ALPINE_SIGNING_KEY_NAME:-lasa@secureobs.com.rsa.pub}
+alpine_key_sha256=""
+if [[ -s "$assets/lasa-${version}-r0-x86_64.apk" && -s "$assets/lasa-${version}-r0-aarch64.apk" ]] &&
+    [[ -n ${ALPINE_SIGNING_KEY_FILE:-} && -n ${ALPINE_SIGNING_PUB_FILE:-} ]]; then
+  bash "$script_dir/repo-alpine.sh" "$site" "$assets" "$version" "$ALPINE_SIGNING_KEY_FILE" "$ALPINE_SIGNING_PUB_FILE" "$alpine_key_name"
+  alpine_key_sha256=$(cat "$site/alpine/signing-key-sha256.txt")
+elif [[ -s "$site/alpine/signing-key-sha256.txt" ]]; then
+  alpine_key_sha256=$(cat "$site/alpine/signing-key-sha256.txt")
+fi
+
+# Authenticated release manifest for `lasa update` and standalone verification.
+if command -v python3 >/dev/null && [[ -s "$assets/lasa-${version}-linux-amd64" && -s "$assets/lasa-${version}-linux-arm64" ]]; then
+  mkdir -p "$site/releases"
+  manifest_args=(
+    --assets "$assets"
+    --version "$version"
+    --repository "$repository"
+    --site-url "$site_base_url"
+    --output "$site/releases/stable.json"
+  )
+  if [[ -n ${LASA_SOURCE_REVISION:-} ]]; then
+    manifest_args+=(--source-revision "$LASA_SOURCE_REVISION")
+  fi
+  if [[ -n $validity_days ]]; then
+    manifest_args+=(--validity-days "$validity_days")
+  fi
+  python3 -I "$script_dir/generate-release-manifest.py" "${manifest_args[@]}"
+  rm -f "$site/releases/stable.json.asc"
+  gpg --batch --yes "${signer_args[@]}" --digest-algo SHA256 --armor --detach-sign \
+    --output "$site/releases/stable.json.asc" "$site/releases/stable.json"
+  gpg --batch --verify "$site/releases/stable.json.asc" "$site/releases/stable.json" >/dev/null 2>&1
+fi
+
+# The legacy APT installer stays intact for existing users and documentation.
 {
   printf '#!/usr/bin/env bash\nAPT_URL=%q\nAPT_FINGERPRINT=%q\n' "$apt_url" "$APT_SIGNING_FINGERPRINT"
-  cat "$(dirname "$0")/install-apt-body.sh"
+  cat "$script_dir/install-apt-body.sh"
 } > "$site/install-apt.sh"
 chmod 0755 "$site/install-apt.sh"
+
+# The universal Linux installer pins both the GPG primary fingerprint and the
+# Alpine RSA public key digest (when published).
+{
+  printf '#!/usr/bin/env bash\nSITE_URL=%q\nLASA_GPG_FINGERPRINT=%q\nLASA_ALPINE_KEY_SHA256=%q\nLASA_ALPINE_KEY_NAME=%q\nLASA_REPO=%q\n' \
+    "$site_base_url" "$APT_SIGNING_FINGERPRINT" "$alpine_key_sha256" "$alpine_key_name" "$repository"
+  cat "$script_dir/install-body.sh"
+} > "$site/install.sh"
+chmod 0755 "$site/install.sh"
+
 cat > "$site/README.md" <<EOF
 # LASA packages
 
 Generated Linux AMD64/ARM64 packages from [$repository](https://github.com/$repository).
+Universal installer: $site_base_url/install.sh
 APT repository: $apt_url (suite stable, component main).
+RPM repository: $site_base_url/rpm/ (x86_64, aarch64).
+Arch repository: $site_base_url/arch/ (x86_64, aarch64).
+Alpine repository: $site_base_url/alpine/ (x86_64, aarch64).
 Signing key fingerprint: $APT_SIGNING_FINGERPRINT.
-Run install-apt.sh on Debian/Ubuntu, or use this repository as a Linux Homebrew tap.
+Run install.sh on supported Linux distributions, or use this repository as a Linux Homebrew tap.
 LASA requires Linux openat2 support. It cannot scan macOS or native Windows.
 Installing the package does not start a service or perform a scan.
 EOF

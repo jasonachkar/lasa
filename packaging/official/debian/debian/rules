@@ -1,0 +1,37 @@
+#!/usr/bin/make -f
+
+export DH_GOLANG_INSTALL_EXTRA := rules/builtin/rules.yaml deploy/apt/lasa-archive-keyring.asc deploy/apt/primary-fingerprint internal/report/html_report.css internal/report/html_report.gohtml
+export CGO_ENABLED := 0
+export GOTOOLCHAIN := local
+
+DEB_VERSION_UPSTREAM := $(shell dpkg-parsechangelog -S Version | sed 's/-[^-]*$$//')
+GO_LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(DEB_VERSION_UPSTREAM)
+
+%:
+	dh $@ --builddirectory=_build --buildsystem=golang
+
+override_dh_auto_configure:
+	dh_auto_configure
+	# DFSG policy requires rebuilding the eBPF CO-RE object from bpf/lasa.bpf.c
+	# rather than trusting pre-generated binary objects in upstream tarballs.
+	rm -f _build/src/github.com/jasonachkar/lasa/internal/collector/ebpf/sensor_bpfel.o \
+	      _build/src/github.com/jasonachkar/lasa/internal/collector/ebpf/sensor_bpfel.go
+	cd _build/src/github.com/jasonachkar/lasa && go generate ./internal/collector/ebpf
+
+override_dh_auto_build:
+	dh_auto_build -- -trimpath -buildvcs=false -ldflags="$(GO_LDFLAGS)" ./cmd/lasa
+
+override_dh_auto_install:
+	install -Dm0755 _build/bin/lasa debian/lasa/usr/bin/lasa
+	install -dm0755 debian/lasa/usr/share/man/man1 \
+	  debian/lasa/usr/share/bash-completion/completions \
+	  debian/lasa/usr/share/zsh/vendor-completions \
+	  debian/lasa/usr/share/fish/vendor_completions.d \
+	  debian/lasa/usr/share/doc/lasa/examples
+	_build/bin/lasa __man > debian/lasa/usr/share/man/man1/lasa.1
+	_build/bin/lasa completion bash > debian/lasa/usr/share/bash-completion/completions/lasa
+	_build/bin/lasa completion zsh > debian/lasa/usr/share/zsh/vendor-completions/_lasa
+	_build/bin/lasa completion fish > debian/lasa/usr/share/fish/vendor_completions.d/lasa.fish
+	cp docs/customer/*.md debian/lasa/usr/share/doc/lasa/
+	sed 's@/usr/local/bin/lasa@/usr/bin/lasa@g' deploy/systemd/lasa.service > debian/lasa/usr/share/doc/lasa/examples/lasa.service
+	sed 's@/usr/local/bin/lasa@/usr/bin/lasa@g' deploy/systemd/lasa-deep.service > debian/lasa/usr/share/doc/lasa/examples/lasa-deep.service

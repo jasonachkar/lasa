@@ -36,10 +36,17 @@ def verify_sboms(directory, version, canonicalize=False):
 
 def asset_names(version):
     names = [f"lasa-{version}-licenses.tar.gz"]
-    for arch in ("amd64", "arm64"):
-        binary = f"lasa-{version}-linux-{arch}"
-        names.extend((binary, binary + ".tar.gz", f"lasa_{version}_{arch}.deb",
-                      f"lasa-{arch}.cdx.json"))
+    for go_arch, linux_arch in (("amd64", "x86_64"), ("arm64", "aarch64")):
+        binary = f"lasa-{version}-linux-{go_arch}"
+        names.extend((
+            binary,
+            binary + ".tar.gz",
+            f"lasa_{version}_{go_arch}.deb",
+            f"lasa-{version}-1.{linux_arch}.rpm",
+            f"lasa-{version}-1-{linux_arch}.pkg.tar.zst",
+            f"lasa-{version}-r0-{linux_arch}.apk",
+            f"lasa-{go_arch}.cdx.json",
+        ))
     return sorted(names)
 
 

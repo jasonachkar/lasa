@@ -54,15 +54,18 @@ func ExitCode(e error) int {
 // cliHints are code-specific next steps for command errors. Command errors
 // do not concern collected evidence, so they carry no evidence impact.
 var cliHints = map[string]string{
-	"CONFIG_INVALID":      "Run lasa COMMAND --help for supported values.",
-	"OUTPUT_WRITE_FAILED": "Write to an existing private directory you own (or that root owns), or omit --output to write to stdout.",
-	"REPORT_READ_FAILED":  "Pass the path of a regular JSON file written by lasa scan --format json.",
-	"REPORT_INVALID":      "Pass an unmodified JSON report written by a compatible lasa scan --format json.",
-	"FINDING_NOT_FOUND":   "List finding IDs with lasa report --input REPORT; a unique prefix of at least 6 characters is accepted.",
-	"FINDING_AMBIGUOUS":   "Use one of the listed IDs or a longer prefix.",
-	"PERMISSION_DENIED":   "Run the deep profile as root (for example with sudo) only when a host-wide scan is authorized; the standard profile needs no privileges.",
-	"RESOURCE_LIMIT":      "Narrow --roots or lower --max-files/--max-processes.",
-	"REPORT_INCOMPATIBLE": "Compare two reports of the same host.",
+	"CONFIG_INVALID":        "Run lasa COMMAND --help for supported values.",
+	"OUTPUT_WRITE_FAILED":   "Write to an existing private directory you own (or that root owns), or omit --output to write to stdout.",
+	"REPORT_READ_FAILED":    "Pass the path of a regular JSON file written by lasa scan --format json.",
+	"REPORT_INVALID":        "Pass an unmodified JSON report written by a compatible lasa scan --format json.",
+	"FINDING_NOT_FOUND":     "List finding IDs with lasa report --input REPORT; a unique prefix of at least 6 characters is accepted.",
+	"FINDING_AMBIGUOUS":     "Use one of the listed IDs or a longer prefix.",
+	"PERMISSION_DENIED":     "Run the deep profile as root (for example with sudo) only when a host-wide scan is authorized; the standard profile needs no privileges.",
+	"RESOURCE_LIMIT":        "Narrow --roots or lower --max-files/--max-processes.",
+	"REPORT_INCOMPATIBLE":   "Compare two reports of the same host.",
+	"CONFIRMATION_REQUIRED": "Re-run with --yes to authorize updating LASA noninteractively, or use --dry-run to inspect the planned operation.",
+	"UPDATE_UNAVAILABLE":    "Inspect `lasa update --check` or follow https://lasa.secureobs.com/current/installation/.",
+	"UPDATE_FAILED":         "Existing LASA configuration and reports were preserved. Review the error above and retry.",
 }
 
 func failure(code, op, target string, e error) error {
@@ -158,7 +161,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), daemonCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if interactive(c) {
 			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
 		}

@@ -1,0 +1,37 @@
+Source: lasa
+Section: utils
+Priority: optional
+Maintainer: Debian Go Packaging Team <team+pkg-go@tracker.debian.org>
+Uploaders: Jason Achkar Diab <83395276+jasonachkar@users.noreply.github.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ dh-sequence-golang,
+ golang-any (>= 2:1.27~),
+ clang,
+ llvm,
+ libbpf-dev,
+ linux-libc-dev,
+ golang-github-cilium-ebpf-dev (>= 0.22.0),
+ golang-github-spf13-cobra-dev (>= 1.10.2),
+ golang-github-spf13-pflag-dev (>= 1.0.10),
+ golang-golang-x-sys-dev (>= 0.44.0),
+ golang-gopkg-yaml.v3-dev (>= 3.0.1),
+ golang-github-clipperhouse-displaywidth-dev (>= 0.11.0),
+Standards-Version: 4.7.2
+Homepage: https://lasa.secureobs.com
+Vcs-Browser: https://salsa.debian.org/go-team/packages/lasa
+Vcs-Git: https://salsa.debian.org/go-team/packages/lasa.git
+Rules-Requires-Root: no
+XS-Go-Import-Path: github.com/jasonachkar/lasa
+
+Package: lasa
+Architecture: amd64 arm64
+Built-Using: ${misc:Built-Using}
+Depends: ${misc:Depends}
+Description: scoped read-only Linux attack surface analyzer
+ LASA collects bounded, read-only local Linux metadata across processes,
+ sockets, scoped filesystem paths, and kernel controls, then evaluates
+ deterministic local rules to report evidence-backed conditional risks.
+ .
+ LASA requires Linux openat2 support (kernel 5.6 or later) and visible procfs.
+ Installing this package does not enable a service or execute a scan.

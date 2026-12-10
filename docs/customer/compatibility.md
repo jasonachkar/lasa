@@ -4,11 +4,34 @@
 
 ## Platform targets
 
-LASA scans little-endian Linux systems on AMD64 or ARM64. Use a Linux host or VM to test collection and kernel features.
+LASA scans little-endian Linux systems on **AMD64** (`x86_64`) or **ARM64** (`aarch64`). Use a Linux host or VM to test collection and kernel features.
 
-Static scans require `openat2`, procfs and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels. Run `lasa doctor` to check access on the target system.
+Static scans require `openat2` (introduced in Linux 5.6; also available in Enterprise Linux 9/10 kernels), procfs, and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels. Run `lasa doctor` to check access on the target system.
 
-Static collection and report workflows were exercised on Debian 13.6 AMD64. Test privileged eBPF attachment, namespace visibility and systemd service behavior on your deployment target.
+Native macOS and native Windows scanning are not supported. WSL2 is supported only through its installed Linux distribution where `openat2` and procfs are available; Windows processes and listeners remain invisible.
+
+## Linux distribution support matrix
+
+Container tests verify native repository trust, package installation, `lasa doctor`, scanning (JSON/HTML/SARIF), `lasa update`, and package removal. Host-level systemd services and privileged eBPF attachment still require target-host validation.
+
+| Distribution | Versions | Format / Manager | Architectures | Support status |
+| --- | --- | --- | --- | --- |
+| Debian | 12 (Bookworm), 13 (Trixie) | DEB (`apt`) | AMD64, ARM64 | Fully tested (native repo + container matrix; host-tested on Debian 13 AMD64) |
+| Ubuntu | 22.04 LTS, 24.04 LTS, 26.04 LTS | DEB (`apt`) | AMD64, ARM64 | Fully tested (22.04/24.04 container matrix; 26.04 uses identical DEB format) |
+| Kali Linux | Rolling | DEB (`apt`) | AMD64, ARM64 | Fully tested (container matrix) |
+| Linux Mint / Pop!_OS | 22 / 22.04+ (Ubuntu-based) | DEB (`apt`) | AMD64 | Awaiting desktop validation (uses Ubuntu APT repository) |
+| Fedora | Current supported (42 / 44 / 45) | RPM (`dnf`) | AMD64, ARM64 | Fully tested (container matrix, AMD64 & ARM64) |
+| Rocky Linux / AlmaLinux / CentOS Stream | 9, 10 | RPM (`dnf`) | AMD64, ARM64 | Fully tested (EL 9 container matrix) |
+| RHEL | 9, 10 | RPM (`dnf`) | AMD64, ARM64 | Awaiting paid-subscription host validation (binary-compatible with Rocky/Alma 9) |
+| Amazon Linux | 2023 | RPM (`dnf`) | AMD64, ARM64 | Fully tested (container matrix) |
+| openSUSE | Leap 15.6 / 16.0, Tumbleweed | RPM (`zypper`) | AMD64, ARM64 | Fully tested (Leap 15.6 & Tumbleweed container matrix) |
+| Arch Linux | Rolling | Pacman (`.pkg.tar.zst`) | AMD64 | Fully tested (container matrix, strict `SigLevel = Required DatabaseRequired`) |
+| Manjaro | Rolling | Pacman (`.pkg.tar.zst`) | AMD64, ARM64 | Awaiting desktop validation (uses Arch pacman repository) |
+| Alpine Linux | 3.21+ | APK (`.apk`) | AMD64, ARM64 | Fully tested (musl container matrix, RSA-SHA256 signed repo, no `--allow-untrusted`) |
+| Linux Homebrew | Supported Linux distros | Homebrew formula | AMD64, ARM64 | Supported (verified release tar.gz + SHA-256) |
+| Other compatible Linux (kernel 5.6+) | Current | Standalone verified archive | AMD64, ARM64 | Supported (GPG-signed release manifest + atomic updater) |
+| RHEL / Rocky / Alma / CentOS 8, Amazon Linux 2 | EL 8 (kernel 4.18), AL2 | — | — | **Unsupported** (kernel lacks required `openat2` syscall) |
+| macOS / native Windows | Any | — | — | **Unsupported** (Linux scanner only; use WSL2 for Linux guests on Windows) |
 
 ## Capability matrix
 

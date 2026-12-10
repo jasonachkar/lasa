@@ -115,8 +115,15 @@ modules = set(Path(sys.argv[2]).read_text().splitlines())
 modules.remove("github.com/jasonachkar/lasa")
 modules.add("std")
 (root / "lasa-1.2.3-licenses.tar.gz").write_text("licenses")
-for arch in ["amd64", "arm64"]:
-    for name in [f"lasa-1.2.3-linux-{arch}", f"lasa-1.2.3-linux-{arch}.tar.gz", f"lasa_1.2.3_{arch}.deb"]:
+for arch, linux_arch in [("amd64", "x86_64"), ("arm64", "aarch64")]:
+    for name in [
+        f"lasa-1.2.3-linux-{arch}",
+        f"lasa-1.2.3-linux-{arch}.tar.gz",
+        f"lasa_1.2.3_{arch}.deb",
+        f"lasa-1.2.3-1.{linux_arch}.rpm",
+        f"lasa-1.2.3-1-{linux_arch}.pkg.tar.zst",
+        f"lasa-1.2.3-r0-{linux_arch}.apk",
+    ]:
         (root / name).write_text(name)
     sbom = {
         "bomFormat": "CycloneDX",

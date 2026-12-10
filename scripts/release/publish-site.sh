@@ -74,9 +74,26 @@ git -C "$site" config user.name 'LASA release automation'
 git -C "$site" config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 before=$(git -C "$site" rev-parse HEAD)
 
-# 3. Packages, signed indexes, formula and installer.
+# 3. Packages, signed indexes, formula, release manifest and installers.
 # Preserve the exact published index on a retry, including a migration
 # signature the owner may have added after the first subkey-signed release.
+alpine_env=()
+if [[ -n ${ALPINE_SIGNING_KEY:-} && -s "$root/deploy/alpine/lasa@secureobs.com.rsa.pub" && -s "$root/deploy/alpine/key-sha256" ]]; then
+  printf '%s\n' "$ALPINE_SIGNING_KEY" > "$work/alpine.rsa"
+  chmod 0600 "$work/alpine.rsa"
+  expected_alpine_sha=$(cat "$root/deploy/alpine/key-sha256")
+  actual_alpine_sha=$(sha256sum "$root/deploy/alpine/lasa@secureobs.com.rsa.pub" | awk '{print $1}')
+  [[ $actual_alpine_sha == "$expected_alpine_sha" ]] || { echo 'Committed Alpine public key does not match deploy/alpine/key-sha256' >&2; exit 1; }
+  openssl rsa -in "$work/alpine.rsa" -pubout -out "$work/alpine-derived.pub" 2>/dev/null
+  cmp "$work/alpine-derived.pub" "$root/deploy/alpine/lasa@secureobs.com.rsa.pub" || { echo 'ALPINE_SIGNING_KEY secret does not match deploy/alpine/lasa@secureobs.com.rsa.pub' >&2; exit 1; }
+  alpine_env=(
+    "ALPINE_SIGNING_KEY_FILE=$work/alpine.rsa"
+    "ALPINE_SIGNING_PUB_FILE=$root/deploy/alpine/lasa@secureobs.com.rsa.pub"
+    "ALPINE_SIGNING_KEY_NAME=lasa@secureobs.com.rsa.pub"
+  )
+fi
+unset ALPINE_SIGNING_KEY
+
 packages_current() {
   grep -Fxq "  version \"$version\"" "$site/Formula/lasa.rb" 2>/dev/null || return 1
   local arch package digest
@@ -86,15 +103,28 @@ packages_current() {
     digest=$(sha256sum "$assets/$package")
     grep -Fxq "SHA256: ${digest%% *}" "$site/apt/dists/stable/main/binary-$arch/Packages" || return 1
   done
-  gpgv --keyring "$work/expected.gpg" "$site/apt/dists/stable/InRelease" 2>/dev/null
+  gpgv --keyring "$work/expected.gpg" "$site/apt/dists/stable/InRelease" 2>/dev/null || return 1
+  [[ -s "$site/install.sh" && -s "$site/releases/stable.json" && -s "$site/releases/stable.json.asc" ]] || return 1
+  gpgv --keyring "$work/expected.gpg" "$site/releases/stable.json.asc" "$site/releases/stable.json" 2>/dev/null
 }
 if packages_current; then
   echo "Signed package repository already contains LASA $version"
 else
-  APT_SIGNING_KEYS="$subkey!" bash "$root/scripts/publish-distribution.sh" "$site" "$assets" "$version" "$GITHUB_REPOSITORY" "$APT_REPOSITORY_URL"
+  source_rev=${GITHUB_SHA:-$(git -C "$root" rev-parse HEAD)}
+  env "${alpine_env[@]}" APT_SIGNING_KEYS="$subkey!" LASA_SOURCE_REVISION="$source_rev" \
+    bash "$root/scripts/publish-distribution.sh" "$site" "$assets" "$version" "$GITHUB_REPOSITORY" "$APT_REPOSITORY_URL"
 fi
 # Clients verify with exactly the packaged keyring; so does this check.
 gpgv --keyring "$work/expected.gpg" "$site/apt/dists/stable/InRelease" 2>/dev/null
+if [[ -s "$site/releases/stable.json.asc" ]]; then
+  gpgv --keyring "$work/expected.gpg" "$site/releases/stable.json.asc" "$site/releases/stable.json" 2>/dev/null
+fi
+if [[ -s "$site/rpm/x86_64/repodata/repomd.xml.asc" ]]; then
+  gpgv --keyring "$work/expected.gpg" "$site/rpm/x86_64/repodata/repomd.xml.asc" "$site/rpm/x86_64/repodata/repomd.xml" 2>/dev/null
+fi
+if [[ -s "$site/arch/x86_64/lasa.db.sig" ]]; then
+  gpgv --keyring "$work/expected.gpg" "$site/arch/x86_64/lasa.db.sig" "$site/arch/x86_64/lasa.db" 2>/dev/null
+fi
 git -C "$site" add --all
 if ! git -C "$site" diff --cached --quiet; then
   git -C "$site" commit --quiet -m "Publish LASA v$version packages"

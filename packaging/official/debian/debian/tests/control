@@ -1,0 +1,3 @@
+Tests: smoke
+Depends: lasa, python3
+Restrictions: allow-stderr
