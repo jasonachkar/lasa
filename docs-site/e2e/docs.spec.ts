@@ -160,3 +160,19 @@ test('wide examples scroll locally and the code copy control works', async ({ pa
   await expect.poll(() => table.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });
+
+
+test('motion improves feedback without preventing reduced-motion use', async ({ page, viewport }) => {
+  test.skip(![390, 1440].includes(viewport!.width));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto(root);
+  const hero = page.locator('.hero .copy');
+  await expect(hero).toBeVisible();
+  expect(await hero.evaluate(el => getComputedStyle(el).animationName)).toContain('lasa-enter');
+  await expect.poll(() => hero.evaluate(el => getComputedStyle(el).opacity)).toBe('1');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  expect(await hero.evaluate(el => getComputedStyle(el).animationName)).not.toContain('lasa-enter');
+  expect(await page.locator('html').evaluate(el => getComputedStyle(el).scrollBehavior)).toBe('auto');
+  await page.getByRole('link', { name: 'Run your first scan', exact: true }).click();
+  await expect(page).toHaveURL(root + 'installation/');
+});
