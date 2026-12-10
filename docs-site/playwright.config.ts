@@ -2,7 +2,8 @@ import { defineConfig } from '@playwright/test';
 import { resolve } from 'node:path';
 
 const site = resolve(process.env.LASA_DOCS_TEST_SITE ?? '../.build/docs-test-site');
-const baseURL = 'http://127.0.0.1:4500';
+const port = process.env.LASA_DOCS_PORT ?? '4500';
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -24,7 +25,7 @@ export default defineConfig({
   ),
   webServer: {
     command: 'python3 scripts/serve-test-site.py',
-    env: { LASA_DOCS_TEST_SITE: site },
+    env: { LASA_DOCS_TEST_SITE: site, LASA_DOCS_PORT: port },
     url: `${baseURL}/versions.json`,
   },
 });

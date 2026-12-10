@@ -64,15 +64,17 @@ Serve the staged Pages tree with `LASA_DOCS_PORT=4511 python3 docs-site/scripts/
 ```sh
 baseline=https://lasa.secureobs.com
 candidate=http://127.0.0.1:4511
+audit_status=0
 for side in baseline candidate; do
   if [ "$side" = baseline ]; then origin=$baseline; else origin=$candidate; fi
-  npm --prefix docs-site run audit:live -- "$origin" ".build/ui/$side/docs" || exit 1
-  node docs-site/scripts/capture-interactions.mjs "$origin" ".build/ui/$side/interactions" || exit 1
+  npm --prefix docs-site run audit:live -- "$origin" "$PWD/.build/ui/$side/docs" || audit_status=1
+  node docs-site/scripts/capture-interactions.mjs "$origin" ".build/ui/$side/interactions" || audit_status=1
   .build/ui-tools/node_modules/.bin/lighthouse "$origin" \
     --only-categories=performance,accessibility \
     --chrome-flags='--headless --no-first-run' --save-assets --output=json \
-    --output-path="$PWD/.build/ui/$side/lighthouse.json" || exit 1
+    --output-path="$PWD/.build/ui/$side/lighthouse.json" || audit_status=1
 done
+[ "$audit_status" -eq 0 ]
 node docs-site/scripts/contact-sheet.mjs .build/ui/home-comparison.png \
   .build/ui/{baseline,candidate}/docs/chromium/{390-dark,1440-light}-reduce/home-fold.png
 ```
