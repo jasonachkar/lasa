@@ -106,11 +106,14 @@ CI_RUN='' reject verify v1.2.3
 RUN_RESULT=failure reject verify v1.2.3
 GATE_RESULT=skipped reject verify v1.2.3
 GATE_RESULT='success success' reject verify v1.2.3
-python3 - "$temp/assets" <<'PY'
+python3 - "$temp/assets" "$root/tools/dependencies.allow" <<'PY'
 import json
 from pathlib import Path
 import sys
 root = Path(sys.argv[1])
+modules = set(Path(sys.argv[2]).read_text().splitlines())
+modules.remove("github.com/jasonachkar/lasa")
+modules.add("std")
 (root / "lasa-1.2.3-licenses.tar.gz").write_text("licenses")
 for arch in ["amd64", "arm64"]:
     for name in [f"lasa-1.2.3-linux-{arch}", f"lasa-1.2.3-linux-{arch}.tar.gz", f"lasa_1.2.3_{arch}.deb"]:
@@ -119,8 +122,7 @@ for arch in ["amd64", "arm64"]:
         "bomFormat": "CycloneDX",
         "metadata": {"component": {"name": "example/lasa", "version": "v1.2.3",
                                    "purl": f"pkg:golang/example/lasa?goos=linux&goarch={arch}"}},
-        "components": [{"name": x} for x in ["github.com/cilium/ebpf", "github.com/spf13/cobra",
-                                           "github.com/spf13/pflag", "golang.org/x/sys", "gopkg.in/yaml.v3", "std"]],
+        "components": [{"name": module} for module in sorted(modules)],
     }
     (root / f"lasa-{arch}.cdx.json").write_text(json.dumps(sbom))
 PY
@@ -157,6 +159,20 @@ ln -s "$temp/package" "$temp/assets/lasa_1.2.3_amd64.deb"
 reject manifest
 rm "$temp/assets/lasa_1.2.3_amd64.deb"
 mv "$temp/package" "$temp/assets/lasa_1.2.3_amd64.deb"
+cp "$temp/assets/lasa-amd64.cdx.json" "$temp/approved-sbom.json"
+python3 - "$temp/assets/lasa-amd64.cdx.json" <<'PY'
+import json
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+sbom = json.loads(path.read_text())
+sbom["components"].append({"name": "example.invalid/unapproved"})
+path.write_text(json.dumps(sbom))
+PY
+reject manifest --write
+grep -Fq 'unexpected Go dependency inventory' "$temp/rejected"
+mv "$temp/approved-sbom.json" "$temp/assets/lasa-amd64.cdx.json"
 cp "$temp/assets/lasa-amd64.cdx.json" "$temp/assets/lasa-arm64.cdx.json"
 reject manifest --write
 echo 'PASS: main-only release source (push or dispatch), tag creation/immutability, Actions publisher restriction, exact commit and CI validation, artifact and SBOM rejection, immutable retry validation.'

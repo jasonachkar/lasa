@@ -86,3 +86,5 @@ For a consolidated result, run `python3 test/ui/summarize.py .build/ui/candidate
 ## Release and publishing
 
 Use the [documentation publishing procedure](publishing.md) to stage the site on a disposable checkout of the distribution repository. Inspect the resulting Git diff and compare package paths, installer, formula, public keys, CNAME and historical versions against the checkout's starting commit. Run `make packages VERSION=0.0.0` and `VERSION=0.0.0 bash test/publish-site.sh` on Linux to exercise the existing package publication process with test keys.
+
+Run `bash test/release-security.sh` after dependency changes to check the release manifest and SBOM inventory.
