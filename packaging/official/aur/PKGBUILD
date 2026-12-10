@@ -1,0 +1,25 @@
+# Maintainer: Jason Achkar Diab <83395276+jasonachkar@users.noreply.github.com>
+pkgname=lasa-bin
+pkgver=0.2.2
+pkgrel=1
+pkgdesc="Scoped read-only Linux attack surface analyzer (prebuilt release binary)"
+arch=('x86_64' 'aarch64')
+url="https://lasa.secureobs.com"
+license=('MIT')
+provides=('lasa')
+conflicts=('lasa')
+source_x86_64=("https://github.com/jasonachkar/lasa/releases/download/v${pkgver}/lasa-${pkgver}-linux-amd64.tar.gz")
+source_aarch64=("https://github.com/jasonachkar/lasa/releases/download/v${pkgver}/lasa-${pkgver}-linux-arm64.tar.gz")
+sha256sums_x86_64=('REPLACE_WITH_RELEASE_SHA256_AMD64')
+sha256sums_aarch64=('REPLACE_WITH_RELEASE_SHA256_ARM64')
+
+package() {
+  install -Dm0755 "$srcdir/bin/lasa" "$pkgdir/usr/bin/lasa"
+  install -Dm0644 "$srcdir/share/man/man1/lasa.1.gz" "$pkgdir/usr/share/man/man1/lasa.1.gz"
+  install -Dm0644 "$srcdir/share/completions/lasa.bash" "$pkgdir/usr/share/bash-completion/completions/lasa"
+  install -Dm0644 "$srcdir/share/completions/_lasa" "$pkgdir/usr/share/zsh/site-functions/_lasa"
+  install -Dm0644 "$srcdir/share/completions/lasa.fish" "$pkgdir/usr/share/fish/vendor_completions.d/lasa.fish"
+  install -dm0755 "$pkgdir/usr/share/doc/lasa" "$pkgdir/usr/share/licenses/$pkgname"
+  cp -a "$srcdir/share/doc/lasa/." "$pkgdir/usr/share/doc/lasa/"
+  cp -a "$srcdir/share/doc/lasa/licenses/." "$pkgdir/usr/share/licenses/$pkgname/"
+}

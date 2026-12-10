@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+lasa version
+lasa rules list --format json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["rules"]'
+lasa doctor --format json | python3 -I -c 'import json,sys; d=json.load(sys.stdin); assert d["schema"]=="lasa.doctor/v1"'
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir -p "$tmp/etc/sudoers.d"
+touch "$tmp/etc/sudoers.d/test"
+chmod 0666 "$tmp/etc/sudoers.d/test"
+lasa scan --roots "$tmp/etc/sudoers.d" --format json --output "$tmp/report.json"
+python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert any(f["rule_id"]=="LASA-009" for f in d["findings"])' "$tmp/report.json"
