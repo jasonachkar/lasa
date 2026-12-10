@@ -130,6 +130,11 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" lasa-bpf
           git diff --exit-code -- internal/collector/ebpf/sensor_bpfel.go internal/collector/ebpf/sensor_bpfel.o
   macos-publishing-bootstrap:
+    # GitHub's hosted macOS runners are subject to capacity queue timeouts; run
+    # the macOS Bash 3.2 compatibility sweep on the weekly schedule while the
+    # same 5 bootstrap/release test suites remain required on every PR/push in
+    # `checks (ubuntu-24.04)`.
+    if: github.event_name == 'schedule'
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -200,11 +205,11 @@ jobs:
   gate:
     name: LASA verification gate
     if: always()
-    needs: [checks, installed-packages, bpf-build, macos-publishing-bootstrap, security, docs]
+    needs: [checks, installed-packages, bpf-build, security, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     env:
       CHECK_RESULTS: ${{ join(needs.*.result, ' ') }}
     steps:
-      - run: test "$CHECK_RESULTS" = 'success success success success success success'
+      - run: test "$CHECK_RESULTS" = 'success success success success success'
