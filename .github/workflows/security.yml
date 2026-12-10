@@ -1,0 +1,25 @@
+name: SecureObs Security Scan
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: secureobs-scanner-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  secureobs:
+    uses: secureobs/secureobs-integrations/.github/workflows/secureobs.yml@9d257c9f40f796eaf3c8bcbe8def56e7e91dd1d3 # v1
+    with:
+      project-id: "a5ec81a8-bd22-4a60-9ff0-18681e125690"
+      tenant-id: "eaca2727-6ddb-4f19-b602-53ae0c4ed0dd"
+      image-tag: "latest"
+    secrets:
+      api-key: ${{ secrets.SECUREOBS_API_KEY }}
