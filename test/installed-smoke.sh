@@ -35,7 +35,7 @@ check() {
 py() { python3 -I -c "$@"; }
 plain() { sed 's/\x1b\[[0-9;]*m//g;s/\r//'; }
 # render REPORT COLUMNS [--verbose]: terminal output as a user sees it, colors removed.
-render() { script -qc "stty cols $2; lasa report --input $1 ${3:-}" /dev/null | plain; }
+render() { script -eqc "stty cols $2; lasa report --input $1 ${3:-}" /dev/null | plain; }
 findings() { py 'import json,sys;print(" ".join(sorted(f["rule_id"] for f in json.load(open(sys.argv[1]))["findings"])))' "$1"; }
 
 echo "== Version"
@@ -144,7 +144,7 @@ lasa scan --roots "$hostile" --format json --output h.json >/dev/null 2>&1
 check "terminal output escapes control characters" bash -c "! lasa report --input h.json | grep -q \$'\\033'"
 lasa report --input h.json --format html --output h.html
 check "HTML escapes markup" bash -c "! grep -q '<img src=x' h.html"
-check "no suggested command for names that need escaping" bash -c "! lasa report --input h.json | grep -q 'chmod go-w -- .*RED'"
+check "no suggested command for names that need escaping" bash -c "! lasa report --input h.json --verbose | grep -q 'chmod go-w -- .*RED'"
 
 echo "== Report input validation"
 echo '{bad' > malformed.json

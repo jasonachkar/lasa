@@ -308,6 +308,7 @@ func scanCommand() *cobra.Command {
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
 	return c
 }
+
 // terminalViewFlags configures presentation-only options for scan and report.
 func terminalViewFlags(c *cobra.Command) {
 	c.Flags().Bool("verbose", false, "show full terminal findings, evidence and diagnostics")
