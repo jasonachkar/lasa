@@ -143,6 +143,9 @@ footer { border-top: 1px solid var(--line); padding: .95rem 0 1.85rem; font-size
   tr { break-inside: avoid }
   .table-scroll, pre { overflow: visible }
   pre { white-space: pre-wrap; overflow-wrap: anywhere }
-  details::details-content { content-visibility: visible }
+  .finding details::details-content,
+  .collection:not(:has(.table-scroll))::details-content { content-visibility: visible }
+  .collection:not([open]):has(.table-scroll),
+  #all-evidence:not(:has(details[open])) { display: none }
   .table-scroll table { min-width: 0 }
 }
