@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Publish verified release assets to GitHub Releases idempotently.
+# Usage: publish-release-assets.sh TAG ASSET_DIR [NOTES_FILE]
 set -euo pipefail
 : "${GITHUB_REPOSITORY:?}"
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
@@ -16,6 +18,7 @@ else
 fi
 tag=${1:?Specify the release tag}
 directory=${2:?Specify the asset directory}
+notes_file=${3:-}
 root=$(cd "$(dirname "$0")" && pwd)
 version=${tag#v}
 bash "$root/verify-release-source.sh" "$tag"
@@ -31,11 +34,15 @@ lookup() {
 id=$(lookup)
 if [[ -z $id ]]; then
   notes=$(mktemp)
-  if bash "$root/../release/notes.sh" "$version" > "$notes" 2>/dev/null; then
-    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "LASA $version" --notes-file "$notes"
+  if [[ -n $notes_file && -s $notes_file ]]; then
+    cp "$notes_file" "$notes"
+  elif bash "$root/../release/notes.sh" "$version" > "$notes" 2>/dev/null; then
+    :
   else
-    gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --generate-notes
+    bash "$root/../release/notes.sh" --auto "$version" "" "${GITHUB_SHA:-HEAD}" > "$notes"
   fi
+  [[ -s $notes ]] || { echo "Refusing to create release $tag with empty release notes." >&2; rm -f "$notes"; exit 1; }
+  gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "LASA $version" --notes-file "$notes"
   rm -f "$notes"
   for attempt in 1 2 3 4 5; do
     id=$(lookup)

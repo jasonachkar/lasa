@@ -149,7 +149,8 @@ else
   bash "$root/scripts/publish-docs.sh" "$site" "$version" "$docs"
 fi
 
-# 5. Fast-forward push; the distribution ruleset rejects anything else.
+# 5. Single-source-of-truth version consistency check + fast-forward push.
+python3 -I "$root/scripts/release/verify-version-consistency.py" "$version" --site "$site"
 after=$(git -C "$site" rev-parse HEAD)
 if [[ $after == "$before" ]]; then
   echo "Distribution already contains LASA $version; nothing to push."
@@ -161,11 +162,13 @@ fi
 # 6. Confirm what customers download is what was just signed.
 if [[ -n ${SERVED_SITE_URL:-} ]]; then
   expected=$(git -C "$site" show HEAD:apt/dists/stable/InRelease)
+  expected_manifest=$(git -C "$site" show HEAD:releases/stable.json)
   for attempt in $(seq 1 40); do
     served=$(curl --proto '=https' --tlsv1.2 -fsS -H 'Cache-Control: no-cache' "${SERVED_SITE_URL%/}/apt/dists/stable/InRelease?run=$attempt" || true)
+    served_manifest=$(curl --proto '=https' --tlsv1.2 -fsS -H 'Cache-Control: no-cache' "${SERVED_SITE_URL%/}/releases/stable.json?run=$attempt" || true)
     versions=$(curl --proto '=https' --tlsv1.2 -fsS -H 'Cache-Control: no-cache' "${SERVED_SITE_URL%/}/versions.json?run=$attempt" || true)
-    if [[ $served == "$expected" ]] && grep -q "\"$version\"" <<< "$versions"; then
-      echo "Served site matches the published LASA $version index and documentation"
+    if [[ $served == "$expected" && $served_manifest == "$expected_manifest" ]] && grep -q "\"$version\"" <<< "$versions"; then
+      echo "Served site matches the published LASA $version index, updater manifest, and documentation"
       exit 0
     fi
     echo "Waiting for GitHub Pages to serve the new site (attempt $attempt/40)"

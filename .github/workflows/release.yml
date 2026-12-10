@@ -1,32 +1,76 @@
 name: Release
-# Merging a release PR (one that turns "## Unreleased" in CHANGELOG.md into a
-# dated version heading; see scripts/release/prepare.sh) publishes that
-# version end to end. The build runs without secrets; publication waits for
-# the owner's approval of the `release` environment, which alone holds the APT
-# signing subkey and the distribution deploy key.
+# Fully automated release and documentation publication pipeline for LASA.
+#
+# Triggered automatically when the canonical "Linux verification" push run on
+# main completes successfully, or manually via workflow_dispatch for recovery
+# and dry-runs.
+#
+# Credential isolation:
+#   - plan, build, and build-docs-only run WITHOUT environment secrets.
+#   - publish and publish-docs-only run in the main-only `release` environment.
+#   - publish-docs-only receives ONLY DISTRIBUTION_DEPLOY_KEY (no signing or App keys).
+#   - Emergency pause: set repository variable RELEASE_AUTOMATION_PAUSED=true.
 on:
-  push:
+  # Hardened workflow_run: restricted to push runs of .github/workflows/ci.yml on
+  # protected main in this exact repository (never PRs/forks, never downloads
+  # triggering artifacts, always checks out verified main GITHUB_SHA and runs
+  # scripts/security/verify-release-source.sh).
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Linux verification]
+    types: [completed]
     branches: [main]
-    paths: [CHANGELOG.md]
   workflow_dispatch:
     inputs:
+      mode:
+        description: Execution mode (auto detects release vs docs-only; dry-run skips publication)
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - release
+          - docs-only
+          - dry-run
       version:
-        description: Retry publishing VERSION (X.Y.Z); it must be the newest CHANGELOG release at the tip of main
-        required: true
+        description: Optional explicit X.Y.Z version for manual recovery or retry of a reserved tag
+        required: false
+        default: ''
         type: string
 permissions: {}
 concurrency:
   group: lasa-release
   cancel-in-progress: false
+
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main' && github.repository == 'jasonachkar/lasa'
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'jasonachkar/lasa' &&
+      (
+        github.event_name == 'workflow_dispatch' ||
+        (
+          github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push' &&
+          github.event.workflow_run.head_branch == 'main' &&
+          github.event.workflow_run.head_repository.full_name == 'jasonachkar/lasa' &&
+          github.event.workflow_run.path == '.github/workflows/ci.yml'
+        )
+      )
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     outputs:
+      action: ${{ steps.plan.outputs.action }}
       version: ${{ steps.plan.outputs.version }}
+      previous_version: ${{ steps.plan.outputs.previous_version }}
+      previous_sha: ${{ steps.plan.outputs.previous_sha }}
+      docs_version: ${{ steps.plan.outputs.docs_version }}
+      bump: ${{ steps.plan.outputs.bump }}
+      resumable: ${{ steps.plan.outputs.resumable }}
+      dry_run: ${{ steps.plan.outputs.dry_run }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -35,45 +79,166 @@ jobs:
           persist-credentials: false
       - id: plan
         env:
-          REQUESTED: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          PAUSED: ${{ vars.RELEASE_AUTOMATION_PAUSED }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DOCS_SITE_URL: ${{ vars.DOCS_SITE_URL }}
+          WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
+          set -euo pipefail
+          emit() { printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"; }
+          noop() {
+            emit action none
+            emit version ''
+            emit previous_version ''
+            emit previous_sha ''
+            emit docs_version ''
+            emit bump none
+            emit resumable false
+            emit dry_run false
+            printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ "${PAUSED:-false}" = true ]; then
+            noop 'Release automation is paused (RELEASE_AUTOMATION_PAUSED=true). Nothing published.'
+          fi
+
+          # OIDC build attestations bind to GITHUB_SHA. When a newer commit has
+          # already landed on main during a workflow_run, wait for that commit's
+          # canonical CI run unless it already succeeded.
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ -n "${WR_HEAD_SHA:-}" ] && [ "$WR_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            tip_ok=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+              -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=20 \
+              --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .status == "completed" and .conclusion == "success")] | length')
+            if [ "${tip_ok:-0}" = 0 ]; then
+              noop "Main has advanced beyond $WR_HEAD_SHA to $GITHUB_SHA; deferring release to the verification run for $GITHUB_SHA."
+            fi
+          fi
+
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp --jq 'add // []' > "$work/releases.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" > "$work/prs.json"
+          site_url=${DOCS_SITE_URL:-https://lasa.secureobs.com/}
+          curl --proto '=https' --tlsv1.2 -fsS "${site_url%/}/versions.json" -o "$work/versions.json" 2>/dev/null || true
+          curl --proto '=https' --tlsv1.2 -fsS "${site_url%/}/releases/stable.json" -o "$work/stable.json" 2>/dev/null || true
+
+          plan_mode=auto
+          dry_run=false
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            version=$(bash scripts/release/plan.sh dispatch "$GITHUB_SHA" "$REQUESTED")
-          else
-            version=$(bash scripts/release/plan.sh push "$GITHUB_SHA")
+            case "${INPUT_MODE:-auto}" in
+              dry-run) dry_run=true; plan_mode=auto ;;
+              release|docs-only|auto) plan_mode="${INPUT_MODE:-auto}" ;;
+            esac
+            if [ -n "${INPUT_VERSION:-}" ]; then
+              plan_mode=dispatch
+            fi
           fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ -n "$version" ]; then
-            echo "Releasing LASA $version from $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo 'Not a release commit; nothing to publish.' >> "$GITHUB_STEP_SUMMARY"
+
+          plan_args=(
+            --commit "$GITHUB_SHA"
+            --mode "$plan_mode"
+            --releases-json "$work/releases.json"
+            --prs-json "$work/prs.json"
+          )
+          if [ -n "${INPUT_VERSION:-}" ]; then
+            plan_args+=(--requested-version "$INPUT_VERSION")
           fi
+          if [ -s "$work/versions.json" ]; then
+            plan_args+=(--site-versions-json "$work/versions.json")
+          fi
+          if [ -s "$work/stable.json" ]; then
+            plan_args+=(--site-manifest-json "$work/stable.json")
+          fi
+
+          python3 -I scripts/release/plan.py "${plan_args[@]}" > "$work/plan.json"
+          cat "$work/plan.json"
+
+          action=$(jq -er .action "$work/plan.json")
+          version=$(jq -r .version "$work/plan.json")
+          previous_version=$(jq -r .previous_version "$work/plan.json")
+          previous_sha=$(jq -r .previous_sha "$work/plan.json")
+          docs_version=$(jq -r .docs_version "$work/plan.json")
+          bump=$(jq -r .bump "$work/plan.json")
+          resumable=$(jq -r .resumable "$work/plan.json")
+          reason=$(jq -r .reason "$work/plan.json")
+
+          emit action "$action"
+          emit version "$version"
+          emit previous_version "$previous_version"
+          emit previous_sha "$previous_sha"
+          emit docs_version "$docs_version"
+          emit bump "$bump"
+          emit resumable "$resumable"
+          emit dry_run "$dry_run"
+
+          {
+            echo "### Release plan"
+            echo "- Action: \`$action\` (dry-run: \`$dry_run\`)"
+            echo "- Target commit: \`$GITHUB_SHA\`"
+            echo "- Previous published release: \`${previous_version:-none}\`"
+            if [ -n "$version" ]; then
+              echo "- Planned version: \`$version\` (bump: \`$bump\`, resumable: \`$resumable\`)"
+            elif [ "$action" = docs-only ]; then
+              echo "- Documentation version preserved: \`$docs_version\`"
+            fi
+            echo "- Reason: $reason"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: plan
-    if: needs.plan.outputs.version != ''
+    if: needs.plan.outputs.action == 'release'
     runs-on: ubuntu-24.04
-    timeout-minutes: 200
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: read
+      pull-requests: read
     env:
       RELEASE_TAG: v${{ needs.plan.outputs.version }}
+      PREVIOUS_SHA: ${{ needs.plan.outputs.previous_sha }}
+      WR_REPO: ${{ github.event.workflow_run.repository.full_name }}
+      WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+      WR_PATH: ${{ github.event.workflow_run.path }}
+      WR_EVENT: ${{ github.event.workflow_run.event }}
+      WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     outputs:
-      artifact: ${{ steps.upload.outputs.artifact-id }}
+      assets_artifact: ${{ steps.upload_assets.outputs.artifact-id }}
+      docs_artifact: ${{ steps.upload_docs.outputs.artifact-id }}
+      meta_artifact: ${{ steps.upload_meta.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - name: Wait for the full verification run on this commit
+      - name: Wait for canonical CI (workflow_dispatch) and CodeQL
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/release/wait-for-ci.sh "$GITHUB_SHA"
-      - name: Verify source before executing build code
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            bash scripts/release/wait-for-ci.sh "$GITHUB_SHA"
+          fi
+          bash scripts/release/wait-for-codeql.sh "$GITHUB_SHA"
+      - name: Verify exact main source, CI gate, and CodeQL
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash scripts/security/verify-release-source.sh "$RELEASE_TAG" --tag-may-be-absent
+          WORKFLOW_RUN_REPO: ${{ env.WR_REPO }}
+          WORKFLOW_RUN_HEAD_REPO: ${{ env.WR_HEAD_REPO }}
+          WORKFLOW_RUN_PATH: ${{ env.WR_PATH }}
+          WORKFLOW_RUN_EVENT: ${{ env.WR_EVENT }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ env.WR_HEAD_BRANCH }}
+          WORKFLOW_RUN_CONCLUSION: ${{ env.WR_CONCLUSION }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ env.WR_HEAD_SHA }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ -n "${WORKFLOW_RUN_HEAD_SHA:-}" ] && [ "$WORKFLOW_RUN_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            unset WORKFLOW_RUN_HEAD_SHA
+          fi
+          bash scripts/security/verify-release-source.sh "$RELEASE_TAG" --tag-may-be-absent
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
@@ -82,7 +247,7 @@ jobs:
         run: |
           sudo apt-get update -o APT::Update::Error-Mode=any
           sudo apt-get install -y --no-install-recommends rpm libarchive-tools zstd openssl
-      - name: Build and verify assets
+      - name: Build, package, and verify version consistency
         run: |
           go_bin=$(go env GOPATH)/bin
           export VERSION=${RELEASE_TAG#v} PATH="$go_bin:$PATH" LASA_ALL_PACKAGES=1
@@ -93,21 +258,56 @@ jobs:
           tar --sort=name --mtime="@$(git show -s --format=%ct HEAD)" --owner=0 --group=0 --numeric-owner -C dist -cf - licenses | gzip -n > "release-assets/lasa-$VERSION-licenses.tar.gz"
           cp dist/lasa-*-linux-amd64 dist/lasa-*-linux-arm64 dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.apk dist/*.cdx.json dist/*.tar.gz release-assets/
           python3 scripts/security/verify-release-assets.py --write release-assets "$VERSION"
+          python3 -I scripts/release/verify-version-consistency.py "$VERSION" --assets release-assets
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build versioned customer documentation without publishing secrets
+        run: |
+          npm --prefix docs-site ci --ignore-scripts --no-audit
+          LASA_DOCS_VERSION="${RELEASE_TAG#v}" ASTRO_TELEMETRY_DISABLED=1 npm --prefix docs-site run build
+      - name: Generate sanitized release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p release-meta
+          gh api "repos/$GITHUB_REPOSITORY/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=50" > release-meta/prs.json
+          python3 -I scripts/release/notes.py \
+            --version "${RELEASE_TAG#v}" \
+            --previous-sha "${PREVIOUS_SHA:-}" \
+            --target-sha "$GITHUB_SHA" \
+            --prs-json release-meta/prs.json > release-meta/release-notes.md
+          test -s release-meta/release-notes.md
+          rm -f release-meta/prs.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        id: upload
+        id: upload_assets
         with:
           name: release-assets-${{ github.run_attempt }}
           path: release-assets/
           if-no-files-found: error
           retention-days: 7
-      - name: Show the owner approval command
-        if: vars.PUBLISHING_PROVIDER == 'github-actions'
-        run: |
-          printf 'From the owner checkout, tag and approve the release with:\n\n    bash scripts/release/approve.sh %s %s\n' \
-            "$GITHUB_RUN_ID" "$RELEASE_TAG" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_docs
+        with:
+          name: release-docs-${{ github.run_attempt }}
+          path: docs-site/dist/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_meta
+        with:
+          name: release-meta-${{ github.run_attempt }}
+          path: release-meta/
+          if-no-files-found: error
+          retention-days: 7
 
   publish:
     needs: [plan, build]
+    if: needs.plan.outputs.action == 'release' && needs.plan.outputs.dry_run != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment:
@@ -121,55 +321,105 @@ jobs:
     env:
       RELEASE_TAG: v${{ needs.plan.outputs.version }}
       AUTOMATED: ${{ vars.PUBLISHING_PROVIDER == 'github-actions' }}
+      HAS_RELEASE_APP: ${{ vars.RELEASE_APP_ID != '' }}
+      WR_REPO: ${{ github.event.workflow_run.repository.full_name }}
+      WR_HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+      WR_PATH: ${{ github.event.workflow_run.path }}
+      WR_EVENT: ${{ github.event.workflow_run.event }}
+      WR_HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WR_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+      WR_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify the owner-created release tag
-        if: env.AUTOMATED == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/security/verify-release-source.sh "$RELEASE_TAG"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
+          artifact-ids: ${{ needs.build.outputs.assets_artifact }}
           path: release-assets
           digest-mismatch: error
-      - run: python3 scripts/security/verify-release-assets.py release-assets "${RELEASE_TAG#v}"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.docs_artifact }}
+          path: docs-dist
+          digest-mismatch: error
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.meta_artifact }}
+          path: release-meta
+          digest-mismatch: error
+      - name: Re-verify source and release assets before attestation
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_REPO: ${{ env.WR_REPO }}
+          WORKFLOW_RUN_HEAD_REPO: ${{ env.WR_HEAD_REPO }}
+          WORKFLOW_RUN_PATH: ${{ env.WR_PATH }}
+          WORKFLOW_RUN_EVENT: ${{ env.WR_EVENT }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ env.WR_HEAD_BRANCH }}
+          WORKFLOW_RUN_CONCLUSION: ${{ env.WR_CONCLUSION }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ env.WR_HEAD_SHA }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ -n "${WORKFLOW_RUN_HEAD_SHA:-}" ] && [ "$WORKFLOW_RUN_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            unset WORKFLOW_RUN_HEAD_SHA
+          fi
+          bash scripts/security/verify-release-source.sh "$RELEASE_TAG" --tag-may-be-absent
+          python3 scripts/security/verify-release-assets.py release-assets "${RELEASE_TAG#v}"
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: release-assets/SHA256SUMS
-      - name: Manual publication notice
-        if: env.AUTOMATED != 'true'
+      - name: Mint scoped short-lived token for LASA Release Automation App
+        if: env.AUTOMATED == 'true' && env.HAS_RELEASE_APP == 'true'
+        id: app_token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: lasa
+          permission-contents: write
+      - name: Create or verify immutable release tag
+        if: env.AUTOMATED == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          WORKFLOW_RUN_REPO: ${{ env.WR_REPO }}
+          WORKFLOW_RUN_HEAD_REPO: ${{ env.WR_HEAD_REPO }}
+          WORKFLOW_RUN_PATH: ${{ env.WR_PATH }}
+          WORKFLOW_RUN_EVENT: ${{ env.WR_EVENT }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ env.WR_HEAD_BRANCH }}
+          WORKFLOW_RUN_CONCLUSION: ${{ env.WR_CONCLUSION }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ env.WR_HEAD_SHA }}
         run: |
-          echo "Built and attested $RELEASE_TAG. Automated publishing is not configured;" >> "$GITHUB_STEP_SUMMARY"
-          echo 'run scripts/setup-ci-publishing.sh once, or follow docs/maintainer/publishing.md.' >> "$GITHUB_STEP_SUMMARY"
-      - name: Install publishing tools
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ -n "${WORKFLOW_RUN_HEAD_SHA:-}" ] && [ "$WORKFLOW_RUN_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            unset WORKFLOW_RUN_HEAD_SHA
+          fi
+          if [ "$HAS_RELEASE_APP" = true ]; then
+            bash scripts/release/create-tag.sh "$RELEASE_TAG" "$GITHUB_SHA" --automated
+          else
+            # Fallback when RELEASE_APP_ID is not yet bootstrapped: require owner-created tag.
+            bash scripts/security/verify-release-source.sh "$RELEASE_TAG"
+          fi
+      - name: Verify provenance and publish GitHub Release
+        if: env.AUTOMATED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_RUN_REPO: ${{ env.WR_REPO }}
+          WORKFLOW_RUN_HEAD_REPO: ${{ env.WR_HEAD_REPO }}
+          WORKFLOW_RUN_PATH: ${{ env.WR_PATH }}
+          WORKFLOW_RUN_EVENT: ${{ env.WR_EVENT }}
+          WORKFLOW_RUN_HEAD_BRANCH: ${{ env.WR_HEAD_BRANCH }}
+          WORKFLOW_RUN_CONCLUSION: ${{ env.WR_CONCLUSION }}
+          WORKFLOW_RUN_HEAD_SHA: ${{ env.WR_HEAD_SHA }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_run ] && [ -n "${WORKFLOW_RUN_HEAD_SHA:-}" ] && [ "$WORKFLOW_RUN_HEAD_SHA" != "$GITHUB_SHA" ]; then
+            unset WORKFLOW_RUN_HEAD_SHA
+          fi
+          bash scripts/security/publish-release-assets.sh "$RELEASE_TAG" release-assets release-meta/release-notes.md
+      - name: Install repository signing tools
         if: env.AUTOMATED == 'true'
         run: |
           sudo apt-get update -o APT::Update::Error-Mode=any
           sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg rpm createrepo-c zstd openssl
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
-        if: env.AUTOMATED == 'true'
-        with:
-          python-version: '3.12'
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        if: env.AUTOMATED == 'true'
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - name: Build versioned customer documentation
-        if: env.AUTOMATED == 'true'
-        run: |
-          npm --prefix docs-site ci --ignore-scripts --no-audit
-          LASA_DOCS_VERSION="${RELEASE_TAG#v}" ASTRO_TELEMETRY_DISABLED=1 npm --prefix docs-site run build
-      - name: Verify provenance and publish the GitHub Release
-        if: env.AUTOMATED == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bash scripts/security/publish-release-assets.sh "$RELEASE_TAG" release-assets
-      - name: Publish signed repositories, Homebrew formula, manifest and documentation
+      - name: Publish signed repositories, Homebrew formula, installer, updater manifest, and docs
         if: env.AUTOMATED == 'true'
         env:
           APT_SIGNING_SUBKEY: ${{ secrets.APT_SIGNING_SUBKEY }}
@@ -181,13 +431,82 @@ jobs:
           DISTRIBUTION_BRANCH: ${{ vars.DISTRIBUTION_BRANCH }}
           APT_REPOSITORY_URL: ${{ vars.APT_REPOSITORY_URL }}
           SERVED_SITE_URL: ${{ vars.DOCS_SITE_URL }}
-        run: bash scripts/release/publish-site.sh "${RELEASE_TAG#v}" release-assets docs-site/dist
+        run: bash scripts/release/publish-site.sh "${RELEASE_TAG#v}" release-assets docs-dist
       - name: Summary
         if: env.AUTOMATED == 'true'
         run: |
           {
-            echo "Published LASA ${RELEASE_TAG#v}:"
+            echo "Published LASA ${RELEASE_TAG#v} from \`$GITHUB_SHA\`:"
             echo "- GitHub Release: https://github.com/$GITHUB_REPOSITORY/releases/tag/$RELEASE_TAG"
-            echo "- APT: ${{ vars.APT_REPOSITORY_URL }} (suite stable)"
+            echo "- APT / RPM / Arch / Alpine: ${{ vars.DOCS_SITE_URL }}"
+            echo "- Updater manifest: ${{ vars.DOCS_SITE_URL }}releases/stable.json"
+            echo "- Universal installer: ${{ vars.DOCS_SITE_URL }}install.sh"
             echo "- Documentation: ${{ vars.DOCS_SITE_URL }}${RELEASE_TAG#v}/"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  build-docs-only:
+    needs: plan
+    if: needs.plan.outputs.action == 'docs-only'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      docs_artifact: ${{ steps.upload_docs.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Build and verify customer documentation
+        env:
+          LASA_DOCS_VERSION: ${{ needs.plan.outputs.docs_version }}
+        run: |
+          npm --prefix docs-site ci --ignore-scripts --no-audit
+          ASTRO_TELEMETRY_DISABLED=1 npm --prefix docs-site run check
+          ASTRO_TELEMETRY_DISABLED=1 npm --prefix docs-site run build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        id: upload_docs
+        with:
+          name: docs-only-dist-${{ github.run_attempt }}
+          path: docs-site/dist/
+          if-no-files-found: error
+          retention-days: 3
+
+  publish-docs-only:
+    needs: [plan, build-docs-only]
+    if: needs.plan.outputs.action == 'docs-only' && needs.plan.outputs.dry_run != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: release
+      url: ${{ vars.DOCS_SITE_URL }}
+    permissions: {}
+    env:
+      AUTOMATED: ${{ vars.PUBLISHING_PROVIDER == 'github-actions' }}
+      DOCS_VERSION: ${{ needs.plan.outputs.docs_version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build-docs-only.outputs.docs_artifact }}
+          path: docs-dist
+          digest-mismatch: error
+      - name: Publish documentation refresh without touching packages
+        if: env.AUTOMATED == 'true'
+        env:
+          DISTRIBUTION_DEPLOY_KEY: ${{ secrets.DISTRIBUTION_DEPLOY_KEY }}
+          DISTRIBUTION_REPOSITORY: ${{ vars.DISTRIBUTION_REPOSITORY }}
+          DISTRIBUTION_BRANCH: ${{ vars.DISTRIBUTION_BRANCH }}
+          SERVED_SITE_URL: ${{ vars.DOCS_SITE_URL }}
+        run: bash scripts/release/publish-docs-only.sh docs-dist "$DOCS_VERSION"
