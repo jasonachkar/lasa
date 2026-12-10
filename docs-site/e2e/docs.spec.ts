@@ -126,6 +126,7 @@ test('homepage display settings leave focus at the opener', async ({ page, viewp
 
 test('heading links, browser history and downloads remain usable', async ({ page, viewport }) => {
   await page.goto(root + 'installation/');
+  await expect(page.getByRole('heading', { name: 'Requirements', level: 2 })).toBeVisible();
   if (viewport!.width < 1152) {
     await page.locator('#starlight__mobile-toc summary').click();
   }
@@ -142,6 +143,7 @@ test('heading links, browser history and downloads remain usable', async ({ page
   const service = await page.request.get(root + 'assets/systemd/lasa.service');
   expect(service.ok()).toBe(true);
   expect(await service.text()).toContain('[Service]');
+  expect((await page.request.get(root + 'missing-docs-test-path/')).status()).toBe(404);
 });
 
 test('the version picker opens the same page in a previous release', async ({ page }) => {

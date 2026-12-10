@@ -58,7 +58,7 @@ for source in sorted((root / "docs/customer").glob("*.md")):
             marker = f"\n## `{heading}`\n"
             markdown = markdown.replace(marker, "\n" + legacy_anchor(legacy_heading(heading)) + marker)
     frontmatter = f"---\ntitle: {json.dumps(title)}\nslug: {source.stem}\n---\n"
-    (pages / source.name).write_text(frontmatter + legacy_anchor(legacy_heading(title)) + markdown, encoding="utf-8")
+    (pages / source.name).write_text(frontmatter + legacy_anchor(legacy_heading(title)) + "\n" + markdown, encoding="utf-8")
 
 for name, source in (("systemd", root / "deploy/systemd"), ("schemas", root / "schemas")):
     shutil.copytree(source, public / "assets" / name)
