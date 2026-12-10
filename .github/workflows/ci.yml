@@ -137,7 +137,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install key-generation tools
-        run: brew install gnupg jq
+        run: brew install jq
       - name: Exercise setup with the macOS system Bash
         run: |
           /bin/bash test/bootstrap-distribution.sh
