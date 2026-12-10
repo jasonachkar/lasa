@@ -37,8 +37,8 @@ jobs:
         if: matrix.runner == 'ubuntu-24.04'
         run: |
           sudo apt-get update -o APT::Update::Error-Mode=any
-          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv shellcheck
-          make packages
+          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv shellcheck rpm libarchive-tools zstd createrepo-c openssl
+          LASA_ALL_PACKAGES=1 make packages verify-packages
           bash test/distribution.sh
           bash test/versioning.sh
           bash test/release-security.sh
@@ -47,7 +47,7 @@ jobs:
           bash test/publish-site.sh
           bash test/domain.sh
           bash test/bootstrap-distribution.sh
-          shellcheck scripts/bootstrap-distribution.sh scripts/configure-domain.sh scripts/next-version.sh scripts/package-release.sh scripts/publish-distribution.sh scripts/publish-docs.sh scripts/install-apt-body.sh scripts/setup-ci-publishing.sh scripts/release/*.sh scripts/security/*.sh test/release-security.sh test/release-automation.sh test/setup-ci-publishing.sh test/publish-site.sh test/distribution.sh test/bootstrap-distribution.sh test/domain.sh test/versioning.sh test/docs.sh test/installed-smoke.sh test/scan-boundaries.sh scripts/generate-bpf.sh
+          shellcheck scripts/bootstrap-distribution.sh scripts/configure-domain.sh scripts/next-version.sh scripts/package-release.sh scripts/package-rpm.sh scripts/package-arch.sh scripts/package-alpine.sh scripts/repo-rpm.sh scripts/repo-arch.sh scripts/repo-alpine.sh scripts/verify-packages.sh scripts/distribution-dry-run.sh scripts/setup-alpine-signing.sh scripts/publish-distribution.sh scripts/publish-docs.sh scripts/install-apt-body.sh scripts/install-body.sh scripts/setup-ci-publishing.sh scripts/release/*.sh scripts/security/*.sh test/release-security.sh test/release-automation.sh test/setup-ci-publishing.sh test/publish-site.sh test/distribution.sh test/distro-matrix.sh test/bootstrap-distribution.sh test/domain.sh test/versioning.sh test/docs.sh test/installed-smoke.sh test/scan-boundaries.sh scripts/generate-bpf.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: matrix.runner == 'ubuntu-24.04'
         with:

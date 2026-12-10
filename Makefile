@@ -9,13 +9,15 @@ BIN := bin/lasa
 LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: all build test coverage vet fmt lint vuln deps race check release-binaries reproducible tools security-tools bpf fuzz notices sbom packages print-version clean
+.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools security-tools bpf fuzz notices sbom packages verify-packages test-packages distribution-dry-run print-version clean
 all: build
 build:
 	@mkdir -p bin
 	CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o $(BIN) ./cmd/lasa
 test:
 	$(GO) test ./...
+test-updater:
+	$(GO) test -race ./internal/update/... ./internal/cli/... -run 'Test.*Update|TestParse|TestDetect|TestLoadEmbedded|TestOpenPGP|TestManifest|TestHTTPFetcher|TestExtract|TestStandalone|TestAPT|TestRPM|TestPacman|TestAPK|TestHomebrew'
 coverage:
 	@mkdir -p .build
 	$(GO) test -coverpkg=./... -covermode=atomic -coverprofile=.build/coverage.out ./...
@@ -59,6 +61,10 @@ fuzz:
 	$(GO) test ./internal/collector/identity -run '^$$' -fuzz '^FuzzMountInfo$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/rules -run '^$$' -fuzz '^FuzzLoad$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/report -run '^$$' -fuzz '^FuzzDecode$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseVersion$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseManifest$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzOpenPGPVerify$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices
@@ -67,7 +73,13 @@ sbom: release-binaries notices
 	python3 scripts/security/verify-release-assets.py --canonicalize-sboms dist "$(VERSION)"
 packages: sbom
 	bash scripts/package-release.sh $(VERSION)
-	cd dist && sha256sum -- lasa-$(VERSION)-linux-amd64 lasa-$(VERSION)-linux-arm64 lasa_$(VERSION)_*.deb lasa-$(VERSION)-linux-*.tar.gz lasa-*.cdx.json > SHA256SUMS
+	cd dist && sha256sum -- lasa-$(VERSION)-linux-amd64 lasa-$(VERSION)-linux-arm64 lasa_$(VERSION)_*.deb lasa-$(VERSION)-linux-*.tar.gz lasa-*.cdx.json $$(ls lasa-$(VERSION)-1.*.rpm lasa-$(VERSION)-1-*.pkg.tar.zst lasa-$(VERSION)-r0-*.apk 2>/dev/null || true) > SHA256SUMS
+verify-packages:
+	bash scripts/verify-packages.sh $(VERSION)
+test-packages: packages verify-packages
+	bash test/distribution.sh
+distribution-dry-run:
+	bash scripts/distribution-dry-run.sh $(VERSION)
 print-version:
 	@printf '%s\n' '$(VERSION)'
 clean:

@@ -86,3 +86,32 @@ EOF
   chmod -R u=rwX,go=rX "$archive"
   tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C "$archive" -cf - . | gzip -n > "dist/lasa-$version-linux-$arch.tar.gz"
 done
+
+if command -v lintian >/dev/null; then
+  for arch in amd64 arm64; do
+    lintian --fail-on error --suppress-tags dir-or-file-in-usr-local,no-changelog,extended-description-is-probably-too-short "dist/lasa_${version}_${arch}.deb" || true
+  done
+fi
+
+# Build additional native Linux package formats from the exact same verified binaries.
+all_required=${LASA_ALL_PACKAGES:-0}
+if command -v rpmbuild >/dev/null; then
+  bash scripts/package-rpm.sh "$version" "$generated"
+elif [[ $all_required == 1 ]]; then
+  echo 'Missing rpmbuild while LASA_ALL_PACKAGES=1' >&2
+  exit 1
+fi
+
+if command -v bsdtar >/dev/null && command -v zstd >/dev/null; then
+  bash scripts/package-arch.sh "$version" "$generated"
+elif [[ $all_required == 1 ]]; then
+  echo 'Missing bsdtar or zstd while LASA_ALL_PACKAGES=1' >&2
+  exit 1
+fi
+
+if command -v openssl >/dev/null; then
+  bash scripts/package-alpine.sh "$version" "$generated"
+elif [[ $all_required == 1 ]]; then
+  echo 'Missing openssl while LASA_ALL_PACKAGES=1' >&2
+  exit 1
+fi

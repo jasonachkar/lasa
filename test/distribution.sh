@@ -41,15 +41,41 @@ for arch in amd64 arm64; do
 done
 case "$(uname -m)" in x86_64) arch=amd64;; aarch64|arm64) arch=arm64;; *) exit 1;; esac
 [[ $("$temp/extracted-$arch/usr/bin/lasa" version) == "$version" ]]
-gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'LASA distribution test <test@example.invalid>' ed25519 sign 0
+gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key 'LASA distribution test <test@example.invalid>' rsa3072 sign 0
 APT_SIGNING_FINGERPRINT=$(gpg --batch --with-colons --list-secret-keys | awk -F: '$1=="fpr"{print $10;exit}')
 export APT_SIGNING_FINGERPRINT
+openssl genrsa -out "$temp/alpine.rsa" 2048 2>/dev/null
+openssl rsa -in "$temp/alpine.rsa" -pubout -out "$temp/lasa@secureobs.com.rsa.pub" 2>/dev/null
 mkdir "$temp/site"
-bash scripts/publish-distribution.sh "$temp/site" dist "$version" example/lasa https://example.github.io/homebrew-lasa/apt
+# Seed pre-existing site files (CNAME, historical docs) to verify preservation.
+printf 'lasa.secureobs.com\n' > "$temp/site/CNAME"
+mkdir -p "$temp/site/0.2.2"
+printf '<h1>Historical 0.2.2 docs</h1>\n' > "$temp/site/0.2.2/index.html"
+ALPINE_SIGNING_KEY_FILE="$temp/alpine.rsa" ALPINE_SIGNING_PUB_FILE="$temp/lasa@secureobs.com.rsa.pub" \
+  bash scripts/publish-distribution.sh "$temp/site" dist "$version" example/lasa https://example.github.io/homebrew-lasa/apt
 gpg --batch --export "$APT_SIGNING_FINGERPRINT" > "$temp/keyring.gpg"
 gpgv --keyring "$temp/keyring.gpg" "$temp/site/apt/dists/stable/InRelease"
 gpgv --keyring "$temp/keyring.gpg" "$temp/site/apt/dists/stable/Release.gpg" "$temp/site/apt/dists/stable/Release"
+gpgv --keyring "$temp/keyring.gpg" "$temp/site/releases/stable.json.asc" "$temp/site/releases/stable.json"
 bash -n "$temp/site/install-apt.sh"
+bash -n "$temp/site/install.sh"
+grep -q 'bash_completion.install' "$temp/site/Formula/lasa.rb"
+grep -q 'man1.install' "$temp/site/Formula/lasa.rb"
+grep -qx 'lasa.secureobs.com' "$temp/site/CNAME"
+grep -Fq 'Historical 0.2.2 docs' "$temp/site/0.2.2/index.html"
+if [[ -f "dist/lasa-${version}-1.x86_64.rpm" ]]; then
+  gpgv --keyring "$temp/keyring.gpg" "$temp/site/rpm/x86_64/repodata/repomd.xml.asc" "$temp/site/rpm/x86_64/repodata/repomd.xml"
+  gpgv --keyring "$temp/keyring.gpg" "$temp/site/rpm/aarch64/repodata/repomd.xml.asc" "$temp/site/rpm/aarch64/repodata/repomd.xml"
+fi
+if [[ -f "dist/lasa-${version}-1-x86_64.pkg.tar.zst" ]]; then
+  gpgv --keyring "$temp/keyring.gpg" "$temp/site/arch/x86_64/lasa.db.sig" "$temp/site/arch/x86_64/lasa.db"
+  gpgv --keyring "$temp/keyring.gpg" "$temp/site/arch/aarch64/lasa.db.sig" "$temp/site/arch/aarch64/lasa.db"
+fi
+if [[ -f "dist/lasa-${version}-r0-x86_64.apk" ]]; then
+  test -s "$temp/site/alpine/x86_64/APKINDEX.tar.gz"
+  test -s "$temp/site/alpine/aarch64/APKINDEX.tar.gz"
+  test -s "$temp/site/alpine/signing-key-sha256.txt"
+fi
 for arch in amd64 arm64; do
   digest=$(sha256sum "dist/lasa-$version-linux-$arch.tar.gz" | awk '{print $1}')
   grep -q "$digest" "$temp/site/Formula/lasa.rb"
