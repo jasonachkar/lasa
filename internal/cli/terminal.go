@@ -11,8 +11,15 @@ import (
 )
 
 func renderReport(c *cobra.Command, snapshot domain.Snapshot, format, output string) ([]byte, error) {
-	if format == "terminal" && output == "" {
-		return report.RenderTerminal(snapshot, terminalOptions(c)), nil
+	if format == "terminal" {
+		options := report.TerminalOptions{}
+		if output == "" {
+			options = terminalOptions(c)
+		}
+		verbose, _ := c.Flags().GetBool("verbose")
+		options.Compact = !verbose
+		options.MinimumSeverity, _ = c.Flags().GetString("min-severity")
+		return report.RenderTerminal(snapshot, options), nil
 	}
 	return report.Render(snapshot, format)
 }
