@@ -60,7 +60,7 @@ sys.exit(0 if unsupported == expected else 1)'
 lasa report --input std.json --format html --output std.html
 check "HTML has a strict CSP and no scripts" bash -c "grep -q \"default-src 'none'\" std.html && ! grep -q '<script' std.html"
 render std.json 100 > std.txt
-check "terminal shows findings and design exclusions separately" bash -c "grep -q '^FINDINGS' std.txt && grep -q '^NOT INSPECTED BY DESIGN' std.txt"
+check "terminal shows findings and design exclusions separately" bash -c "grep -q 'PRIORITIZED FINDINGS' std.txt && grep -q 'NOT INSPECTED BY DESIGN' std.txt"
 check "terminal has no generic impact text" bash -c '! grep -q "impact:" std.txt'
 
 echo "== Planted misconfigurations"
@@ -92,16 +92,16 @@ d = json.load(open("fx.json"))
 labels = {n["id"]: n["label"] for n in d["graph"]["nodes"]}
 sys.exit(1 if any("/decoy/" in labels.get(f["subject"], "") for f in d["findings"]) else 0)'
 render fx.json 110 > compact.txt
-check "compact report retains findings and omits expanded evidence" bash -c "grep -q 'Sudoers configuration has unsafe write metadata' compact.txt && grep -q 'Priority' compact.txt && ! grep -q 'RECORDED EVIDENCE' compact.txt && ! grep -q 'mode 0666 (rw-rw-rw-), owner uid' compact.txt"
+check "compact report retains findings and omits expanded evidence" bash -c "grep -q 'Sudoers configuration' compact.txt && grep -q 'SEVERITY DISTRIBUTION' compact.txt && ! grep -q 'RECORDED EVIDENCE' compact.txt && ! grep -q 'mode 0666 (rw-rw-rw-), owner uid' compact.txt"
 render fx.json 110 --verbose > fx.txt
 check "findings show mode and owner" grep -q 'mode 0666 (rw-rw-rw-), owner uid' fx.txt
 check "findings use rule-specific risk text" bash -c "grep -q 'add its own SSH key' fx.txt && ! grep -q 'If an attacker first gains control' fx.txt"
 check "permission findings offer a copyable command" grep -q "^  sudo chmod go-w -- '" fx.txt
-check "file findings show exposure n/a" grep -q 'exposure n/a' fx.txt
+check "file findings show exposure n/a" grep -q 'n/a exposure' fx.txt
 lasa report --input fx.json --format sarif --output fx.sarif
 check "SARIF names the file with a file:// location" bash -c "grep -q 'file://' fx.sarif && grep -q 'etc/sudoers.d/evil' fx.sarif"
 id=$(py 'import json;print([f["id"] for f in json.load(open("fx.json"))["findings"] if f["rule_id"]=="LASA-013"][0])')
-check "explain accepts a 6-character prefix" bash -c "lasa explain ${id:0:6} --report fx.json | grep -q 'RECORDED EVIDENCE'"
+check "explain accepts a 6-character prefix" bash -c "lasa explain ${id:0:6} --report fx.json | grep -q 'SUPPORTING EVIDENCE'"
 check "explain accepts a rule ID from standard input" bash -c "lasa explain LASA-013 --report - --format json < fx.json | grep -q lasa.explanation"
 check "explain omits unrelated diagnostics" bash -c "! lasa explain ${id:0:8} --report fx.json | grep -q 'COLLECTION GAPS'"
 lasa scan --roots "$roots" --fail-on high --format json --output f1.json >/dev/null 2>&1
