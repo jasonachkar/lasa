@@ -1,0 +1,244 @@
+// Package storage audits Linux mount options, filesystem isolation, WSL DrvFs
+// mounts, disk encryption indicators, Secure Boot, GRUB configuration
+// permissions, and strictly allowlisted non-secret kernel boot flags.
+package storage
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/domain"
+	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+)
+
+type StatFunc func(rel string) (os.FileInfo, error)
+
+type Collector struct {
+	Root     linux.Reader
+	RootPath string
+	Stat     StatFunc
+	HostID   string
+}
+
+func (c Collector) Descriptor() collector.Descriptor {
+	return collector.Descriptor{
+		ID:       "storage",
+		Version:  "1",
+		Features: []string{"mounts", "fstab", "encryption", "secure-boot", "grub", "cmdline"},
+	}
+}
+
+func (c Collector) stat(rel string) (os.FileInfo, error) {
+	if c.Stat != nil {
+		return c.Stat(rel)
+	}
+	root := c.RootPath
+	if root == "" {
+		root = "/"
+	}
+	return os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+}
+
+type mountInfo struct {
+	Target  string
+	FSType  string
+	Options map[string]bool
+}
+
+func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin("storage", "read-only mount hardening, encryption, and boot security assessment")
+	defer collector.Finish(&b)
+	if ctx.Err() != nil {
+		b.Coverage.Inconclusive++
+		return b
+	}
+
+	at := time.Now().UTC()
+	fact := func(key, value, source string, state domain.State) {
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, value, source, "storage", state, at))
+	}
+
+	// 1. Parse /proc/self/mountinfo or /proc/mounts
+	b.Coverage.Attempted++
+	mounts := map[string]mountInfo{}
+	drvfsCount := 0
+	netFSCount := 0
+	if raw, err := c.Root.Read("proc/mounts"); err == nil {
+		b.Coverage.Successful++
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) < 4 {
+				continue
+			}
+			target := fields[1]
+			fstype := strings.ToLower(fields[2])
+			opts := map[string]bool{}
+			for _, o := range strings.Split(fields[3], ",") {
+				opts[strings.ToLower(o)] = true
+			}
+			mounts[target] = mountInfo{Target: target, FSType: fstype, Options: opts}
+			if fstype == "9p" || fstype == "drvfs" {
+				drvfsCount++
+			}
+			if fstype == "nfs" || fstype == "nfs4" || fstype == "cifs" || fstype == "smb3" {
+				netFSCount++
+			}
+		}
+	} else {
+		b.Coverage.Unsupported++
+	}
+
+	checkMount := func(path, key string) {
+		m, ok := mounts[path]
+		if !ok {
+			fact("mount."+key+".separate", "0", "/proc/mounts", domain.Observed)
+			fact("mount."+key+".nodev", "0", "/proc/mounts", domain.Observed)
+			fact("mount."+key+".nosuid", "0", "/proc/mounts", domain.Observed)
+			fact("mount."+key+".noexec", "0", "/proc/mounts", domain.Observed)
+			return
+		}
+		fact("mount."+key+".separate", "1", "/proc/mounts", domain.Observed)
+		fact("mount."+key+".nodev", bool01(m.Options["nodev"]), "/proc/mounts", domain.Observed)
+		fact("mount."+key+".nosuid", bool01(m.Options["nosuid"]), "/proc/mounts", domain.Observed)
+		fact("mount."+key+".noexec", bool01(m.Options["noexec"]), "/proc/mounts", domain.Observed)
+	}
+	if len(mounts) > 0 {
+		checkMount("/tmp", "tmp")
+		checkMount("/var/tmp", "var_tmp")
+		checkMount("/dev/shm", "dev_shm")
+		checkMount("/home", "home")
+		checkMount("/var/log", "var_log")
+		fact("mount.drvfs_count", strconv.Itoa(drvfsCount), "/proc/mounts", domain.Observed)
+		fact("mount.network_fs_count", strconv.Itoa(netFSCount), "/proc/mounts", domain.Observed)
+	}
+
+	// 2. Disk encryption evidence (/etc/crypttab or /dev/mapper dm-crypt devices; never read keyfiles!)
+	b.Coverage.Attempted++
+	encrypted := false
+	if raw, err := c.Root.Read("etc/crypttab"); err == nil {
+		b.Coverage.Successful++
+		for _, line := range strings.Split(string(raw), "\n") {
+			line = strings.TrimSpace(line)
+			if line != "" && !strings.HasPrefix(line, "#") {
+				encrypted = true
+				break
+			}
+		}
+	} else {
+		b.Coverage.Unsupported++
+	}
+	if !encrypted {
+		if names, _, err := c.Root.Names("dev/mapper", 64); err == nil {
+			for _, n := range names {
+				low := strings.ToLower(n)
+				if strings.Contains(low, "crypt") || strings.Contains(low, "luks") {
+					encrypted = true
+					break
+				}
+			}
+		}
+	}
+	fact("storage.disk_encryption_detected", bool01(encrypted), "/etc/crypttab", domain.Observed)
+
+	// 3. Secure Boot state via EFI efivars
+	b.Coverage.Attempted++
+	if names, _, err := c.Root.Names("sys/firmware/efi/efivars", 128); err == nil {
+		b.Coverage.Successful++
+		found := false
+		for _, n := range names {
+			if strings.HasPrefix(n, "SecureBoot-") {
+				if raw, rerr := c.Root.Read("sys/firmware/efi/efivars/" + n); rerr == nil && len(raw) >= 5 {
+					found = true
+					fact("boot.secure_boot", bool01(raw[4] == 1), "/sys/firmware/efi/efivars", domain.Observed)
+				}
+				break
+			}
+		}
+		if !found {
+			fact("boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", domain.NotObserved)
+		}
+	} else {
+		b.Coverage.Unsupported++
+		fact("boot.secure_boot", "unsupported", "/sys/firmware/efi/efivars", domain.NotApplicable)
+	}
+
+	// 4. GRUB bootloader configuration permissions & password protection presence (never export password hashes!)
+	grubChecked := false
+	for _, rel := range []string{"boot/grub/grub.cfg", "boot/grub2/grub.cfg"} {
+		b.Coverage.Attempted++
+		fi, err := c.stat(rel)
+		if err != nil {
+			b.Coverage.Unsupported++
+			continue
+		}
+		b.Coverage.Successful++
+		grubChecked = true
+		mode := fi.Mode().Perm()
+		uid := fileUID(fi)
+		fact("boot.grub_present", "1", "/"+rel, domain.Observed)
+		fact("boot.grub_perms_ok", bool01(uid == 0 && mode&0o077 == 0), "/"+rel, domain.Observed)
+		if raw, rerr := c.Root.Read(rel); rerr == nil {
+			txt := string(raw)
+			hasPW := strings.Contains(txt, "password_pbkdf2") || strings.Contains(txt, "set superusers")
+			fact("boot.grub_password_set", bool01(hasPW), "/"+rel, domain.Observed)
+		} else {
+			obs := domain.Fact(c.HostID, "boot.grub_password_set", "unknown", "/"+rel, "storage", domain.Unknown, at)
+			obs.ErrorCode = "PERMISSION_DENIED"
+			b.Observations = append(b.Observations, obs)
+		}
+		break
+	}
+	if !grubChecked {
+		fact("boot.grub_present", "0", "/boot/grub/grub.cfg", domain.Observed)
+	}
+
+	// 5. Allowlisted non-secret kernel boot parameters from /proc/cmdline
+	b.Coverage.Attempted++
+	if raw, err := c.Root.Read("proc/cmdline"); err == nil {
+		b.Coverage.Successful++
+		mitigationsOff := false
+		auditBoot := false
+		apparmorDisabled := false
+		selinuxDisabled := false
+		for _, tok := range strings.Fields(string(raw)) {
+			low := strings.ToLower(tok)
+			switch low {
+			case "mitigations=off", "nopti", "nospectre_v1", "nospectre_v2", "spectre_v2=off":
+				mitigationsOff = true
+			case "audit=1":
+				auditBoot = true
+			case "apparmor=0":
+				apparmorDisabled = true
+			case "selinux=0", "enforcing=0":
+				selinuxDisabled = true
+			}
+		}
+		fact("boot.cmdline_mitigations_off", bool01(mitigationsOff), "/proc/cmdline", domain.Observed)
+		fact("boot.cmdline_audit_enabled", bool01(auditBoot), "/proc/cmdline", domain.Observed)
+		fact("boot.cmdline_mac_disabled", bool01(apparmorDisabled || selinuxDisabled), "/proc/cmdline", domain.Observed)
+	} else {
+		b.Coverage.Unsupported++
+	}
+
+	return b
+}
+
+func fileUID(fi os.FileInfo) uint32 {
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok {
+		return st.Uid
+	}
+	return 0
+}
+
+func bool01(v bool) string {
+	if v {
+		return "1"
+	}
+	return "0"
+}

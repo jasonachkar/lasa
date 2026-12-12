@@ -1,0 +1,73 @@
+package storage
+
+import (
+	"context"
+	"io/fs"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+type memReader struct {
+	files map[string]string
+	dirs  map[string][]string
+}
+
+func (m memReader) Read(p string) ([]byte, error) {
+	if v, ok := m.files[p]; ok {
+		return []byte(v), nil
+	}
+	return nil, fs.ErrNotExist
+}
+func (m memReader) Readlink(string) (string, error) { return "", fs.ErrNotExist }
+func (m memReader) Names(p string, limit int) ([]string, bool, error) {
+	if d, ok := m.dirs[p]; ok {
+		return d[:min(limit, len(d))], len(d) > limit, nil
+	}
+	return nil, false, fs.ErrNotExist
+}
+
+type fakeFI struct{ mode fs.FileMode }
+
+func (f fakeFI) Name() string       { return "grub.cfg" }
+func (f fakeFI) Size() int64        { return 100 }
+func (f fakeFI) Mode() fs.FileMode  { return f.mode }
+func (f fakeFI) ModTime() time.Time { return time.Now() }
+func (f fakeFI) IsDir() bool        { return false }
+func (f fakeFI) Sys() any           { return nil }
+
+func TestStorageCollectorMountsBootAndEncryption(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"proc/mounts":  "tmpfs /tmp tmpfs rw,nosuid,nodev,noexec 0 0\ntmpfs /dev/shm tmpfs rw,nosuid,nodev,noexec 0 0\n/dev/sda2 /home ext4 rw,nodev,nosuid 0 0\n",
+			"etc/crypttab": "cryptroot UUID=1234 none luks\n",
+			"sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c": string([]byte{6, 0, 0, 0, 1}),
+			"boot/grub/grub.cfg": "set superusers=\"admin\"\npassword_pbkdf2 admin grub.pbkdf2.sha512.10000.REDACTED\n",
+			"proc/cmdline":       "BOOT_IMAGE=/vmlinuz root=/dev/mapper/cryptroot ro quiet audit=1\n",
+		},
+		dirs: map[string][]string{
+			"sys/firmware/efi/efivars": {"SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"},
+		},
+	}
+	stat := func(rel string) (os.FileInfo, error) {
+		if rel == "boot/grub/grub.cfg" {
+			return fakeFI{mode: 0o600}, nil
+		}
+		return nil, fs.ErrNotExist
+	}
+	b := (Collector{Root: root, Stat: stat, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	for _, k := range []string{"mount.tmp.noexec", "mount.dev_shm.noexec", "storage.disk_encryption_detected", "boot.secure_boot", "boot.grub_perms_ok", "boot.grub_password_set", "boot.cmdline_audit_enabled"} {
+		if obs[k].Value != "1" {
+			t.Errorf("expected %s=1, got %+v", k, obs[k])
+		}
+	}
+	if obs["boot.cmdline_mitigations_off"].Value != "0" {
+		t.Fatalf("expected mitigations_off=0, got %+v", obs["boot.cmdline_mitigations_off"])
+	}
+}

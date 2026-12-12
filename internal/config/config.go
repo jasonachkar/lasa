@@ -7,16 +7,21 @@ import (
 )
 
 type Config struct {
-	Profile        string
-	SensorDuration time.Duration
-	Timeout        time.Duration
-	Workers        int
-	MaxProcesses   int
-	MaxFDs         int
-	MaxFiles       int
-	MaxRead        int64
-	Roots          []string
-	Proc           string
+	Profile           string
+	Baseline          string
+	BaselineFile      string
+	VulnDBPath        string
+	IntegrityBaseline string
+	SensorDuration    time.Duration
+	Timeout           time.Duration
+	Workers           int
+	MaxProcesses      int
+	MaxFDs            int
+	MaxFiles          int
+	MaxDepth          int
+	MaxRead           int64
+	Roots             []string
+	Proc              string
 }
 
 // StandardRoots are the default metadata roots inspected by standard, container
@@ -64,12 +69,14 @@ func ForProfile(profile string) Config {
 	roots := append([]string(nil), StandardRoots...)
 	cfg := Config{
 		Profile:        profile,
+		Baseline:       "auto",
 		SensorDuration: 3 * time.Second,
 		Timeout:        30 * time.Second,
 		Workers:        4,
 		MaxProcesses:   4096,
 		MaxFDs:         512,
 		MaxFiles:       4096,
+		MaxDepth:       2,
 		MaxRead:        1 << 20,
 		Proc:           "/proc",
 		Roots:          roots,
@@ -80,6 +87,7 @@ func ForProfile(profile string) Config {
 		cfg.MaxProcesses = 16384
 		cfg.MaxFDs = 2048
 		cfg.MaxFiles = 16384
+		cfg.MaxDepth = 3
 		cfg.Roots = append(roots, DeepAdditionalRoots...)
 	}
 	return cfg
@@ -89,6 +97,14 @@ func (c Config) Validate() error {
 	case "standard", "deep", "container", "sensor":
 	default:
 		return fmt.Errorf("--profile %q is not supported; use standard, deep, container or sensor", c.Profile)
+	}
+	switch c.Baseline {
+	case "", "auto", "general", "workstation", "server", "hardened", "container", "wsl":
+	default:
+		return fmt.Errorf("--baseline %q is not supported; use auto, general, workstation, server, hardened, container or wsl", c.Baseline)
+	}
+	if c.MaxDepth < 0 || c.MaxDepth > 6 {
+		return fmt.Errorf("filesystem traversal depth must be between 0 and 6, got %d", c.MaxDepth)
 	}
 	if c.SensorDuration < time.Millisecond || c.SensorDuration > 10*time.Minute {
 		return fmt.Errorf("--sensor-duration must be between 1ms and 10m, got %s", c.SensorDuration)

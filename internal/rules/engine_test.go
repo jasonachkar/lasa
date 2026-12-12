@@ -59,7 +59,7 @@ func TestEveryRegisteredPredicateIsDocumented(t *testing.T) {
 		t.Fatalf("predicate docs (%d) and registry (%d) differ", len(predicateDocs), len(registry))
 	}
 	for _, p := range Predicates() {
-		if p.Description == "" || (p.Subject != "process" && p.Subject != "file") {
+		if p.Description == "" || (p.Subject != "process" && p.Subject != "file" && p.Subject != "host") {
 			t.Errorf("predicate %s lacks a description or subject", p.Name)
 		}
 	}

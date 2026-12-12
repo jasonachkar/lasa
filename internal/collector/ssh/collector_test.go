@@ -1,0 +1,72 @@
+package ssh
+
+import (
+	"context"
+	"io/fs"
+	"testing"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+type memReader struct {
+	files map[string]string
+	dirs  map[string][]string
+}
+
+func (m memReader) Read(p string) ([]byte, error) {
+	if v, ok := m.files[p]; ok {
+		return []byte(v), nil
+	}
+	return nil, fs.ErrNotExist
+}
+func (m memReader) Readlink(string) (string, error) { return "", fs.ErrNotExist }
+func (m memReader) Names(p string, limit int) ([]string, bool, error) {
+	if d, ok := m.dirs[p]; ok {
+		return d[:min(limit, len(d))], len(d) > limit, nil
+	}
+	return nil, false, fs.ErrNotExist
+}
+
+func TestSSHCollectorIncludePrecedenceAndWeakCrypto(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/ssh/sshd_config":               "Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin yes\nPasswordAuthentication yes\nCiphers aes128-cbc,chacha20-poly1305@openssh.com\nAllowGroups ops\n",
+			"etc/ssh/sshd_config.d/01-sec.conf": "PermitRootLogin no\nMaxAuthTries 3\nX11Forwarding no\n",
+		},
+		dirs: map[string][]string{
+			"etc/ssh/sshd_config.d": {"01-sec.conf"},
+			"etc/ssh":               {"sshd_config", "ssh_host_ed25519_key"},
+		},
+	}
+	stat := func(path string) (uint32, uint32, uint32, error) {
+		if path == "/etc/ssh/ssh_host_ed25519_key" {
+			return 0o644, 0, 0, nil // world-readable host private key -> unsafe!
+		}
+		return 0o600, 0, 0, nil
+	}
+	b := (Collector{Root: root, Stat: stat, Processes: []domain.Process{{Name: "sshd"}}, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	// First-match-wins: Include appeared BEFORE PermitRootLogin yes, so PermitRootLogin must be "no"!
+	if obs["ssh.permit_root_login"].Value != "no" {
+		t.Fatalf("expected PermitRootLogin=no via Include precedence, got %+v", obs["ssh.permit_root_login"])
+	}
+	if obs["ssh.weak_crypto_count"].Value != "1" {
+		t.Fatalf("expected 1 weak cipher (aes128-cbc), got %+v", obs["ssh.weak_crypto_count"])
+	}
+	if obs["ssh.unsafe_file_perms"].Value != "1" {
+		t.Fatalf("expected 1 unsafe host key perm, got %+v", obs["ssh.unsafe_file_perms"])
+	}
+}
+
+func TestSSHCollectorNotInstalled(t *testing.T) {
+	root := memReader{dirs: map[string][]string{"etc": {"passwd"}}}
+	b := (Collector{Root: root, HostID: "h1"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "ssh.installed" && o.Value != "false" {
+			t.Fatalf("expected ssh.installed=false, got %+v", o)
+		}
+	}
+}

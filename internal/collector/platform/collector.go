@@ -1,0 +1,461 @@
+// Package platform detects Linux distribution, init system, virtualization,
+// container boundaries, package manager, and WSL1/WSL2 environment metadata
+// from local read-only kernel and configuration sources.
+package platform
+
+import (
+	"context"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/domain"
+	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+)
+
+type Collector struct {
+	Root   linux.Reader
+	Proc   linux.Reader
+	Sys    linux.Reader
+	HostID string
+	Mounts []domain.Mount
+}
+
+func (c Collector) Descriptor() collector.Descriptor {
+	return collector.Descriptor{
+		ID:       "platform",
+		Version:  "1",
+		Features: []string{"os-release", "wsl-detection", "init-detection", "container-detection", "package-manager-detection"},
+	}
+}
+
+func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin("platform", "evidence-backed OS, distribution, init, virtualization, container, package manager, and WSL1/WSL2 detection")
+	defer collector.Finish(&b)
+	if ctx.Err() != nil {
+		b.Coverage.Inconclusive++
+		return b
+	}
+
+	at := time.Now().UTC()
+	info := &domain.PlatformInfo{
+		Arch:             runtime.GOARCH,
+		Environment:      "native",
+		InitSystem:       "unknown",
+		PackageManager:   "unknown",
+		DistroFamily:     "unknown",
+		WSLInterop:       domain.NotApplicable,
+		WSLAppendWinPath: domain.NotApplicable,
+		WSLAutomount:     domain.NotApplicable,
+		WSLAutomountMeta: domain.NotApplicable,
+		WSLSystemd:       domain.NotApplicable,
+	}
+
+	fact := func(key, value, source string, state domain.State) {
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, value, source, "platform", state, at))
+	}
+
+	// 1. Distribution detection from /etc/os-release or /usr/lib/os-release
+	b.Coverage.Attempted++
+	for _, rel := range []string{"etc/os-release", "usr/lib/os-release"} {
+		if raw, err := c.Root.Read(rel); err == nil {
+			b.Coverage.Successful++
+			id, idLike, ver := parseOSRelease(string(raw))
+			info.DistroID = id
+			info.DistroVersion = ver
+			info.DistroFamily = classifyDistroFamily(id, idLike)
+			fact("platform.distro_id", id, linux.Source(c.Root, rel), domain.Observed)
+			fact("platform.distro_version", ver, linux.Source(c.Root, rel), domain.Observed)
+			fact("platform.distro_family", info.DistroFamily, linux.Source(c.Root, rel), domain.Observed)
+			break
+		}
+	}
+
+	// 2. Kernel version & WSL1/WSL2 detection
+	b.Coverage.Attempted++
+	osrelease := ""
+	if raw, err := c.Proc.Read("sys/kernel/osrelease"); err == nil {
+		b.Coverage.Successful++
+		osrelease = strings.TrimSpace(string(raw))
+		info.KernelVersion = osrelease
+		fact("platform.kernel_version", osrelease, linux.Source(c.Proc, "sys/kernel/osrelease"), domain.Observed)
+	}
+	procVersion := ""
+	if raw, err := c.Proc.Read("version"); err == nil {
+		procVersion = strings.TrimSpace(string(raw))
+	}
+	_, wslInteropErr := c.Proc.Read("sys/fs/binfmt_misc/WSLInterop")
+	_, wslInteropLateErr := c.Proc.Read("sys/fs/binfmt_misc/WSLInterop-late")
+	hasWSLInteropFile := wslInteropErr == nil || wslInteropLateErr == nil
+
+	// Check container markers
+	_, dockerEnvErr := c.Root.Read(".dockerenv")
+	_, containerEnvErr := c.Root.Read("run/.containerenv")
+	hasContainerMarker := dockerEnvErr == nil || containerEnvErr == nil
+	if !hasContainerMarker {
+		if names, _, err := c.Root.Names(".", 64); err == nil {
+			for _, n := range names {
+				if n == ".dockerenv" {
+					hasContainerMarker = true
+				}
+			}
+		}
+	}
+	pid1Cgroup := ""
+	if raw, err := c.Proc.Read("1/cgroup"); err == nil {
+		pid1Cgroup = string(raw)
+	}
+	// Detect user namespace mapping / rootless container
+	uidMap := ""
+	if raw, err := c.Proc.Read("self/uid_map"); err == nil {
+		uidMap = strings.TrimSpace(string(raw))
+	}
+	isIdentityMap := isInitialUserNSMap(uidMap)
+	if os.Geteuid() == 0 {
+		if isIdentityMap {
+			info.IsHostRoot = true
+		} else {
+			info.UserNamespaceRoot = true
+		}
+	}
+
+	// Detect VM hypervisor from DMI/product metadata
+	dmiProduct := ""
+	dmiVendor := ""
+	if c.Sys != nil {
+		if raw, err := c.Sys.Read("class/dmi/id/product_name"); err == nil {
+			dmiProduct = strings.TrimSpace(string(raw))
+		}
+		if raw, err := c.Sys.Read("class/dmi/id/sys_vendor"); err == nil {
+			dmiVendor = strings.TrimSpace(string(raw))
+		}
+	}
+
+	wslVer := detectWSLVersion(osrelease, procVersion, hasWSLInteropFile)
+	if wslVer > 0 {
+		info.WSLVersion = wslVer
+		info.Environment = "wsl" + strconv.Itoa(wslVer)
+		info.Hypervisor = "Microsoft WSL" + strconv.Itoa(wslVer)
+		info.Limitations = append(info.Limitations,
+			"Windows host OS, Windows firewall, BitLocker disk encryption, and Secure Boot are outside Linux scan scope.",
+			"WSL uses a Microsoft-managed Linux kernel; securityfs (AppArmor/SELinux/lockdown) is typically absent or unmounted.",
+		)
+	} else if hasContainerMarker || isContainerCgroup(pid1Cgroup) {
+		if !isIdentityMap && uidMap != "" {
+			info.Environment = "rootless-container"
+		} else {
+			info.Environment = "container"
+		}
+		info.Limitations = append(info.Limitations,
+			"Container-view scan observes only container namespaces and mounted paths, not the underlying host kernel or host services.",
+		)
+	} else if hv := detectHypervisor(dmiVendor, dmiProduct); hv != "" {
+		info.Environment = "vm"
+		info.Hypervisor = hv
+	}
+
+	fact("platform.environment", info.Environment, linux.Source(c.Proc, "sys/kernel/osrelease"), domain.Observed)
+	fact("platform.is_wsl", strconv.FormatBool(info.WSLVersion > 0), linux.Source(c.Proc, "sys/kernel/osrelease"), domain.Observed)
+	fact("platform.wsl_version", strconv.Itoa(info.WSLVersion), linux.Source(c.Proc, "sys/kernel/osrelease"), domain.Observed)
+	fact("platform.is_container", strconv.FormatBool(info.Environment == "container" || info.Environment == "rootless-container"), linux.Source(c.Proc, "1/cgroup"), domain.Observed)
+	fact("platform.rootless_container", strconv.FormatBool(info.Environment == "rootless-container"), linux.Source(c.Proc, "self/uid_map"), domain.Observed)
+	fact("platform.is_host_root", strconv.FormatBool(info.IsHostRoot), linux.Source(c.Proc, "self/uid_map"), domain.Observed)
+
+	// 3. Init system detection
+	b.Coverage.Attempted++
+	if _, _, err := c.Root.Names("run/systemd/system", 1); err == nil {
+		info.InitSystem = "systemd"
+		b.Coverage.Successful++
+	} else if raw, err := c.Proc.Read("1/comm"); err == nil {
+		b.Coverage.Successful++
+		comm := strings.TrimSpace(string(raw))
+		switch comm {
+		case "systemd":
+			info.InitSystem = "systemd"
+		case "openrc-init":
+			info.InitSystem = "openrc"
+		case "init":
+			if _, err := c.Root.Read("etc/openrc/rc.conf"); err == nil {
+				info.InitSystem = "openrc"
+			} else {
+				info.InitSystem = "sysvinit"
+			}
+		default:
+			info.InitSystem = comm
+		}
+	}
+	fact("platform.init_system", info.InitSystem, linux.Source(c.Proc, "1/comm"), domain.Observed)
+
+	// 4. Package manager detection (pure filesystem existence, no execution)
+	b.Coverage.Attempted++
+	info.PackageManager = detectPackageManager(c.Root)
+	if info.PackageManager != "unknown" {
+		b.Coverage.Successful++
+	}
+	fact("platform.package_manager", info.PackageManager, linux.Source(c.Root, "var/lib"), domain.Observed)
+
+	// 5. WSL-specific safe configuration assessment (/etc/wsl.conf + DrvFs mounts)
+	if info.WSLVersion > 0 {
+		c.collectWSL(info, fact, &b)
+	}
+
+	// 6. Security mechanisms present (evidence-backed)
+	var mechs []string
+	if c.Sys != nil {
+		if raw, err := c.Sys.Read("kernel/security/lsm"); err == nil {
+			for _, tok := range strings.Split(strings.TrimSpace(string(raw)), ",") {
+				if tok != "" {
+					mechs = append(mechs, tok)
+				}
+			}
+		}
+	}
+	if _, _, err := c.Root.Names("sys/firmware/efi", 1); err == nil {
+		mechs = append(mechs, "efi")
+	}
+	if _, err := c.Root.Read("etc/ufw/ufw.conf"); err == nil {
+		mechs = append(mechs, "ufw")
+	}
+	if _, err := c.Root.Read("etc/firewalld/firewalld.conf"); err == nil {
+		mechs = append(mechs, "firewalld")
+	}
+	if _, err := c.Root.Read("etc/audit/auditd.conf"); err == nil {
+		mechs = append(mechs, "auditd")
+	}
+	info.SecurityMechanisms = mechs
+	b.Platform = info
+	return b
+}
+
+func (c Collector) collectWSL(info *domain.PlatformInfo, fact func(string, string, string, domain.State), b *domain.Batch) {
+	b.Coverage.Attempted++
+	// WSL defaults when /etc/wsl.conf is absent or omits keys:
+	// interop.enabled=true, interop.appendWindowsPath=true, automount.enabled=true,
+	// automount.options does NOT include metadata, boot.systemd=false.
+	wslCfg := parseWSLConf("")
+	src := linux.Source(c.Root, "etc/wsl.conf")
+	if raw, err := c.Root.Read("etc/wsl.conf"); err == nil {
+		b.Coverage.Successful++
+		wslCfg = parseWSLConf(string(raw))
+	} else {
+		// Absence of /etc/wsl.conf means WSL defaults apply.
+		b.Coverage.Successful++
+		src = "WSL defaults (/etc/wsl.conf absent)"
+	}
+
+	boolState := func(v bool) domain.State {
+		if v {
+			return domain.Observed
+		}
+		return domain.NotObserved
+	}
+	info.WSLInterop = boolState(wslCfg.interopEnabled)
+	info.WSLAppendWinPath = boolState(wslCfg.appendWindowsPath)
+	info.WSLAutomount = boolState(wslCfg.automountEnabled)
+	info.WSLAutomountMeta = boolState(wslCfg.automountMetadata)
+	info.WSLSystemd = boolState(wslCfg.systemdEnabled)
+
+	fact("wsl.interop_enabled", strconv.FormatBool(wslCfg.interopEnabled), src, domain.Observed)
+	fact("wsl.append_windows_path", strconv.FormatBool(wslCfg.appendWindowsPath), src, domain.Observed)
+	fact("wsl.automount_enabled", strconv.FormatBool(wslCfg.automountEnabled), src, domain.Observed)
+	fact("wsl.automount_metadata", strconv.FormatBool(wslCfg.automountMetadata), src, domain.Observed)
+	fact("wsl.systemd_enabled", strconv.FormatBool(wslCfg.systemdEnabled), src, domain.Observed)
+
+	// Check mounted Windows filesystems (drvfs / 9p under /mnt/)
+	winMounts := 0
+	winMountsNoMeta := 0
+	for _, m := range c.Mounts {
+		fs := strings.ToLower(m.Filesystem)
+		if fs == "drvfs" || (fs == "9p" && strings.HasPrefix(m.Target, "/mnt/")) {
+			winMounts++
+			hasMeta := false
+			for _, opt := range m.Options {
+				if opt == "metadata" {
+					hasMeta = true
+				}
+			}
+			if !hasMeta {
+				winMountsNoMeta++
+			}
+		}
+	}
+	fact("wsl.windows_mounts", strconv.Itoa(winMounts), "/proc/self/mountinfo", domain.Observed)
+	fact("wsl.windows_mounts_without_metadata", strconv.Itoa(winMountsNoMeta), "/proc/self/mountinfo", domain.Observed)
+}
+
+type wslConfig struct {
+	interopEnabled    bool
+	appendWindowsPath bool
+	automountEnabled  bool
+	automountMetadata bool
+	systemdEnabled    bool
+}
+
+func parseWSLConf(text string) wslConfig {
+	cfg := wslConfig{
+		interopEnabled:    true,
+		appendWindowsPath: true,
+		automountEnabled:  true,
+		automountMetadata: false,
+		systemdEnabled:    false,
+	}
+	section := ""
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.Trim(strings.TrimSpace(v), `"'`)
+		bVal := strings.EqualFold(val, "true") || val == "1"
+		switch section + "." + key {
+		case "interop.enabled":
+			cfg.interopEnabled = bVal
+		case "interop.appendwindowspath":
+			cfg.appendWindowsPath = bVal
+		case "automount.enabled":
+			cfg.automountEnabled = bVal
+		case "automount.options":
+			for _, opt := range strings.Split(val, ",") {
+				if strings.EqualFold(strings.TrimSpace(opt), "metadata") {
+					cfg.automountMetadata = true
+				}
+			}
+		case "boot.systemd":
+			cfg.systemdEnabled = bVal
+		}
+	}
+	return cfg
+}
+
+func parseOSRelease(text string) (id, idLike, version string) {
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"'`)
+		switch k {
+		case "ID":
+			id = strings.ToLower(v)
+		case "ID_LIKE":
+			idLike = strings.ToLower(v)
+		case "VERSION_ID":
+			version = v
+		}
+	}
+	return id, idLike, version
+}
+
+func classifyDistroFamily(id, idLike string) string {
+	combined := " " + id + " " + idLike + " "
+	switch {
+	case id == "debian" || id == "ubuntu" || id == "kali" || id == "linuxmint" || id == "pop" || strings.Contains(combined, " debian ") || strings.Contains(combined, " ubuntu "):
+		return "debian"
+	case id == "fedora":
+		return "fedora"
+	case id == "rhel" || id == "rocky" || id == "almalinux" || id == "centos" || id == "amzn" || strings.Contains(combined, " rhel ") || strings.Contains(combined, " fedora "):
+		return "rhel"
+	case id == "opensuse-leap" || id == "opensuse-tumbleweed" || id == "sles" || strings.Contains(combined, " suse "):
+		return "suse"
+	case id == "arch" || id == "manjaro" || strings.Contains(combined, " arch "):
+		return "arch"
+	case id == "alpine":
+		return "alpine"
+	default:
+		return "unknown"
+	}
+}
+
+func detectWSLVersion(osrelease, procVersion string, hasInterop bool) int {
+	lowerRel := strings.ToLower(osrelease)
+	lowerVer := strings.ToLower(procVersion)
+	if strings.Contains(lowerRel, "wsl2") || strings.Contains(lowerVer, "wsl2") || strings.Contains(lowerRel, "microsoft-standard") {
+		return 2
+	}
+	if strings.Contains(lowerRel, "microsoft") || strings.Contains(lowerVer, "microsoft") {
+		if strings.Contains(lowerRel, "-microsoft") && !strings.Contains(lowerRel, "standard") {
+			return 1
+		}
+		return 2
+	}
+	if hasInterop {
+		return 2
+	}
+	return 0
+}
+
+func isContainerCgroup(cgroup string) bool {
+	lower := strings.ToLower(cgroup)
+	for _, marker := range []string{"docker", "kubepods", "containerd", "libpod", "lxc", "podman"} {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func isInitialUserNSMap(uidMap string) bool {
+	fields := strings.Fields(uidMap)
+	return len(fields) == 3 && fields[0] == "0" && fields[1] == "0" && fields[2] == "4294967295"
+}
+
+func detectHypervisor(vendor, product string) string {
+	combined := strings.ToLower(vendor + " " + product)
+	switch {
+	case strings.Contains(combined, "kvm") || strings.Contains(combined, "qemu"):
+		return "KVM/QEMU"
+	case strings.Contains(combined, "vmware"):
+		return "VMware"
+	case strings.Contains(combined, "virtualbox"):
+		return "VirtualBox"
+	case strings.Contains(combined, "microsoft corporation") && strings.Contains(combined, "virtual"):
+		return "Hyper-V"
+	case strings.Contains(combined, "amazon ec2") || strings.Contains(combined, "xen"):
+		return "AWS/Xen"
+	case strings.Contains(combined, "google compute engine"):
+		return "Google Compute Engine"
+	default:
+		return ""
+	}
+}
+
+func detectPackageManager(root linux.Reader) string {
+	if _, _, err := root.Names("var/lib/dpkg", 1); err == nil {
+		return "apt"
+	}
+	if _, _, err := root.Names("lib/apk/db", 1); err == nil {
+		return "apk"
+	}
+	if _, _, err := root.Names("var/lib/pacman/local", 1); err == nil {
+		return "pacman"
+	}
+	if _, _, err := root.Names("etc/zypp/repos.d", 1); err == nil {
+		return "zypper"
+	}
+	if _, err := root.Read("etc/dnf/dnf.conf"); err == nil {
+		return "dnf"
+	}
+	if _, _, err := root.Names("usr/lib/sysimage/rpm", 1); err == nil {
+		return "dnf"
+	}
+	if _, _, err := root.Names("var/lib/rpm", 1); err == nil {
+		return "rpm"
+	}
+	return "unknown"
+}

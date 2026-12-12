@@ -33,7 +33,13 @@ lasa scan --format sarif --output host.sarif --fail-on high
 | `--max-processes` | `4096` (`16384` deep) | Visible PID inspection budget, maximum 65,536 |
 | `--max-fds` | `512` (`2048` deep) | Descriptors inspected per PID, maximum 65,536 |
 | `--max-files` | `4096` (`16384` deep) | File metadata budget, maximum 100,000 |
+| `--max-depth` | `2` (`3` deep) | Maximum filesystem traversal depth beneath each root (`0`..`6`) |
 | `--roots` | 11 standard / 24 deep | Comma-separated explicit metadata roots, replaces profile defaults; relative paths are resolved against the working directory |
+| `--baseline` | `auto` | Security baseline: `auto`, `general`, `workstation`, `server`, `hardened`, `container`, or `wsl` |
+| `--baseline-file` | none | Optional custom organizational baseline YAML policy (`lasa.baseline/v1`) |
+| `--enforce-baseline` | false | Exit `4` if the security baseline verdict is `FAIL` or `INCONCLUSIVE`, after writing the report |
+| `--vuln-db` | `~/.cache/lasa/vulndb.json` | Path to local offline vulnerability advisory database (no network calls during `lasa scan`) |
+| `--integrity-baseline` | none | Optional local SHA-256 file integrity baseline JSON manifest |
 | `--sensor-duration` | `3s` | Optional event window, 1ms–10m, only used by sensor profile |
 | `--format` | `terminal` | `terminal`, `json`, `html`, `sarif` |
 | `--interactive` (`-i`) | false | Launch the keyboard-driven terminal findings explorer after scanning (requires interactive TTY) |
@@ -58,6 +64,7 @@ Timeouts are checked between bounded operations. A blocked kernel or remote-file
 | `1` | At least one unsuppressed finding met `--fail-on` |
 | `2` | Fatal command, configuration, platform, input or output error |
 | `3` | Strict-mode scan had incomplete collection; the report was still written |
+| `4` | `--enforce-baseline` was set and the security baseline verdict was `FAIL` or `INCONCLUSIVE`; the report was still written |
 | `130` | Interrupted scan/command where interruption is reported |
 
 Fatal errors take precedence. When both strict incompleteness and a severity threshold apply, exit 3 takes precedence. Suppressed findings remain in the report but do not trigger `--fail-on`. A daemon normally exits 0 on graceful SIGTERM.
@@ -121,6 +128,27 @@ Renders without contacting or inspecting the scanned host. Inputs are capped at 
 `--format terminal|json` lists builtin rule versions, categories, conditions and remediation. `--rules PATH` appends an explicit local pack for inspection. No rule pack is downloaded automatically and no shell/expression code is executed from rules.
 
 `lasa rules validate PACK` checks a local pack without scanning, and `lasa rules predicates` lists the predicates conditions can use, with their subject, type and meaning. See [write custom rules](custom-rules.md).
+
+## `lasa controls list`
+
+```sh
+lasa controls list
+lasa controls list --domain kernel
+lasa controls list --baseline server --format json
+```
+
+Lists LASA's implemented security controls with their domain, severity, mandatory baselines, expected secure state, remediation, and verification commands.
+
+## `lasa db`
+
+```sh
+lasa db update
+lasa db update --ecosystems Ubuntu,Debian,Alpine
+lasa db status
+lasa db status --format json
+```
+
+Manages LASA's local offline vulnerability advisory database. `lasa db update` downloads official Linux distribution OSV bundles over HTTPS and writes them atomically with a `.sha256` integrity sidecar. Ordinary `lasa scan` invocations remain strictly offline and read only the local database.
 
 ## `lasa daemon`
 

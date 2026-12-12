@@ -272,30 +272,36 @@ type RuntimeEvent struct {
 	StaticSubject   string `json:"static_subject,omitempty"`
 }
 type Snapshot struct {
-	Schema            string          `json:"schema"`
-	ScannerVersion    string          `json:"scanner_version"`
-	ScanID            string          `json:"scan_id"`
-	Started           time.Time       `json:"started"`
-	Completed         time.Time       `json:"completed"`
-	Profile           string          `json:"profile"`
-	Host              Host            `json:"host"`
-	Processes         []Process       `json:"processes"`
-	Sockets           []Socket        `json:"sockets"`
-	Interfaces        []Interface     `json:"interfaces"`
-	Mounts            []Mount         `json:"mounts"`
-	Files             []File          `json:"files"`
-	Services          []Service       `json:"services"`
-	Containers        []Container     `json:"containers"`
-	Controls          []KernelControl `json:"controls"`
-	Observations      []Observation   `json:"observations"`
-	Graph             Graph           `json:"graph"`
-	Findings          []Finding       `json:"findings"`
-	Evaluations       []Evaluation    `json:"evaluations"`
-	RuntimeEvents     []RuntimeEvent  `json:"runtime_events"`
-	LostRuntimeEvents uint64          `json:"lost_runtime_events"`
-	Diagnostics       []Diagnostic    `json:"diagnostics"`
-	Coverage          []Coverage      `json:"coverage"`
-	Complete          bool            `json:"complete"`
+	Schema            string              `json:"schema"`
+	ScannerVersion    string              `json:"scanner_version"`
+	ScanID            string              `json:"scan_id"`
+	Started           time.Time           `json:"started"`
+	Completed         time.Time           `json:"completed"`
+	Profile           string              `json:"profile"`
+	Host              Host                `json:"host"`
+	Processes         []Process           `json:"processes"`
+	Sockets           []Socket            `json:"sockets"`
+	Interfaces        []Interface         `json:"interfaces"`
+	Mounts            []Mount             `json:"mounts"`
+	Files             []File              `json:"files"`
+	Services          []Service           `json:"services"`
+	Containers        []Container         `json:"containers"`
+	Controls          []KernelControl     `json:"controls"`
+	Observations      []Observation       `json:"observations"`
+	Graph             Graph               `json:"graph"`
+	Findings          []Finding           `json:"findings"`
+	Evaluations       []Evaluation        `json:"evaluations"`
+	RuntimeEvents     []RuntimeEvent      `json:"runtime_events"`
+	LostRuntimeEvents uint64              `json:"lost_runtime_events"`
+	Diagnostics       []Diagnostic        `json:"diagnostics"`
+	Coverage          []Coverage          `json:"coverage"`
+	Complete          bool                `json:"complete"`
+	Platform          *PlatformInfo       `json:"platform,omitempty"`
+	Packages          []Package           `json:"packages,omitempty"`
+	Vulnerabilities   []Vulnerability     `json:"vulnerabilities,omitempty"`
+	VulnDB            *VulnDBStatus       `json:"vuln_db,omitempty"`
+	ControlResults    []ControlResult     `json:"control_results,omitempty"`
+	Assessment        *BaselineAssessment `json:"assessment,omitempty"`
 }
 type Batch struct {
 	RuntimeEvents     []RuntimeEvent
@@ -308,6 +314,8 @@ type Batch struct {
 	Services          []Service
 	Containers        []Container
 	Controls          []KernelControl
+	Packages          []Package
+	Platform          *PlatformInfo
 	Observations      []Observation
 	Diagnostics       []Diagnostic
 	Coverage          Coverage
@@ -361,5 +369,22 @@ func (s *Snapshot) Sort() {
 	sort.Slice(s.Evaluations, func(i, j int) bool {
 		a, b := s.Evaluations[i], s.Evaluations[j]
 		return a.RuleID+a.Subject < b.RuleID+b.Subject
+	})
+	sort.Slice(s.Packages, func(i, j int) bool {
+		a, b := s.Packages[i], s.Packages[j]
+		if a.Name != b.Name {
+			return a.Name < b.Name
+		}
+		return a.Version+a.Arch < b.Version+b.Arch
+	})
+	sort.Slice(s.Vulnerabilities, func(i, j int) bool {
+		a, b := s.Vulnerabilities[i], s.Vulnerabilities[j]
+		if a.ID != b.ID {
+			return a.ID < b.ID
+		}
+		return a.Package+a.InstalledVersion < b.Package+b.InstalledVersion
+	})
+	sort.Slice(s.ControlResults, func(i, j int) bool {
+		return s.ControlResults[i].ID < s.ControlResults[j].ID
 	})
 }

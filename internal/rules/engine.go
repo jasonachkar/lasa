@@ -48,7 +48,44 @@ type Pack struct {
 	Rules  []Rule `yaml:"rules" json:"rules"`
 }
 
-var registry = map[string]string{"network.potential": "bool", "network.confirmed": "bool", "network.management": "bool", "privilege.host_root": "bool", "capability.dangerous": "bool", "isolation.weak": "bool", "container.hint": "bool", "container.host_pid": "bool", "container.sensitive_mount": "bool", "file.executable": "bool", "file.sgid": "bool", "file.owner_root": "bool", "file.suid": "bool", "file.capability": "bool", "file.write_candidate": "bool", "file.unsafe_parent": "bool", "file.privileged_execution": "bool", "file.acl_present": "bool", "file.readonly": "bool", "file.search_path": "bool", "file.kind": "string", "identity.euid": "number"}
+var registry = map[string]string{
+	"network.potential":                "bool",
+	"network.confirmed":                "bool",
+	"network.management":               "bool",
+	"privilege.host_root":              "bool",
+	"capability.dangerous":             "bool",
+	"isolation.weak":                   "bool",
+	"container.hint":                   "bool",
+	"container.host_pid":               "bool",
+	"container.sensitive_mount":        "bool",
+	"file.executable":                  "bool",
+	"file.sgid":                        "bool",
+	"file.owner_root":                  "bool",
+	"file.suid":                        "bool",
+	"file.capability":                  "bool",
+	"file.write_candidate":             "bool",
+	"file.unsafe_parent":               "bool",
+	"file.privileged_execution":        "bool",
+	"file.acl_present":                 "bool",
+	"file.readonly":                    "bool",
+	"file.search_path":                 "bool",
+	"file.kind":                        "string",
+	"identity.euid":                    "number",
+	"firewall.active":                  "bool",
+	"mac.enforcing":                    "bool",
+	"audit.running":                    "bool",
+	"ssh.permit_root_login":            "string",
+	"ssh.password_authentication":      "string",
+	"kernel.randomize_va_space":        "number",
+	"kernel.unprivileged_bpf_disabled": "number",
+	"kernel.kptr_restrict":             "number",
+	"kernel.dmesg_restrict":            "number",
+	"net.ipv4.ip_forward":              "number",
+	"auth.uid0_extra_accounts":         "number",
+	"pkg.repo_unsigned_count":          "number",
+	"wsl.interop_enabled":              "bool",
+	"persist.ld_so_preload_present":    "bool",
+}
 
 func Load(r io.Reader) ([]Rule, error) {
 	raw, e := io.ReadAll(io.LimitReader(r, (1<<20)+1))
@@ -76,7 +113,7 @@ func Load(r io.Reader) ([]Rule, error) {
 		if n.Kind == yaml.AliasNode || n.Anchor != "" {
 			return fmt.Errorf("YAML aliases and anchors are prohibited")
 		}
-		if depth > 32 || nodes > 16384 {
+		if depth > 32 || nodes > 65536 {
 			return fmt.Errorf("YAML structural budget exceeded")
 		}
 		for _, child := range n.Content {
@@ -105,8 +142,8 @@ func Load(r io.Reader) ([]Rule, error) {
 		}
 		return nil, fmt.Errorf("unsupported rules schema %q; use %s", p.Schema, Schema)
 	}
-	if len(p.Rules) > 256 {
-		return nil, fmt.Errorf("at most 256 rules are allowed")
+	if len(p.Rules) > 1024 {
+		return nil, fmt.Errorf("at most 1024 rules are allowed")
 	}
 	ids := map[string]bool{}
 	for _, r := range p.Rules {
@@ -125,8 +162,8 @@ func (r Rule) Validate() error {
 	if r.ID == "" || len(r.ID) > 128 || r.Version != "1" || r.Category == "" || r.Title == "" || r.Description == "" || r.Remediation == "" || len(r.Prerequisites) == 0 || len(r.RequiredEvidence) == 0 {
 		return fmt.Errorf("required metadata missing or unsupported rule version (require 1)")
 	}
-	if r.Subject != "process" && r.Subject != "file" {
-		return fmt.Errorf("subject must be process or file")
+	if r.Subject != "process" && r.Subject != "file" && r.Subject != "host" {
+		return fmt.Errorf("subject must be process, file or host")
 	}
 	if SeverityRank(r.Severity) < 0 {
 		return fmt.Errorf("invalid severity %q", r.Severity)

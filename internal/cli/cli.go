@@ -55,19 +55,21 @@ func ExitCode(e error) int {
 // cliHints are code-specific next steps for command errors. Command errors
 // do not concern collected evidence, so they carry no evidence impact.
 var cliHints = map[string]string{
-	"CONFIG_INVALID":        "Run lasa COMMAND --help for supported values.",
-	"OUTPUT_WRITE_FAILED":   "Write to an existing private directory you own (or that root owns), or omit --output to write to stdout.",
-	"REPORT_READ_FAILED":    "Pass the path of a regular JSON file written by lasa scan --format json.",
-	"REPORT_INVALID":        "Pass an unmodified JSON report written by a compatible lasa scan --format json.",
-	"FINDING_NOT_FOUND":     "List finding IDs with lasa report --input REPORT; a unique prefix of at least 6 characters is accepted.",
-	"FINDING_AMBIGUOUS":     "Use one of the listed IDs or a longer prefix.",
-	"PERMISSION_DENIED":     "Run the deep profile as root (for example with sudo) only when a host-wide scan is authorized; the standard profile needs no privileges.",
-	"RESOURCE_LIMIT":        "Narrow --roots or lower --max-files/--max-processes.",
-	"REPORT_INCOMPATIBLE":   "Compare two reports of the same host.",
-	"CONFIRMATION_REQUIRED": "Re-run with --yes to authorize updating LASA noninteractively, or use --dry-run to inspect the planned operation.",
-	"INTERACTIVE_REQUIRED":  "Run --interactive in an interactive terminal without --plain, --output, or non-terminal --format.",
-	"UPDATE_UNAVAILABLE":    "Inspect `lasa update --check` or follow https://lasa.secureobs.com/current/installation/.",
-	"UPDATE_FAILED":         "Existing LASA configuration and reports were preserved. Review the error above and retry.",
+	"CONFIG_INVALID":          "Run lasa COMMAND --help for supported values.",
+	"OUTPUT_WRITE_FAILED":     "Write to an existing private directory you own (or that root owns), or omit --output to write to stdout.",
+	"REPORT_READ_FAILED":      "Pass the path of a regular JSON file written by lasa scan --format json.",
+	"REPORT_INVALID":          "Pass an unmodified JSON report written by a compatible lasa scan --format json.",
+	"FINDING_NOT_FOUND":       "List finding IDs with lasa report --input REPORT; a unique prefix of at least 6 characters is accepted.",
+	"FINDING_AMBIGUOUS":       "Use one of the listed IDs or a longer prefix.",
+	"PERMISSION_DENIED":       "Run the deep profile as root (for example with sudo) only when a host-wide scan is authorized; the standard profile needs no privileges.",
+	"RESOURCE_LIMIT":          "Narrow --roots or lower --max-files/--max-processes.",
+	"REPORT_INCOMPATIBLE":     "Compare two reports of the same host.",
+	"CONFIRMATION_REQUIRED":   "Re-run with --yes to authorize updating LASA noninteractively, or use --dry-run to inspect the planned operation.",
+	"INTERACTIVE_REQUIRED":    "Run --interactive in an interactive terminal without --plain, --output, or non-terminal --format.",
+	"UPDATE_UNAVAILABLE":      "Inspect `lasa update --check` or follow https://lasa.secureobs.com/current/installation/.",
+	"UPDATE_FAILED":           "Existing LASA configuration and reports were preserved. Review the error above and retry.",
+	"DB_UPDATE_FAILED":        "Verify network connectivity to the configured HTTPS OSV feed and writable permissions on the database cache directory.",
+	"BASELINE_POLICY_INVALID": "Verify apiVersion: lasa.baseline/v1 and required fields in your --baseline-file YAML policy.",
 }
 
 func failure(code, op, target string, e error) error {
@@ -165,7 +167,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if interactive(c) {
 			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
 		}
@@ -200,8 +202,8 @@ func loadRules(path string) ([]rules.Rule, error) {
 		}
 		pack = append(pack, r)
 	}
-	if len(pack) > 256 {
-		return nil, fmt.Errorf("combined rule budget exceeds 256")
+	if len(pack) > 1024 {
+		return nil, fmt.Errorf("combined rule budget exceeds 1024")
 	}
 	return pack, nil
 }
@@ -214,7 +216,12 @@ func configFlags(c *cobra.Command, cfg *config.Config) {
 	f.IntVar(&cfg.MaxProcesses, "max-processes", cfg.MaxProcesses, "maximum visible PIDs to inspect (profile default: 4096 standard, 16384 deep)")
 	f.IntVar(&cfg.MaxFDs, "max-fds", cfg.MaxFDs, "maximum descriptors per PID (profile default: 512 standard, 2048 deep)")
 	f.IntVar(&cfg.MaxFiles, "max-files", cfg.MaxFiles, "maximum scoped filesystem entries (profile default: 4096 standard, 16384 deep)")
+	f.IntVar(&cfg.MaxDepth, "max-depth", cfg.MaxDepth, "maximum filesystem traversal depth beneath each root (0..6; default: 2 standard, 3 deep)")
 	f.StringSliceVar(&cfg.Roots, "roots", cfg.Roots, "explicit metadata roots (replaces profile defaults; comma-separated)")
+	f.StringVar(&cfg.Baseline, "baseline", cfg.Baseline, "security baseline: auto, general, workstation, server, hardened, container or wsl")
+	f.StringVar(&cfg.BaselineFile, "baseline-file", cfg.BaselineFile, "optional custom organizational baseline YAML policy (lasa.baseline/v1)")
+	f.StringVar(&cfg.VulnDBPath, "vuln-db", cfg.VulnDBPath, "path to local offline vulnerability advisory DB (default: ~/.cache/lasa/vulndb.json)")
+	f.StringVar(&cfg.IntegrityBaseline, "integrity-baseline", cfg.IntegrityBaseline, "optional local SHA-256 file integrity baseline JSON manifest")
 }
 
 // resolveProfileConfig merges profile-specific defaults with any explicitly
@@ -240,8 +247,23 @@ func resolveProfileConfig(c *cobra.Command, cfg *config.Config) {
 	if f.Changed("max-files") {
 		resolved.MaxFiles = cfg.MaxFiles
 	}
+	if f.Changed("max-depth") {
+		resolved.MaxDepth = cfg.MaxDepth
+	}
 	if f.Changed("roots") {
 		resolved.Roots = cfg.Roots
+	}
+	if f.Changed("baseline") {
+		resolved.Baseline = cfg.Baseline
+	}
+	if f.Changed("baseline-file") {
+		resolved.BaselineFile = cfg.BaselineFile
+	}
+	if f.Changed("vuln-db") {
+		resolved.VulnDBPath = cfg.VulnDBPath
+	}
+	if f.Changed("integrity-baseline") {
+		resolved.IntegrityBaseline = cfg.IntegrityBaseline
 	}
 	*cfg = resolved
 }
@@ -326,7 +348,7 @@ func readReport(c *cobra.Command, path string) (domain.Snapshot, error) {
 func scanCommand() *cobra.Command {
 	cfg := config.Default()
 	var format, output, custom, policy, threshold string
-	var strict, interactiveUI bool
+	var strict, enforceBaseline, interactiveUI bool
 	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		resolveProfileConfig(c, &cfg)
 		if !validFormat(format) {
@@ -382,6 +404,9 @@ func scanCommand() *cobra.Command {
 		if strict && !s.Complete {
 			return &ExitError{3, nil}
 		}
+		if enforceBaseline && (s.Assessment == nil || s.Assessment.Verdict != domain.VerdictPass) {
+			return &ExitError{4, nil}
+		}
 		for _, f := range s.Findings {
 			if threshold != "" && !f.Suppressed && rules.SeverityRank(f.Severity) >= rules.SeverityRank(threshold) {
 				return &ExitError{1, nil}
@@ -398,6 +423,7 @@ func scanCommand() *cobra.Command {
 	c.Flags().StringVar(&policy, "suppressions", "", "local versioned JSON suppression policy")
 	c.Flags().StringVar(&threshold, "fail-on", "", "exit 1 for an unsuppressed finding at or above severity")
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
+	c.Flags().BoolVar(&enforceBaseline, "enforce-baseline", false, "exit 4 if the security baseline verdict is FAIL or INCONCLUSIVE, after writing report")
 	return c
 }
 

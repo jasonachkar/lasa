@@ -1,0 +1,70 @@
+package sudo
+
+import (
+	"context"
+	"io/fs"
+	"testing"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+type memReader struct {
+	files map[string]string
+	dirs  map[string][]string
+	errs  map[string]error
+}
+
+func (m memReader) Read(p string) ([]byte, error) {
+	if e, ok := m.errs[p]; ok {
+		return nil, e
+	}
+	if v, ok := m.files[p]; ok {
+		return []byte(v), nil
+	}
+	return nil, fs.ErrNotExist
+}
+func (m memReader) Readlink(string) (string, error) { return "", fs.ErrNotExist }
+func (m memReader) Names(p string, limit int) ([]string, bool, error) {
+	if d, ok := m.dirs[p]; ok {
+		return d[:min(limit, len(d))], len(d) > limit, nil
+	}
+	return nil, false, fs.ErrNotExist
+}
+
+func TestSudoCollectorParsesIncludesAndUnsafeRules(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/sudoers":          "Defaults env_reset, use_pty, logfile=\"/var/log/sudo.log\", secure_path=\"/usr/sbin:/usr/bin\"\nDefaults env_keep += \"LD_PRELOAD\"\n@includedir /etc/sudoers.d\n",
+			"etc/sudoers.d/99-dev": "dev ALL=(ALL) NOPASSWD: ALL\n",
+		},
+		dirs: map[string][]string{"etc/sudoers.d": {"99-dev"}},
+	}
+	stat := func(path string) (uint32, uint32, uint32, error) { return 0o440, 0, 0, nil }
+	b := (Collector{Root: root, Stat: stat, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["sudo.nopasswd_all"].Value != "1" {
+		t.Fatalf("expected 1 NOPASSWD:ALL rule, got %+v", obs["sudo.nopasswd_all"])
+	}
+	if obs["sudo.unsafe_env_keep"].Value != "1" {
+		t.Fatalf("expected 1 unsafe env_keep (LD_PRELOAD), got %+v", obs["sudo.unsafe_env_keep"])
+	}
+	if obs["sudo.use_pty"].Value != "true" || obs["sudo.logfile"].Value != "true" {
+		t.Fatalf("expected use_pty and logfile true: %+v %+v", obs["sudo.use_pty"], obs["sudo.logfile"])
+	}
+}
+
+func TestSudoCollectorPermissionDeniedStaysUnknown(t *testing.T) {
+	root := memReader{
+		errs: map[string]error{"etc/sudoers": fs.ErrPermission},
+	}
+	stat := func(path string) (uint32, uint32, uint32, error) { return 0o440, 0, 0, nil }
+	b := (Collector{Root: root, Stat: stat, HostID: "h1"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "sudo.nopasswd_all" && o.State != domain.Unknown {
+			t.Fatalf("unreadable sudoers must be Unknown, got %+v", o)
+		}
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/report"
 )
@@ -23,7 +24,7 @@ const fitAttempts = 4
 // Sizes are computed exactly without building the document, and the scope is
 // chosen from each file's measured contribution, so a reduction normally
 // needs a single additional analysis and bounded memory.
-func (e Engine) fitExport(collected, analyzed domain.Snapshot) (domain.Snapshot, error) {
+func (e Engine) fitExport(collected, analyzed domain.Snapshot, c config.Config) (domain.Snapshot, error) {
 	limit := e.ExportLimit
 	if limit <= 0 {
 		limit = report.MaxInput
@@ -63,7 +64,7 @@ func (e Engine) fitExport(collected, analyzed domain.Snapshot) (domain.Snapshot,
 	var candidate domain.Snapshot
 	for attempt := 0; attempt < fitAttempts; attempt++ {
 		candidate = reduceFiles(collected, protected, droppable[:keep], len(collected.Files))
-		if err = e.analyze(&candidate); err != nil {
+		if err = e.analyzeWithConfig(&candidate, c, nil); err != nil {
 			return candidate, err
 		}
 		if size, err = report.Size(candidate); err != nil || size <= budget || keep == 0 {
