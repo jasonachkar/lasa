@@ -14,99 +14,440 @@ type TerminalOptions struct {
 	Width           int
 	Color           bool
 	TrueColor       bool
+	ANSI256         bool
 	LightBackground bool
+	ASCII           bool
+	Plain           bool
 	Compact         bool
 	MinimumSeverity string
 	Limit           int
 }
 
-// RenderTerminal renders a report with the capabilities of its destination.
+var severityOrder = []string{"critical", "high", "medium", "low", "informational"}
+
+// RenderTerminal renders a scan report as a responsive static dashboard
+// (default/compact) or full evidence-backed breakdown (--verbose).
 func RenderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 	return renderTerminal(s, options)
 }
 
-type terminalReport struct {
-	strings.Builder
-	width  int
-	color  bool
-	accent string
-}
-
-var severityColors = map[string]string{
-	"critical":      "1;37;41",
-	"high":          "1;31",
-	"medium":        "1;33",
-	"low":           "1;36",
-	"informational": "1",
-}
-
-var severityOrder = []string{"critical", "high", "medium", "low", "informational"}
-
-func newTerminal(options TerminalOptions) *terminalReport {
-	width := options.Width
-	if width <= 0 {
-		width = 100
-	}
-	accent := "1;36"
-	if options.TrueColor {
-		accent = "1;38;2;110;222;202"
-		if options.LightBackground {
-			accent = "1;38;2;0;105;95"
-		}
-	}
-	return &terminalReport{width: min(180, max(20, width)), color: options.Color, accent: accent}
-}
-
 func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
-	t := newTerminal(options)
+	t := newTheme(options)
 	v := newView(s)
 	ids := ShortIDs(s.Findings)
-	t.header(s)
-	findings := t.findings(s, options)
+
+	var blocks []string
+	blocks = append(blocks, t.renderScanBanner(s))
+
+	totals := summarizeFindings(s.Findings)
+	blocks = append(blocks, t.renderOverviewPanels(s, totals))
+
+	matching, shown := selectFindings(s.Findings, options)
 	if options.Compact {
-		t.compactFindings(v, findings, ids)
-		t.compactDiagnostics(s)
-		t.section("Next steps")
-		t.wrapped("  ", "  ", "Use --verbose to read evidence and full diagnostics.")
-		t.wrapped("  ", "  ", "Save with --format json --output scan.json to inspect findings with lasa explain.")
-		return []byte(t.String())
+		blocks = append(blocks, t.renderFindingsDashboard(s, v, matching, shown, ids, options))
+		if pathPanel := t.renderRiskPathSummary(s, v, matching[:shown], ids); pathPanel != "" {
+			blocks = append(blocks, pathPanel)
+		}
+		if covPanel := t.renderCoverageSection("Collector coverage", s.Coverage, true); covPanel != "" {
+			blocks = append(blocks, covPanel)
+		}
+		if gapPanel := t.renderCompactGaps(s); gapPanel != "" {
+			blocks = append(blocks, gapPanel)
+		}
+		if recPanel := t.renderTopRecommendations(v, matching[:shown]); recPanel != "" {
+			blocks = append(blocks, recPanel)
+		}
+		blocks = append(blocks, t.renderNextSteps(s, matching[:shown], ids))
+		return []byte(strings.Join(nonEmpty(blocks), "\n\n") + "\n")
 	}
-	common := commonWarnings(findings)
+
+	// Verbose mode: full evidence-backed breakdown for every selected finding.
+	blocks = append(blocks, t.renderFindingsFilterSummary(s, matching, shown, options))
 	observations := make(map[string]domain.Observation, len(s.Observations))
 	for _, item := range s.Observations {
 		observations[item.ID] = item
 	}
-	for _, finding := range findings {
-		t.details(v, finding, ids[finding.ID], common)
-		if len(finding.Evidence) > 0 {
-			t.styled("1", "  ", "  ", "RECORDED EVIDENCE")
-		}
+	common := commonWarnings(matching[:shown])
+	for idx, finding := range matching[:shown] {
+		var fObs []domain.Observation
 		for _, id := range finding.Evidence {
-			if observation, ok := observations[id]; ok {
-				t.wrapped("    ", "      ", fmt.Sprintf("%s = %s · %s · %s", observation.Key, observation.Value, observation.State, observation.Source))
+			if o, ok := observations[id]; ok {
+				fObs = append(fObs, o)
 			}
 		}
+		blocks = append(blocks, t.renderVerboseFinding(s, v, finding, ids[finding.ID], idx+1, shown, fObs, common))
 	}
-	t.collectorCoverage("Collector coverage", s.Coverage)
-	t.gaps(s)
-	s.Findings = findings
-	t.notes(s)
-	return []byte(t.String())
+	if covPanel := t.renderCoverageSection("Collector coverage", s.Coverage, false); covPanel != "" {
+		blocks = append(blocks, covPanel)
+	}
+	if gapPanel := t.renderVerboseGaps(s); gapPanel != "" {
+		blocks = append(blocks, gapPanel)
+	}
+	if notePanel := t.renderCommonNotes(matching[:shown]); notePanel != "" {
+		blocks = append(blocks, notePanel)
+	}
+	return []byte(strings.Join(nonEmpty(blocks), "\n\n") + "\n")
 }
 
-func (t *terminalReport) header(s domain.Snapshot) {
-	t.styled(t.accent, "", "", "LASA "+scannerVersion(s)+" · Scan report")
-	line := fmt.Sprintf("%s profile · Scan %s", s.Profile, short(s.ScanID))
+// RenderExplanation renders one finding with all 11 operator questions answered
+// from saved evidence, plus its conditional attack-path diagram and collector coverage.
+func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domain.Observation, evaluations []domain.Evaluation, options TerminalOptions) []byte {
+	t := newTheme(options)
+	v := newView(s)
+
+	var blocks []string
+
+	// 1. Branded Finding Header Banner
+	meta := []kvPair{
+		{Label: "Rule", Value: fmt.Sprintf("%s v%s", Safe(f.RuleID), Safe(f.RuleVersion))},
+		{Label: "Priority", Value: fmt.Sprintf("%d/100 (score %s)", f.Priority, Safe(nonEmptyStr(f.ScoreVersion, "v1")))},
+		{Label: "Confidence", Value: Safe(f.Confidence)},
+		{Label: "Exposure", Value: Safe(v.exposure(f))},
+		{Label: "Fingerprint", Value: Safe(f.ID)},
+		{Label: "Scan", Value: fmt.Sprintf("%s (%s profile · %s)", short(s.ScanID), Safe(s.Profile), coverageStatus(s))},
+	}
+	if f.Suppressed {
+		status := "Suppressed"
+		if f.SuppressionReason != "" {
+			status += " — " + f.SuppressionReason
+		}
+		meta = append(meta, kvPair{Label: "Status", Value: status})
+	}
+	blocks = append(blocks, t.renderBanner("Finding Explanation · "+Safe(f.Title), scannerVersion(s), strings.ToUpper(f.Severity), meta))
+
+	// 2. What was detected & Affected resource
+	innerW := max(24, t.width-4)
+	if t.plain {
+		innerW = t.width
+	}
+	detectPairs := []kvPair{
+		{Label: "Affected", Value: v.subject(f)},
+	}
+	if why := v.why(f); why != "" {
+		detectPairs = append(detectPairs, kvPair{Label: "Observed", Value: why})
+	}
+	if f.Description != "" {
+		detectPairs = append(detectPairs, kvPair{Label: "What", Value: f.Description})
+	}
+	blocks = append(blocks, t.renderPanel("Detection & Affected Resource", "What was detected", t.renderKVList(detectPairs, innerW), t.width, t.border))
+
+	// 3. Supporting Evidence Table
+	blocks = append(blocks, t.renderEvidenceSection(observations))
+
+	// 4. Why it matters, Exploitable conditions, Impact & Unknowns
+	var contextPairs []kvPair
+	if len(f.Prerequisites) > 0 {
+		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: strings.Join(f.Prerequisites, "; ")})
+	} else if len(f.Path.EntryConditions) > 0 {
+		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: strings.Join(f.Path.EntryConditions, "; ")})
+	} else {
+		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: "Unknown (no specific prerequisites recorded)"})
+	}
+	if f.Path.ConditionalStep != "" {
+		contextPairs = append(contextPairs, kvPair{Label: "Scenario", Value: f.Path.ConditionalStep})
+	}
+	if f.Path.PotentialImpact != "" {
+		contextPairs = append(contextPairs, kvPair{Label: "Impact", Value: f.Path.PotentialImpact})
+	} else {
+		contextPairs = append(contextPairs, kvPair{Label: "Impact", Value: "Unknown (no separate impact statement recorded)"})
+	}
+	unknowns := append([]string(nil), f.Warnings...)
+	for _, o := range observations {
+		if o.State == domain.Unknown {
+			unknowns = append(unknowns, fmt.Sprintf("%s is unknown (%s)", o.Key, o.Source))
+		}
+	}
+	if len(unknowns) > 0 {
+		contextPairs = append(contextPairs, kvPair{Label: "Unknowns", Value: strings.Join(unknowns, " | ")})
+	} else {
+		contextPairs = append(contextPairs, kvPair{Label: "Unknowns", Value: "Upstream network controls and runtime exploitability are not proven by static metadata."})
+	}
+	if len(evaluations) > 0 {
+		evalParts := make([]string, 0, len(evaluations))
+		for _, e := range evaluations {
+			line := string(e.State)
+			if e.Reason != "" {
+				line += ": " + e.Reason
+			}
+			evalParts = append(evalParts, line)
+		}
+		contextPairs = append(contextPairs, kvPair{Label: "Evaluation", Value: strings.Join(evalParts, "; ")})
+	}
+	blocks = append(blocks, t.renderPanel("Risk Context & Unknowns", "Why it matters · conditions · impact", t.renderKVList(contextPairs, innerW), t.width, t.border))
+
+	// 5. Conditional Attack-Path Diagram
+	blocks = append(blocks, t.renderAttackPath(s, v, f, t.width))
+
+	// 6. Priority Calculation Breakdown
+	blocks = append(blocks, t.renderPriorityBreakdown(f, t.width))
+
+	// 7. Investigation, Remediation & Verification
+	blocks = append(blocks, t.renderInvestigationAndRemediation(v, f, t.width))
+
+	// 8. Relevant Collector Coverage
+	collectors := map[string]bool{}
+	for _, o := range observations {
+		collectors[o.Collector] = true
+	}
+	for _, name := range f.Coverage {
+		collectors[name] = true
+	}
+	var relevant []domain.Coverage
+	for _, c := range s.Coverage {
+		if collectors[c.Collector] {
+			relevant = append(relevant, c)
+		}
+	}
+	if len(relevant) == 0 {
+		relevant = s.Coverage
+	}
+	if covPanel := t.renderCoverageSection("Relevant collector coverage", relevant, false); covPanel != "" {
+		blocks = append(blocks, covPanel)
+	}
+
+	return []byte(strings.Join(nonEmpty(blocks), "\n\n") + "\n")
+}
+
+func (t uiTheme) renderScanBanner(s domain.Snapshot) string {
+	hostDesc := strings.TrimSpace(Safe(s.Host.Distribution))
+	osArch := strings.TrimSpace(Safe(s.Host.OS) + "/" + Safe(s.Host.Architecture))
+	if osArch == "/" {
+		osArch = "linux"
+	}
+	if hostDesc != "" {
+		hostDesc = hostDesc + " (" + osArch + ")"
+	} else {
+		hostDesc = osArch
+	}
+	if s.Host.Kernel != "" {
+		hostDesc += " · kernel " + Safe(s.Host.Kernel)
+	}
+
+	timing := Safe(s.Profile) + " profile"
 	if elapsed := scanDuration(s); elapsed != "" {
-		line += " · " + elapsed
+		timing += " · " + elapsed
 	}
 	if !s.Started.IsZero() {
-		line += " · " + s.Started.UTC().Format("02 Jan 2006 15:04 UTC")
+		timing += " · " + s.Started.UTC().Format("02 Jan 2006 15:04 UTC")
 	}
-	t.wrapped("", "", line)
-	t.field("Scope", scanScope(s))
-	t.field("Visibility", s.Host.Scope)
-	t.field("Coverage", coverageStatus(s))
+
+	meta := []kvPair{
+		{Label: "Host", Value: hostDesc},
+		{Label: "Profile", Value: timing},
+		{Label: "Scan ID", Value: short(s.ScanID)},
+		{Label: "Scope", Value: scanScope(s)},
+		{Label: "Visibility", Value: nonEmptyStr(s.Host.Scope, "Visible Linux namespaces")},
+	}
+	return t.renderBanner("Security Surface Report", scannerVersion(s), coverageStatus(s), meta)
+}
+
+func (t uiTheme) renderEvidenceSection(observations []domain.Observation) string {
+	if len(observations) == 0 {
+		return t.renderCallout("Supporting Evidence", t.warnFg, []string{
+			t.styled(t.muted, false, "No recorded observations were attached to this finding (evidence unavailable)."),
+		})
+	}
+	cols := []tableColumn{
+		{Header: "State", MinWidth: 8, MaxWidth: 14, Priority: 0},
+		{Header: "Kind", MinWidth: 8, MaxWidth: 9, Priority: 2},
+		{Header: "Key", MinWidth: 14, MaxWidth: 28, Weight: 2, Priority: 0, Wrap: true},
+		{Header: "Value", MinWidth: 12, MaxWidth: 36, Weight: 3, Priority: 1, Wrap: true},
+		{Header: "Source", MinWidth: 12, MaxWidth: 34, Weight: 2, Priority: 3, Wrap: true},
+	}
+	rows := make([]tableRow, 0, len(observations))
+	for _, o := range observations {
+		kind := "observed"
+		if o.Derived {
+			kind = "deduced"
+		}
+		stateStyled := t.styled(t.passFg, true, Safe(string(o.State)))
+		if o.State == domain.Unknown {
+			stateStyled = t.styled(t.warnFg, true, Safe(string(o.State)))
+		} else if o.State == domain.NotObserved {
+			stateStyled = t.styled(t.muted, false, Safe(string(o.State)))
+		}
+		src := Safe(o.Source)
+		if o.Collector != "" {
+			src = Safe(o.Collector) + ": " + src
+		}
+		rows = append(rows, tableRow{
+			Plain:  []string{Safe(string(o.State)), kind, Safe(o.Key), Safe(o.Value), src},
+			Styled: []string{stateStyled, "", "", "", ""},
+		})
+	}
+	header := t.sectionHeader("Supporting evidence", quantity(len(observations), "observation", "observations"))
+	return header + "\n" + t.renderTable(cols, rows, t.width)
+}
+
+func (t uiTheme) renderPriorityBreakdown(f domain.Finding, width int) string {
+	innerW := max(24, width-4)
+	if t.plain {
+		innerW = width
+	}
+	var lines []string
+	scoreVer := nonEmptyStr(f.ScoreVersion, "v1")
+	lines = append(lines, t.styled(t.text, true, fmt.Sprintf("Priority %d / 100", f.Priority))+
+		t.styled(t.muted, false, fmt.Sprintf("  %s  scoring %s  %s  prioritization index (not exploit probability)", t.glyphs.Dot, Safe(scoreVer), t.glyphs.Dot)))
+	if len(f.Factors) > 0 {
+		bars := make([]barRow, 0, len(f.Factors))
+		for _, factor := range f.Factors {
+			val := factor.Contribution
+			if val < 0 {
+				val = -val
+			}
+			col := t.brand
+			if factor.Contribution >= 30 {
+				col = t.highFg
+			} else if factor.Contribution >= 15 {
+				col = t.warnFg
+			}
+			bars = append(bars, barRow{
+				Label:   Safe(factor.Name),
+				Value:   val,
+				Max:     100,
+				Display: fmt.Sprintf("%+d", factor.Contribution),
+				Color:   col,
+			})
+		}
+		lines = append(lines, "")
+		lines = append(lines, t.renderBarChart(bars, innerW))
+		lines = append(lines, "")
+		for _, factor := range f.Factors {
+			if factor.Reason != "" {
+				for _, wl := range wrapLines(fmt.Sprintf("%s (%+d): %s", Safe(factor.Name), factor.Contribution, Safe(factor.Reason)), innerW-2) {
+					lines = append(lines, "  "+t.styled(t.muted, false, wl))
+				}
+			}
+		}
+	} else {
+		lines = append(lines, t.styled(t.muted, false, "No individual scoring factors recorded."))
+	}
+	return t.renderPanel("Priority Calculation", "Transparent factor breakdown", strings.Join(lines, "\n"), width, t.border)
+}
+
+func (t uiTheme) renderInvestigationAndRemediation(v view, f domain.Finding, width int) string {
+	innerW := max(24, width-4)
+	if t.plain {
+		innerW = width
+	}
+	investigate := investigationGuidance(v, f)
+	verify := verificationGuidance(v, f)
+	pairs := []kvPair{
+		{Label: "Investigate", Value: investigate},
+		{Label: "Remediation", Value: nonEmptyStr(f.Remediation, "Review the affected resource and apply least-privilege controls.")},
+		{Label: "Verify", Value: verify},
+	}
+	body := t.renderKVList(pairs, innerW)
+	if cmd := v.suggestion(f); cmd != "" {
+		// Commands are kept unwrapped on their own line so operators can copy them intact.
+		body += "\n\n" + t.styled(t.warnFg, true, "Review before running (LASA never executes remediation):") + "\n  " + t.styled(t.brandSub, true, cmd)
+	}
+	return t.renderPanel("Investigation, Remediation & Verification", "Operator guidance", body, width, t.border)
+}
+
+func (t uiTheme) renderVerboseFinding(s domain.Snapshot, v view, f domain.Finding, shortID string, index, total int, obs []domain.Observation, common map[string]bool) string {
+	innerW := max(24, t.width-4)
+	if t.plain {
+		innerW = t.width
+	}
+	subtitle := fmt.Sprintf("#%d/%d · ID %s · %s v%s · Priority %d/100 · %s confidence · %s exposure",
+		index, total, shortID, Safe(f.RuleID), Safe(f.RuleVersion), f.Priority, Safe(f.Confidence), Safe(v.exposure(f)))
+
+	var pairs []kvPair
+	pairs = append(pairs, kvPair{Label: "Severity", Value: t.severityBadge(f.Severity, false), Raw: true})
+	pairs = append(pairs, kvPair{Label: "Affected", Value: v.subject(f)})
+	if shortID != f.ID {
+		pairs = append(pairs, kvPair{Label: "Fingerprint", Value: f.ID})
+	}
+	if f.Suppressed {
+		st := "suppressed"
+		if f.SuppressionReason != "" {
+			st += ": " + f.SuppressionReason
+		}
+		pairs = append(pairs, kvPair{Label: "Status", Value: st})
+	}
+	if why := v.why(f); why != "" {
+		pairs = append(pairs, kvPair{Label: "Observed", Value: why})
+	}
+	if f.Description != "" && f.Description != f.Path.ConditionalStep {
+		pairs = append(pairs, kvPair{Label: "What", Value: f.Description})
+	}
+	if len(f.Prerequisites) > 0 {
+		pairs = append(pairs, kvPair{Label: "Conditions", Value: strings.Join(f.Prerequisites, "; ")})
+	}
+	if f.Path.ConditionalStep != "" {
+		pairs = append(pairs, kvPair{Label: "Scenario", Value: f.Path.ConditionalStep})
+	}
+	if f.Path.PotentialImpact != "" && f.Path.PotentialImpact != f.Description && f.Path.PotentialImpact != f.Path.ConditionalStep {
+		pairs = append(pairs, kvPair{Label: "Impact", Value: f.Path.PotentialImpact})
+	}
+	pairs = append(pairs, kvPair{Label: "Investigate", Value: investigationGuidance(v, f)})
+	pairs = append(pairs, kvPair{Label: "Remediation", Value: nonEmptyStr(f.Remediation, "Review and harden the affected resource.")})
+	pairs = append(pairs, kvPair{Label: "Verify", Value: verificationGuidance(v, f)})
+
+	for _, factor := range f.Factors {
+		pairs = append(pairs, kvPair{Label: "Score", Value: fmt.Sprintf("%+d %s · %s", factor.Contribution, factor.Name, factor.Reason)})
+	}
+	for _, w := range f.Warnings {
+		if !common[w] {
+			pairs = append(pairs, kvPair{Label: "Unknown", Value: w})
+		}
+	}
+
+	var sections []string
+	sections = append(sections, t.renderKVList(pairs, innerW))
+
+	if len(obs) > 0 {
+		var obsLines []string
+		obsLines = append(obsLines, t.styled(t.brand, true, "RECORDED EVIDENCE"))
+		for _, o := range obs {
+			tag := string(o.State)
+			if o.Derived {
+				tag += "/deduced"
+			}
+			line := fmt.Sprintf("%s = %s [%s · %s]", Safe(o.Key), Safe(o.Value), Safe(tag), Safe(o.Source))
+			for _, wl := range wrapLines(line, innerW-2) {
+				obsLines = append(obsLines, "  "+t.styled(t.muted, false, wl))
+			}
+		}
+		sections = append(sections, strings.Join(obsLines, "\n"))
+	}
+
+	// Include compact conditional attack path if edges or path details exist.
+	if len(f.Path.Edges) > 0 || len(f.Path.EntryConditions) > 0 {
+		subTheme := t
+		subTheme.width = innerW
+		sections = append(sections, subTheme.renderAttackPath(s, v, f, innerW))
+	}
+
+	borderCol := t.severityColor(f.Severity)
+	panel := t.renderPanelStyled(title(f), subtitle, strings.Join(sections, "\n\n"), t.width, borderCol, false)
+	if cmd := v.suggestion(f); cmd != "" {
+		// Keep copyable command unwrapped directly underneath the finding card
+		// so narrow terminals never clip or split the command inside the box.
+		panel += "\n" + t.styled(t.warnFg, true, "  Suggested command (review before running):") + "\n  " + t.styled(t.brandSub, true, cmd)
+	}
+	return panel
+}
+
+func investigationGuidance(v view, f domain.Finding) string {
+	if file, ok := v.files[f.Subject]; ok {
+		return fmt.Sprintf("Inspect ownership, permissions, ACLs and mount options on %s (for example with stat, getfacl and findmnt).", Safe(file.Path))
+	}
+	if p, ok := v.process[f.Subject]; ok {
+		return fmt.Sprintf("Inspect process %s (PID %d), its service unit, listening sockets and effective capabilities before changing runtime privileges.", Safe(nonEmptyStr(p.Executable, p.Name)), p.PID)
+	}
+	return "Review the recorded observations, service configuration and host access controls for the affected subject."
+}
+
+func verificationGuidance(v view, f domain.Finding) string {
+	if _, ok := v.files[f.Subject]; ok {
+		return "Re-run lasa scan and compare with lasa diff old.json new.json to confirm the finding resolves under complete filesystem coverage."
+	}
+	if _, ok := v.process[f.Subject]; ok {
+		return "Restart or reload the service if changed, re-run lasa scan, and verify resolution with lasa diff old.json new.json."
+	}
+	return "Re-run lasa scan after remediation and verify with lasa diff old.json new.json."
 }
 
 func scanScope(s domain.Snapshot) string {
@@ -166,234 +507,55 @@ func title(f domain.Finding) string {
 	return f.Title
 }
 
-func (t *terminalReport) details(v view, f domain.Finding, id string, common map[string]bool) {
-	t.WriteByte('\n')
-	t.wrapped(t.severity(f.Severity, 0)+"  ", "  ", f.Title)
-	t.field("ID", id+" (rule "+f.RuleID+" v"+f.RuleVersion+")")
-	if id != f.ID {
-		t.field("Fingerprint", f.ID)
+func nonEmptyStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
 	}
-	t.field("Affected", v.subject(f))
-	why := v.why(f)
-	t.field("Why", why)
-	if f.Description != why && f.Description != f.Path.ConditionalStep {
-		t.field("Description", f.Description)
-	}
-	if f.Suppressed {
-		status := "suppressed"
-		if f.SuppressionReason != "" {
-			status += ": " + f.SuppressionReason
-		}
-		t.field("Status", status)
-	}
-	t.field("Risk", f.Path.ConditionalStep)
-	if f.Path.PotentialImpact != "" && f.Path.PotentialImpact != f.Description && f.Path.PotentialImpact != f.Path.ConditionalStep {
-		t.field("Impact", f.Path.PotentialImpact)
-	}
-	t.field("Requires", strings.Join(f.Prerequisites, " "))
-	t.field("Fix", f.Remediation)
-	if cmd := v.suggestion(f); cmd != "" {
-		// Commands are never wrapped so they stay copyable; suggestion only
-		// offers paths that need no display escaping.
-		t.field("Suggested", "Review this command before running it.")
-		t.WriteString("  " + cmd + "\n")
-	}
-	t.field("Assessment", fmt.Sprintf("priority %d/100 · confidence %s · exposure %s", f.Priority, f.Confidence, v.exposure(f)))
-	for _, factor := range f.Factors {
-		t.field("Score", fmt.Sprintf("%+d %s · %s", factor.Contribution, factor.Name, factor.Reason))
-	}
-	for _, w := range f.Warnings {
-		if !common[w] {
-			t.field("Caveat", w)
+	return b
+}
+
+func nonEmpty(parts []string) []string {
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if strings.TrimSpace(p) != "" {
+			out = append(out, p)
 		}
 	}
+	return out
 }
 
-func (t *terminalReport) gaps(s domain.Snapshot) {
-	groups := groupDiagnostics(s.Diagnostics)
-	var gaps, expected []diagnosticGroup
-	for _, g := range groups {
-		if g.Expected {
-			expected = append(expected, g)
-		} else {
-			gaps = append(gaps, g)
-		}
-	}
-	if len(gaps) > 0 {
-		t.section("Collection gaps")
-		t.dim("  ", "  ", "Some checks could not be completed.")
-		for _, g := range gaps {
-			t.group(g, true)
-		}
-	}
-	if len(expected) > 0 {
-		t.section("Not inspected by design")
-		for _, g := range expected {
-			t.group(g, false)
-		}
-	}
-	if len(s.Diagnostics) > 0 {
-		t.section("Diagnostic details")
-		for _, d := range s.Diagnostics {
-			heading := d.Code + " · " + d.Component
-			if d.Operation != "" {
-				heading += " · " + d.Operation
-			}
-			t.styled("1", "  ", "  ", heading)
-			t.field("Target", d.Target)
-			t.field("Cause", d.Cause)
-			t.field("Requirement", d.Requirement)
-			t.field("Impact", d.Impact)
-			t.field("Action", d.Remediation)
-		}
-	}
-}
-
-func (t *terminalReport) group(g diagnosticGroup, action bool) {
-	examples := make([]string, len(g.Examples))
-	for i, e := range g.Examples {
-		examples[i] = Safe(e)
-	}
-	more := ""
-	if g.Count > len(g.Examples) {
-		more = ", …"
-	}
-	t.wrapped(fmt.Sprintf("  %-11s ", Safe(g.Component)), strings.Repeat(" ", 14), fmt.Sprintf("%d %s (e.g. %s%s)", g.Count, g.Summary, strings.Join(examples, ", "), more))
-	if action && g.Action != "" {
-		t.wrapped(strings.Repeat(" ", 14)+"→ ", strings.Repeat(" ", 16), g.Action)
-	}
-}
-
-func (t *terminalReport) notes(s domain.Snapshot) {
-	common := commonWarnings(s.Findings)
-	if len(common) == 0 {
-		return
-	}
-	t.section("Notes")
-	for _, f := range s.Findings {
-		for _, w := range f.Warnings {
-			if common[w] {
-				t.wrapped("  • ", "    ", w)
-				delete(common, w)
-			}
-		}
-	}
-}
-
-// RenderExplanation renders one finding with its recorded evidence and the
-// coverage of the collectors that supplied it.
-func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domain.Observation, evaluations []domain.Evaluation, options TerminalOptions) []byte {
-	t := newTerminal(options)
-	v := newView(s)
-	t.header(s)
-	t.details(v, f, f.ID, nil)
-	t.section("Recorded evidence")
-	for _, o := range observations {
-		t.wrapped("  ", "    ", fmt.Sprintf("%s = %s (%s, %s collector)", o.Key, o.Value, o.State, o.Collector))
-		t.dim("    ", "    ", "source "+o.Source+" · id "+o.ID)
-	}
-	if len(evaluations) > 0 {
-		t.section("Rule evaluation")
-		for _, e := range evaluations {
-			t.wrapped("  ", "    ", fmt.Sprintf("%s: %s", e.State, e.Reason))
-		}
-	}
-	collectors := map[string]bool{}
-	for _, o := range observations {
-		collectors[o.Collector] = true
-	}
-	var relevant []domain.Coverage
-	for _, c := range s.Coverage {
-		if collectors[c.Collector] {
-			relevant = append(relevant, c)
-		}
-	}
-	t.collectorCoverage("Coverage of these collectors", relevant)
-	return []byte(t.String())
-}
-
-func (t *terminalReport) collectorCoverage(title string, coverage []domain.Coverage) {
-	if len(coverage) == 0 {
-		return
-	}
-	t.section(title)
-	for _, c := range coverage {
-		status := "complete"
-		if !c.Complete {
-			status = "partial"
-		}
-		t.wrapped("  ", "    ", fmt.Sprintf("%s: %s · %d attempted, %d successful, %d skipped, %d not applicable, %d inconclusive", c.Collector, status, c.Attempted, c.Successful, c.Skipped, c.Unsupported, c.Inconclusive))
-	}
-}
-
-func (t *terminalReport) severity(sev string, width int) string {
-	text := strings.ToUpper(Safe(sev))
-	if width > 0 {
-		text = fmt.Sprintf("%-*s", width, text)
-	}
-	return t.style(severityColors[sev], text)
-}
-
-func (t *terminalReport) style(code, text string) string {
-	if t.color && code != "" {
-		return "\x1b[" + code + "m" + text + "\x1b[0m"
-	}
-	return text
-}
-
-func (t *terminalReport) section(title string) {
-	fmt.Fprintln(&t.Builder, "\n"+t.style("1", strings.ToUpper(title)))
-}
-
-func (t *terminalReport) field(label, value string) {
-	if value == "" {
-		return
-	}
-	if t.width < 50 {
-		fmt.Fprintln(&t.Builder, "  "+t.style("1", label))
-		t.wrapped("    ", "    ", value)
-		return
-	}
-	t.wrapped("  "+t.style("1", fmt.Sprintf("%-11s", label))+" ", "              ", value)
-}
-
-// dim wraps value and renders each line in the secondary style.
-func (t *terminalReport) dim(prefix, indent, value string) { t.wrapped(prefix, indent, value) }
-
-// styled wraps value and applies a formatter-owned style to each line.
-func (t *terminalReport) styled(code, prefix, indent, value string) {
-	var inner terminalReport
-	inner.width, inner.color = t.width, false
-	inner.wrapped(prefix, indent, value)
-	for _, line := range strings.SplitAfter(strings.TrimSuffix(inner.String(), "\n"), "\n") {
-		line = strings.TrimSuffix(line, "\n")
-		lead := len(line) - len(strings.TrimLeft(line, " "))
-		t.WriteString(line[:lead] + t.style(code, line[lead:]) + "\n")
-	}
-}
-
-// visible measures printed width, ignoring formatter-owned color escapes.
+// visible measures printed width, ignoring ANSI color escapes.
 func visible(s string) int {
 	return (displaywidth.Options{ControlSequences: true}).String(s)
 }
 
-// wrapped prefers word boundaries and keeps long values visible by splitting
-// them at rune boundaries. The continuation indent is the visible prefix width.
-func (t *terminalReport) wrapped(prefix, indent, value string) {
+// wrapLines wraps plain text at grapheme boundaries, preferring spaces, so no
+// line ever exceeds width display columns.
+func wrapLines(value string, width int) []string {
 	value = Safe(value)
-	width := max(2, t.width-max(visible(prefix), visible(indent)))
+	if width < 2 {
+		width = 2
+	}
+	if value == "" {
+		return []string{""}
+	}
+	var out []string
 	for {
 		end, next := len(value), len(value)
 		space, column, offset := -1, 0, 0
 		graphemes := displaywidth.StringGraphemes(value)
 		for graphemes.Next() {
 			cluster := graphemes.Value()
-			if column+graphemes.Width() > width {
+			gw := graphemes.Width()
+			if column+gw > width {
 				end, next = offset, offset
 				if cluster == " " {
 					next++
 				} else if space > 0 {
 					end, next = space, space+1
+				} else if offset == 0 {
+					// Single grapheme wider than width; take it to guarantee progress.
+					end, next = len(cluster), len(cluster)
 				}
 				break
 			}
@@ -401,14 +563,13 @@ func (t *terminalReport) wrapped(prefix, indent, value string) {
 				space = offset
 			}
 			offset += len(cluster)
-			column += graphemes.Width()
+			column += gw
 		}
-		t.WriteString(prefix)
-		t.WriteString(value[:end])
-		t.WriteByte('\n')
-		if next == len(value) {
-			return
+		out = append(out, value[:end])
+		if next >= len(value) {
+			break
 		}
-		value, prefix = value[next:], indent
+		value = value[next:]
 	}
+	return out
 }

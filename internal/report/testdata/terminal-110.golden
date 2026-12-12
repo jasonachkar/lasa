@@ -1,56 +1,97 @@
-LASA VERSION
-standard profile · Scan 01234567
-  Scope       1 process · 0 sockets · 1 file
-  Coverage    Partial
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ LASA VERSION · Security Surface Report                                                         ! PARTIAL │
+│ ────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Host     linux                                        Scope       1 process · 0 sockets · 1 file           │
+│ Profile  standard profile                             Visibility  Visible Linux namespaces                 │
+│ Scan ID  01234567                                                                                          │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-FINDINGS
-  2 total · 1 active · 1 suppressed
-  CRITICAL 0  HIGH 1  MEDIUM 0  LOW 1  INFORMATIONAL 0
-  Collection incomplete. Some findings may be missing.
+╭──────────────────────────────────╮ ╭──────────────────────────────────╮ ╭──────────────────────────────────╮
+│ ACTIVE FINDINGS                  │ │ PROCESSES                        │ │ SOCKETS                          │
+│ 1                                │ │ 1                                │ │ 0                                │
+│ 1 supp · 2 total                 │ │ 0 services                       │ │ 0 containers                     │
+╰──────────────────────────────────╯ ╰──────────────────────────────────╯ ╰──────────────────────────────────╯
+╭─────────────────────────────────────────────────────╮ ╭────────────────────────────────────────────────────╮
+│ FILES SCANNED                                       │ │ COVERAGE                                           │
+│ 1                                                   │ │ Partial                                            │
+│ 0 obs                                               │ │ 0/1 complete                                       │
+╰─────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────╯
 
-HIGH  Writable sudoers configuration
-  ID          aaaaaaaa (rule LASA-009 v1)
-  Fingerprint aaaaaaaa22222222
-  Affected    /etc/sudoers.d/evil
-  Why         mode 0666 (rw-rw-rw-), owner uid 1000, group gid 1000; writable by any local user and members of
-              group 1000
-  Description desc
-  Risk        An account can grant itself sudo.
-  Impact      Root access.
-  Fix         Restrict write access.\x1b[9m
-  Suggested   Review this command before running it.
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ SEVERITY DISTRIBUTION                                                    2 total · 1 active · 1 suppressed │
+│ ────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ CRITICAL  ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  0                                                          │
+│ HIGH      ████████████████████████████████████  1                                                          │
+│ MEDIUM    ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  0                                                          │
+│ LOW       ████████████████████████████████████  1                                                          │
+│ INFO      ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░  0                                                          │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+┃ FINDINGS SUMMARY                                                                                            
+┃ Collection incomplete: some checks were skipped or inconclusive, so additional findings may exist.          
+
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Writable sudoers configuration                                                                             │
+│ #1/2 · ID aaaaaaaa · LASA-009 v1 · Priority 81/100 · high confidence · n/a exposure                        │
+│ ────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Severity     HIGH                                                                                          │
+│ Affected     /etc/sudoers.d/evil                                                                           │
+│ Fingerprint  aaaaaaaa22222222                                                                              │
+│ Observed     mode 0666 (rw-rw-rw-), owner uid 1000, group gid 1000; writable by any local user and members │
+│              of group 1000                                                                                 │
+│ What         desc                                                                                          │
+│ Scenario     An account can grant itself sudo.                                                             │
+│ Impact       Root access.                                                                                  │
+│ Investigate  Inspect ownership, permissions, ACLs and mount options on /etc/sudoers.d/evil (for example    │
+│              with stat, getfacl and findmnt).                                                              │
+│ Remediation  Restrict write access.\x1b[9m                                                                 │
+│ Verify       Re-run lasa scan and compare with lasa diff old.json new.json to confirm the finding resolves │
+│              under complete filesystem coverage.                                                           │
+│ Unknown      ACL visibility is incomplete.                                                                 │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  Suggested command (review before running):
   sudo chmod go-w -- '/etc/sudoers.d/evil' && sudo visudo -cf '/etc/sudoers.d/evil'
-  Assessment  priority 81/100 · confidence high · exposure n/a
-  Caveat      ACL visibility is incomplete.
 
-LOW  Local listener
-  ID          bbbbbbbb (rule LASA-003 v1)
-  Fingerprint bbbbbbbb11111111
-  Affected    /usr/bin/redis (pid 812)
-  Why         effective uid 0; listens on tcp 0.0.0.0:6379; no seccomp filter; NoNewPrivs off
-  Status      suppressed: Reviewed exception
-  Assessment  priority 15/100 · confidence medium · exposure unknown
+╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ Local listener [suppressed]                                                                                │
+│ #2/2 · ID bbbbbbbb · LASA-003 v1 · Priority 15/100 · medium confidence · unknown exposure                  │
+│ ────────────────────────────────────────────────────────────────────────────────────────────────────────── │
+│ Severity     LOW                                                                                           │
+│ Affected     /usr/bin/redis (pid 812)                                                                      │
+│ Fingerprint  bbbbbbbb11111111                                                                              │
+│ Status       suppressed: Reviewed exception                                                                │
+│ Observed     effective uid 0; listens on tcp 0.0.0.0:6379; no seccomp filter; NoNewPrivs off               │
+│ Investigate  Inspect process /usr/bin/redis (PID 812), its service unit, listening sockets and effective   │
+│              capabilities before changing runtime privileges.                                              │
+│ Remediation  Review and harden the affected resource.                                                      │
+│ Verify       Restart or reload the service if changed, re-run lasa scan, and verify resolution with lasa   │
+│              diff old.json new.json.                                                                       │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
-COLLECTOR COVERAGE
-  filesystem: partial · 4 attempted, 3 successful, 0 skipped, 0 not applicable, 1 inconclusive
+COLLECTOR COVERAGE ────────────────────────────────────────────────────────────────────────────── 0/1 complete
+┌────────────┬───────────┬─────────┬──────┬──────┬───────────────────────────────────────────────────────────┐
+│ COLLECTOR  │ STATUS    │ CHECKED │   OK │ GAPS │ SCOPE                                                     │
+├────────────┼───────────┼─────────┼──────┼──────┼───────────────────────────────────────────────────────────┤
+│ filesystem │ ! PARTIAL │       4 │    3 │    1 │                                                           │
+└────────────┴───────────┴─────────┴──────┴──────┴───────────────────────────────────────────────────────────┘
 
-COLLECTION GAPS
-  Some checks could not be completed.
-  process     2 unreadable (permission denied) (e.g. /proc/1/fd, /proc/2/fd)
-              → Run the deep profile.
+┃ COLLECTION GAPS                                                                                             
+┃ 2 diagnostics across 1 group                                                                                
+┃ process: 2 unreadable (permission denied) (e.g. /proc/1/fd, /proc/2/fd)                                     
+┃   ▸ Run the deep profile.                                                                                   
 
-NOT INSPECTED BY DESIGN
-  filesystem  1 symbolic links not followed (by design) (e.g. /usr/bin/awk)
+┃ NOT INSPECTED BY DESIGN                                                                                     
+┃ 1 diagnostic across 1 group                                                                                 
+┃ filesystem: 1 symbolic links not followed (by design) (e.g. /usr/bin/awk)                                   
 
-DIAGNOSTIC DETAILS
-  PERMISSION_DENIED · process
-  Target      /proc/1/fd
-  Action      Run the deep profile.
-  PERMISSION_DENIED · process
-  Target      /proc/2/fd
-  Action      Run the deep profile.
-  SYMLINK_NOT_FOLLOWED · filesystem
-  Target      /usr/bin/awk
+DIAGNOSTIC DETAILS ───────────────────────────────────────────────────────────────────────────────── 3 entries
+┌──────────────────────┬────────────┬────────────────────────┬───────────────────────────────────────────────┐
+│ CODE                 │ COMPONENT  │ TARGET                 │ CAUSE & ACTION                                │
+├──────────────────────┼────────────┼────────────────────────┼───────────────────────────────────────────────┤
+│ PERMISSION_DENIED    │ process    │ /proc/1/fd             │ Action: Run the deep profile.                 │
+│ PERMISSION_DENIED    │ process    │ /proc/2/fd             │ Action: Run the deep profile.                 │
+│ SYMLINK_NOT_FOLLOWED │ filesystem │ /usr/bin/awk           │                                               │
+└──────────────────────┴────────────┴────────────────────────┴───────────────────────────────────────────────┘
 
-NOTES
-  • Conditional scenario: no vulnerability, successful compromise, or exploitation has been established.
+┃ SHARED CAVEATS                                                                                              
+┃ ▸ Conditional scenario: no vulnerability, successful compromise, or exploitation has been established.      

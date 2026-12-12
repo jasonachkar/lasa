@@ -41,9 +41,46 @@ const (
 	ScanEvaluating
 )
 
+// ScanEventStatus reports real lifecycle transitions for collectors and analysis phases.
+type ScanEventStatus string
+
+const (
+	EventStarted   ScanEventStatus = "started"
+	EventCompleted ScanEventStatus = "completed"
+	EventPartial   ScanEventStatus = "partial"
+	EventFailed    ScanEventStatus = "failed"
+)
+
+// ScanEvent carries actual collector or phase lifecycle progress without
+// inventing percentages or unmeasured work totals.
+type ScanEvent struct {
+	Phase      ScanPhase
+	Name       string // collector ID (process, network, kernel, identity, filesystem, sensor) or "correlate"/"evaluate"
+	Status     ScanEventStatus
+	Attempted  int
+	Successful int
+	Gaps       int
+	Detail     string
+	Elapsed    time.Duration
+}
+
 // ScanWithProgress reports phase changes. The callback should return promptly
 // because collection has the same deadline as Scan.
 func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progress func(ScanPhase)) (domain.Snapshot, error) {
+	if progress == nil {
+		return e.ScanWithEvents(parent, c, nil)
+	}
+	var last ScanPhase
+	return e.ScanWithEvents(parent, c, func(ev ScanEvent) {
+		if ev.Phase != 0 && ev.Phase != last {
+			last = ev.Phase
+			progress(ev.Phase)
+		}
+	})
+}
+
+// ScanWithEvents reports real collector and evaluation lifecycle events.
+func (e Engine) ScanWithEvents(parent context.Context, c config.Config, onEvent func(ScanEvent)) (domain.Snapshot, error) {
 	s := domain.Snapshot{}
 	if err := c.Validate(); err != nil {
 		return s, fmt.Errorf("CONFIG_INVALID: %w", err)
@@ -57,10 +94,15 @@ func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progre
 	if _, err := rand.Read(id[:]); err != nil {
 		return s, fmt.Errorf("scan identity entropy: %w", err)
 	}
-	s = domain.Snapshot{Schema: domain.SchemaVersion, ScannerVersion: domain.Version, ScanID: hex.EncodeToString(id[:]), Started: time.Now().UTC(), Profile: c.Profile, Host: e.Host, Complete: len(e.Diagnostics) == 0, Diagnostics: append([]domain.Diagnostic(nil), e.Diagnostics...)}
-	if progress != nil {
-		progress(ScanCollecting)
+	started := time.Now().UTC()
+	s = domain.Snapshot{Schema: domain.SchemaVersion, ScannerVersion: domain.Version, ScanID: hex.EncodeToString(id[:]), Started: started, Profile: c.Profile, Host: e.Host, Complete: len(e.Diagnostics) == 0, Diagnostics: append([]domain.Diagnostic(nil), e.Diagnostics...)}
+	emit := func(ev ScanEvent) {
+		if onEvent != nil {
+			ev.Elapsed = time.Since(started)
+			onEvent(ev)
+		}
 	}
+	emit(ScanEvent{Phase: ScanCollecting, Name: "collect", Status: EventStarted})
 	for _, stage := range e.Stages {
 		collectors := stage(&s)
 		if len(collectors) > 8 {
@@ -69,8 +111,31 @@ func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progre
 		results := make(chan domain.Batch, len(collectors))
 		var wg sync.WaitGroup
 		for _, source := range collectors {
+			desc := source.Descriptor()
+			emit(ScanEvent{Phase: ScanCollecting, Name: desc.ID, Status: EventStarted})
 			wg.Add(1)
-			go func(source collector.Collector) { defer wg.Done(); results <- source.Collect(ctx) }(source)
+			go func(source collector.Collector, name string) {
+				defer wg.Done()
+				b := source.Collect(ctx)
+				status := EventCompleted
+				if !b.Coverage.Complete {
+					if b.Coverage.Successful == 0 && b.Coverage.Attempted > 0 {
+						status = EventFailed
+					} else {
+						status = EventPartial
+					}
+				}
+				emit(ScanEvent{
+					Phase:      ScanCollecting,
+					Name:       name,
+					Status:     status,
+					Attempted:  b.Coverage.Attempted,
+					Successful: b.Coverage.Successful,
+					Gaps:       b.Coverage.Skipped + b.Coverage.Inconclusive,
+					Detail:     collectorProgressDetail(name, b),
+				})
+				results <- b
+			}(source, desc.ID)
 		}
 		wg.Wait()
 		close(results)
@@ -88,9 +153,7 @@ func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progre
 		s.Diagnostics = append(s.Diagnostics, diagnostics.New("scan", "collect", s.ScanID, ctx.Err()))
 	}
 	s.Completed = time.Now().UTC()
-	if progress != nil {
-		progress(ScanEvaluating)
-	}
+	emit(ScanEvent{Phase: ScanEvaluating, Name: "correlate", Status: EventStarted})
 	for i := range s.RuntimeEvents {
 		e := &s.RuntimeEvents[i]
 		for _, p := range s.Processes {
@@ -101,7 +164,7 @@ func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progre
 		}
 	}
 	collected := cloneCollected(s)
-	if err := e.analyze(&s); err != nil {
+	if err := e.analyzeWithEvents(&s, emit); err != nil {
 		return s, err
 	}
 	// s is not referenced after this call, so the full analysis can be
@@ -114,13 +177,62 @@ func (e Engine) ScanWithProgress(parent context.Context, c config.Config, progre
 	return fitted, nil
 }
 
+func collectorProgressDetail(name string, b domain.Batch) string {
+	switch name {
+	case "process":
+		return fmt.Sprintf("%d processes", len(b.Processes))
+	case "network":
+		return fmt.Sprintf("%d sockets", len(b.Sockets))
+	case "filesystem":
+		return fmt.Sprintf("%d files", len(b.Files))
+	case "kernel":
+		return fmt.Sprintf("%d controls", len(b.Controls))
+	case "identity":
+		return fmt.Sprintf("%d observations", len(b.Observations))
+	case "sensor":
+		return fmt.Sprintf("%d events", len(b.RuntimeEvents))
+	default:
+		if b.Coverage.Successful > 0 {
+			return fmt.Sprintf("%d checked", b.Coverage.Successful)
+		}
+		return ""
+	}
+}
+
 // analyze derives graph relationships and evaluates rules over collected
 // evidence. It is deterministic for a given collected snapshot.
 func (e Engine) analyze(s *domain.Snapshot) error {
+	return e.analyzeWithEvents(s, nil)
+}
+
+func (e Engine) analyzeWithEvents(s *domain.Snapshot, emit func(ScanEvent)) error {
 	if _, err := graph.Build(s); err != nil {
+		if emit != nil {
+			emit(ScanEvent{Phase: ScanEvaluating, Name: "correlate", Status: EventFailed})
+		}
 		return fmt.Errorf("GRAPH_INVALID: %w", err)
 	}
+	if emit != nil {
+		emit(ScanEvent{
+			Phase:      ScanEvaluating,
+			Name:       "correlate",
+			Status:     EventCompleted,
+			Successful: len(s.Graph.Nodes),
+			Detail:     fmt.Sprintf("%d nodes, %d edges", len(s.Graph.Nodes), len(s.Graph.Edges)),
+		})
+		emit(ScanEvent{Phase: ScanEvaluating, Name: "evaluate", Status: EventStarted})
+	}
 	correlation.Evaluate(s, e.Rules)
+	if emit != nil {
+		emit(ScanEvent{
+			Phase:      ScanEvaluating,
+			Name:       "evaluate",
+			Status:     EventCompleted,
+			Attempted:  len(e.Rules),
+			Successful: len(s.Findings),
+			Detail:     fmt.Sprintf("%d findings from %d rules", len(s.Findings), len(e.Rules)),
+		})
+	}
 	sort.Slice(s.Diagnostics, func(i, j int) bool {
 		a, b := s.Diagnostics[i], s.Diagnostics[j]
 		return a.Component+a.Target+a.Operation+a.Code < b.Component+b.Target+b.Operation+b.Code

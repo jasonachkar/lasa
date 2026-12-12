@@ -54,12 +54,12 @@ func TestInteractiveCommands(t *testing.T) {
 		want []string
 	}{
 		{"help", []string{"--help"}, []string{"USAGE", "COMMANDS", "EXAMPLES"}},
-		{"scan help", []string{"scan", "--help"}, []string{"--min-severity", "--limit", "GLOBAL OPTIONS"}},
+		{"scan help", []string{"scan", "--help"}, []string{"--min-severity", "--limit", "--interactive", "GLOBAL OPTIONS"}},
 		{"version", []string{"version"}, []string{"LASA", domain.Version}},
-		{"doctor", []string{"doctor"}, []string{"LASA", "openat2", "environment"}},
-		{"report", []string{"report", "--input", snapshot, "--verbose", "--min-severity", "high"}, []string{"Filter", "RECORDED EVIDENCE", "LASA-009"}},
-		{"explain", []string{"explain", "LASA-009", "--report", snapshot}, []string{"RECORDED EVIDENCE", "RULE EVALUATION", "COVERAGE OF THESE COLLECTORS"}},
-		{"diff", []string{"diff", snapshot, snapshot, "--format", "terminal"}, []string{"CONTINUING", "0 unknown"}},
+		{"doctor", []string{"doctor"}, []string{"LASA", "openat2", "environment", "REQUIRED PREREQUISITES"}},
+		{"report", []string{"report", "--input", snapshot, "--verbose", "--min-severity", "high"}, []string{"Display filter", "RECORDED EVIDENCE", "LASA-009"}},
+		{"explain", []string{"explain", "LASA-009", "--report", snapshot}, []string{"SUPPORTING EVIDENCE", "CONDITIONAL ATTACK PATH", "PRIORITY CALCULATION", "RELEVANT COLLECTOR COVERAGE"}},
+		{"diff", []string{"diff", snapshot, snapshot, "--format", "terminal"}, []string{"CONTINUING", "UNKNOWN"}},
 		{"list", []string{"rules", "list", "--rules", packPath}, []string{"RULE CATALOG", "LOCAL-001"}},
 		{"validate", []string{"rules", "validate", packPath}, []string{"VALID", "LOCAL-001"}},
 		{"predicates", []string{"rules", "predicates"}, []string{"PREDICATE CATALOG", "network.potential"}},
@@ -71,7 +71,7 @@ func TestInteractiveCommands(t *testing.T) {
 					t.Fatal(err)
 				}
 			})
-			if !strings.Contains(text, "\x1b[1;38;2;0;105;95m") {
+			if !strings.Contains(text, "\x1b[1;38;2;3;105;161m") {
 				t.Fatalf("missing light-terminal true color in %q", text)
 			}
 			for _, want := range tc.want {
@@ -98,7 +98,7 @@ func TestErrorsOnInteractiveTerminal(t *testing.T) {
 			}
 			WriteCommandError(cmd, err)
 		})
-		if !strings.Contains(text, "LASA · Command failed") || !strings.Contains(text, "NEXT STEP") || strings.Contains(text, "\x1b") {
+		if !strings.Contains(text, "Command failed") || !strings.Contains(text, "NEXT STEP") || strings.Contains(text, "\x1b") {
 			t.Fatalf("unexpected terminal diagnostic: %s", text)
 		}
 	}

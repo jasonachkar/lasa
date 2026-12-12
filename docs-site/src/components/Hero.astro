@@ -6,7 +6,11 @@ import demo from '../assets/scan-demo.txt?raw';
 const { entry } = Astro.locals.starlightRoute;
 const isHome = entry.id === '';
 const base = import.meta.env.BASE_URL;
-const lines = demo.trimEnd().split('\n');
+const docsVersion = process.env.LASA_DOCS_VERSION || '';
+const renderedDemo = docsVersion
+  ? demo.replace(/LASA 0\.1\.0-dev/g, `LASA ${docsVersion}`)
+  : demo.replace(/LASA 0\.1\.0-dev/g, 'LASA');
+const lines = renderedDemo.trimEnd().split('\n');
 ---
 
 {isHome ? (
@@ -16,14 +20,14 @@ const lines = demo.trimEnd().split('\n');
       <p class="tagline">{entry.data.hero?.tagline}</p>
       <div class="lasa-hero-actions">
         <LinkButton href={base + 'installation/'} variant="primary" icon="right-arrow">Run your first scan</LinkButton>
-        <LinkButton href={base + 'cli-reference/'} variant="secondary">CLI reference</LinkButton>
+        <LinkButton href={base + 'deep-scan/'} variant="secondary">Deep scan guide</LinkButton>
       </div>
       <p class="lasa-platform">Linux AMD64 and ARM64 · Runs locally</p>
     </div>
     <figure class="lasa-demo" aria-label="Terminal example">
-      <figcaption><span>Terminal</span><span>Isolated scan excerpt</span></figcaption>
+      <figcaption><span>Terminal</span><span>Generated from LASA fixture</span></figcaption>
       <pre tabindex="0" aria-label="Excerpt from a LASA scan"><code>{lines.map((line, index) =>
-        <span class:list={{ command: index === 0, status: /^\s*(HIGH|FINDINGS|Coverage)/.test(line) }}>{line + '\n'}</span>
+        <span class:list={{ command: index === 0, status: /^\s*│\s*(CRIT|HIGH|SEVERITY|ACTIVE FINDINGS|COVERAGE)/.test(line) }}>{line + '\n'}</span>
       )}</code></pre>
     </figure>
   </div>

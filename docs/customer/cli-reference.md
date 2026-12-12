@@ -6,7 +6,7 @@
 
 Run `lasa --help` or `lasa COMMAND --help` for command options. Fatal errors go to stderr. Use `--diagnostics-format json` for structured errors. Text errors include a code, the cause and a next step when available.
 
-`--color auto|always|never` controls terminal color. The default honors `NO_COLOR` and `TERM=dumb`. By default, reports go to stdout. Use `--output` to write a private file. Commands that read a saved report accept `-` for standard input.
+`--color auto|always|never` controls terminal color. The default honors `NO_COLOR` and `TERM=dumb`. Pass `--plain` to disable terminal borders, colors and interactive styling even on a TTY. By default, reports go to stdout. Use `--output` to write a private file. Commands that read a saved report accept `-` for standard input.
 
 Packages install the `lasa(1)` manual page and bash, zsh and fish completions. With other installation methods, generate completions yourself:
 
@@ -27,16 +27,17 @@ lasa scan --format sarif --output host.sarif --fail-on high
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--profile` | `standard` | `standard`, `deep`, `container`, `sensor` |
-| `--timeout` | `30s` | Cooperative collection deadline, 1ms through 24h |
-| `--workers` | `4` | Process collection workers, 1–32 |
-| `--max-processes` | `4096` | Visible PID inspection budget, maximum 65,536 |
-| `--max-fds` | `512` | Descriptors inspected per PID, maximum 65,536 |
-| `--max-files` | `4096` | File metadata budget, maximum 100,000 |
-| `--roots` | See privacy guide | Comma-separated explicit metadata roots, replaces defaults; relative paths are resolved against the working directory |
+| `--profile` | `standard` | `standard`, `deep` (requires euid 0), `container`, `sensor` |
+| `--timeout` | `30s` (`2m` deep) | Cooperative collection deadline, 1ms through 24h |
+| `--workers` | `4` (`8` deep) | Process collection workers, 1–32 |
+| `--max-processes` | `4096` (`16384` deep) | Visible PID inspection budget, maximum 65,536 |
+| `--max-fds` | `512` (`2048` deep) | Descriptors inspected per PID, maximum 65,536 |
+| `--max-files` | `4096` (`16384` deep) | File metadata budget, maximum 100,000 |
+| `--roots` | 11 standard / 24 deep | Comma-separated explicit metadata roots, replaces profile defaults; relative paths are resolved against the working directory |
 | `--sensor-duration` | `3s` | Optional event window, 1ms–10m, only used by sensor profile |
 | `--format` | `terminal` | `terminal`, `json`, `html`, `sarif` |
-| `--verbose` | false | Full terminal report with evidence, risk, remediation commands and diagnostic groups |
+| `--interactive` (`-i`) | false | Launch the keyboard-driven terminal findings explorer after scanning (requires interactive TTY) |
+| `--verbose` | false | Full terminal report with evidence, attack-path diagrams, risk factors, remediation commands and diagnostic groups |
 | `--min-severity` | all | Show findings at or above this severity in the terminal report. Applies to compact and verbose output. |
 | `--limit` | 20 compact, unlimited verbose | Maximum findings to display. Use `--limit 0` to display all matching findings. |
 | `--output` | stdout | Atomic private destination; existing regular files are replaced. The directory must be owned by you or root, or, for a scan run with sudo, by the invoking user (the report is then assigned to that user) |
@@ -106,6 +107,7 @@ lasa diff before.json after.json --fail-on-new high
 ## `lasa report --input <path> --format <format>`
 
 ```sh
+lasa report --input host.report.json --interactive
 lasa report --input host.report.json --verbose
 lasa report --input host.report.json --min-severity high --limit 0
 lasa report --input host.report.json --format html --output host.report.html

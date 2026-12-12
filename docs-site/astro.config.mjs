@@ -35,9 +35,24 @@ export default defineConfig({
         { label: 'Product guide', slug: 'product-guide' },
         { label: 'Install LASA', slug: 'installation' },
       ] },
-      { label: 'Use LASA', items: [
+      { label: 'Scanning', items: [
+        { label: 'Standard scan', slug: 'standard-scan' },
+        { label: 'Deep scan', slug: 'deep-scan' },
+        { label: 'Container scan', slug: 'container-scan' },
+        { label: 'Runtime sensor', slug: 'runtime-sensor' },
+        { label: 'Custom scan configuration', slug: 'custom-scan-configuration' },
+      ] },
+      { label: 'Investigating findings', items: [
+        { label: 'Understanding findings', slug: 'results' },
+        { label: 'Interactive explorer', slug: 'interactive-explorer' },
+        { label: 'Attack-path visualization', slug: 'attack-path-visualization' },
+        { label: 'Risk scoring', slug: 'risk-scoring' },
+        { label: 'Evidence and explanations', slug: 'evidence-and-explanations' },
+        { label: 'Comparing snapshots', slug: 'comparing-snapshots' },
+        { label: 'Exporting reports', slug: 'exporting-reports' },
+      ] },
+      { label: 'Operate and extend', items: [
         { label: 'CLI reference', slug: 'cli-reference' },
-        { label: 'Understand results', slug: 'results' },
         { label: 'Operate and deploy', slug: 'operations' },
         { label: 'Write custom rules', slug: 'custom-rules' },
         { label: 'Troubleshoot', slug: 'troubleshooting' },

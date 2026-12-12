@@ -248,13 +248,11 @@ func renderUpdateApply(c *cobra.Command, check update.CheckResult, applied updat
 }
 
 func buildUpdateSections(res update.CheckResult, dryRun bool) []report.TerminalSection {
-	overview := report.TerminalSection{
-		Title: "Installation",
-		Items: []report.TerminalItem{
-			{Title: "Installed version", Detail: res.CurrentVersion, Status: updateStatusBadge(res.Status)},
-			{Title: "Installation method", Detail: fmt.Sprintf("%s · %s", res.Installation.Method, res.Installation.ResolvedPath)},
-			{Title: "Architecture", Detail: fmt.Sprintf("%s/%s", res.Installation.OS, res.Installation.Arch)},
-		},
+	rows := [][]string{
+		{"Status", updateStatusBadge(res.Status), string(res.Status)},
+		{"Installed version", "INFO", res.CurrentVersion},
+		{"Installation method", "INFO", fmt.Sprintf("%s · %s", res.Installation.Method, res.Installation.ResolvedPath)},
+		{"Architecture", "INFO", fmt.Sprintf("%s/%s", res.Installation.OS, res.Installation.Arch)},
 	}
 	if res.AvailableVersion != "" {
 		detail := res.AvailableVersion
@@ -264,7 +262,7 @@ func buildUpdateSections(res update.CheckResult, dryRun bool) []report.TerminalS
 		if res.MetadataCached {
 			detail += " (cached metadata)"
 		}
-		overview.Items = append(overview.Items, report.TerminalItem{Title: "Available version", Detail: detail})
+		rows = append(rows, []string{"Available version", updateStatusBadge(res.Status), detail})
 	}
 	if res.ReleaseSummary != "" || res.ReleaseNotesURL != "" {
 		summary := res.ReleaseSummary
@@ -274,7 +272,16 @@ func buildUpdateSections(res update.CheckResult, dryRun bool) []report.TerminalS
 			}
 			summary += res.ReleaseNotesURL
 		}
-		overview.Items = append(overview.Items, report.TerminalItem{Title: "Release notes", Detail: summary})
+		rows = append(rows, []string{"Release notes", "INFO", summary})
+	}
+
+	overview := report.TerminalSection{
+		Title: "Installation & Update Status",
+		Table: &report.TerminalTable{
+			Headers:   []string{"Property", "State", "Detail"},
+			Rows:      rows,
+			StatusCol: 1,
+		},
 	}
 
 	sections := []report.TerminalSection{overview}

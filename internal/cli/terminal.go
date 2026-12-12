@@ -9,6 +9,7 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/report"
+	"github.com/jasonachkar/lasa/internal/tui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sys/unix"
@@ -16,7 +17,7 @@ import (
 
 func renderReport(c *cobra.Command, snapshot domain.Snapshot, format, output string) ([]byte, error) {
 	if format == "terminal" {
-		options := report.TerminalOptions{}
+		options := report.TerminalOptions{Plain: true}
 		if output == "" {
 			options = terminalOptions(c)
 		}
@@ -33,10 +34,29 @@ func renderReport(c *cobra.Command, snapshot domain.Snapshot, format, output str
 }
 
 // terminalOptions adapts layout to the destination. --color=auto colors only
-// a terminal and honors NO_COLOR and TERM=dumb; always and never override.
+// a terminal and honors NO_COLOR and TERM=dumb; --plain disables borders and
+// colors explicitly.
 func terminalOptions(c *cobra.Command) report.TerminalOptions {
 	mode, _ := c.Flags().GetString("color")
-	return terminalAppearance(c.OutOrStdout(), mode)
+	plain, _ := c.Flags().GetBool("plain")
+	opts := terminalAppearance(c.OutOrStdout(), mode)
+	if plain {
+		opts.Plain = true
+		opts.Color = false
+		opts.ASCII = true
+	}
+	return opts
+}
+
+func tuiOptions(c *cobra.Command) tui.Options {
+	opts := terminalOptions(c)
+	return tui.Options{
+		Color:           opts.Color,
+		TrueColor:       opts.TrueColor,
+		ANSI256:         opts.ANSI256,
+		LightBackground: opts.LightBackground,
+		ASCII:           opts.ASCII,
+	}
 }
 
 func terminalAppearance(w io.Writer, mode string) report.TerminalOptions {
@@ -45,22 +65,62 @@ func terminalAppearance(w io.Writer, mode string) report.TerminalOptions {
 	if tty {
 		options.Width = width
 	}
+	term := strings.ToLower(os.Getenv("TERM"))
+	dumb := term == "dumb"
 	switch mode {
 	case "always":
 		options.Color = true
 	case "never":
 	default:
-		options.Color = tty && os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb"
+		options.Color = tty && os.Getenv("NO_COLOR") == "" && !dumb
 	}
-	palette := strings.Split(os.Getenv("COLORFGBG"), ";")
-	background, err := strconv.Atoi(palette[len(palette)-1])
+
+	// Non-TTY destinations default to clean plain text unless --color=always was
+	// explicitly requested (for example piping into `less -R`).
+	if !tty && mode != "always" {
+		options.Plain = true
+	}
+
 	colorTerm := strings.ToLower(os.Getenv("COLORTERM"))
-	options.TrueColor = err == nil && (colorTerm == "truecolor" || colorTerm == "24bit")
-	options.LightBackground = background == 7 || background >= 9 && background <= 15 || background >= 244
+	options.TrueColor = colorTerm == "truecolor" || colorTerm == "24bit" || strings.HasSuffix(term, "-direct")
+	options.ANSI256 = options.TrueColor || strings.Contains(term, "256color")
+
+	if theme := strings.ToLower(strings.TrimSpace(os.Getenv("LASA_THEME"))); theme == "light" {
+		options.LightBackground = true
+	} else if fgbg := os.Getenv("COLORFGBG"); fgbg != "" {
+		palette := strings.Split(fgbg, ";")
+		if background, err := strconv.Atoi(palette[len(palette)-1]); err == nil {
+			options.LightBackground = background == 7 || background >= 9 && background <= 15 || background >= 244
+		}
+	}
+
+	options.ASCII = dumb || isASCIILocale()
 	return options
 }
 
+func isASCIILocale() bool {
+	for _, key := range []string{"LC_ALL", "LC_CTYPE", "LANG"} {
+		val := strings.TrimSpace(os.Getenv(key))
+		if val == "" {
+			continue
+		}
+		upper := strings.ToUpper(val)
+		if strings.Contains(upper, "UTF-8") || strings.Contains(upper, "UTF8") {
+			return false
+		}
+		if upper == "C" || upper == "POSIX" {
+			return true
+		}
+		return false
+	}
+	return false
+}
+
 func interactive(c *cobra.Command) bool {
+	plain, _ := c.Flags().GetBool("plain")
+	if plain {
+		return false
+	}
 	_, tty := terminalWidth(c.OutOrStdout())
 	return tty && os.Getenv("TERM") != "dumb"
 }
@@ -75,15 +135,26 @@ func terminalHelp(c *cobra.Command, fallback func(*cobra.Command, []string), arg
 		fallback(c, args)
 		return
 	}
-	usage := report.TerminalSection{Title: "Usage", Items: []report.TerminalItem{{Title: c.UseLine()}}}
-	subcommands := report.TerminalSection{Title: "Commands"}
+	usage := report.TerminalSection{
+		Title: "Usage",
+		Items: []report.TerminalItem{{Title: c.UseLine(), Copyable: true}},
+	}
+	var cmdRows [][]string
 	for _, command := range c.Commands() {
 		if command.IsAvailableCommand() {
-			subcommands.Items = append(subcommands.Items, report.TerminalItem{Title: command.Name(), Detail: command.Short})
+			cmdRows = append(cmdRows, []string{command.Name(), command.Short})
 		}
 	}
-	flags := func(title string, set *pflag.FlagSet) report.TerminalSection {
-		section := report.TerminalSection{Title: title}
+	var sections []report.TerminalSection
+	sections = append(sections, usage)
+	if len(cmdRows) > 0 {
+		sections = append(sections, report.TerminalSection{
+			Title: "Commands",
+			Table: &report.TerminalTable{Headers: []string{"Command", "Description"}, Rows: cmdRows, StatusCol: -1},
+		})
+	}
+	flagsSection := func(title string, set *pflag.FlagSet) *report.TerminalSection {
+		var rows [][]string
 		set.VisitAll(func(flag *pflag.Flag) {
 			if flag.Hidden || flag.Deprecated != "" {
 				return
@@ -99,18 +170,35 @@ func terminalHelp(c *cobra.Command, fallback func(*cobra.Command, []string), arg
 			if flag.DefValue != "" && flag.DefValue != "false" && flag.DefValue != "[]" {
 				detail += fmt.Sprintf(" (default %s)", flag.DefValue)
 			}
-			section.Items = append(section.Items, report.TerminalItem{Title: name, Detail: detail})
+			rows = append(rows, []string{name, detail})
 		})
-		return section
-	}
-	examples := report.TerminalSection{Title: "Examples"}
-	if c.Example != "" {
-		for _, line := range strings.Split(c.Example, "\n") {
-			examples.Items = append(examples.Items, report.TerminalItem{Title: strings.TrimSpace(line), Copyable: true})
+		if len(rows) == 0 {
+			return nil
+		}
+		return &report.TerminalSection{
+			Title: title,
+			Table: &report.TerminalTable{Headers: []string{"Flag", "Description"}, Rows: rows, StatusCol: -1},
 		}
 	}
-	_ = show(c, c.CommandPath(), c.Short, usage, subcommands,
-		flags("Options", c.LocalFlags()), flags("Global options", c.InheritedFlags()), examples)
+	if local := flagsSection("Options", c.LocalFlags()); local != nil {
+		sections = append(sections, *local)
+	}
+	if global := flagsSection("Global options", c.InheritedFlags()); global != nil {
+		sections = append(sections, *global)
+	}
+	if c.Example != "" {
+		examples := report.TerminalSection{Title: "Examples"}
+		for _, line := range strings.Split(c.Example, "\n") {
+			trimmed := strings.TrimSpace(line)
+			if trimmed != "" {
+				examples.Items = append(examples.Items, report.TerminalItem{Title: trimmed, Copyable: true})
+			}
+		}
+		if len(examples.Items) > 0 {
+			sections = append(sections, examples)
+		}
+	}
+	_ = show(c, c.CommandPath(), c.Short, sections...)
 }
 
 func terminalWidth(stdout io.Writer) (int, bool) {

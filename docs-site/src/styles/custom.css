@@ -109,11 +109,11 @@ main h1 { letter-spacing: -.045em; line-height: 1.15; text-wrap: balance; overfl
 }
 .lasa-demo figcaption span:first-child { color: var(--lasa-demo-text) }
 .lasa-demo pre {
-  font: clamp(.7rem, 1.1vw, .82rem)/1.6 ui-monospace, "SFMono-Regular", Consolas, monospace;
+  font: clamp(.68rem, 1vw, .78rem)/1.42 ui-monospace, "SFMono-Regular", Consolas, monospace;
   margin: 0;
   padding: .85rem;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
+  overflow-x: auto;
 }
 .lasa-demo pre:focus-visible { outline: 2px solid var(--lasa-demo-accent); outline-offset: -3px }
 .lasa-demo span:is(.command,.status) { font-weight: 700; color: var(--lasa-demo-accent) }
