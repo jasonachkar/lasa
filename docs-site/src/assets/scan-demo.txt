@@ -1,15 +1,36 @@
-$ lasa scan --profile container --roots /tmp/etc/sudoers.d
-LASA 0.2.2 · Scan report
-container profile · Scan 4df75972 · 2ms · 10 Dec 2026 00:41 UTC
-  Scope       1 process · 0 sockets · 3 files
-  …
-  Coverage    Partial
+$ lasa scan
+╭──────────────────────────────────────────────────╮
+│ LASA 0.1.0-dev · Security Surface Report         │
+│ ! PARTIAL                                        │
+│ ──────────────────────────────────────────────── │
+│ Host        Ubuntu 24.04.2 LTS (synthetic        │
+│             fixture) (linux/arm64) · kernel      │
+│             6.8.0-fixture                        │
+│ Profile     standard profile · 2.48s · 01 Oct    │
+│             2026 14:03 UTC                       │
+│ Scan ID     4645931a                             │
+│ Scope       4 processes · 2 sockets · 8 files    │
+│ Visibility  Generated presentation fixture from  │
+│             an isolated container scan.          │
+╰──────────────────────────────────────────────────╯
 
-FINDINGS
-  2 total · 2 active · 0 suppressed
-  CRITICAL 0  HIGH 2  MEDIUM 0  LOW 0  INFORMATIONAL 0
-  Collection incomplete. Some findings may be missing.
+╭──────────────────────────────────────────────────╮
+│ OVERVIEW                                         │
+│ ──────────────────────────────────────────────── │
+│ Active Findings: 5 (1 supp · 6 total)            │
+│ Processes: 4 (0 services)                        │
+│ Sockets: 2 (0 containers)                        │
+│ Files Scanned: 8 (161 obs)                       │
+│ Coverage: Partial (3/5 complete)                 │
+╰──────────────────────────────────────────────────╯
 
-  HIGH  Sudoers configuration has unsafe write metadata
-  ID 78567eff · Priority 55/100
-  /tmp/etc/sudoers.d/backup
+╭──────────────────────────────────────────────────╮
+│ SEVERITY DISTRIBUTION                            │
+│ 6 total · 5 active · 1 suppressed                │
+│ ──────────────────────────────────────────────── │
+│ CRITICAL  ███████████████████████████████████  2 │
+│ HIGH      ██████████████████░░░░░░░░░░░░░░░░░  1 │
+│ MEDIUM    ██████████████████░░░░░░░░░░░░░░░░░  1 │
+│ LOW       ██████████████████░░░░░░░░░░░░░░░░░  1 │
+│ INFO      ██████████████████░░░░░░░░░░░░░░░░░  1 │
+╰──────────────────────────────────────────────────╯

@@ -21,6 +21,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/rules"
 	"github.com/jasonachkar/lasa/internal/storage"
+	"github.com/jasonachkar/lasa/internal/tui"
 	"github.com/jasonachkar/lasa/rules/builtin"
 	"github.com/spf13/cobra"
 )
@@ -64,6 +65,7 @@ var cliHints = map[string]string{
 	"RESOURCE_LIMIT":        "Narrow --roots or lower --max-files/--max-processes.",
 	"REPORT_INCOMPATIBLE":   "Compare two reports of the same host.",
 	"CONFIRMATION_REQUIRED": "Re-run with --yes to authorize updating LASA noninteractively, or use --dry-run to inspect the planned operation.",
+	"INTERACTIVE_REQUIRED":  "Run --interactive in an interactive terminal without --plain, --output, or non-terminal --format.",
 	"UPDATE_UNAVAILABLE":    "Inspect `lasa update --check` or follow https://lasa.secureobs.com/current/installation/.",
 	"UPDATE_FAILED":         "Existing LASA configuration and reports were preserved. Review the error above and retry.",
 }
@@ -115,9 +117,10 @@ func WriteCommandError(c *cobra.Command, e error) {
 		return
 	}
 	mode, _ := c.PersistentFlags().GetString("diagnostics-format")
+	plain, _ := c.PersistentFlags().GetBool("plain")
 	out := c.ErrOrStderr()
 	_, tty := terminalWidth(out)
-	if mode == "json" || !tty || os.Getenv("TERM") == "dumb" {
+	if mode == "json" || plain || !tty || os.Getenv("TERM") == "dumb" {
 		WriteError(out, e, mode == "json")
 		return
 	}
@@ -151,6 +154,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 	root.SetHelpFunc(func(c *cobra.Command, args []string) { terminalHelp(c, defaultHelp, args) })
 	root.PersistentFlags().String("diagnostics-format", "text", "stderr diagnostics: text or json")
 	root.PersistentFlags().String("color", "auto", "terminal color: auto (terminals only; honors NO_COLOR), always or never")
+	root.PersistentFlags().Bool("plain", false, "disable terminal borders, colors and interactive styling")
 	root.PersistentPreRunE = func(c *cobra.Command, _ []string) error {
 		f, _ := c.Flags().GetString("diagnostics-format")
 		if f != "text" && f != "json" {
@@ -205,12 +209,41 @@ func configFlags(c *cobra.Command, cfg *config.Config) {
 	f := c.Flags()
 	f.StringVar(&cfg.Profile, "profile", cfg.Profile, "standard, deep (explicit UID 0), container or sensor")
 	f.DurationVar(&cfg.SensorDuration, "sensor-duration", cfg.SensorDuration, "optional sensor observation window (1ms..10m)")
-	f.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "cooperative scan deadline")
-	f.IntVar(&cfg.Workers, "workers", cfg.Workers, "bounded process workers (1..32)")
-	f.IntVar(&cfg.MaxProcesses, "max-processes", cfg.MaxProcesses, "maximum visible PIDs to inspect")
-	f.IntVar(&cfg.MaxFDs, "max-fds", cfg.MaxFDs, "maximum descriptors per PID")
-	f.IntVar(&cfg.MaxFiles, "max-files", cfg.MaxFiles, "maximum scoped filesystem entries")
-	f.StringSliceVar(&cfg.Roots, "roots", cfg.Roots, "explicit metadata roots (replaces defaults; comma-separated)")
+	f.DurationVar(&cfg.Timeout, "timeout", cfg.Timeout, "cooperative scan deadline (profile default: 30s standard, 2m deep)")
+	f.IntVar(&cfg.Workers, "workers", cfg.Workers, "bounded process workers (1..32; profile default: 4 standard, 8 deep)")
+	f.IntVar(&cfg.MaxProcesses, "max-processes", cfg.MaxProcesses, "maximum visible PIDs to inspect (profile default: 4096 standard, 16384 deep)")
+	f.IntVar(&cfg.MaxFDs, "max-fds", cfg.MaxFDs, "maximum descriptors per PID (profile default: 512 standard, 2048 deep)")
+	f.IntVar(&cfg.MaxFiles, "max-files", cfg.MaxFiles, "maximum scoped filesystem entries (profile default: 4096 standard, 16384 deep)")
+	f.StringSliceVar(&cfg.Roots, "roots", cfg.Roots, "explicit metadata roots (replaces profile defaults; comma-separated)")
+}
+
+// resolveProfileConfig merges profile-specific defaults with any explicitly
+// passed CLI flags so user-provided flags always win over profile defaults.
+func resolveProfileConfig(c *cobra.Command, cfg *config.Config) {
+	resolved := config.ForProfile(cfg.Profile)
+	f := c.Flags()
+	if f.Changed("sensor-duration") {
+		resolved.SensorDuration = cfg.SensorDuration
+	}
+	if f.Changed("timeout") {
+		resolved.Timeout = cfg.Timeout
+	}
+	if f.Changed("workers") {
+		resolved.Workers = cfg.Workers
+	}
+	if f.Changed("max-processes") {
+		resolved.MaxProcesses = cfg.MaxProcesses
+	}
+	if f.Changed("max-fds") {
+		resolved.MaxFDs = cfg.MaxFDs
+	}
+	if f.Changed("max-files") {
+		resolved.MaxFiles = cfg.MaxFiles
+	}
+	if f.Changed("roots") {
+		resolved.Roots = cfg.Roots
+	}
+	*cfg = resolved
 }
 func validFormat(format string) bool {
 	return format == "json" || format == "terminal" || format == "html" || format == "sarif"
@@ -293,10 +326,14 @@ func readReport(c *cobra.Command, path string) (domain.Snapshot, error) {
 func scanCommand() *cobra.Command {
 	cfg := config.Default()
 	var format, output, custom, policy, threshold string
-	var strict bool
-	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	var strict, interactiveUI bool
+	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		resolveProfileConfig(c, &cfg)
 		if !validFormat(format) {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal, json, html or sarif", format))
+		}
+		if e := validateInteractiveExplorer(c, interactiveUI, format, output); e != nil {
+			return e
 		}
 		if e := validateTerminalView(c, format); e != nil {
 			return e
@@ -319,19 +356,25 @@ func scanCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
-		progress, stopProgress := scanProgress(c, format, output)
-		s, e := engine.ScanWithProgress(c.Context(), cfg, progress)
+		onEvent, stopProgress := scanEventProgress(c, format, output)
+		s, e := engine.ScanWithEvents(c.Context(), cfg, onEvent)
 		stopProgress()
 		if e != nil {
 			return failure("SCAN_FAILED", "scan", "local host", e)
 		}
 		application.ApplyPolicy(&s, p, time.Now().UTC())
-		b, e := renderReport(c, s, format, output)
-		if e != nil {
-			return renderFailure(format, e)
-		}
-		if e = write(c, b, output); e != nil {
-			return e
+		if interactiveUI {
+			if e := tui.Run(c.Context(), s, tuiOptions(c), c.InOrStdin(), c.OutOrStdout()); e != nil && !errors.Is(e, context.Canceled) {
+				return failure("RENDER_FAILED", "interactive", "explorer", e)
+			}
+		} else {
+			b, e := renderReport(c, s, format, output)
+			if e != nil {
+				return renderFailure(format, e)
+			}
+			if e = write(c, b, output); e != nil {
+				return e
+			}
 		}
 		if c.Context().Err() != nil {
 			return &ExitError{130, c.Context().Err()}
@@ -348,6 +391,7 @@ func scanCommand() *cobra.Command {
 	}}
 	configFlags(c, &cfg)
 	terminalViewFlags(c)
+	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the interactive findings explorer after scanning")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
 	c.Flags().StringVar(&output, "output", "", "private atomic report destination; parent must exist and contain no symlinks")
 	c.Flags().StringVar(&custom, "rules", "", "explicit local custom YAML rule pack (adds to builtins)")
@@ -355,6 +399,25 @@ func scanCommand() *cobra.Command {
 	c.Flags().StringVar(&threshold, "fail-on", "", "exit 1 for an unsuppressed finding at or above severity")
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
 	return c
+}
+
+func validateInteractiveExplorer(c *cobra.Command, enabled bool, format, output string) error {
+	if !enabled {
+		return nil
+	}
+	if format != "terminal" {
+		return failure("INTERACTIVE_REQUIRED", "validate", "--interactive", fmt.Errorf("--interactive requires --format terminal"))
+	}
+	if output != "" {
+		return failure("INTERACTIVE_REQUIRED", "validate", "--interactive", fmt.Errorf("--interactive cannot be combined with --output"))
+	}
+	if plain, _ := c.Flags().GetBool("plain"); plain {
+		return failure("INTERACTIVE_REQUIRED", "validate", "--interactive", fmt.Errorf("--interactive cannot be combined with --plain"))
+	}
+	if !isTerminalInput(c) {
+		return failure("INTERACTIVE_REQUIRED", "validate", "--interactive", fmt.Errorf("--interactive requires an interactive terminal (TTY on stdin and stdout)"))
+	}
+	return nil
 }
 
 // terminalViewFlags configures presentation-only options for scan and report.
@@ -382,13 +445,26 @@ func validateTerminalView(c *cobra.Command, format string) error {
 
 func reportCommand() *cobra.Command {
 	var input, format, output string
-	c := &cobra.Command{Use: "report", Short: "Render a saved report without rescanning", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	var interactiveUI bool
+	c := &cobra.Command{Use: "report", Short: "Render a saved report without rescanning", Example: "  lasa report --input scan.json\n  lasa report --input scan.json --interactive\n  lasa report --input scan.json --format html --output scan.html", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		if e := validateInteractiveExplorer(c, interactiveUI, format, output); e != nil {
+			return e
+		}
+		if interactiveUI && input == "-" {
+			return failure("INTERACTIVE_REQUIRED", "validate", "--input", fmt.Errorf("--interactive cannot read the report from stdin (-) because stdin is used for keyboard input"))
+		}
 		if e := validateTerminalView(c, format); e != nil {
 			return e
 		}
 		s, e := readReport(c, input)
 		if e != nil {
 			return e
+		}
+		if interactiveUI {
+			if e := tui.Run(c.Context(), s, tuiOptions(c), c.InOrStdin(), c.OutOrStdout()); e != nil && !errors.Is(e, context.Canceled) {
+				return failure("RENDER_FAILED", "interactive", "explorer", e)
+			}
+			return nil
 		}
 		b, e := renderReport(c, s, format, output)
 		if e != nil {
@@ -397,6 +473,7 @@ func reportCommand() *cobra.Command {
 		return write(c, b, output)
 	}}
 	terminalViewFlags(c)
+	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the saved report in the offline interactive findings explorer")
 	c.Flags().StringVar(&input, "input", "", "saved JSON report, or - for standard input")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
 	c.Flags().StringVar(&output, "output", "", "private atomic destination")
@@ -512,12 +589,17 @@ func rulesCommand() *cobra.Command {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal or json", format))
 		}
 		if interactive(c) {
-			section := report.TerminalSection{Title: "Rule catalog"}
+			rows := make([][]string, 0, len(pack))
 			for _, rule := range pack {
-				section.Items = append(section.Items, report.TerminalItem{
-					Title: rule.Title, Detail: fmt.Sprintf("%s v%s · %s · %s", rule.ID, rule.Version, rule.Category, rule.Description),
-					Status: strings.ToUpper(rule.Severity),
-				})
+				rows = append(rows, []string{rule.ID, "v" + rule.Version, strings.ToUpper(rule.Severity), rule.Category, rule.Title})
+			}
+			section := report.TerminalSection{
+				Title: "Rule catalog",
+				Table: &report.TerminalTable{
+					Headers:   []string{"ID", "Ver", "Severity", "Category", "Title"},
+					Rows:      rows,
+					StatusCol: 2,
+				},
 			}
 			return show(c, "Rules", fmt.Sprintf("%d available rules", len(pack)), section)
 		}
@@ -567,11 +649,17 @@ func rulesCommand() *cobra.Command {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal or json", predicateFormat))
 		}
 		if interactive(c) {
-			section := report.TerminalSection{Title: "Predicate catalog"}
+			rows := make([][]string, 0, len(list))
 			for _, predicate := range list {
-				section.Items = append(section.Items, report.TerminalItem{
-					Title: predicate.Name, Detail: fmt.Sprintf("%s · %s · %s", predicate.Subject, predicate.Type, predicate.Description),
-				})
+				rows = append(rows, []string{predicate.Name, predicate.Subject, predicate.Type, predicate.Description})
+			}
+			section := report.TerminalSection{
+				Title: "Predicate catalog",
+				Table: &report.TerminalTable{
+					Headers:   []string{"Predicate", "Subject", "Type", "Description"},
+					Rows:      rows,
+					StatusCol: -1,
+				},
 			}
 			return show(c, "Rule predicates", fmt.Sprintf("%d predicates", len(list)), section)
 		}
@@ -591,6 +679,7 @@ func daemonCommand() *cobra.Command {
 	var interval time.Duration
 	var retention int
 	c := &cobra.Command{Use: "daemon", Short: "Run sequential scheduled scans with private atomic snapshots", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+		resolveProfileConfig(c, &cfg)
 		engine, e := prepare(&cfg, custom)
 		if e != nil {
 			return e

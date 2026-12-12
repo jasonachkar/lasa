@@ -5,11 +5,19 @@ LASA's original source is under the repository [MIT license](LICENSE). Binary di
 | Component | License family / notice source |
 | --- | --- |
 | Go standard library | BSD-style license in the supported Go distribution |
+| charm.land/bubbletea/v2 and charm.land/lipgloss/v2 | MIT; see each module LICENSE |
+| github.com/charmbracelet/colorprofile, ultraviolet, x/ansi, x/term, x/termios and x/windows | MIT; see each module LICENSE |
+| github.com/bits-and-blooms/bitset | BSD-3-Clause; see module LICENSE |
 | github.com/cilium/ebpf | MIT; see module LICENSE |
 | github.com/clipperhouse/displaywidth and github.com/clipperhouse/uax29/v2 | MIT; see each module LICENSE |
+| github.com/lucasb-eyer/go-colorful | MIT; see module LICENSE |
+| github.com/mattn/go-runewidth | MIT; see module LICENSE |
+| github.com/muesli/cancelreader | MIT; see module LICENSE |
+| github.com/rivo/uniseg | MIT; see module LICENSE |
 | github.com/spf13/cobra | Apache-2.0; see module LICENSE.txt |
 | github.com/spf13/pflag | BSD-3-Clause; see module LICENSE |
-| golang.org/x/sys | BSD-3-Clause; see module LICENSE and PATENTS where applicable |
+| github.com/xo/terminfo | MIT; see module LICENSE |
+| golang.org/x/sync and golang.org/x/sys | BSD-3-Clause; see each module LICENSE and PATENTS where applicable |
 | gopkg.in/yaml.v3 | MIT and Apache-2.0 notices; see module LICENSE and NOTICE |
 | libbpf BPF helper headers used for compilation | See libbpf header SPDX identifiers and license notices; build dependency, not a userspace shared library link |
 
