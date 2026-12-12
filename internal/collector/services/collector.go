@@ -306,8 +306,10 @@ func (c Collector) auditPersistence(fact func(string, string, string, domain.Sta
 		b.Coverage.Successful++
 		fact("persist.ld_so_preload_present", "0", "/etc/ld.so.preload", domain.Observed)
 	} else {
-		b.Coverage.Successful++
-		fact("persist.ld_so_preload_present", "0", "/etc/ld.so.preload", domain.Observed)
+		b.Coverage.Inconclusive++
+		obs := domain.Fact(c.HostID, "persist.ld_so_preload_present", "", "/etc/ld.so.preload", "services", domain.Unknown, time.Now().UTC())
+		obs.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, obs)
 	}
 
 	// Writable files in /etc/profile.d, /etc/udev/rules.d, /etc/ld.so.conf.d

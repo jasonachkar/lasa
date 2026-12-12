@@ -5,7 +5,9 @@ package ssh
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -75,11 +77,23 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	b.Coverage.Attempted++
 	raw, err := c.Root.Read("etc/ssh/sshd_config")
 	if err != nil {
-		// Distinguish absent sshd_config (confirmed absence when /etc exists) from permission error.
-		if _, _, dirErr := c.Root.Names("etc", 1); dirErr == nil {
-			b.Coverage.Successful++
-			fact("ssh.installed", "false", "/etc/ssh/sshd_config", domain.Observed)
+		// Distinguish permission denial on an existing hardened /etc/ssh/sshd_config (mode 0600)
+		// from confirmed absence! Permission denied means SSH IS installed but unreadable.
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, unix.EACCES) || errors.Is(err, unix.EPERM) {
+			b.Coverage.Inconclusive++
+			fact("ssh.installed", "true", "/etc/ssh/sshd_config", domain.Observed)
+			o := domain.Fact(c.HostID, "ssh.permit_root_login", "unknown", "/etc/ssh/sshd_config", "ssh", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			b.Observations = append(b.Observations, o)
 			return b
+		}
+		// Distinguish absent sshd_config (confirmed absence when /etc exists) from other read errors.
+		if errors.Is(err, os.ErrNotExist) {
+			if _, _, dirErr := c.Root.Names("etc", 1); dirErr == nil {
+				b.Coverage.Successful++
+				fact("ssh.installed", "false", "/etc/ssh/sshd_config", domain.Observed)
+				return b
+			}
 		}
 		b.Coverage.Inconclusive++
 		fact("ssh.installed", "", "/etc/ssh/sshd_config", domain.Unknown)

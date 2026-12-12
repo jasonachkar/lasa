@@ -1,6 +1,6 @@
 # Security Control Catalog
 
-LASA evaluates **128 original, evidence-backed Linux security controls** across **16 security domains**.
+LASA evaluates **131 original, evidence-backed Linux security controls** across **16 security domains**.
 This catalog is generated directly from `lasa controls list --format json` so documented controls always match the scanner binary.
 
 Each control evaluates to an explicit outcome (`PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`, or `NOT_ASSESSED`).
@@ -18,14 +18,14 @@ Missing or inaccessible evidence never produces `PASS`.
 | `kernel` | 20 |
 | `logging` | 7 |
 | `mac` | 4 |
-| `network` | 16 |
+| `network` | 18 |
 | `packages` | 6 |
 | `persistence` | 5 |
 | `services` | 4 |
 | `ssh` | 16 |
 | `storage` | 7 |
 | `sudo` | 8 |
-| `wsl` | 5 |
+| `wsl` | 6 |
 
 ## Domain: `auth`
 
@@ -77,10 +77,10 @@ Missing or inaccessible evidence never produces `PASS`.
 
 | ID | Severity | Mandatory baselines | Title | Expected secure state |
 | --- | --- | --- | --- | --- |
-| `LASA-INT-001` | `critical` | `general`, `workstation`, `server`, `hardened`, `wsl` | Critical privileged system binaries match native package digests | `fim.pkg_mismatch_count = 0` |
+| `LASA-INT-001` | `critical` | `general`, `workstation`, `server`, `hardened`, `wsl` | Critical privileged system binaries match native package database digests | `fim.pkg_mismatch_count = 0 AND fim.pkg_missing_count = 0 AND fim.pkg_complete = true` |
 | `LASA-INT-002` | `medium` | `hardened` | File integrity monitoring tool (AIDE) configured | `fim.aide_configured = 1` |
 | `LASA-INT-003` | `low` | `hardened` | Linux Integrity Measurement Architecture (IMA) active | `fim.ima_enabled = 1` |
-| `LASA-INT-004` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | User-supplied SHA-256 integrity baseline matches host files | `fim.baseline_mismatch_count = 0` |
+| `LASA-INT-004` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | User-supplied integrity baseline completely matches host files | `fim.baseline_mismatch_count = 0 AND fim.baseline_missing_count = 0 AND fim.baseline_complete = true` |
 
 ## Domain: `kernel`
 
@@ -132,8 +132,8 @@ Missing or inaccessible evidence never produces `PASS`.
 
 | ID | Severity | Mandatory baselines | Title | Expected secure state |
 | --- | --- | --- | --- | --- |
-| `LASA-NET-001` | `high` | `general`, `workstation`, `server`, `hardened` | Host firewall is active | `firewall.active = true` |
-| `LASA-NET-002` | `high` | `server`, `hardened` | Host firewall enforces default-deny inbound policy | `firewall.default_input_deny = true` |
+| `LASA-NET-001` | `high` | `general`, `workstation`, `server`, `hardened` | Host firewall is actively filtering in the running kernel | `firewall.active = true (live kernel nftables or legacy iptables ruleset)` |
+| `LASA-NET-002` | `high` | `server`, `hardened` | Host firewall enforces effective default-deny inbound policy (IPv4 and IPv6) | `firewall.default_input_deny = true (both IPv4 and IPv6 without unconditional broad accept overrides)` |
 | `LASA-NET-003` | `medium` | `server`, `hardened` | IPv4 packet forwarding disabled (non-router host) | `net.ipv4.ip_forward = 0` |
 | `LASA-NET-004` | `medium` | `server`, `hardened` | IPv6 packet forwarding disabled (non-router host) | `net.ipv6.conf.all.forwarding = 0` |
 | `LASA-NET-005` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | IPv4 source-routed packets rejected (all interfaces) | `net.ipv4.conf.all.accept_source_route = 0` |
@@ -148,6 +148,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-NET-014` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | TCP SYN cookies enabled | `net.ipv4.tcp_syncookies = 1` |
 | `LASA-NET-015` | `low` | `general`, `workstation`, `server`, `hardened`, `wsl` | Broadcast ICMP echo requests ignored | `net.ipv4.icmp_echo_ignore_broadcasts = 1` |
 | `LASA-NET-016` | `low` | `server`, `hardened` | Bogus ICMP error responses ignored and martian packets logged | `net.ipv4.icmp_ignore_bogus_error_responses = 1` |
+| `LASA-NET-017` | `medium` | `server`, `hardened` | Live kernel firewall state matches persistent configuration (no policy drift) | `firewall.drift_count = 0` |
+| `LASA-NET-018` | `high` | `hardened` | No non-loopback network listeners are broadly allowed by local firewall rules | `firewall.listeners_allowed_count = 0` |
 
 ## Domain: `packages`
 
@@ -229,8 +231,9 @@ Missing or inaccessible evidence never produces `PASS`.
 
 | ID | Severity | Mandatory baselines | Title | Expected secure state |
 | --- | --- | --- | --- | --- |
-| `LASA-WSL-001` | `high` | `wsl` | WSL Windows binary interop restricted ([interop] enabled=false) | `wsl.interop_enabled = false` |
-| `LASA-WSL-002` | `medium` | `wsl` | WSL does not append Windows PATH into Linux PATH | `wsl.append_windows_path = false` |
-| `LASA-WSL-003` | `high` | `wsl` | WSL Windows DrvFs automounts enforce Linux permission metadata (or automount disabled) | `wsl.automount_enabled=false OR (wsl.automount_metadata=true AND wsl.windows_mounts_without_metadata=0)` |
+| `LASA-WSL-001` | `high` | `wsl` | WSL Windows binary interop disabled in configuration and runtime | `wsl.interop_enabled = false AND runtime binfmt_misc WSLInterop inactive` |
+| `LASA-WSL-002` | `medium` | `wsl` | WSL does not append Windows PATH into Linux PATH | `wsl.append_windows_path = false AND wsl.windows_path_entries = 0` |
+| `LASA-WSL-003` | `high` | `wsl` | WSL Windows DrvFs mounts enforce Linux permission metadata (or no Windows drives mounted) | `Mount table observed AND wsl.windows_mounts_without_metadata = 0 AND (wsl.automount_enabled = false OR wsl.automount_metadata = true)` |
 | `LASA-WSL-004` | `medium` | `wsl` | WSL uses WSL2 architecture (isolated Linux kernel VM) rather than legacy WSL1 | `platform.wsl_version = 2` |
-| `LASA-WSL-005` | `low` | `hardened` | WSL systemd support enabled for native service and logging controls | `wsl.systemd_enabled = true` |
+| `LASA-WSL-005` | `low` | `hardened` | WSL systemd support enabled and active for native service and logging controls | `wsl.systemd_enabled = true AND wsl.systemd_runtime_active = true` |
+| `LASA-WSL-006` | `medium` | `wsl` | Saved /etc/wsl.conf matches active WSL runtime state (no pending-restart drift) | `wsl.config_runtime_drift_count = 0` |

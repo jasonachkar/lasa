@@ -55,17 +55,25 @@ for line in syscalls:
         continue
     call = match[1]
     if call in forbidden:
-        # Go's interface inventory uses read-only routing queries to the local
-        # Linux kernel. Internet, Unix-domain and other sockets are forbidden.
+        # Go's interface inventory (NETLINK_ROUTE) and LASA's live read-only
+        # nftables collector (NETLINK_NETFILTER, NFNL_SUBSYS_NFTABLES GET* only)
+        # query local Linux kernel netlink sockets. Internet, Unix-domain and
+        # all other sockets are strictly forbidden.
         args = line[match.end():]
         netlink_fd = re.match(r'\d+<NETLINK:\[', args)
         kernel = 'sa_family=AF_NETLINK, nl_pid=0, nl_groups=00000000' in args
+        nft_get = (
+            'nlmsg_type=NFNL_SUBSYS_NFTABLES<<8|NFT_MSG_GET' in args
+            or re.search(r'nlmsg_type=0xa(01|04|07|0a|0d|10)\b', args) is not None
+        )
         allowed = (
-            call == 'socket' and args.startswith('AF_NETLINK, SOCK_RAW') and ', NETLINK_ROUTE)' in args
+            call == 'socket' and args.startswith('AF_NETLINK, SOCK_RAW')
+            and (', NETLINK_ROUTE)' in args or ', NETLINK_NETFILTER)' in args)
             or netlink_fd and call in {'recvfrom', 'getsockname'}
+            or netlink_fd and call == 'setsockopt' and 'SO_RCVTIMEO' in args or netlink_fd and call == 'setsockopt' and 'SO_SNDTIMEO' in args
             or netlink_fd and call == 'bind' and kernel
             or netlink_fd and call == 'sendto' and kernel
-            and ('nlmsg_type=RTM_GETLINK,' in args or 'nlmsg_type=RTM_GETADDR,' in args)
+            and ('nlmsg_type=RTM_GETLINK,' in args or 'nlmsg_type=RTM_GETADDR,' in args or nft_get)
         )
         if not allowed:
             sys.exit(f'Unexpected syscall: {line[:320]}')

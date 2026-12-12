@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -90,8 +91,10 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				netFSCount++
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 
 	checkMount := func(path, key string) {
@@ -121,6 +124,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 2. Disk encryption evidence (/etc/crypttab or /dev/mapper dm-crypt devices; never read keyfiles!)
 	b.Coverage.Attempted++
 	encrypted := false
+	crypttabDenied := false
 	if raw, err := c.Root.Read("etc/crypttab"); err == nil {
 		b.Coverage.Successful++
 		for _, line := range strings.Split(string(raw), "\n") {
@@ -130,8 +134,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				break
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
+		crypttabDenied = true
 	}
 	if !encrypted {
 		if names, _, err := c.Root.Names("dev/mapper", 64); err == nil {
@@ -142,9 +149,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 					break
 				}
 			}
+		} else if !errors.Is(err, os.ErrNotExist) {
+			crypttabDenied = true
 		}
 	}
-	fact("storage.disk_encryption_detected", bool01(encrypted), "/etc/crypttab", domain.Observed)
+	if !encrypted && crypttabDenied {
+		o := domain.Fact(c.HostID, "storage.disk_encryption_detected", "unknown", "/etc/crypttab", "storage", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("storage.disk_encryption_detected", bool01(encrypted), "/etc/crypttab", domain.Observed)
+	}
 
 	// 3. Secure Boot state via EFI efivars
 	b.Coverage.Attempted++
@@ -163,18 +178,29 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		if !found {
 			fact("boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", domain.NotObserved)
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 		fact("boot.secure_boot", "unsupported", "/sys/firmware/efi/efivars", domain.NotApplicable)
+	} else {
+		b.Coverage.Inconclusive++
+		o := domain.Fact(c.HostID, "boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", "storage", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
 	}
 
 	// 4. GRUB bootloader configuration permissions & password protection presence (never export password hashes!)
 	grubChecked := false
+	grubDenied := false
 	for _, rel := range []string{"boot/grub/grub.cfg", "boot/grub2/grub.cfg"} {
 		b.Coverage.Attempted++
 		fi, err := c.stat(rel)
 		if err != nil {
-			b.Coverage.Successful++
+			if errors.Is(err, os.ErrNotExist) {
+				b.Coverage.Successful++
+			} else {
+				b.Coverage.Inconclusive++
+				grubDenied = true
+			}
 			continue
 		}
 		b.Coverage.Successful++
@@ -195,7 +221,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		break
 	}
 	if !grubChecked {
-		fact("boot.grub_present", "0", "/boot/grub/grub.cfg", domain.Observed)
+		if grubDenied {
+			o := domain.Fact(c.HostID, "boot.grub_present", "unknown", "/boot/grub/grub.cfg", "storage", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			b.Observations = append(b.Observations, o)
+		} else {
+			fact("boot.grub_present", "0", "/boot/grub/grub.cfg", domain.Observed)
+		}
 	}
 
 	// 5. Allowlisted non-secret kernel boot parameters from /proc/cmdline
@@ -222,8 +254,10 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("boot.cmdline_mitigations_off", bool01(mitigationsOff), "/proc/cmdline", domain.Observed)
 		fact("boot.cmdline_audit_enabled", bool01(auditBoot), "/proc/cmdline", domain.Observed)
 		fact("boot.cmdline_mac_disabled", bool01(apparmorDisabled || selinuxDisabled), "/proc/cmdline", domain.Observed)
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 
 	return b

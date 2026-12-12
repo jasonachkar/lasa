@@ -4,6 +4,7 @@ package logging
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -101,6 +102,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// Parse audit rules from /etc/audit/rules.d/*.rules or /etc/audit/audit.rules
 	ruleLines := []string{}
 	rulesReadable := false
+	rulesDenied := false
 	if names, _, err := c.Root.Names("etc/audit/rules.d", 128); err == nil {
 		sort.Strings(names)
 		for _, n := range names {
@@ -110,17 +112,23 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			if raw, rerr := c.Root.Read("etc/audit/rules.d/" + n); rerr == nil {
 				rulesReadable = true
 				ruleLines = append(ruleLines, activeLines(string(raw))...)
+			} else if !errors.Is(rerr, os.ErrNotExist) {
+				rulesDenied = true
 			}
 		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		rulesDenied = true
 	}
-	if len(ruleLines) == 0 {
+	if len(ruleLines) == 0 && !rulesDenied {
 		if raw, err := c.Root.Read("etc/audit/audit.rules"); err == nil {
 			rulesReadable = true
 			ruleLines = append(ruleLines, activeLines(string(raw))...)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			rulesDenied = true
 		}
 	}
 
-	if rulesReadable {
+	if rulesReadable && !rulesDenied {
 		immutable := false
 		hasIdentity := false
 		hasSudo := false
@@ -145,12 +153,12 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("audit.covers_identity", bool01(hasIdentity), "/etc/audit/rules.d", domain.Observed)
 		fact("audit.covers_sudo", bool01(hasSudo), "/etc/audit/rules.d", domain.Observed)
 		fact("audit.covers_modules", bool01(hasModules), "/etc/audit/rules.d", domain.Observed)
-	} else if auditdInstalled {
-		o1 := domain.Fact(c.HostID, "audit.rule_count", "unknown", "/etc/audit/rules.d", "logging", domain.Unknown, at)
-		o1.ErrorCode = "PERMISSION_DENIED"
-		o2 := domain.Fact(c.HostID, "audit.immutable", "unknown", "/etc/audit/rules.d", "logging", domain.Unknown, at)
-		o2.ErrorCode = "PERMISSION_DENIED"
-		b.Observations = append(b.Observations, o1, o2)
+	} else if rulesDenied || auditdInstalled {
+		for _, k := range []string{"audit.rule_count", "audit.immutable", "audit.covers_identity", "audit.covers_sudo", "audit.covers_modules"} {
+			o := domain.Fact(c.HostID, k, "unknown", "/etc/audit/rules.d", "logging", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			b.Observations = append(b.Observations, o)
+		}
 	}
 
 	// 2. systemd-journald persistence & compression
@@ -169,8 +177,10 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		if v := conf["compress"]; v != "" {
 			journalCompress = v
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 	if names, _, err := c.Root.Names("etc/systemd/journald.conf.d", 32); err == nil {
 		sort.Strings(names)

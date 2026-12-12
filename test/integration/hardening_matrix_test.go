@@ -51,6 +51,8 @@ func hardenedLinuxKV() map[string]string {
 		"kernel.sysctl_persistent_conflicts":         "0",
 		"firewall.active":                            "true",
 		"firewall.default_input_deny":                "true",
+		"firewall.drift_count":                       "0",
+		"firewall.listeners_allowed_count":           "0",
 		"net.ipv4.ip_forward":                        "0",
 		"net.ipv6.conf.all.forwarding":               "0",
 		"net.ipv4.conf.all.accept_source_route":      "0",
@@ -140,7 +142,11 @@ func hardenedLinuxKV() map[string]string {
 		"boot.grub_perms_ok":                         "1",
 		"boot.cmdline_mitigations_off":               "0",
 		"boot.cmdline_mac_disabled":                  "0",
+		"fim.pkg_provider":                           "dpkg",
+		"fim.pkg_complete":                           "true",
+		"fim.pkg_verified_count":                     "24",
 		"fim.pkg_mismatch_count":                     "0",
+		"fim.pkg_missing_count":                      "0",
 	}
 }
 
@@ -243,9 +249,13 @@ func TestHardeningMatrixEightScenarios(t *testing.T) {
 	// 6. Hardened/restricted WSL2 with fresh vuln DB -> PASS
 	wslHardKV := cloneKV(wslFreshKV)
 	wslHardKV["wsl.interop_enabled"] = "false"
+	wslHardKV["wsl.runtime_interop_enabled"] = "false"
 	wslHardKV["wsl.append_windows_path"] = "false"
+	wslHardKV["wsl.runtime_windows_path_entries"] = "0"
 	wslHardKV["wsl.automount_metadata"] = "true"
+	wslHardKV["wsl.windows_mounts"] = "1"
 	wslHardKV["wsl.windows_mounts_without_metadata"] = "0"
+	wslHardKV["wsl.config_runtime_drift_count"] = "0"
 	a6, _ := evalScenario("hardened-wsl2", "auto", "wsl2", wslHardKV, nil, nil, freshDB, nil)
 	if a6.Baseline != "wsl" || a6.Verdict != domain.VerdictPass {
 		t.Fatalf("scenario 6 (hardened WSL2): expected auto-detected wsl PASS, got %+v", a6)
