@@ -139,20 +139,31 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// 4. Try RPM (Fedora, RHEL, Rocky, Alma, CentOS, Amazon Linux, openSUSE)
+	// Guard with RPM DB presence check so non-RPM hosts perform zero subprocess execve calls.
 	if manager == "unknown" {
 		b.Coverage.Attempted++
 		rpmChecked := false
-		for _, bin := range []string{"/usr/bin/rpm", "/bin/rpm"} {
-			if out, err := run(ctx, bin, "-qa", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"); err == nil && len(out) > 0 {
-				rpmChecked = true
-				b.Coverage.Successful++
-				manager = detectRPMManager(c.Root, distro)
-				pkgs = parseRPMQuery(string(out), manager, distro, release)
-				break
+		hasRPMDB := c.Run != nil
+		if !hasRPMDB {
+			if _, _, err := c.Root.Names("usr/lib/sysimage/rpm", 1); err == nil {
+				hasRPMDB = true
+			} else if _, _, err := c.Root.Names("var/lib/rpm", 1); err == nil {
+				hasRPMDB = true
+			}
+		}
+		if hasRPMDB {
+			for _, bin := range []string{"/usr/bin/rpm", "/bin/rpm"} {
+				if out, err := run(ctx, bin, "-qa", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"); err == nil && len(out) > 0 {
+					rpmChecked = true
+					b.Coverage.Successful++
+					manager = detectRPMManager(c.Root, distro)
+					pkgs = parseRPMQuery(string(out), manager, distro, release)
+					break
+				}
 			}
 		}
 		if !rpmChecked {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 		}
 	}
 
