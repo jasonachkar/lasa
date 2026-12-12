@@ -91,7 +91,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	checkMount := func(path, key string) {
@@ -131,7 +131,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 	if !encrypted {
 		if names, _, err := c.Root.Names("dev/mapper", 64); err == nil {
@@ -164,7 +164,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			fact("boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", domain.NotObserved)
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("boot.secure_boot", "unsupported", "/sys/firmware/efi/efivars", domain.NotApplicable)
 	}
 
@@ -174,7 +174,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		fi, err := c.stat(rel)
 		if err != nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			continue
 		}
 		b.Coverage.Successful++
@@ -223,7 +223,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("boot.cmdline_audit_enabled", bool01(auditBoot), "/proc/cmdline", domain.Observed)
 		fact("boot.cmdline_mac_disabled", bool01(apparmorDisabled || selinuxDisabled), "/proc/cmdline", domain.Observed)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	return b

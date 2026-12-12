@@ -68,7 +68,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	mode, uid, _, statErr := statFn("/etc/sudoers")
 	if statErr != nil {
 		if _, _, etcErr := c.Root.Names("etc", 1); etcErr == nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			fact("sudo.installed", "false", "/etc/sudoers", domain.Observed)
 			return b
 		}

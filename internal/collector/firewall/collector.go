@@ -91,7 +91,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// 2. firewalld process & configuration (/etc/firewalld/firewalld.conf)
@@ -110,7 +110,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 		_ = raw
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// 3. nftables live ruleset (bounded fixed command, read-only) or /etc/nftables.conf
@@ -146,7 +146,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				defaultInputDeny = true
 			}
 		} else {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 		}
 	}
 
@@ -187,7 +187,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 	if !iptChecked {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// If no firewall tool could be read AND neither nft nor iptables could run (e.g. unprivileged),

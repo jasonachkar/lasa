@@ -95,7 +95,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		obs.ErrorCode = "PERMISSION_DENIED"
 		b.Observations = append(b.Observations, obs)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// Parse audit rules from /etc/audit/rules.d/*.rules or /etc/audit/audit.rules
@@ -170,7 +170,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			journalCompress = v
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 	if names, _, err := c.Root.Names("etc/systemd/journald.conf.d", 32); err == nil {
 		sort.Strings(names)

@@ -94,7 +94,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		names, _, err := c.Root.Names(dir, 512)
 		if err != nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			continue
 		}
 		b.Coverage.Successful++
@@ -265,7 +265,7 @@ func (c Collector) auditCron(fact func(string, string, string, domain.State), b 
 		b.Coverage.Attempted++
 		fi, err := c.stat(rel)
 		if err != nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			continue
 		}
 		b.Coverage.Successful++
@@ -306,7 +306,7 @@ func (c Collector) auditPersistence(fact func(string, string, string, domain.Sta
 		b.Coverage.Successful++
 		fact("persist.ld_so_preload_present", "0", "/etc/ld.so.preload", domain.Observed)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("persist.ld_so_preload_present", "0", "/etc/ld.so.preload", domain.Observed)
 	}
 

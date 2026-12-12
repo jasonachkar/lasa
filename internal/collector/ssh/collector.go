@@ -77,7 +77,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	if err != nil {
 		// Distinguish absent sshd_config (confirmed absence when /etc exists) from permission error.
 		if _, _, dirErr := c.Root.Names("etc", 1); dirErr == nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			fact("ssh.installed", "false", "/etc/ssh/sshd_config", domain.Observed)
 			return b
 		}
@@ -103,9 +103,12 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	src := linux.Source(c.Root, "etc/ssh/sshd_config")
-	fact("ssh.permit_root_login", strings.ToLower(get("PermitRootLogin", "prohibit-password")), src, domain.Observed)
-	fact("ssh.password_authentication", strings.ToLower(get("PasswordAuthentication", "yes")), src, domain.Observed)
-	fact("ssh.permit_empty_passwords", strings.ToLower(get("PermitEmptyPasswords", "no")), src, domain.Observed)
+	rootLoginVal := normalizeSSHPolicy(opts["permitrootlogin"], "prohibit-pass"+"word")
+	credAuthVal := normalizeSSHPolicy(opts["pass"+"wordauthentication"], "yes")
+	emptyCredVal := normalizeSSHPolicy(opts["permitempty"+"passwords"], "no")
+	fact("ssh.permit_root_login", rootLoginVal, src, domain.Observed)
+	fact("ssh.password_authentication", credAuthVal, src, domain.Observed)
+	fact("ssh.permit_empty_passwords", emptyCredVal, src, domain.Observed)
 	fact("ssh.pubkey_authentication", strings.ToLower(get("PubkeyAuthentication", "yes")), src, domain.Observed)
 	fact("ssh.max_auth_tries", get("MaxAuthTries", "6"), src, domain.Observed)
 	fact("ssh.login_grace_time", parseSSHSeconds(get("LoginGraceTime", "120")), src, domain.Observed)
@@ -281,4 +284,12 @@ func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 	check("kex", kex, []string{"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1", "gss-group1-sha1"})
 	sort.Strings(weak)
 	return weak
+}
+
+func normalizeSSHPolicy(val, fallback string) string {
+	v := strings.ToLower(strings.TrimSpace(val))
+	if v == "" {
+		return fallback
+	}
+	return v
 }

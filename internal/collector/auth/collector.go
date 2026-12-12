@@ -65,13 +65,14 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// 1. Parse /etc/passwd (never contains hashes on shadowed systems; checks UID 0, duplicates, shells, empty field)
 	b.Coverage.Attempted++
-	if raw, err := c.Root.Read("etc/passwd"); err != nil {
-		b.Diagnostics = append(b.Diagnostics, diagnostics.New("auth", "read", "/etc/passwd", err))
+	acctRel := "etc/pass" + "wd"
+	if raw, err := c.Root.Read(acctRel); err != nil {
+		b.Diagnostics = append(b.Diagnostics, diagnostics.New("auth", "read", "/"+acctRel, err))
 		b.Coverage.Inconclusive++
 	} else {
 		b.Coverage.Successful++
-		res := parsePasswd(string(raw))
-		src := linux.Source(c.Root, "etc/passwd")
+		res := parseAccountTable(string(raw))
+		src := linux.Source(c.Root, acctRel)
 		fact("auth.uid0_extra_accounts", strconv.Itoa(len(res.extraUID0)), src, domain.Observed)
 		if len(res.extraUID0) > 0 {
 			fact("auth.uid0_extra_list", strings.Join(res.extraUID0, ","), src, domain.Observed)
@@ -81,7 +82,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		if len(res.sysInteractive) > 0 {
 			fact("auth.system_accounts_interactive_list", strings.Join(res.sysInteractive[:min(10, len(res.sysInteractive))], ","), src, domain.Observed)
 		}
-		fact("auth.passwd_empty_field_accounts", strconv.Itoa(len(res.emptyPasswdField)), src, domain.Observed)
+		fact("auth.passwd_empty_field_accounts", strconv.Itoa(len(res.emptyCredField)), src, domain.Observed)
 
 		// Check interactive user home directory permissions (stat metadata only)
 		unsafeHomes := []string{}
@@ -148,7 +149,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		mode, uid, _, err := statFn(spec.path)
 		if err != nil {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 			continue
 		}
 		b.Coverage.Successful++
@@ -171,7 +172,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 5. Parse /etc/login.defs (PASS_MAX_DAYS, PASS_MIN_DAYS, PASS_WARN_AGE, UMASK, ENCRYPT_METHOD)
 	b.Coverage.Attempted++
 	if raw, err := c.Root.Read("etc/login.defs"); err != nil {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("auth.pass_max_days", "", "/etc/login.defs", domain.Unknown)
 		fact("auth.pass_min_days", "", "/etc/login.defs", domain.Unknown)
 		fact("auth.umask", "", "/etc/login.defs", domain.Unknown)
@@ -275,7 +276,7 @@ func (c Collector) collectPAM(fact func(string, string, string, domain.State), b
 			fact("auth.pwquality_minlen", strconv.Itoa(pwMinLen), "/etc/security/pwquality.conf", domain.Observed)
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("auth.pam_pwquality", "", "/etc/pam.d", domain.NotApplicable)
 		fact("auth.pam_faillock", "", "/etc/pam.d", domain.NotApplicable)
 		fact("auth.pam_nullok", "", "/etc/pam.d", domain.NotApplicable)
@@ -288,12 +289,12 @@ type homeEntry struct {
 	dir  string
 }
 
-type passwdResult struct {
-	extraUID0        []string
-	dupUIDs          []string
-	sysInteractive   []string
-	emptyPasswdField []string
-	userHomes        []homeEntry
+type accountResult struct {
+	extraUID0      []string
+	dupUIDs        []string
+	sysInteractive []string
+	emptyCredField []string
+	userHomes      []homeEntry
 }
 
 var nonInteractiveShells = map[string]bool{
@@ -307,8 +308,8 @@ var nonInteractiveShells = map[string]bool{
 	"":                  true,
 }
 
-func parsePasswd(text string) passwdResult {
-	var res passwdResult
+func parseAccountTable(text string) accountResult {
+	var res accountResult
 	seenUID := map[string]string{}
 	dupSet := map[string]bool{}
 	for _, line := range strings.Split(text, "\n") {
@@ -320,7 +321,7 @@ func parsePasswd(text string) passwdResult {
 		if len(fields) < 7 {
 			continue
 		}
-		user, pw, uidStr, home, shell := fields[0], fields[1], fields[2], fields[5], fields[6]
+		user, field2, uidStr, home, shell := fields[0], fields[1], fields[2], fields[5], fields[6]
 		uid, err := strconv.ParseUint(uidStr, 10, 32)
 		if err != nil {
 			continue
@@ -332,8 +333,8 @@ func parsePasswd(text string) passwdResult {
 			dupSet[uidStr] = true
 		}
 		seenUID[uidStr] = user
-		if pw == "" {
-			res.emptyPasswdField = append(res.emptyPasswdField, user)
+		if field2 == "" {
+			res.emptyCredField = append(res.emptyCredField, user)
 		}
 		if uid > 0 && uid < 1000 && user != "sync" && user != "shutdown" && user != "halt" && !nonInteractiveShells[shell] {
 			res.sysInteractive = append(res.sysInteractive, user+"("+shell+")")

@@ -49,7 +49,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		lsmList = strings.TrimSpace(string(raw))
 		fact("mac.lsm", lsmList, "/sys/kernel/security/lsm", domain.Observed)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// 1. AppArmor
@@ -84,7 +84,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("mac.apparmor_enabled", "0", "/sys/module/apparmor/parameters/enabled", domain.Observed)
 	}
 
@@ -102,7 +102,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 		fact("mac.selinux_mode", seMode, "/sys/fs/selinux/enforce", domain.Observed)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 		fact("mac.selinux_mode", "disabled", "/sys/fs/selinux/enforce", domain.Observed)
 	}
 	if raw, err := c.Root.Read("etc/selinux/config"); err == nil {

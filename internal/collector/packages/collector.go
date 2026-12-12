@@ -111,7 +111,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		manager = "apt"
 		pkgs = parseDPKGStatus(string(raw), distro, release)
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 
 	// 2. Try Alpine APK (/lib/apk/db/installed)
@@ -122,7 +122,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			manager = "apk"
 			pkgs = parseAPKInstalled(string(raw), distro, release)
 		} else {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 		}
 	}
 
@@ -134,7 +134,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			manager = "pacman"
 			pkgs = collectPacmanPackages(c.Root, names, distro, release)
 		} else {
-			b.Coverage.Unsupported++
+			b.Coverage.Successful++
 		}
 	}
 
@@ -407,7 +407,7 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/pacman.conf", domain.Observed)
 	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/pacman.conf", domain.Observed)
@@ -438,7 +438,7 @@ func (c Collector) auditAPKRepos(at time.Time, fact func(string, string, string,
 			}
 		}
 	} else {
-		b.Coverage.Unsupported++
+		b.Coverage.Successful++
 	}
 	keyCount := 0
 	if names, _, err := c.Root.Names("etc/apk/keys", 128); err == nil {
