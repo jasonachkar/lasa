@@ -1,14 +1,13 @@
+# >>> SECUREOBS MANAGED BLOCK v1 (do not edit between these markers — SecureObs maintains this block automatically)
 name: SecureObs Security Scan
 
 on:
   push:
     branches: ["main"]
-  pull_request:
-    branches: ["main"]
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pull-requests: write
 
 concurrency:
   group: secureobs-scanner-${{ github.ref }}
@@ -16,10 +15,37 @@ concurrency:
 
 jobs:
   secureobs:
-    uses: secureobs/secureobs-integrations/.github/workflows/secureobs.yml@9d257c9f40f796eaf3c8bcbe8def56e7e91dd1d3 # v1
-    with:
-      project-id: "a5ec81a8-bd22-4a60-9ff0-18681e125690"
-      tenant-id: "eaca2727-6ddb-4f19-b602-53ae0c4ed0dd"
-      image-tag: "latest"
-    secrets:
-      api-key: ${{ secrets.SECUREOBS_API_KEY }}
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    timeout-minutes: 30
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: Check out the exact revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: secureobs-source
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Run SecureObs scan and gate
+        shell: bash
+        env:
+          SECUREOBS_API_KEY: "${{ secrets.SECUREOBS_API_KEY }}"
+          SECUREOBS_PROJECT_ID: "a5ec81a8-bd22-4a60-9ff0-18681e125690"
+          SECUREOBS_TENANT_ID: "eaca2727-6ddb-4f19-b602-53ae0c4ed0dd"
+          SECUREOBS_SOURCE: "${{ github.workspace }}/secureobs-source"
+        run: |
+          set -euo pipefail
+          [[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]] || { echo 'SecureObs requires a Linux x86-64 Docker runner'; exit 1; }
+          revision=$(git -C "$SECUREOBS_SOURCE" rev-parse --verify HEAD)
+          [[ "$revision" == "$GITHUB_SHA" ]] || { echo 'SecureObs checkout revision mismatch'; exit 1; }
+          run_id="$revision-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          : "${SECUREOBS_API_KEY:?Configure the authorized SecureObs project key in your CI secret store}"
+          docker run --rm --cap-drop=ALL --security-opt=no-new-privileges -v "$SECUREOBS_SOURCE:/workspace:ro" \
+            -e SECUREOBS_API_KEY 'docker.io/secureobs/scanner@sha256:83f97272260f2d1faf1acd05960fd975b44f9baa3fb1cf50adf4077e27f5892a' scan \
+            --project-id "$SECUREOBS_PROJECT_ID" --tenant-id "$SECUREOBS_TENANT_ID" \
+            --pipeline-run-id "$run_id" --source-revision "$revision"
+          docker run --rm --cap-drop=ALL --security-opt=no-new-privileges -e SECUREOBS_API_KEY 'docker.io/secureobs/scanner@sha256:83f97272260f2d1faf1acd05960fd975b44f9baa3fb1cf50adf4077e27f5892a' gate \
+            --project-id "$SECUREOBS_PROJECT_ID" --tenant-id "$SECUREOBS_TENANT_ID" --pipeline-run-id "$run_id"
+# <<< SECUREOBS MANAGED BLOCK END
