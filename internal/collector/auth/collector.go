@@ -218,6 +218,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// 6. PAM password quality & account lockout configuration
 	c.collectPAM(fact, &b)
+	c.collectPAMAndDirectoryExtensions(&b, statFn, at)
 
 	return b
 }

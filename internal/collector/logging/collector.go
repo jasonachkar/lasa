@@ -235,6 +235,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	fact("time.sync_running", bool01(timesyncRunning), "/proc", domain.Observed)
 	fact("time.sync_configured", bool01(timesyncConfigured), "/etc", domain.Observed)
 
+	c.collectAuditNetlinkAndTelemetryExtensions(&b, at)
+
 	return b
 }
 

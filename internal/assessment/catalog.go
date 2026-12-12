@@ -335,7 +335,7 @@ func evalBoolIs(key string, want bool) func(*EvalContext) evalOutcome {
 
 // Catalog returns LASA's full, deterministically ordered library of original
 // evidence-backed Linux security controls across all 16 domains.
-func Catalog() []ControlSpec {
+func baseCatalog() []ControlSpec {
 	return []ControlSpec{
 		// =====================================================================
 		// 1. KERNEL HARDENING (20 controls)
@@ -2533,4 +2533,10 @@ func Catalog() []ControlSpec {
 			},
 		},
 	}
+}
+
+func Catalog() []ControlSpec {
+	out := baseCatalog()
+	out = append(out, extendedCatalog()...)
+	return out
 }

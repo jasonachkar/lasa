@@ -182,6 +182,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("mac.unconfined_listeners", "0", "/proc/*/attr/current", domain.Observed)
 	}
 
+	c.collectExtendedLSMs(&b, lsmList, at)
+
 	return b
 }
 

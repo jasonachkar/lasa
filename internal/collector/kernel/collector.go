@@ -180,6 +180,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 
+	c.collectHardeningExtensions(&b, at)
+
 	return b
 }
 

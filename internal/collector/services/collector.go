@@ -241,6 +241,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("svc.systemd_present", "0", "/etc/systemd/system", domain.Observed)
 	}
 
+	c.collectGranularSystemdAndPersistenceExtensions(&b, units, enabled, systemdPresent, at)
+
 	// 2. Cron & scheduled task permissions and restrictions
 	c.auditCron(fact, &b)
 

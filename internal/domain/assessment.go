@@ -55,10 +55,12 @@ type ControlResult struct {
 	Version      string        `json:"version"`
 	Title        string        `json:"title"`
 	Domain       string        `json:"domain"`
-	Status       ControlStatus `json:"status"`
-	Severity     string        `json:"severity"`
-	Confidence   string        `json:"confidence"`
-	Mandatory    bool          `json:"mandatory"`
+	Status       ControlStatus  `json:"status"`
+	Severity     string         `json:"severity"`
+	Confidence   string         `json:"confidence"`
+	Assurance    AssuranceLevel `json:"assurance,omitempty"`
+	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
+	Mandatory    bool           `json:"mandatory"`
 	Expected     string        `json:"expected"`
 	Actual       string        `json:"actual,omitempty"`
 	Reason       string        `json:"reason,omitempty"`
@@ -101,8 +103,9 @@ type BaselineAssessment struct {
 	NotAssessed       int             `json:"not_assessed"`
 	MandatoryFailed   int             `json:"mandatory_failed"`
 	MandatoryUnknown  int             `json:"mandatory_unknown"`
-	MandatoryErrors   int             `json:"mandatory_errors"`
-	DomainSummary     []DomainSummary `json:"domain_summary,omitempty"`
+	MandatoryErrors   int               `json:"mandatory_errors"`
+	DomainSummary     []DomainSummary   `json:"domain_summary,omitempty"`
+	AssuranceMetrics  *AssuranceMetrics `json:"assurance_metrics,omitempty"`
 }
 
 // Package represents one installed OS package collected via a read-only native
