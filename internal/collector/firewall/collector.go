@@ -250,11 +250,34 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		factErr("firewall.drift_count", "", "kernel+config", "INCOMPLETE")
 	}
 
+	// Detect pinned BPF/XDP/TC/cgroup filtering artifacts (read-only) so opaque BPF
+	// network filters are surfaced instead of claiming complete policy equivalence.
+	if c.Root != nil {
+		if names, _, err := c.Root.Names("sys/fs/bpf", 32); err == nil && len(names) > 0 {
+			for _, n := range names {
+				low := strings.ToLower(n)
+				if strings.Contains(low, "xdp") || strings.Contains(low, "tc") || strings.Contains(low, "cilium") || strings.Contains(low, "calico") || strings.Contains(low, "cgroup") || strings.Contains(low, "fw") {
+					pa.OpaqueBPFPresent = true
+					pa.OpaqueBPFDetails = append(pa.OpaqueBPFDetails, "/sys/fs/bpf/"+n)
+				}
+			}
+		}
+	}
+	fact("firewall.opaque_bpf_detected", strconv.FormatBool(pa.OpaqueBPFPresent), "/sys/fs/bpf", domain.Observed)
+	if len(pa.OpaqueBPFDetails) > 0 {
+		fact("firewall.opaque_bpf_detail", strings.Join(pa.OpaqueBPFDetails[:min(8, len(pa.OpaqueBPFDetails))], ","), "/sys/fs/bpf", domain.Observed)
+	}
+	fact("firewall.listeners_unassessed_ns_count", strconv.Itoa(pa.UnassessedNamespaceCount), "kernel:netfilter", domain.Observed)
+
 	// Emit listener correlation facts
 	var allowedListeners []string
 	var unknownListeners []string
 	for _, l := range pa.Listeners {
-		tag := fmt.Sprintf("%s/%d(%s:%s)", l.Protocol, l.Port, l.Family, l.ProcessName)
+		nsTag := ""
+		if l.NetNS != "" {
+			nsTag = "@" + l.NetNS
+		}
+		tag := fmt.Sprintf("%s/%d(%s:%s%s)", l.Protocol, l.Port, l.Family, l.ProcessName, nsTag)
 		switch l.Classification {
 		case "allowed_by_local_filter":
 			allowedListeners = append(allowedListeners, tag)

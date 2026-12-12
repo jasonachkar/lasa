@@ -358,3 +358,137 @@ func FuzzParseLegacyEntries(f *testing.F) {
 		_, _, _, _ = parseLegacyEntries(FamilyIP6, "filter", 1<<1, [nfInetNumHooks]uint32{}, [nfInetNumHooks]uint32{}, data, true)
 	})
 }
+
+func TestFirewallNamespaceIsolationZeroCrossNamespaceFalseProtection(t *testing.T) {
+	hostNS := "net:[4026531992]"
+	ctrNS1 := "net:[4026532501]"
+	ctrNS2 := "net:[4026532502]"
+
+	restrictive := Ruleset{
+		Backend: "nftables", Present: true, Complete: true,
+		Tables: []Table{{Family: FamilyInet, Name: "filter"}},
+		Chains: []Chain{{Family: FamilyInet, Table: "filter", Name: "input", IsBase: true, Hook: HookInput, Policy: PolicyDrop}},
+	}
+	open := completeEmptyRuleset("nftables")
+
+	// Case 1: Restrictive host firewall, listener in unassessed container NS -> MUST be UNKNOWN, never blocked_by_local_filter!
+	socks := []domain.Socket{
+		{ID: "s-host", Protocol: "tcp", Address: "0.0.0.0", Port: 443, State: "listening", Namespace: hostNS, Owners: []string{"p-host"}},
+		{ID: "s-ctr", Protocol: "tcp", Address: "0.0.0.0", Port: 443, State: "listening", Namespace: ctrNS1, Owners: []string{"p-ctr"}},
+	}
+	procs := []domain.Process{
+		{ID: "p-host", PID: 10, Name: "nginx-host", Namespaces: map[string]string{"net": hostNS}},
+		{ID: "p-ctr", PID: 20, Name: "nginx-ctr", Namespaces: map[string]string{"net": ctrNS1}},
+	}
+	pa := EvaluatePolicy(hostNS, restrictive, completeEmptyRuleset("iptables-legacy"), completeEmptyRuleset("ip6tables-legacy"), PersistentConfig{}, socks, procs)
+	if pa.UnassessedNamespaceCount != 1 {
+		t.Fatalf("expected 1 unassessed namespace listener, got %d", pa.UnassessedNamespaceCount)
+	}
+	byNS := map[string]string{}
+	for _, l := range pa.Listeners {
+		byNS[l.NetNS] = l.Classification
+	}
+	if byNS[hostNS] != "blocked_by_local_filter" || byNS[ctrNS1] != "unknown" {
+		t.Fatalf("cross-namespace isolation violated: %+v", byNS)
+	}
+
+	// Case 2: Multi-NS evaluation with identical port 443 in two namespaces:
+	// hostNS restrictive (blocked), ctrNS1 open (allowed), ctrNS2 unassessed (unknown)
+	socksMulti := append(socks, domain.Socket{ID: "s-ctr2", Protocol: "tcp", Address: "0.0.0.0", Port: 443, State: "listening", Namespace: ctrNS2})
+	paMulti := EvaluatePolicyMultiNS(hostNS, map[string]NamespaceRulesets{
+		hostNS: {NetNS: hostNS, NFT: restrictive, LegacyV4: completeEmptyRuleset("iptables-legacy"), LegacyV6: completeEmptyRuleset("ip6tables-legacy")},
+		ctrNS1: {NetNS: ctrNS1, NFT: open, LegacyV4: completeEmptyRuleset("iptables-legacy"), LegacyV6: completeEmptyRuleset("ip6tables-legacy")},
+	}, PersistentConfig{}, socksMulti, procs)
+	byNSMulti := map[string]string{}
+	for _, l := range paMulti.Listeners {
+		byNSMulti[l.NetNS] = l.Classification
+	}
+	if byNSMulti[hostNS] != "blocked_by_local_filter" || byNSMulti[ctrNS1] != "allowed_by_local_filter" || byNSMulti[ctrNS2] != "unknown" {
+		t.Fatalf("unexpected multi-NS classifications: %+v", byNSMulti)
+	}
+}
+
+func TestPortMatchesSpecAndCompletePolicySemantics(t *testing.T) {
+	// Property check: eq and neq are exact complements for single ports and ranges.
+	for _, spec := range []string{"22", "443", "8000-8100"} {
+		for _, port := range []uint16{21, 22, 80, 443, 7999, 8000, 8050, 8100, 8101} {
+			eq := portMatchesSpec(port, "eq", spec)
+			neq := portMatchesSpec(port, "neq", spec)
+			if eq == neq {
+				t.Fatalf("eq/neq must be exact complements for port=%d spec=%q (eq=%v neq=%v)", port, spec, eq, neq)
+			}
+		}
+	}
+	if !portMatchesSpec(22, "lt", "1024") || portMatchesSpec(1024, "lt", "1024") {
+		t.Fatal("lt semantics failed")
+	}
+	if !portMatchesSpec(1024, "lte", "1024") || !portMatchesSpec(1024, "gte", "1024") || portMatchesSpec(1024, "gt", "1024") {
+		t.Fatal("lte/gte/gt semantics failed")
+	}
+
+	// Rule with dport neq 22 -> drop MUST block port 80 and allow port 22 under default-accept!
+	rDropNot22 := Rule{
+		Family:  FamilyInet,
+		Table:   "filter",
+		Matches: []Match{{Kind: "l4proto", Op: "eq", Values: []string{"tcp"}}, {Kind: "dport", Op: "neq", Values: []string{"22"}, Invert: true}},
+		Verdict: VerdictDrop,
+	}
+	if got := ruleMatchesPort(rDropNot22, "ipv4", "tcp", 22, nil); got != "no" {
+		t.Fatalf("expected dport neq 22 NOT to match port 22, got %s", got)
+	}
+	if got := ruleMatchesPort(rDropNot22, "ipv4", "tcp", 80, nil); got != "yes" {
+		t.Fatalf("expected dport neq 22 to match port 80, got %s", got)
+	}
+
+	// Backend-scoped chain identity: nftables and legacy iptables chains with identical table/name MUST NOT collide!
+	nftRS := Ruleset{
+		Backend: "nftables", Present: true, Complete: true,
+		Tables: []Table{{Family: FamilyIP, Name: "filter"}},
+		Chains: []Chain{
+			{Backend: "nftables", Family: FamilyIP, Table: "filter", Name: "INPUT", IsBase: true, Hook: HookInput, Policy: PolicyAccept, Rules: []Rule{{Verdict: VerdictJump, TargetChain: "shared_sub"}}},
+			{Backend: "nftables", Family: FamilyIP, Table: "filter", Name: "shared_sub", Rules: []Rule{{Matches: []Match{{Kind: "dport", Op: "eq", Values: []string{"8080"}}}, Verdict: VerdictDrop}}},
+		},
+	}
+	legRS := Ruleset{
+		Backend: "iptables-legacy", Present: true, Complete: true,
+		Chains: []Chain{
+			{Backend: "iptables-legacy", Family: FamilyIP, Table: "filter", Name: "INPUT", IsBase: true, Hook: HookInput, Policy: PolicyAccept, Rules: []Rule{{Verdict: VerdictJump, TargetChain: "shared_sub"}}},
+			{Backend: "iptables-legacy", Family: FamilyIP, Table: "filter", Name: "shared_sub", Rules: []Rule{{Matches: []Match{{Kind: "dport", Op: "eq", Values: []string{"9090"}}}, Verdict: VerdictDrop}}},
+		},
+	}
+	socks := []domain.Socket{
+		{ID: "s1", Protocol: "tcp", Address: "0.0.0.0", Port: 8080, State: "listening", Namespace: "net:[1]"},
+		{ID: "s2", Protocol: "tcp", Address: "0.0.0.0", Port: 9090, State: "listening", Namespace: "net:[1]"},
+		{ID: "s3", Protocol: "tcp", Address: "0.0.0.0", Port: 7070, State: "listening", Namespace: "net:[1]"},
+	}
+	pa := EvaluatePolicy("net:[1]", nftRS, legRS, completeEmptyRuleset("ip6tables-legacy"), PersistentConfig{}, socks, nil)
+	byPort := map[uint16]string{}
+	for _, l := range pa.Listeners {
+		byPort[l.Port] = l.Classification
+	}
+	if byPort[8080] != "blocked_by_local_filter" || byPort[9090] != "blocked_by_local_filter" || byPort[7070] != "allowed_by_local_filter" {
+		t.Fatalf("backend-scoped chain identity failed: %+v", byPort)
+	}
+
+	// Static set resolution: tcp dport @web_ports accept (elements: 80, 443)
+	setRS := Ruleset{
+		Backend: "nftables", Present: true, Complete: true,
+		Tables: []Table{{Family: FamilyInet, Name: "filter"}},
+		Sets:   []Set{{Family: FamilyInet, Table: "filter", Name: "web_ports", Elements: []string{"80", "443"}}},
+		Chains: []Chain{{
+			Family: FamilyInet, Table: "filter", Name: "input", IsBase: true, Hook: HookInput, Policy: PolicyDrop,
+			Rules: []Rule{{Family: FamilyInet, Table: "filter", Matches: []Match{{Kind: "l4proto", Op: "eq", Values: []string{"tcp"}}, {Kind: "dport", Op: "in_set", Values: []string{"web_ports"}}}, Verdict: VerdictAccept}},
+		}},
+	}
+	paSet := EvaluatePolicy("net:[1]", setRS, completeEmptyRuleset("iptables-legacy"), completeEmptyRuleset("ip6tables-legacy"), PersistentConfig{}, []domain.Socket{
+		{ID: "w1", Protocol: "tcp", Address: "0.0.0.0", Port: 443, State: "listening", Namespace: "net:[1]"},
+		{ID: "w2", Protocol: "tcp", Address: "0.0.0.0", Port: 5432, State: "listening", Namespace: "net:[1]"},
+	}, nil)
+	setPorts := map[uint16]string{}
+	for _, l := range paSet.Listeners {
+		setPorts[l.Port] = l.Classification
+	}
+	if setPorts[443] != "allowed_by_local_filter" || setPorts[5432] != "blocked_by_local_filter" {
+		t.Fatalf("static set evaluation failed: %+v", setPorts)
+	}
+}
