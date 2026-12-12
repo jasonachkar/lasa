@@ -101,6 +101,28 @@ func (e *EvalContext) obsBool(key string) (val bool, observed bool, obs domain.O
 	return v == "1" || v == "true" || v == "yes" || v == "on", true, o
 }
 
+func (e *EvalContext) obsVal(key string) string {
+	if o, ok := e.Obs[key]; ok {
+		return strings.TrimSpace(o.Value)
+	}
+	return ""
+}
+
+func (e *EvalContext) obsInt(key string) (val int, observed bool, obs domain.Observation) {
+	o, ok := e.Obs[key]
+	if !ok {
+		return 0, false, domain.Observation{}
+	}
+	if o.State != domain.Observed {
+		return 0, false, o
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(o.Value))
+	if err != nil {
+		return 0, false, o
+	}
+	return n, true, o
+}
+
 // Applicability predicates
 func appAlways(_ *EvalContext) (bool, string) { return true, "" }
 func appNotContainer(c *EvalContext) (bool, string) {
@@ -577,32 +599,75 @@ func Catalog() []ControlSpec {
 		},
 
 		// =====================================================================
-		// 2. NETWORK & FIREWALL SECURITY (16 controls)
+		// 2. NETWORK & FIREWALL SECURITY (18 controls)
 		// =====================================================================
 		{
-			ID: "LASA-NET-001", Version: "1", Domain: "network", Severity: "high",
-			Title:        "Host firewall is active",
-			Expected:     "firewall.active = true",
-			Explanation:  "Verifies that an active host firewall (UFW, firewalld, nftables, or iptables with filtering rules) is configured.",
-			Impact:       "Without host firewalling, newly bound services or accidental wildcard listeners are immediately reachable over attached networks.",
-			Remediation:  "Enable and configure a native Linux firewall (e.g. 'sudo ufw default deny incoming && sudo ufw enable', firewalld, or nftables).",
-			Verification: "sudo ufw status || sudo nft list ruleset || sudo firewall-cmd --state",
-			References:   []string{"https://wiki.nftables.org/"},
-			Limitations:  []string{"In WSL2, Windows Defender Firewall manages host ingress outside the Linux VM; live nftables/iptables inspection requires root/CAP_NET_ADMIN."},
+			ID: "LASA-NET-001", Version: "2", Domain: "network", Severity: "high",
+			Title:        "Host firewall is actively filtering in the running kernel",
+			Expected:     "firewall.active = true (live kernel nftables or legacy iptables ruleset)",
+			Explanation:  "Verifies via read-only native kernel interfaces (Netlink nftables and legacy iptables getsockopt) that an active firewall ruleset is loaded in the current network namespace. Saved config files (such as UFW ENABLED=yes or /etc/nftables.conf) alone do not prove active runtime filtering.",
+			Impact:       "Without active kernel packet filtering, newly bound services or accidental wildcard listeners are immediately reachable over attached networks.",
+			Remediation:  "Enable and load a native Linux firewall (e.g. 'sudo ufw default deny incoming && sudo ufw enable', firewalld, or nftables) and verify rules are loaded in the kernel.",
+			Verification: "sudo nft list ruleset || sudo iptables -S",
+			References:   []string{"https://docs.kernel.org/netlink/specs/nftables.html", "https://wiki.nftables.org/"},
+			Limitations:  []string{"Inspecting live kernel nftables/iptables rulesets requires CAP_NET_ADMIN (root); unprivileged scans report UNKNOWN rather than inferring active filtering from config files. Scoped to the scanner's network namespace."},
 			MandatoryIn:  nativeHostBaselines, Applicable: appNativeHost,
-			Evaluate: evalBoolIs("firewall.active", true),
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				active, ok, o := ctx.obsBool("firewall.active")
+				if !ok {
+					reason := "live kernel firewall ruleset could not be inspected"
+					if o.ErrorCode == "PERMISSION_DENIED" {
+						reason = "CAP_NET_ADMIN / root privilege is required to inspect live kernel firewall rulesets; saved configuration files alone cannot prove runtime filtering"
+					} else if o.Value != "" {
+						reason = "live firewall inspection incomplete: " + o.Value
+					}
+					return evalOutcome{Status: domain.ControlUnknown, Actual: o.Value, Reason: reason, Confidence: "low"}
+				}
+				if active {
+					backend := ctx.obsVal("firewall.backend")
+					ns := ctx.obsVal("firewall.netns")
+					actual := "true"
+					if backend != "" {
+						actual = fmt.Sprintf("active (backend=%s, netns=%s)", backend, ns)
+					}
+					return evalOutcome{Status: domain.ControlPass, Actual: actual, Reason: "live kernel firewall ruleset is actively filtering in the observed network namespace", Confidence: "high"}
+				}
+				cfg := ctx.obsVal("firewall.persistent_configured")
+				if cfg == "true" {
+					return evalOutcome{Status: domain.ControlFail, Actual: "inactive (persistent config present)", Reason: "persistent firewall configuration exists on disk, but no active filtering ruleset is loaded in the running kernel", Confidence: "high"}
+				}
+				return evalOutcome{Status: domain.ControlFail, Actual: "false", Reason: "no active firewall ruleset is loaded in the running kernel", Confidence: "high"}
+			},
 		},
 		{
-			ID: "LASA-NET-002", Version: "1", Domain: "network", Severity: "high",
-			Title:        "Host firewall enforces default-deny inbound policy",
-			Expected:     "firewall.default_input_deny = true",
-			Explanation:  "Checks that the active firewall defaults to DROP or REJECT for unsolicited inbound traffic.",
-			Impact:       "A default-ACCEPT inbound policy exposes any port not explicitly blocked.",
-			Remediation:  "Set default inbound policy to drop/deny (e.g. 'sudo ufw default deny incoming' or nftables 'policy drop;').",
-			Verification: "sudo ufw status verbose || sudo nft list ruleset",
-			References:   []string{"https://wiki.nftables.org/"},
+			ID: "LASA-NET-002", Version: "2", Domain: "network", Severity: "high",
+			Title:        "Host firewall enforces effective default-deny inbound policy (IPv4 and IPv6)",
+			Expected:     "firewall.default_input_deny = true (both IPv4 and IPv6 without unconditional broad accept overrides)",
+			Explanation:  "Evaluates live kernel base-chain hooks, priorities, rule ordering, nested jump/goto targets, and default policies across IPv4 and IPv6. Rejects default-drop chains undermined by unconditional broad accept rules or unprotected IPv6 ingress.",
+			Impact:       "A default-ACCEPT inbound policy, an unconditional broad accept rule, or missing IPv6 filtering exposes listening services.",
+			Remediation:  "Enforce default-deny inbound policy for both IPv4 and IPv6 (e.g. 'table inet filter { chain input { type filter hook input priority 0; policy drop; ... } }') and remove broad unconditional accept rules.",
+			Verification: "sudo nft list ruleset && sudo ip6tables -S",
+			References:   []string{"https://docs.kernel.org/netlink/specs/nftables.html", "https://wiki.nftables.org/"},
+			Limitations:  []string{"Requires CAP_NET_ADMIN for live kernel inspection; chains containing unsupported or dynamic set expressions are conservatively evaluated as UNKNOWN rather than assumed secure."},
 			MandatoryIn:  serverHardened, Applicable: appNativeHost,
-			Evaluate: evalBoolIs("firewall.default_input_deny", true),
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				deny, ok, o := ctx.obsBool("firewall.default_input_deny")
+				if !ok {
+					reason := "effective inbound firewall policy could not be established"
+					if o.ErrorCode == "PERMISSION_DENIED" {
+						reason = "CAP_NET_ADMIN / root privilege is required to evaluate live inbound firewall policy"
+					} else if o.Value != "" {
+						reason = "effective inbound policy is unknown (" + o.Value + ")"
+					}
+					return evalOutcome{Status: domain.ControlUnknown, Actual: o.Value, Reason: reason, Confidence: "low"}
+				}
+				if deny {
+					return evalOutcome{Status: domain.ControlPass, Actual: "default-deny (IPv4+IPv6)", Reason: "live kernel ruleset enforces effective default-deny inbound policy for both IPv4 and IPv6", Confidence: "high"}
+				}
+				v4 := ctx.obsVal("firewall.ipv4.input_posture")
+				v6 := ctx.obsVal("firewall.ipv6.input_posture")
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("ipv4=%s ipv6=%s", v4, v6), Reason: "live kernel inbound policy does not enforce effective default-deny across both IPv4 and IPv6", Confidence: "high"}
+			},
 		},
 		{
 			ID: "LASA-NET-003", Version: "1", Domain: "network", Severity: "medium",
@@ -771,6 +836,52 @@ func Catalog() []ControlSpec {
 			References:   []string{"https://docs.kernel.org/networking/ip-sysctl.html"},
 			MandatoryIn:  serverHardened, Applicable: appNotContainer,
 			Evaluate: evalEq("net.ipv4.icmp_ignore_bogus_error_responses", "1"),
+		},
+		{
+			ID: "LASA-NET-017", Version: "1", Domain: "network", Severity: "medium",
+			Title:        "Live kernel firewall state matches persistent configuration (no policy drift)",
+			Expected:     "firewall.drift_count = 0",
+			Explanation:  "Compares the live kernel firewall ruleset against persistent firewall configuration (/etc/nftables.conf, UFW, firewalld, saved iptables rules) and checks IPv4/IPv6 policy consistency.",
+			Impact:       "Unapplied persistent rules leave the running host unprotected, while ephemeral runtime-only rules are lost on reboot.",
+			Remediation:  "Synchronize live kernel rules with persistent firewall configuration and ensure both IPv4 and IPv6 inbound policies align.",
+			Verification: "sudo nft list ruleset && sudo ufw status verbose",
+			References:   []string{"https://docs.kernel.org/netlink/specs/nftables.html"},
+			Limitations:  []string{"Requires CAP_NET_ADMIN for live kernel comparison."},
+			MandatoryIn:  serverHardened, Applicable: appNativeHost,
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				n, ok, o := ctx.obsInt("firewall.drift_count")
+				if !ok {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: o.Value, Reason: "live kernel firewall inspection is required to evaluate runtime vs persistent drift", Confidence: "low"}
+				}
+				if n == 0 {
+					return evalOutcome{Status: domain.ControlPass, Actual: "0 drift items", Reason: "no semantic drift detected between live kernel firewall policy and persistent configuration", Confidence: "high"}
+				}
+				detail := ctx.obsVal("firewall.drift_detail")
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d drift item(s)", n), Reason: "semantic drift between live kernel firewall state and persistent configuration: " + detail, Confidence: "high"}
+			},
+		},
+		{
+			ID: "LASA-NET-018", Version: "1", Domain: "network", Severity: "high",
+			Title:        "No non-loopback network listeners are broadly allowed by local firewall rules",
+			Expected:     "firewall.listeners_allowed_count = 0",
+			Explanation:  "Correlates observed non-loopback TCP/UDP listening sockets against live kernel firewall input rules. Distinguishes locally bound sockets, blocked listeners, conditionally reachable listeners (source/interface-scoped), and broadly allowed listeners.",
+			Impact:       "Listening services allowed without source or interface restrictions are exposed across attached networks unless blocked upstream.",
+			Remediation:  "Bind internal services to loopback (127.0.0.1 / ::1) or restrict firewall ingress rules by trusted source subnet and interface.",
+			Verification: "ss -tulnp && sudo nft list ruleset",
+			References:   []string{"https://docs.kernel.org/netlink/specs/nftables.html"},
+			Limitations:  []string{"Local firewall correlation does not confirm external Internet reachability (which also depends on upstream routing and cloud security groups)."},
+			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				n, ok, o := ctx.obsInt("firewall.listeners_allowed_count")
+				if !ok {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: o.Value, Reason: "live firewall and socket correlation could not be completed", Confidence: "low"}
+				}
+				if n == 0 {
+					return evalOutcome{Status: domain.ControlPass, Actual: "0 broadly allowed listeners", Reason: "no non-loopback listening sockets are broadly permitted by local firewall rules", Confidence: "high"}
+				}
+				detail := ctx.obsVal("firewall.listeners_allowed_detail")
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d broadly allowed listener(s)", n), Reason: "non-loopback listening service(s) permitted by observed local firewall policy: " + detail, Confidence: "high"}
+			},
 		},
 
 		// =====================================================================
@@ -1779,13 +1890,17 @@ func Catalog() []ControlSpec {
 			MandatoryIn:  serverHardened, Applicable: appNativeHost,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				id, ok1, o1 := ctx.obsBool("audit.covers_identity")
-				su, ok2, _ := ctx.obsBool("audit.covers_sudo")
-				mo, ok3, _ := ctx.obsBool("audit.covers_modules")
+				su, ok2, o2 := ctx.obsBool("audit.covers_sudo")
+				mo, ok3, o3 := ctx.obsBool("audit.covers_modules")
 				if !ok1 || !ok2 || !ok3 {
-					if o1.ErrorCode == "PERMISSION_DENIED" {
+					if o1.ErrorCode == "PERMISSION_DENIED" || o2.ErrorCode == "PERMISSION_DENIED" || o3.ErrorCode == "PERMISSION_DENIED" ||
+						o1.State == domain.Unknown || o2.State == domain.Unknown || o3.State == domain.Unknown {
 						return evalOutcome{Status: domain.ControlUnknown, Actual: "permission denied", Reason: "insufficient privileges to read /etc/audit/rules.d", Confidence: "low"}
 					}
-					return evalOutcome{Status: domain.ControlFail, Actual: "no audit rules", Reason: "auditd rules were not found", Confidence: "high"}
+					if installed, okInst, _ := ctx.obsBool("audit.installed"); okInst && !installed {
+						return evalOutcome{Status: domain.ControlFail, Actual: "auditd not installed", Reason: "auditd and audit rules are not installed", Confidence: "high"}
+					}
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "audit rule coverage could not be verified", Confidence: "low"}
 				}
 				if id && su && mo {
 					return evalOutcome{Status: domain.ControlPass, Actual: "identity+sudo+modules covered", Reason: "audit rules cover identity, sudo, and kernel modules", Confidence: "high"}
@@ -2032,23 +2147,70 @@ func Catalog() []ControlSpec {
 		// 15. FILE INTEGRITY MONITORING (4 controls)
 		// =====================================================================
 		{
-			ID: "LASA-INT-001", Version: "1", Domain: "integrity", Severity: "critical",
-			Title:        "Critical privileged system binaries match native package digests",
-			Expected:     "fim.pkg_mismatch_count = 0",
-			Explanation:  "Verifies critical authentication and privilege binaries (sudo, sshd, su, passwd, login) against native dpkg md5sums.",
-			Impact:       "Modified privileged binaries indicate potential tampering or trojanization.",
-			Remediation:  "Investigate mismatched binaries immediately and reinstall verified packages if unexpected.",
-			Verification: "dpkg --verify sudo openssh-server passwd login",
-			References:   []string{"https://manpages.debian.org/dpkg.1"},
-			Limitations:  []string{"Native md5sums verification currently supports Debian/Ubuntu dpkg databases; other distros report UNKNOWN."},
-			MandatoryIn:  hostBaselines,
-			Applicable: func(c *EvalContext) (bool, string) {
-				if o, ok := c.Obs["pkg.manager"]; ok && o.State == domain.Observed && o.Value != "apt" {
-					return false, "dpkg md5sums verification applies to Debian/Ubuntu systems"
+			ID: "LASA-INT-001", Version: "2", Domain: "integrity", Severity: "critical",
+			Title:        "Critical privileged system binaries match native package database digests",
+			Expected:     "fim.pkg_mismatch_count = 0 AND fim.pkg_missing_count = 0 AND fim.pkg_complete = true",
+			Explanation:  "Verifies critical privileged authentication, SSH, sudo, service, loader, and package-manager binaries against the native package database (dpkg md5sums, RPM SQLite SHA-256 headers, Alpine APK Q1/Q2 digests, or Arch Pacman mtree SHA-256) using read-only streaming descriptor verification.",
+			Impact:       "Modified or missing privileged binaries indicate potential tampering, trojanization, or package corruption.",
+			Remediation:  "Investigate mismatched or missing binaries immediately and reinstall verified packages from trusted signed repositories.",
+			Verification: "dpkg --verify / rpm -Va / apk audit / pacman -Qkk",
+			References:   []string{"https://manpages.debian.org/dpkg.1", "https://rpm.org/"},
+			Limitations:  []string{"Verifies consistency against the local package database (not proof against a privileged attacker who modified both the binary and local DB); dpkg md5sums use MD5. Legacy BDB/NDB RPM databases and incomplete/budget-capped runs report UNKNOWN rather than PASS."},
+			MandatoryIn:  hostBaselines, Applicable: appAlways,
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				mis, okMis, oMis := ctx.obsInt("fim.pkg_mismatch_count")
+				miss, okMiss, _ := ctx.obsInt("fim.pkg_missing_count")
+				unrd, _, _ := ctx.obsInt("fim.pkg_unreadable_count")
+				chg, _, _ := ctx.obsInt("fim.pkg_changed_count")
+				skip, _, _ := ctx.obsInt("fim.pkg_skipped_budget_count")
+				comp, okComp, _ := ctx.obsBool("fim.pkg_complete")
+				provider := ctx.obsVal("fim.pkg_provider")
+				verified, _, _ := ctx.obsInt("fim.pkg_verified_count")
+
+				// Confirmed tampering or missing packaged binaries ALWAYS fail even if other files were unreadable or budget-capped.
+				if (okMis && mis > 0) || (okMiss && miss > 0) {
+					detail := ctx.obsVal("fim.pkg_mismatch_detail")
+					if detail == "" {
+						detail = ctx.obsVal("fim.pkg_missing_detail")
+					}
+					return evalOutcome{
+						Status:     domain.ControlFail,
+						Actual:     fmt.Sprintf("mismatches=%d missing=%d verified=%d provider=%s", mis, miss, verified, provider),
+						Reason:     "one or more critical packaged binaries failed digest/metadata verification or are missing: " + detail,
+						Confidence: "high",
+					}
 				}
-				return true, ""
+				if !okMis || !okComp || !comp {
+					reason := ctx.obsVal("fim.pkg_incomplete_reason")
+					if reason == "" {
+						if oMis.State != domain.Observed {
+							reason = "native package integrity metadata unavailable or unsupported (" + provider + ")"
+						} else {
+							reason = fmt.Sprintf("native package integrity verification incomplete (unreadable=%d changed=%d budget_skipped=%d)", unrd, chg, skip)
+						}
+					}
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     fmt.Sprintf("incomplete (provider=%s verified=%d unreadable=%d budget_skipped=%d)", provider, verified, unrd, skip),
+						Reason:     reason,
+						Confidence: "low",
+					}
+				}
+				if verified == 0 {
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     fmt.Sprintf("0 verified (provider=%s)", provider),
+						Reason:     "no critical packaged binaries were verified",
+						Confidence: "low",
+					}
+				}
+				return evalOutcome{
+					Status:     domain.ControlPass,
+					Actual:     fmt.Sprintf("%d verified, 0 mismatches (provider=%s)", verified, provider),
+					Reason:     "all inspected critical privileged binaries matched local native package database metadata",
+					Confidence: "high",
+				}
 			},
-			Evaluate: evalZero("fim.pkg_mismatch_count"),
 		},
 		{
 			ID: "LASA-INT-002", Version: "1", Domain: "integrity", Severity: "medium",
@@ -2075,79 +2237,192 @@ func Catalog() []ControlSpec {
 			Evaluate: evalBoolIs("fim.ima_enabled", true),
 		},
 		{
-			ID: "LASA-INT-004", Version: "1", Domain: "integrity", Severity: "critical",
-			Title:        "User-supplied SHA-256 integrity baseline matches host files",
-			Expected:     "fim.baseline_mismatch_count = 0",
-			Explanation:  "Verifies files listed in the user-provided --integrity-baseline SHA-256 manifest.",
-			Impact:       "Baseline mismatches indicate unauthorized file tampering or untracked drift.",
-			Remediation:  "Investigate mismatched paths and restore from trusted packages or update the signed baseline.",
+			ID: "LASA-INT-004", Version: "2", Domain: "integrity", Severity: "critical",
+			Title:        "User-supplied integrity baseline completely matches host files",
+			Expected:     "fim.baseline_mismatch_count = 0 AND fim.baseline_missing_count = 0 AND fim.baseline_complete = true",
+			Explanation:  "Verifies files listed in the user-provided --integrity-baseline SHA-256/SHA-512 manifest with strict schema validation, regular-file enforcement, TOCTOU change detection, and explicit completeness checks.",
+			Impact:       "Baseline mismatches or missing files indicate unauthorized tampering or untracked drift.",
+			Remediation:  "Investigate mismatched or missing paths and restore from trusted packages or update your approved baseline.",
 			Verification: "lasa scan --integrity-baseline <baseline.json>",
 			References:   []string{"https://lasa.secureobs.com/"},
+			Limitations:  []string{"Unsigned JSON manifests verify against the supplied local baseline without external cryptographic provenance."},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
 				if _, ok := c.Obs["fim.baseline_mismatch_count"]; !ok {
-					return false, "no --integrity-baseline manifest was supplied"
+					if _, ok2 := c.Obs["fim.baseline_complete"]; !ok2 {
+						return false, "no --integrity-baseline manifest was supplied"
+					}
 				}
 				return true, ""
 			},
-			Evaluate: evalZero("fim.baseline_mismatch_count"),
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				mis, okMis, _ := ctx.obsInt("fim.baseline_mismatch_count")
+				miss, okMiss, _ := ctx.obsInt("fim.baseline_missing_count")
+				unrd, _, _ := ctx.obsInt("fim.baseline_unreadable_count")
+				chg, _, _ := ctx.obsInt("fim.baseline_changed_count")
+				skip, _, _ := ctx.obsInt("fim.baseline_skipped_budget_count")
+				comp, okComp, _ := ctx.obsBool("fim.baseline_complete")
+				verified, _, _ := ctx.obsInt("fim.baseline_verified_count")
+
+				if (okMis && mis > 0) || (okMiss && miss > 0) {
+					detail := ctx.obsVal("fim.baseline_mismatch_detail")
+					if detail == "" {
+						detail = ctx.obsVal("fim.baseline_missing_detail")
+					}
+					return evalOutcome{
+						Status:     domain.ControlFail,
+						Actual:     fmt.Sprintf("mismatches=%d missing=%d verified=%d", mis, miss, verified),
+						Reason:     "custom integrity baseline detected modified or missing files: " + detail,
+						Confidence: "high",
+					}
+				}
+				if !okMis || !okComp || !comp {
+					reason := ctx.obsVal("fim.baseline_incomplete_reason")
+					if reason == "" {
+						reason = fmt.Sprintf("custom integrity baseline verification was incomplete (unreadable=%d changed=%d budget_skipped=%d)", unrd, chg, skip)
+					}
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     fmt.Sprintf("incomplete (verified=%d unreadable=%d changed=%d budget_skipped=%d)", verified, unrd, chg, skip),
+						Reason:     reason,
+						Confidence: "low",
+					}
+				}
+				if verified == 0 {
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     "0 entries verified",
+						Reason:     "custom integrity baseline verified zero entries",
+						Confidence: "low",
+					}
+				}
+				return evalOutcome{
+					Status:     domain.ControlPass,
+					Actual:     fmt.Sprintf("%d verified, 0 mismatches", verified),
+					Reason:     "all files in the user-supplied integrity baseline matched expected digests",
+					Confidence: "high",
+				}
+			},
 		},
 
 		// =====================================================================
-		// 16. WSL-SPECIFIC SECURITY (5 controls)
+		// 16. WSL-SPECIFIC SECURITY (6 controls)
 		// =====================================================================
 		{
-			ID: "LASA-WSL-001", Version: "1", Domain: "wsl", Severity: "high",
-			Title:        "WSL Windows binary interop restricted ([interop] enabled=false)",
-			Expected:     "wsl.interop_enabled = false",
-			Explanation:  "When WSL interop is enabled (default), any Linux process inside WSL can invoke Windows executables (powershell.exe, cmd.exe) under the Windows user's privileges.",
+			ID: "LASA-WSL-001", Version: "2", Domain: "wsl", Severity: "high",
+			Title:        "WSL Windows binary interop disabled in configuration and runtime",
+			Expected:     "wsl.interop_enabled = false AND runtime binfmt_misc WSLInterop inactive",
+			Explanation:  "When WSL interop is active at runtime (binfmt_misc/WSLInterop) or enabled in /etc/wsl.conf, any Linux process inside WSL can invoke Windows executables under the Windows user's privileges.",
 			Impact:       "A compromised Linux script or package inside WSL can directly execute Windows payloads across the OS boundary.",
-			Remediation:  "Add '[interop]\\nenabled=false' to /etc/wsl.conf and restart WSL ('wsl --shutdown') unless Windows binary execution is required.",
-			Verification: "grep -A3 '\\[interop\\]' /etc/wsl.conf",
+			Remediation:  "Add '[interop]\\nenabled=false' to /etc/wsl.conf and terminate the WSL distribution ('wsl --terminate <distro>') so the setting takes effect.",
+			Verification: "grep -A3 '\\[interop\\]' /etc/wsl.conf && cat /proc/sys/fs/binfmt_misc/WSLInterop 2>/dev/null || true",
 			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/wsl-config"},
 			Limitations:  []string{"LASA assesses the Linux WSL guest only and does not audit Windows host security controls."},
 			MandatoryIn:  wslOnly, Applicable: appWSLOnly,
-			Evaluate: evalBoolIs("wsl.interop_enabled", false),
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				cfgEn, okCfg, _ := ctx.obsBool("wsl.interop_enabled")
+				rtActive, okRT, _ := ctx.obsBool("wsl.runtime_interop_enabled")
+				if !okCfg && !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "neither /etc/wsl.conf nor runtime binfmt_misc interop status was observed", Confidence: "low"}
+				}
+				if (okRT && rtActive) || (okCfg && cfgEn) {
+					return evalOutcome{
+						Status:     domain.ControlFail,
+						Actual:     fmt.Sprintf("config_enabled=%t runtime_active=%t", cfgEn, rtActive),
+						Reason:     "Windows binary interop is enabled in configuration or still active at runtime",
+						Confidence: "high",
+					}
+				}
+				if !okCfg {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "config=unknown runtime_active=false", Reason: "/etc/wsl.conf could not be read to verify persistent interop policy", Confidence: "low"}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "config_enabled=false runtime_active=false", Reason: "WSL Windows binary interop is disabled in /etc/wsl.conf and inactive at runtime", Confidence: "high"}
+			},
 		},
 		{
-			ID: "LASA-WSL-002", Version: "1", Domain: "wsl", Severity: "medium",
+			ID: "LASA-WSL-002", Version: "2", Domain: "wsl", Severity: "medium",
 			Title:        "WSL does not append Windows PATH into Linux PATH",
-			Expected:     "wsl.append_windows_path = false",
+			Expected:     "wsl.append_windows_path = false AND wsl.windows_path_entries = 0",
 			Explanation:  "By default, WSL appends Windows directories to the Linux PATH, exposing Linux shells to Windows binaries and writable user directories.",
 			Impact:       "Increases cross-boundary execution and binary hijacking risk from Windows user directories.",
-			Remediation:  "Add '[interop]\\nappendWindowsPath=false' to /etc/wsl.conf and restart WSL.",
-			Verification: "grep -A3 '\\[interop\\]' /etc/wsl.conf",
+			Remediation:  "Add '[interop]\\nappendWindowsPath=false' to /etc/wsl.conf and restart the WSL distribution.",
+			Verification: "grep -A3 '\\[interop\\]' /etc/wsl.conf && echo \"$PATH\"",
 			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/wsl-config"},
 			MandatoryIn:  wslOnly, Applicable: appWSLOnly,
-			Evaluate: evalBoolIs("wsl.append_windows_path", false),
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				cfgApp, okCfg, _ := ctx.obsBool("wsl.append_windows_path")
+				winPathN, okRT, _ := ctx.obsInt("wsl.runtime_windows_path_entries")
+				if !okCfg {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "/etc/wsl.conf appendWindowsPath setting was not observed", Confidence: "low"}
+				}
+				if cfgApp || (okRT && winPathN > 0) {
+					return evalOutcome{
+						Status:     domain.ControlFail,
+						Actual:     fmt.Sprintf("config_append=%t runtime_win_path_entries=%d", cfgApp, winPathN),
+						Reason:     "Windows PATH integration is enabled in configuration or active in the current Linux PATH",
+						Confidence: "high",
+					}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "config_append=false runtime_win_path_entries=0", Reason: "Windows PATH integration is disabled in configuration and absent from current PATH", Confidence: "high"}
+			},
 		},
 		{
-			ID: "LASA-WSL-003", Version: "1", Domain: "wsl", Severity: "high",
-			Title:        "WSL Windows DrvFs automounts enforce Linux permission metadata (or automount disabled)",
-			Expected:     "wsl.automount_enabled=false OR (wsl.automount_metadata=true AND wsl.windows_mounts_without_metadata=0)",
-			Explanation:  "Without DrvFs 'metadata' mount options, Windows drives (/mnt/c) default to 0777 permissions, breaking chmod and SSH key/file permission enforcement.",
-			Impact:       "Files stored on /mnt/c appear world-writable and executable to Linux tooling.",
-			Remediation:  "Disable automount ('[automount]\\nenabled=false') or enable metadata ('options = \"metadata,umask=22,fmask=11\"') in /etc/wsl.conf.",
-			Verification: "mount | grep -E '9p|drvfs'",
+			ID: "LASA-WSL-003", Version: "2", Domain: "wsl", Severity: "high",
+			Title:        "WSL Windows DrvFs mounts enforce Linux permission metadata (or no Windows drives mounted)",
+			Expected:     "Mount table observed AND wsl.windows_mounts_without_metadata = 0 AND (wsl.automount_enabled = false OR wsl.automount_metadata = true)",
+			Explanation:  "Verifies both /etc/wsl.conf automount settings and live /proc/self/mountinfo DrvFs/9p mounts. Disabling automount in /etc/wsl.conf does not pass if manual Windows mounts exist without metadata, and missing mount evidence reports UNKNOWN rather than PASS. Note that DrvFs metadata reflects Linux-side permission bits and does not verify Windows NTFS ACL enforcement.",
+			Impact:       "Files stored on Windows mounts without DrvFs metadata default to permissive 0777 bits, weakening Linux tool permission checks.",
+			Remediation:  "Disable automount ('[automount]\\nenabled=false') and unmount manual DrvFs mounts, or enable metadata ('options = \"metadata,umask=22,fmask=11\"') in /etc/wsl.conf and restart the distribution.",
+			Verification: "grep -E ' (9p|drvfs) ' /proc/self/mountinfo",
 			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/file-permissions"},
+			Limitations:  []string{"DrvFs metadata controls Linux-side permission representation only; effective Windows NTFS ACLs remain enforced by the Windows host outside LASA's scope."},
 			MandatoryIn:  wslOnly, Applicable: appWSLOnly,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
-				autoEn, ok1, _ := ctx.obsBool("wsl.automount_enabled")
-				meta, ok2, _ := ctx.obsBool("wsl.automount_metadata")
-				if !ok1 || !ok2 {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "WSL automount settings not collected", Confidence: "low"}
+				autoEn, okAuto, _ := ctx.obsBool("wsl.automount_enabled")
+				meta, okMeta, _ := ctx.obsBool("wsl.automount_metadata")
+				noMetaCount, okNoMeta, _ := ctx.obsInt("wsl.windows_mounts_without_metadata")
+				winMounts, okWinMounts, _ := ctx.obsInt("wsl.windows_mounts")
+
+				// Live mounted Windows drives without metadata ALWAYS fail, even if automount=false in /etc/wsl.conf.
+				if okNoMeta && noMetaCount > 0 {
+					return evalOutcome{
+						Status:     domain.ControlFail,
+						Actual:     fmt.Sprintf("automount=%t metadata=%t live_win_mounts=%d mounts_without_metadata=%d", autoEn, meta, winMounts, noMetaCount),
+						Reason:     "active Windows DrvFs/9p mount(s) observed without Linux permission metadata",
+						Confidence: "high",
+					}
+				}
+				if !okAuto || !okMeta || !okNoMeta {
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     fmt.Sprintf("config_ok=%t mounts_observed=%t", okAuto && okMeta, okNoMeta),
+						Reason:     "WSL /etc/wsl.conf or /proc/self/mountinfo Windows-mount evidence was not observed; missing mount data never passes",
+						Confidence: "low",
+					}
 				}
 				if !autoEn {
-					return evalOutcome{Status: domain.ControlPass, Actual: "automount disabled", Reason: "Windows drive automounting is disabled in /etc/wsl.conf", Confidence: "high"}
-				}
-				noMetaCount := 0
-				if o, ok := ctx.Obs["wsl.windows_mounts_without_metadata"]; ok && o.State == domain.Observed {
-					noMetaCount, _ = strconv.Atoi(o.Value)
+					if !okWinMounts {
+						return evalOutcome{
+							Status:     domain.ControlUnknown,
+							Actual:     "automount=false live_win_mounts=unknown",
+							Reason:     "automount is disabled in /etc/wsl.conf, but live Windows mount count was not observed",
+							Confidence: "low",
+						}
+					}
+					if winMounts == 0 {
+						return evalOutcome{Status: domain.ControlPass, Actual: "automount=false live_win_mounts=0", Reason: "Windows automounting is disabled and zero live Windows DrvFs mounts were observed", Confidence: "high"}
+					}
+					return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("automount=false live_win_mounts=%d (all with metadata)", winMounts), Reason: "all observed Windows mounts include Linux metadata option", Confidence: "high"}
 				}
 				if meta && noMetaCount == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "automount with metadata", Reason: "WSL Windows mounts enforce Linux metadata permissions", Confidence: "high"}
+					return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("automount=true metadata=true live_win_mounts=%d", winMounts), Reason: "WSL automount and all observed Windows mounts enforce Linux metadata permissions", Confidence: "high"}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("automount=%t metadata=%t mounts_without_metadata=%d", autoEn, meta, noMetaCount), Reason: "Windows drives are mounted into WSL without Linux permission metadata", Confidence: "high"}
+				return evalOutcome{
+					Status:     domain.ControlFail,
+					Actual:     fmt.Sprintf("automount=%t metadata=%t mounts_without_metadata=%d", autoEn, meta, noMetaCount),
+					Reason:     "WSL automount is enabled without DrvFs metadata option in /etc/wsl.conf",
+					Confidence: "high",
+				}
 			},
 		},
 		{
@@ -2163,16 +2438,57 @@ func Catalog() []ControlSpec {
 			Evaluate: evalEq("platform.wsl_version", "2"),
 		},
 		{
-			ID: "LASA-WSL-005", Version: "1", Domain: "wsl", Severity: "low",
-			Title:        "WSL systemd support enabled for native service and logging controls",
-			Expected:     "wsl.systemd_enabled = true",
-			Explanation:  "Checks [boot] systemd=true in /etc/wsl.conf so systemd service isolation and journald operate normally inside WSL2.",
+			ID: "LASA-WSL-005", Version: "2", Domain: "wsl", Severity: "low",
+			Title:        "WSL systemd support enabled and active for native service and logging controls",
+			Expected:     "wsl.systemd_enabled = true AND wsl.systemd_runtime_active = true",
+			Explanation:  "Checks [boot] systemd=true in /etc/wsl.conf and verifies PID 1 is running systemd inside WSL2.",
 			Impact:       "Without systemd, native service sandboxing and journald logging are inactive in WSL2.",
-			Remediation:  "Add '[boot]\\nsystemd=true' to /etc/wsl.conf if running background services in WSL2.",
-			Verification: "grep -A2 '\\[boot\\]' /etc/wsl.conf",
+			Remediation:  "Add '[boot]\\nsystemd=true' to /etc/wsl.conf and terminate/restart the WSL2 distribution.",
+			Verification: "grep -A2 '\\[boot\\]' /etc/wsl.conf && cat /proc/1/comm",
 			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/systemd"},
-			MandatoryIn:  hardenedOnly, Applicable: appWSLOnly,
-			Evaluate: evalBoolIs("wsl.systemd_enabled", true),
+			MandatoryIn:  hardenedOnly,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if ok, r := appWSLOnly(c); !ok {
+					return false, r
+				}
+				if c.obsVal("platform.wsl_version") == "1" {
+					return false, "WSL1 does not support systemd"
+				}
+				return true, ""
+			},
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				cfg, okCfg, _ := ctx.obsBool("wsl.systemd_enabled")
+				rt, okRT, _ := ctx.obsBool("wsl.runtime_systemd_active")
+				if !okCfg && !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "WSL systemd config and PID 1 state not observed", Confidence: "low"}
+				}
+				if okCfg && cfg && (!okRT || rt) {
+					return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is enabled and active", Confidence: "high"}
+				}
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is disabled in /etc/wsl.conf or not active as PID 1", Confidence: "high"}
+			},
+		},
+		{
+			ID: "LASA-WSL-006", Version: "1", Domain: "wsl", Severity: "medium",
+			Title:        "Saved /etc/wsl.conf matches active WSL runtime state (no pending-restart drift)",
+			Expected:     "wsl.config_runtime_drift_count = 0",
+			Explanation:  "Detects divergence between saved /etc/wsl.conf settings (interop, automount, appendWindowsPath, systemd) and live runtime state (binfmt_misc/WSLInterop, active DrvFs mounts, PATH, PID 1).",
+			Impact:       "Hardening edits written to /etc/wsl.conf do not take effect until the WSL distribution is restarted.",
+			Remediation:  "Terminate and restart this specific WSL distribution from Windows ('wsl --terminate <distro>') so saved /etc/wsl.conf changes apply.",
+			Verification: "lasa scan --baseline wsl --verbose",
+			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/wsl-config"},
+			MandatoryIn:  wslOnly, Applicable: appWSLOnly,
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				n, ok, _ := ctx.obsInt("wsl.config_runtime_drift_count")
+				if !ok {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "WSL config-vs-runtime drift could not be evaluated", Confidence: "low"}
+				}
+				if n == 0 {
+					return evalOutcome{Status: domain.ControlPass, Actual: "0 drift items", Reason: "saved /etc/wsl.conf settings match active WSL runtime state", Confidence: "high"}
+				}
+				detail := ctx.obsVal("wsl.config_runtime_drift_detail")
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d drift item(s)", n), Reason: "saved /etc/wsl.conf differs from active WSL runtime state (restart may be pending): " + detail, Confidence: "high"}
+			},
 		},
 	}
 }

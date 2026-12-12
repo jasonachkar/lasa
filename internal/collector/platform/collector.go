@@ -5,6 +5,8 @@ package platform
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"runtime"
 	"strconv"
@@ -232,18 +234,22 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 func (c Collector) collectWSL(info *domain.PlatformInfo, fact func(string, string, string, domain.State), b *domain.Batch) {
 	b.Coverage.Attempted++
-	// WSL defaults when /etc/wsl.conf is absent or omits keys:
+	// WSL defaults when /etc/wsl.conf is genuinely absent:
 	// interop.enabled=true, interop.appendWindowsPath=true, automount.enabled=true,
 	// automount.options does NOT include metadata, boot.systemd=false.
 	wslCfg := parseWSLConf("")
+	cfgReadable := true
 	src := linux.Source(c.Root, "etc/wsl.conf")
 	if raw, err := c.Root.Read("etc/wsl.conf"); err == nil {
 		b.Coverage.Successful++
 		wslCfg = parseWSLConf(string(raw))
-	} else {
-		// Absence of /etc/wsl.conf means WSL defaults apply.
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 		src = "WSL defaults (/etc/wsl.conf absent)"
+	} else {
+		// Permission denied or I/O error MUST NOT be treated as "absent -> defaults"!
+		cfgReadable = false
+		b.Coverage.Inconclusive++
 	}
 
 	boolState := func(v bool) domain.State {
@@ -252,38 +258,171 @@ func (c Collector) collectWSL(info *domain.PlatformInfo, fact func(string, strin
 		}
 		return domain.NotObserved
 	}
-	info.WSLInterop = boolState(wslCfg.interopEnabled)
-	info.WSLAppendWinPath = boolState(wslCfg.appendWindowsPath)
-	info.WSLAutomount = boolState(wslCfg.automountEnabled)
-	info.WSLAutomountMeta = boolState(wslCfg.automountMetadata)
-	info.WSLSystemd = boolState(wslCfg.systemdEnabled)
+	if cfgReadable {
+		info.WSLInterop = boolState(wslCfg.interopEnabled)
+		info.WSLAppendWinPath = boolState(wslCfg.appendWindowsPath)
+		info.WSLAutomount = boolState(wslCfg.automountEnabled)
+		info.WSLAutomountMeta = boolState(wslCfg.automountMetadata)
+		info.WSLSystemd = boolState(wslCfg.systemdEnabled)
 
-	fact("wsl.interop_enabled", strconv.FormatBool(wslCfg.interopEnabled), src, domain.Observed)
-	fact("wsl.append_windows_path", strconv.FormatBool(wslCfg.appendWindowsPath), src, domain.Observed)
-	fact("wsl.automount_enabled", strconv.FormatBool(wslCfg.automountEnabled), src, domain.Observed)
-	fact("wsl.automount_metadata", strconv.FormatBool(wslCfg.automountMetadata), src, domain.Observed)
-	fact("wsl.systemd_enabled", strconv.FormatBool(wslCfg.systemdEnabled), src, domain.Observed)
+		fact("wsl.interop_enabled", strconv.FormatBool(wslCfg.interopEnabled), src, domain.Observed)
+		fact("wsl.append_windows_path", strconv.FormatBool(wslCfg.appendWindowsPath), src, domain.Observed)
+		fact("wsl.automount_enabled", strconv.FormatBool(wslCfg.automountEnabled), src, domain.Observed)
+		fact("wsl.automount_metadata", strconv.FormatBool(wslCfg.automountMetadata), src, domain.Observed)
+		fact("wsl.systemd_enabled", strconv.FormatBool(wslCfg.systemdEnabled), src, domain.Observed)
+	} else {
+		for _, k := range []string{"wsl.interop_enabled", "wsl.append_windows_path", "wsl.automount_enabled", "wsl.automount_metadata", "wsl.systemd_enabled"} {
+			fact(k, "", src, domain.Unknown)
+		}
+	}
 
-	// Check mounted Windows filesystems (drvfs / 9p under /mnt/)
+	// Runtime WSL interop check via /proc/sys/fs/binfmt_misc/WSLInterop{,-late}
+	runtimeInteropKnown := false
+	runtimeInteropEnabled := false
+	if c.Proc != nil {
+		if raw, err := c.Proc.Read("sys/fs/binfmt_misc/WSLInterop"); err == nil {
+			runtimeInteropKnown = true
+			runtimeInteropEnabled = strings.Contains(strings.ToLower(string(raw)), "enabled")
+		} else if raw2, err2 := c.Proc.Read("sys/fs/binfmt_misc/WSLInterop-late"); err2 == nil {
+			runtimeInteropKnown = true
+			runtimeInteropEnabled = strings.Contains(strings.ToLower(string(raw2)), "enabled")
+		} else if _, _, dirErr := c.Proc.Names("sys/fs/binfmt_misc", 1); dirErr == nil {
+			runtimeInteropKnown = true
+			runtimeInteropEnabled = false
+		}
+	}
+	if runtimeInteropKnown {
+		fact("wsl.runtime_interop_enabled", strconv.FormatBool(runtimeInteropEnabled), "/proc/sys/fs/binfmt_misc", domain.Observed)
+	} else {
+		fact("wsl.runtime_interop_enabled", "", "/proc/sys/fs/binfmt_misc", domain.Unknown)
+	}
+
+	// Runtime systemd check from PID 1 comm
+	runtimeSystemd := info.InitSystem == "systemd"
+	if info.InitSystem != "" && info.InitSystem != "unknown" {
+		fact("wsl.runtime_systemd_active", strconv.FormatBool(runtimeSystemd), "/proc/1/comm", domain.Observed)
+	} else {
+		fact("wsl.runtime_systemd_active", "", "/proc/1/comm", domain.Unknown)
+	}
+
+	// Runtime Windows PATH entries count (boolean/count only — never exports PATH values!)
+	winPathCount := countWindowsPathEntries(os.Getenv("PATH"))
+	fact("wsl.runtime_windows_path_entries", strconv.Itoa(winPathCount), "process PATH", domain.Observed)
+
+	// Runtime Windows DrvFs / 9p mount inspection directly from /proc/self/mountinfo
+	// (never relies on empty Stage-1 c.Mounts, and never defaults missing mount evidence to 0!)
+	mountsObserved := false
 	winMounts := 0
 	winMountsNoMeta := 0
-	for _, m := range c.Mounts {
-		fs := strings.ToLower(m.Filesystem)
-		if fs == "drvfs" || (fs == "9p" && strings.HasPrefix(m.Target, "/mnt/")) {
-			winMounts++
-			hasMeta := false
-			for _, opt := range m.Options {
-				if opt == "metadata" {
-					hasMeta = true
+	if c.Proc != nil {
+		if raw, err := c.Proc.Read(strconv.Itoa(os.Getpid()) + "/mountinfo"); err == nil {
+			mountsObserved = true
+			winMounts, winMountsNoMeta = countWSLDrvFsMountinfo(string(raw))
+		} else if raw2, err2 := c.Proc.Read("self/mountinfo"); err2 == nil {
+			mountsObserved = true
+			winMounts, winMountsNoMeta = countWSLDrvFsMountinfo(string(raw2))
+		}
+	}
+	if !mountsObserved && len(c.Mounts) > 0 {
+		mountsObserved = true
+		for _, m := range c.Mounts {
+			fs := strings.ToLower(m.Filesystem)
+			if fs == "drvfs" || (fs == "9p" && strings.HasPrefix(m.Target, "/mnt/")) {
+				winMounts++
+				hasMeta := false
+				for _, opt := range m.Options {
+					if opt == "metadata" || strings.Contains(opt, ";metadata") {
+						hasMeta = true
+					}
 				}
-			}
-			if !hasMeta {
-				winMountsNoMeta++
+				if !hasMeta {
+					winMountsNoMeta++
+				}
 			}
 		}
 	}
-	fact("wsl.windows_mounts", strconv.Itoa(winMounts), "/proc/self/mountinfo", domain.Observed)
-	fact("wsl.windows_mounts_without_metadata", strconv.Itoa(winMountsNoMeta), "/proc/self/mountinfo", domain.Observed)
+	if mountsObserved {
+		fact("wsl.windows_mounts", strconv.Itoa(winMounts), "/proc/self/mountinfo", domain.Observed)
+		fact("wsl.windows_mounts_without_metadata", strconv.Itoa(winMountsNoMeta), "/proc/self/mountinfo", domain.Observed)
+	} else {
+		fact("wsl.windows_mounts", "", "/proc/self/mountinfo", domain.Unknown)
+		fact("wsl.windows_mounts_without_metadata", "", "/proc/self/mountinfo", domain.Unknown)
+	}
+
+	// Detect saved /etc/wsl.conf vs active runtime drift (e.g. pending WSL restart)
+	var drift []string
+	if cfgReadable {
+		if runtimeInteropKnown && wslCfg.interopEnabled != runtimeInteropEnabled {
+			drift = append(drift, fmt.Sprintf("interop(config=%t,runtime=%t)", wslCfg.interopEnabled, runtimeInteropEnabled))
+		}
+		if info.InitSystem != "" && info.InitSystem != "unknown" && wslCfg.systemdEnabled != runtimeSystemd {
+			drift = append(drift, fmt.Sprintf("systemd(config=%t,runtime=%t)", wslCfg.systemdEnabled, runtimeSystemd))
+		}
+		if mountsObserved && !wslCfg.automountEnabled && winMounts > 0 {
+			drift = append(drift, fmt.Sprintf("automount_disabled_but_%d_windows_mounts_active", winMounts))
+		}
+		if mountsObserved && wslCfg.automountMetadata && winMountsNoMeta > 0 {
+			drift = append(drift, fmt.Sprintf("metadata_configured_but_%d_mounts_lack_metadata", winMountsNoMeta))
+		}
+		if !wslCfg.appendWindowsPath && winPathCount > 0 {
+			drift = append(drift, fmt.Sprintf("appendWindowsPath_disabled_but_%d_mnt_entries_in_PATH", winPathCount))
+		}
+		fact("wsl.config_runtime_drift_count", strconv.Itoa(len(drift)), "/etc/wsl.conf+runtime", domain.Observed)
+		if len(drift) > 0 {
+			fact("wsl.config_runtime_drift_detail", strings.Join(drift, "; "), "/etc/wsl.conf+runtime", domain.Observed)
+		}
+	} else {
+		fact("wsl.config_runtime_drift_count", "", "/etc/wsl.conf+runtime", domain.Unknown)
+	}
+}
+
+func countWindowsPathEntries(pathEnv string) int {
+	n := 0
+	for _, entry := range strings.Split(pathEnv, ":") {
+		if len(entry) >= 7 && strings.HasPrefix(entry, "/mnt/") && entry[6] == '/' {
+			ch := entry[5]
+			if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func countWSLDrvFsMountinfo(raw string) (total, noMeta int) {
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		left, right, ok := strings.Cut(line, " - ")
+		if !ok {
+			continue
+		}
+		lfields := strings.Fields(left)
+		rfields := strings.Fields(right)
+		if len(lfields) < 6 || len(rfields) < 3 {
+			continue
+		}
+		target := lfields[4]
+		mntOpts := lfields[5]
+		fsType := strings.ToLower(rfields[0])
+		superOpts := rfields[2]
+		allOpts := strings.ToLower(mntOpts + "," + superOpts)
+		isDrvFs := fsType == "drvfs" ||
+			(fsType == "9p" && (strings.Contains(allOpts, "aname=drvfs") || strings.HasPrefix(target, "/mnt/")))
+		if !isDrvFs {
+			continue
+		}
+		total++
+		hasMeta := strings.Contains(allOpts, ",metadata") ||
+			strings.Contains(allOpts, ";metadata") ||
+			strings.HasPrefix(allOpts, "metadata")
+		if !hasMeta {
+			noMeta++
+		}
+	}
+	return total, noMeta
 }
 
 type wslConfig struct {

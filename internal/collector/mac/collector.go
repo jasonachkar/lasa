@@ -4,6 +4,8 @@ package mac
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -83,9 +85,14 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				b.Observations = append(b.Observations, obs)
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 		fact("mac.apparmor_enabled", "0", "/sys/module/apparmor/parameters/enabled", domain.Observed)
+	} else {
+		b.Coverage.Inconclusive++
+		obs := domain.Fact(c.HostID, "mac.apparmor_enabled", "", "/sys/module/apparmor/parameters/enabled", "mac", domain.Unknown, at)
+		obs.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, obs)
 	}
 
 	// 2. SELinux
@@ -101,9 +108,14 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			seMode = "permissive"
 		}
 		fact("mac.selinux_mode", seMode, "/sys/fs/selinux/enforce", domain.Observed)
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 		fact("mac.selinux_mode", "disabled", "/sys/fs/selinux/enforce", domain.Observed)
+	} else {
+		b.Coverage.Inconclusive++
+		obs := domain.Fact(c.HostID, "mac.selinux_mode", "", "/sys/fs/selinux/enforce", "mac", domain.Unknown, at)
+		obs.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, obs)
 	}
 	if raw, err := c.Root.Read("etc/selinux/config"); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
@@ -136,7 +148,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 3. Inspect MAC confinement of network-listening processes via /proc/<pid>/attr/current
 	listeningOwners := map[string]bool{}
 	for _, s := range c.Sockets {
-		if strings.EqualFold(s.State, "LISTEN") && !isLoopback(s.Address) {
+		st := strings.ToLower(s.State)
+		if (st == "listening" || st == "listen" || st == "bound") && !isLoopback(s.Address) {
 			for _, owner := range s.Owners {
 				listeningOwners[owner] = true
 			}

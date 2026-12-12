@@ -85,3 +85,60 @@ func TestPlatformDetectRootlessContainer(t *testing.T) {
 		t.Fatalf("expected rootless-container alpine, got %+v", b.Platform)
 	}
 }
+
+func TestPlatformWSLMissingMountinfoAndPendingRestartDrift(t *testing.T) {
+	obsByKey := func(b domain.Batch) map[string]domain.Observation {
+		m := make(map[string]domain.Observation, len(b.Observations))
+		for _, o := range b.Observations {
+			m[o.Key] = o
+		}
+		return m
+	}
+
+	// Case 1: Missing /proc/self/mountinfo -> wsl.windows_mounts* MUST be Unknown (never 0!)
+	rootNoMount := memReader{
+		files: map[string]string{
+			"etc/os-release": "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+			"etc/wsl.conf":   "[automount]\nenabled=false\n",
+		},
+	}
+	procNoMount := memReader{
+		files: map[string]string{
+			"sys/kernel/osrelease": "5.15.153.1-microsoft-standard-WSL2\n",
+			"1/comm":               "init\n",
+		},
+	}
+	b1 := (Collector{Root: rootNoMount, Proc: procNoMount, Sys: memReader{}, HostID: "h1"}).Collect(context.Background())
+	o1 := obsByKey(b1)
+	if o1["wsl.windows_mounts"].State != domain.Unknown || o1["wsl.windows_mounts_without_metadata"].State != domain.Unknown {
+		t.Fatalf("expected Unknown WSL mount observations when mountinfo missing, got %+v %+v", o1["wsl.windows_mounts"], o1["wsl.windows_mounts_without_metadata"])
+	}
+
+	// Case 2: Saved /etc/wsl.conf disables interop & automount, but runtime still has
+	// binfmt_misc/WSLInterop enabled AND a manual /mnt/c DrvFs mount without metadata (pending restart!)
+	rootDrift := memReader{
+		files: map[string]string{
+			"etc/os-release": "ID=ubuntu\nVERSION_ID=\"24.04\"\n",
+			"etc/wsl.conf":   "[interop]\nenabled=false\n[automount]\nenabled=false\n[boot]\nsystemd=true\n",
+		},
+	}
+	procDrift := memReader{
+		files: map[string]string{
+			"sys/kernel/osrelease":          "5.15.153.1-microsoft-standard-WSL2\n",
+			"1/comm":                        "init\n",
+			"sys/fs/binfmt_misc/WSLInterop": "enabled\ninterpreter /init\n",
+			"self/mountinfo":                "42 29 0:38 / /mnt/c rw,noatime - 9p drvfs rw,dirsync,aname=drvfs;path=C:\\;symlinkroot=/mnt/\n",
+		},
+	}
+	b2 := (Collector{Root: rootDrift, Proc: procDrift, Sys: memReader{}, HostID: "h1"}).Collect(context.Background())
+	o2 := obsByKey(b2)
+	if o2["wsl.runtime_interop_enabled"].Value != "true" {
+		t.Fatalf("expected runtime_interop_enabled=true, got %+v", o2["wsl.runtime_interop_enabled"])
+	}
+	if o2["wsl.windows_mounts"].Value != "1" || o2["wsl.windows_mounts_without_metadata"].Value != "1" {
+		t.Fatalf("expected 1 manual DrvFs mount without metadata, got %+v %+v", o2["wsl.windows_mounts"], o2["wsl.windows_mounts_without_metadata"])
+	}
+	if o2["wsl.config_runtime_drift_count"].Value != "3" {
+		t.Fatalf("expected 3 drift items (interop, systemd, automount), got %+v (%s)", o2["wsl.config_runtime_drift_count"], o2["wsl.config_runtime_drift_detail"].Value)
+	}
+}

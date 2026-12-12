@@ -165,6 +165,9 @@ func TestContainerAndHardenedControlBranches(t *testing.T) {
 			domain.Fact("h2", "mount.var_tmp.nodev", "1", "/proc/mounts", "storage", domain.Observed, now),
 			domain.Fact("h2", "mount.var_tmp.nosuid", "1", "/proc/mounts", "storage", domain.Observed, now),
 			domain.Fact("h2", "fim.baseline_mismatch_count", "0", "baseline.json", "integrity", domain.Observed, now),
+			domain.Fact("h2", "fim.baseline_missing_count", "0", "baseline.json", "integrity", domain.Observed, now),
+			domain.Fact("h2", "fim.baseline_verified_count", "5", "baseline.json", "integrity", domain.Observed, now),
+			domain.Fact("h2", "fim.baseline_complete", "true", "baseline.json", "integrity", domain.Observed, now),
 			domain.Fact("h2", "ssh.installed", "false", "/etc/ssh/sshd_config", "ssh", domain.Observed, now),
 			domain.Fact("h2", "sudo.installed", "false", "/etc/sudoers", "sudo", domain.Observed, now),
 			domain.Fact("h2", "svc.systemd_present", "0", "/etc/systemd/system", "services", domain.Observed, now),
@@ -185,6 +188,84 @@ func TestContainerAndHardenedControlBranches(t *testing.T) {
 	for _, id := range []string{"LASA-SSH-001", "LASA-SUDO-001", "LASA-SVC-001", "LASA-PER-001", "LASA-BOOT-002", "LASA-WSL-001", "LASA-CTR-001"} {
 		if hByID[id].Status != domain.ControlNotApplicable {
 			t.Errorf("expected %s NOT_APPLICABLE, got %+v", id, hByID[id])
+		}
+	}
+}
+
+func TestStrictCompletenessAndFalseAssuranceRegressions(t *testing.T) {
+	now := time.Now().UTC()
+
+	// 1. LASA-INT-001 on RPM/Alpine/Arch is NEVER NOT_APPLICABLE; incomplete/unsupported -> UNKNOWN; confirmed mismatch -> FAIL even when incomplete!
+	rpmSnap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-rpm"},
+		Platform: &domain.PlatformInfo{Environment: "native", PackageManager: "dnf"},
+		Observations: []domain.Observation{
+			domain.Fact("h-rpm", "pkg.manager", "dnf", "packages", "packages", domain.Observed, now),
+			domain.Fact("h-rpm", "fim.pkg_provider", "rpm-unsupported-db", "integrity:rpm-unsupported-db", "integrity", domain.Observed, now),
+			domain.Fact("h-rpm", "fim.pkg_complete", "false", "integrity:rpm-unsupported-db", "integrity", domain.Observed, now),
+			domain.Fact("h-rpm", "fim.pkg_mismatch_count", "unknown", "integrity:rpm-unsupported-db", "integrity", domain.Unknown, now),
+		},
+	}
+	rRes, _, _ := Evaluate(rpmSnap, Options{Baseline: "server"})
+	for _, r := range rRes {
+		if r.ID == "LASA-INT-001" && r.Status != domain.ControlUnknown {
+			t.Fatalf("expected LASA-INT-001 UNKNOWN on unsupported RPM DB (never NOT_APPLICABLE/PASS), got %+v", r)
+		}
+	}
+
+	// Confirmed mismatch while incomplete MUST still FAIL!
+	partialFailSnap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-pf"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Observations: []domain.Observation{
+			domain.Fact("h-pf", "fim.pkg_provider", "dpkg", "integrity:dpkg", "integrity", domain.Observed, now),
+			domain.Fact("h-pf", "fim.pkg_complete", "false", "integrity:dpkg", "integrity", domain.Observed, now),
+			domain.Fact("h-pf", "fim.pkg_verified_count", "10", "integrity:dpkg", "integrity", domain.Observed, now),
+			domain.Fact("h-pf", "fim.pkg_mismatch_count", "1", "integrity:dpkg", "integrity", domain.Observed, now),
+			domain.Fact("h-pf", "fim.pkg_unreadable_count", "2", "integrity:dpkg", "integrity", domain.Observed, now),
+		},
+	}
+	pfRes, _, _ := Evaluate(partialFailSnap, Options{Baseline: "server"})
+	for _, r := range pfRes {
+		if r.ID == "LASA-INT-001" && r.Status != domain.ControlFail {
+			t.Fatalf("expected confirmed mismatch to FAIL even when incomplete, got %+v", r)
+		}
+	}
+
+	// 2. LASA-WSL-003 with missing mountinfo MUST be UNKNOWN (never PASS!), and manual mount without metadata MUST FAIL even when automount=false!
+	wslNoMountSnap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-wsl"},
+		Platform: &domain.PlatformInfo{Environment: "wsl2", WSLVersion: 2},
+		Observations: []domain.Observation{
+			domain.Fact("h-wsl", "platform.environment", "wsl2", "platform", "platform", domain.Observed, now),
+			domain.Fact("h-wsl", "wsl.automount_enabled", "false", "/etc/wsl.conf", "platform", domain.Observed, now),
+			domain.Fact("h-wsl", "wsl.automount_metadata", "false", "/etc/wsl.conf", "platform", domain.Observed, now),
+			domain.Fact("h-wsl", "wsl.windows_mounts", "", "/proc/self/mountinfo", "platform", domain.Unknown, now),
+			domain.Fact("h-wsl", "wsl.windows_mounts_without_metadata", "", "/proc/self/mountinfo", "platform", domain.Unknown, now),
+		},
+	}
+	wRes, _, _ := Evaluate(wslNoMountSnap, Options{Baseline: "wsl"})
+	for _, r := range wRes {
+		if r.ID == "LASA-WSL-003" && r.Status != domain.ControlUnknown {
+			t.Fatalf("expected LASA-WSL-003 UNKNOWN when mountinfo missing, got %+v", r)
+		}
+	}
+
+	wslManualMountSnap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-wsl2"},
+		Platform: &domain.PlatformInfo{Environment: "wsl2", WSLVersion: 2},
+		Observations: []domain.Observation{
+			domain.Fact("h-wsl2", "platform.environment", "wsl2", "platform", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2", "wsl.automount_enabled", "false", "/etc/wsl.conf", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2", "wsl.automount_metadata", "false", "/etc/wsl.conf", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2", "wsl.windows_mounts", "1", "/proc/self/mountinfo", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2", "wsl.windows_mounts_without_metadata", "1", "/proc/self/mountinfo", "platform", domain.Observed, now),
+		},
+	}
+	w2Res, _, _ := Evaluate(wslManualMountSnap, Options{Baseline: "wsl"})
+	for _, r := range w2Res {
+		if r.ID == "LASA-WSL-003" && r.Status != domain.ControlFail {
+			t.Fatalf("expected LASA-WSL-003 FAIL on manual DrvFs mount without metadata even when automount=false, got %+v", r)
 		}
 	}
 }

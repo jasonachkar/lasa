@@ -4,10 +4,9 @@ package packages
 
 import (
 	"bufio"
-	"bytes"
 	"context"
+	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -17,14 +16,15 @@ import (
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/domain"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+	"github.com/jasonachkar/lasa/internal/platform/rpmdb"
 )
 
 const (
 	maxPackages = 20000
-	maxRPMOut   = 16 << 20
 )
 
-// CommandRunner executes a fixed allowlisted read-only command. Overridden in tests.
+// CommandRunner is an optional test-only query override; production scans never
+// invoke subprocesses and parse native package databases directly in Go.
 type CommandRunner func(ctx context.Context, bin string, args ...string) ([]byte, error)
 
 // StatFunc returns file metadata for relative paths beneath the host root.
@@ -46,21 +46,6 @@ func (c Collector) Descriptor() collector.Descriptor {
 		Version:  "1",
 		Features: []string{"dpkg", "apt", "rpm", "dnf", "zypper", "pacman", "apk", "repo-trust", "auto-updates"},
 	}
-}
-
-func defaultRun(ctx context.Context, bin string, args ...string) ([]byte, error) {
-	tctx, cancel := context.WithTimeout(ctx, 8*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(tctx, bin, args...) // #nosec G204 -- strictly fixed read-only rpm query command
-	cmd.Env = []string{"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C"}
-	var out bytes.Buffer
-	cmd.Stdout = &out
-	err := cmd.Run()
-	data := out.Bytes()
-	if len(data) > maxRPMOut {
-		data = data[:maxRPMOut]
-	}
-	return data, err
 }
 
 func (c Collector) stat(rel string) (os.FileInfo, error) {
@@ -90,10 +75,6 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	pkgRoot := c.PkgRoot
 	if pkgRoot == nil {
 		pkgRoot = c.Root
-	}
-	run := c.Run
-	if run == nil {
-		run = defaultRun
 	}
 	fact := func(key, value, source string, state domain.State) {
 		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, value, source, "packages", state, at))
@@ -139,27 +120,57 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// 4. Try RPM (Fedora, RHEL, Rocky, Alma, CentOS, Amazon Linux, openSUSE)
-	// Guard with RPM DB presence check so non-RPM hosts perform zero subprocess execve calls.
+	// Uses pure-Go read-only rpmdb.sqlite parser (zero subprocess execve!).
 	if manager == "unknown" {
 		b.Coverage.Attempted++
 		rpmChecked := false
-		hasRPMDB := c.Run != nil
-		if !hasRPMDB {
-			if _, _, err := c.Root.Names("usr/lib/sysimage/rpm", 1); err == nil {
-				hasRPMDB = true
-			} else if _, _, err := c.Root.Names("var/lib/rpm", 1); err == nil {
-				hasRPMDB = true
+		if c.Run != nil {
+			if out, err := c.Run(ctx, "/usr/bin/rpm", "-qa", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"); err == nil && len(out) > 0 {
+				rpmChecked = true
+				b.Coverage.Successful++
+				manager = detectRPMManager(c.Root, distro)
+				pkgs = parseRPMQuery(string(out), manager, distro, release)
 			}
-		}
-		if hasRPMDB {
-			for _, bin := range []string{"/usr/bin/rpm", "/bin/rpm"} {
-				if out, err := run(ctx, bin, "-qa", "--qf", "%{NAME}\t%{EPOCH}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\n"); err == nil && len(out) > 0 {
+		} else {
+			dbData, dbPath, dbErr := rpmdb.ReadSQLiteDB(c.RootPath, pkgRoot)
+			if dbPath != "" {
+				if blobs, perr := rpmdb.ExtractSQLiteHeaderBlobs(ctx, dbData); perr == nil {
 					rpmChecked = true
 					b.Coverage.Successful++
 					manager = detectRPMManager(c.Root, distro)
-					pkgs = parseRPMQuery(string(out), manager, distro, release)
-					break
+					for _, blob := range blobs {
+						if meta, ok := rpmdb.ParsePackageMeta(blob); ok {
+							ver := meta.Version
+							if meta.Release != "" {
+								ver += "-" + meta.Release
+							}
+							if meta.Epoch != "" {
+								ver = meta.Epoch + ":" + ver
+							}
+							src := meta.Name
+							if meta.SourceRPM != "" {
+								src = stripSourceRPMName(meta.SourceRPM)
+							}
+							pkgs = append(pkgs, domain.Package{
+								Name:          meta.Name,
+								Version:       ver,
+								Arch:          meta.Arch,
+								Manager:       manager,
+								Source:        src,
+								SourceVersion: ver,
+								Distro:        distro,
+								Release:       release,
+								State:         "installed",
+							})
+						}
+					}
+				} else {
+					b.Coverage.Inconclusive++
+					rpmChecked = true
 				}
+			} else if dbErr != nil {
+				b.Coverage.Inconclusive++
+				rpmChecked = true
 			}
 		}
 		if !rpmChecked {
@@ -221,9 +232,13 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 	httpCount := 0
 	var unsignedList []string
 
+	readDenied := false
 	checkFile := func(rel string) {
 		raw, err := c.Root.Read(rel)
 		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				readDenied = true
+			}
 			return
 		}
 		if strings.HasSuffix(rel, ".sources") {
@@ -292,7 +307,13 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 	b.Coverage.Successful++
 
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/apt", domain.Observed)
-	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apt", domain.Observed)
+	if unsignedCount == 0 && readDenied {
+		o := domain.Fact(c.HostID, "pkg.repo_unsigned_count", "unknown", "/etc/apt", "packages", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apt", domain.Observed)
+	}
 	if len(unsignedList) > 0 {
 		fact("pkg.repo_unsigned_sources", strings.Join(dedup(unsignedList), ","), "/etc/apt", domain.Observed)
 	}

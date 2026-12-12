@@ -33,7 +33,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 	var exposedProcs []domain.Process
 	seenProc := map[string]bool{}
 	for _, sock := range s.Sockets {
-		if !strings.EqualFold(sock.State, "LISTEN") {
+		st := strings.ToLower(sock.State)
+		if st != "listening" && st != "listen" && st != "bound" {
 			continue
 		}
 		if sock.Address == "127.0.0.1" || sock.Address == "::1" || strings.HasPrefix(sock.Address, "127.") {
@@ -47,19 +48,47 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		}
 	}
 
-	// Cross-domain 1: Non-loopback listening service on host with NO active firewall.
-	if fw, ok := obs["firewall.active"]; ok && fw.State == domain.Observed && (fw.Value == "false" || fw.Value == "0") && len(exposedProcs) > 0 {
+	// Cross-domain 1: Non-loopback listening service either without an active live firewall
+	// OR explicitly allowed by observed local firewall rules.
+	fwObs, hasFW := obs["firewall.active"]
+	fwInactive := hasFW && fwObs.State == domain.Observed && (fwObs.Value == "false" || fwObs.Value == "0")
+	allowedObs, hasAllowed := obs["firewall.listeners_allowed_count"]
+	allowedCount := 0
+	if hasAllowed && allowedObs.State == domain.Observed {
+		allowedCount, _ = strconv.Atoi(allowedObs.Value)
+	}
+	if (fwInactive || allowedCount > 0) && len(exposedProcs) > 0 {
 		names := make([]string, 0, len(exposedProcs))
 		entities := []string{s.Host.ID}
+		evID := fwObs.ID
+		edgeType := "unfirewalled_listener"
+		title := "Non-loopback network listeners active without host firewall protection"
+		condStep := "Network client reaches non-loopback listener with no active local host firewall filtering"
+		if !fwInactive && allowedCount > 0 {
+			evID = allowedObs.ID
+			edgeType = "firewall_allowed_listener"
+			title = "Non-loopback network listeners broadly permitted by local firewall policy"
+			condStep = "Network client reaches non-loopback listener through an observed local firewall allow policy"
+		}
 		for _, p := range exposedProcs {
 			names = append(names, fmt.Sprintf("%s(pid=%d)", p.Name, p.PID))
 			entities = append(entities, p.ID)
 			s.Graph.Edges = append(s.Graph.Edges, domain.Edge{
 				From:     s.Host.ID,
 				To:       p.ID,
-				Type:     "unfirewalled_listener",
-				Evidence: []string{fw.ID},
+				Type:     edgeType,
+				Evidence: []string{evID},
 			})
+		}
+		var desc string
+		if fwInactive {
+			desc = fmt.Sprintf("Detected %d non-loopback listening process(es) (%s) while no active Linux host firewall was observed in the running kernel.", len(exposedProcs), strings.Join(names, ", "))
+		} else {
+			detail := ""
+			if d, ok := obs["firewall.listeners_allowed_detail"]; ok && d.Value != "" {
+				detail = " (" + d.Value + ")"
+			}
+			desc = fmt.Sprintf("Detected %d non-loopback listening socket(s) broadly permitted by observed local firewall rules across %d process(es) (%s)%s.", allowedCount, len(exposedProcs), strings.Join(names, ", "), detail)
 		}
 		id := domain.Hash("lasa.finding/v1", s.Host.ID, "LASA-XDOM-001", "1", "host:unfirewalled-listeners")
 		if !existing[id] {
@@ -68,27 +97,27 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 				ID:            id,
 				RuleID:        "LASA-XDOM-001",
 				RuleVersion:   "1",
-				Title:         "Non-loopback network listeners active without host firewall protection",
-				Description:   fmt.Sprintf("Detected %d non-loopback listening process(es) (%s) while no active Linux host firewall was observed.", len(exposedProcs), strings.Join(names, ", ")),
+				Title:         title,
+				Description:   desc,
 				Subject:       s.Host.ID,
 				Subjects:      entities,
 				StableSubject: "host:unfirewalled-listeners",
 				Severity:      "high",
 				Confidence:    "high",
 				Exposure:      domain.Potential,
-				Evidence:      []string{fw.ID},
-				Prerequisites: []string{"Upstream firewall or security group permits inbound traffic to the listening port."},
-				Warnings:      []string{"Conditional cross-domain scenario: external reachability depends on upstream network controls."},
-				Remediation:   "Enable a host firewall (UFW, firewalld, or nftables) with default-deny inbound policy and explicitly allow only required ports.",
+				Evidence:      []string{evID},
+				Prerequisites: []string{"Upstream firewall, routing, or security group permits inbound traffic to the listening port."},
+				Warnings:      []string{"Conditional cross-domain scenario: local firewall state does not confirm external Internet reachability."},
+				Remediation:   "Enforce a default-deny host firewall policy for both IPv4 and IPv6 and restrict exposed listeners by interface, source subnet, or loopback binding.",
 				Priority:      score,
 				ScoreVersion:  scoring.Version,
 				Factors:       factors,
 				Path: domain.AttackPath{
 					ID:              domain.Hash(id, "path"),
 					Entities:        entities,
-					Evidence:        []string{fw.ID},
+					Evidence:        []string{evID},
 					EntryConditions: []string{"Inbound network path reaches host interface"},
-					ConditionalStep: "Network client reaches non-loopback listener with no local host firewall filtering",
+					ConditionalStep: condStep,
 					PotentialImpact: "Direct exposure of local services across attached networks",
 				},
 			})

@@ -80,7 +80,7 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			sudo.Collector{Root: root, HostID: host.ID},
 			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID},
 			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
-			integrity.Collector{Root: root, BinaryRoot: pkgRoot, BaselinePath: c.IntegrityBaseline, HostID: host.ID},
+			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
 		}
 		if c.Profile == "sensor" {
 			sources = append(sources, sensor.Collector{Duration: c.SensorDuration, MaxEvents: 4096, BootID: host.BootID})
@@ -91,13 +91,13 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			network.Collector{FS: proc, Processes: s.Processes, Host: host},
 			identity.Collector{FS: proc, Processes: s.Processes, Host: host},
 			ssh.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
-			firewall.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
 			services.Collector{Root: root, RootPath: "/", HostID: host.ID},
 			logging.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
 		}
 	}, func(s *domain.Snapshot) []collector.Collector {
 		return []collector.Collector{
 			filesystem.Collector{Config: c, HostID: host.ID},
+			firewall.Collector{Root: root, Proc: proc, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
 			mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
 		}
 	}}

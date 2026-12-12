@@ -5,7 +5,9 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -86,9 +88,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 		// Check interactive user home directory permissions (stat metadata only)
 		unsafeHomes := []string{}
+		homeStatDenied := 0
 		for _, h := range res.userHomes {
 			mode, uid, _, serr := statFn(h.dir)
 			if serr != nil {
+				if !errors.Is(serr, os.ErrNotExist) && !errors.Is(serr, unix.ENOENT) {
+					homeStatDenied++
+				}
 				continue
 			}
 			perm := mode & 0o777
@@ -97,7 +103,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 		sort.Strings(unsafeHomes)
-		fact("auth.unsafe_home_dirs", strconv.Itoa(len(unsafeHomes)), "/home", domain.Observed)
+		if len(unsafeHomes) == 0 && homeStatDenied > 0 {
+			o := domain.Fact(c.HostID, "auth.unsafe_home_dirs", "unknown", "/home", "auth", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			b.Observations = append(b.Observations, o)
+		} else {
+			fact("auth.unsafe_home_dirs", strconv.Itoa(len(unsafeHomes)), "/home", domain.Observed)
+		}
 		if len(unsafeHomes) > 0 {
 			fact("auth.unsafe_home_dirs_detail", strings.Join(unsafeHomes[:min(10, len(unsafeHomes))], "; "), "/home", domain.Observed)
 		}
@@ -137,6 +149,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 4. Account database file permissions (/etc/passwd, /etc/group, /etc/shadow, /etc/gshadow)
 	dbPermsUnsafe := []string{}
 	dbChecked := 0
+	dbDenied := 0
 	for _, spec := range []struct {
 		path    string
 		maxPerm uint32
@@ -149,7 +162,12 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		mode, uid, _, err := statFn(spec.path)
 		if err != nil {
-			b.Coverage.Successful++
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, unix.ENOENT) {
+				b.Coverage.Successful++
+			} else {
+				b.Coverage.Inconclusive++
+				dbDenied++
+			}
 			continue
 		}
 		b.Coverage.Successful++
@@ -160,11 +178,15 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			dbPermsUnsafe = append(dbPermsUnsafe, fmt.Sprintf("%s(mode=%04o,uid=%d)", spec.path, perm, uid))
 		}
 	}
-	if dbChecked > 0 {
+	if len(dbPermsUnsafe) > 0 {
 		fact("auth.account_db_unsafe_perms", strconv.Itoa(len(dbPermsUnsafe)), "/etc/{passwd,group,shadow,gshadow}", domain.Observed)
-		if len(dbPermsUnsafe) > 0 {
-			fact("auth.account_db_unsafe_perms_detail", strings.Join(dbPermsUnsafe, "; "), "/etc/{passwd,group,shadow,gshadow}", domain.Observed)
-		}
+		fact("auth.account_db_unsafe_perms_detail", strings.Join(dbPermsUnsafe, "; "), "/etc/{passwd,group,shadow,gshadow}", domain.Observed)
+	} else if dbDenied > 0 {
+		o := domain.Fact(c.HostID, "auth.account_db_unsafe_perms", "unknown", "/etc/{passwd,group,shadow,gshadow}", "auth", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
+	} else if dbChecked > 0 {
+		fact("auth.account_db_unsafe_perms", "0", "/etc/{passwd,group,shadow,gshadow}", domain.Observed)
 	} else {
 		fact("auth.account_db_unsafe_perms", "", "/etc/{passwd,group,shadow,gshadow}", domain.Unknown)
 	}

@@ -38,20 +38,20 @@ sudo lasa scan --profile deep --baseline server --enforce-baseline
 LASA assesses 16 security domains using bounded, read-only local collectors:
 
 - `kernel` — 43 allowlisted sysctl/sysfs controls, CPU vulnerability mitigations, and persistent `/etc/sysctl.d` drift
-- `network` — UFW, firewalld, nftables, iptables, and IPv4/IPv6 network hardening sysctls
+- `network` — Read-only live kernel Netlink `nftables` and legacy `iptables`/`ip6tables` inspection (IPv4 and IPv6), conservative base-chain policy evaluation, listening-socket firewall correlation, runtime-vs-persistent drift detection, and network hardening sysctls
 - `auth` — UID 0 accounts, duplicate IDs, system shells, account DB permissions, PAM quality/lockout, data-minimizing empty-password check
 - `ssh` — Effective `sshd_config` with bounded `Include` precedence, `Match` awareness, weak crypto detection, and key permissions
 - `sudo` — Sudoers permissions, `#include`/`#includedir`, `NOPASSWD: ALL`, `!authenticate`, `use_pty`, `logfile`, `env_reset`, and `env_keep`
 - `filesystem` — Sticky bits on temporary directories, world-writable sensitive paths, unexpected SUID binaries, file capabilities, and runtime sockets
 - `storage` — Mount isolation (`nodev`, `nosuid`, `noexec`), LUKS/dm-crypt evidence, and network filesystem mounts
-- `packages` — Native read-only inventory (APT/dpkg, RPM/DNF/Zypper, Pacman, APK), repository signature enforcement, transport security, and offline CVEs
+- `packages` — Zero-subprocess native read-only inventory (APT/dpkg, RPM SQLite, Pacman, APK), repository signature enforcement, transport security, and offline CVEs
 - `services` — Systemd unit and drop-in sandboxing, writable `ExecStart` binaries, and `EnvironmentFile` permissions
 - `persistence` — Cron permissions and allowlists, `/etc/ld.so.preload`, udev, and startup hooks
 - `mac` — AppArmor and SELinux enforcement and MAC confinement of network-listening processes
 - `logging` — `auditd` rules and immutability, `journald` persistence, syslog, `/var/log` permissions, and time synchronization
 - `boot` — UEFI Secure Boot, GRUB permissions and password presence, and security-disabling `/proc/cmdline` flags
 - `container` — Container capability, seccomp, non-root UID, and mounted runtime socket checks
-- `integrity` — Native dpkg binary digest verification, AIDE/IMA detection, and optional `--integrity-baseline` SHA-256 verification
-- `wsl` — WSL1/WSL2 architecture, Windows binary interop, Windows PATH inheritance, and DrvFs permission metadata
+- `integrity` — Cross-distribution read-only critical binary verification (`dpkg` md5sums, RPM SQLite SHA-256 headers, Alpine APK `Q1`/`Q2` digests, Arch Pacman mtree SHA-256), AIDE/IMA detection, and hardened `--integrity-baseline` SHA-256/SHA-512 verification with explicit completeness accounting
+- `wsl` — WSL1/WSL2 architecture, saved `/etc/wsl.conf` and live runtime interop/PATH/DrvFs mount state, and pending-restart configuration drift detection
 
 See the [Security Control Catalog](control-catalog.md) for the complete generated control list.
