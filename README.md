@@ -4,13 +4,13 @@ LASA is a local Linux security scanner that connects runtime exposure, privilege
 
 A scan is read-only. LASA does not exploit vulnerabilities, change host security settings, collect process environments or command arguments, or send telemetry. Its JSON reports and executable work without a cloud service or SecureObs account.
 
-**Release status:** initial implementation, version 0.1.0. Static collection, correlation, CLI workflows and Linux builds have automated and local integration coverage. Privileged eBPF attachment/event delivery, host/container namespace combinations and systemd deployment require the validation described in the [engineering verification record](docs/maintainer/verification.md). This is not a claim of universal detection or completed production certification.
+**Release status:** active pre-1.0 development (see published GitHub releases and [https://lasa.secureobs.com](https://lasa.secureobs.com) for the latest version). Static collection, native kernel firewall inspection, cross-distribution package integrity, offline vulnerability matching, correlation, CLI/TUI workflows and Linux builds have automated and container integration coverage. Privileged eBPF attachment/event delivery, host/container namespace combinations, hardware-backed boot attestation and genuine Windows WSL2 require the validation described in the [engineering verification record](docs/maintainer/verification.md). This is not a claim of universal detection or completed production certification.
 
 ## Quickstart
 
 Package and documentation publishing can be bootstrapped from macOS with `bash scripts/bootstrap-distribution.sh`. See [publishing](docs/maintainer/publishing.md) for GitHub and GoDaddy authorization, signing, and documentation updates. Customer guides and Linux installation instructions are available at **https://lasa.secureobs.com**. Scanning requires a Linux target.
 
-Use Linux AMD64 or ARM64, kernel support for `openat2` (normally Linux 5.6+), and Go **1.27.4** to build:
+Use Linux AMD64 or ARM64, kernel support for `openat2` (normally Linux 5.6+), and Go **1.27.5** to build:
 
 ```sh
 git clone https://github.com/jasonachkar/lasa.git

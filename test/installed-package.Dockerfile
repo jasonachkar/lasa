@@ -9,4 +9,5 @@ RUN apt-get update -o APT::Update::Error-Mode=any \
     && dpkg --path-include='/usr/share/doc/lasa/*' --path-include=/usr/share/man/man1/lasa.1.gz -i /tmp/lasa.deb \
     && rm -rf /var/lib/apt/lists/* /tmp/lasa.deb
 USER 65534:65534
+HEALTHCHECK NONE
 WORKDIR /tmp

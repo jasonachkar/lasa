@@ -10,7 +10,7 @@ const origin = new URL(target).origin;
 const output = resolve(destination);
 const widths = (process.env.LASA_QA_WIDTHS || '320,375,390,430,768,1024,1280,1440,1920,2560').split(',').map(Number);
 const motions = (process.env.LASA_QA_MOTION || 'reduce,no-preference').split(',');
-const engines = { chromium, firefox, webkit };
+const engines = new Map([['chromium', chromium], ['firefox', firefox], ['webkit', webkit]]);
 const browserNames = (process.env.LASA_QA_BROWSERS || 'chromium,firefox,webkit').split(',');
 const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 await mkdir(output, { recursive: true });
@@ -26,11 +26,16 @@ const version = manifest.find(entry => entry.aliases?.includes('latest'));
 if (!version || !/^\d+\.\d+\.\d+$/.test(version.version)) throw Error('Missing current release in versions.json');
 const prefix = '/' + version.version;
 const routes = new Set(['/', '/404.html']);
+const isSafeDocRoute = route => {
+  if (route === '/' || route === '/404.html') return true;
+  if (!route.startsWith('/') || !route.endsWith('/')) return false;
+  return route.slice(1, -1).split('/').every(seg => /^[a-z0-9-]+$/.test(seg));
+};
 const discover = value => {
   const path = new URL(value, origin);
   if (path.origin !== origin || !path.pathname.startsWith(prefix + '/')) return;
   const route = path.pathname.slice(prefix.length);
-  if (/^(?:\/[a-z0-9-]+)*\/$|^\/404\.html$/.test(route)) routes.add(route);
+  if (isSafeDocRoute(route)) routes.add(route);
 };
 for (const route of version.routes ?? []) discover(prefix + route);
 const sitemap = await fetchSite(prefix + '/sitemap-index.xml');
@@ -70,7 +75,7 @@ const combinations = widths.flatMap(width => ['light', 'dark'].flatMap(colorSche
 console.log(`Discovered ${routes.size} documentation pages from the release manifest, sitemap and page links.`);
 
 await Promise.all(browserNames.map(async name => {
-  const browserType = engines[name];
+  const browserType = engines.get(name);
   if (!browserType) throw Error(`Unknown browser: ${name}`);
   let browser;
   try {

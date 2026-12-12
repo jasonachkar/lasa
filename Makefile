@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 GO ?= go
-GO_VERSION := 1.27.4
+GO_VERSION := 1.27.5
 VERSION ?= 0.1.0-dev
 VULN_DB ?=
 FUZZTIME ?= 3s
