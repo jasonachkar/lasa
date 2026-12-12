@@ -342,3 +342,47 @@ func TestStrictCompletenessAndFalseAssuranceRegressions(t *testing.T) {
 		}
 	}
 }
+
+func TestComposableOverlaysConflictsAndExpiringExceptions(t *testing.T) {
+	tmp := t.TempDir()
+	conflictFile := filepath.Join(tmp, "conflict.yaml")
+	_ = os.WriteFile(conflictFile, []byte("apiVersion: lasa.baseline/v1\nname: bad\nrequire: [LASA-SSH-001]\nexclude:\n  - id: LASA-SSH-001\n    reason: conflict\n"), 0o600)
+	if _, err := LoadPolicyFile(conflictFile); err == nil {
+		t.Fatal("expected LoadPolicyFile to reject require+exclude conflict")
+	}
+
+	unknownOv := filepath.Join(tmp, "ov.yaml")
+	_ = os.WriteFile(unknownOv, []byte("apiVersion: lasa.baseline/v1\nname: badov\noverlays: [nonexistent-overlay]\n"), 0o600)
+	if _, err := LoadPolicyFile(unknownOv); err == nil {
+		t.Fatal("expected LoadPolicyFile to reject unknown overlay")
+	}
+
+	validFile := filepath.Join(tmp, "valid.yaml")
+	_ = os.WriteFile(validFile, []byte("apiVersion: lasa.baseline/v1\nname: prod-db\nextends: general\noverlays: [database]\nexclude:\n  - id: LASA-KRN-001\n    reason: expired exception\n    expires: 2020-01-01\n  - id: LASA-KRN-002\n    reason: active exception\n    expires: 2099-01-01\n"), 0o600)
+	pf, err := LoadPolicyFile(validFile)
+	if err != nil {
+		t.Fatalf("valid policy failed: %v", err)
+	}
+	snap := &domain.Snapshot{
+		Host:      domain.Host{ID: "h-ov"},
+		Completed: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+		Platform:  &domain.PlatformInfo{Environment: "native"},
+	}
+	results, assess, _ := Evaluate(snap, Options{Policy: pf})
+	byID := map[string]domain.ControlResult{}
+	for _, r := range results {
+		byID[r.ID] = r
+	}
+	if byID["LASA-KRN-001"].Status == domain.ControlNotAssessed {
+		t.Fatalf("expired exception MUST NOT exclude LASA-KRN-001: %+v", byID["LASA-KRN-001"])
+	}
+	if byID["LASA-KRN-002"].Status != domain.ControlNotAssessed {
+		t.Fatalf("active exception should exclude LASA-KRN-002 as NOT_ASSESSED, got %+v", byID["LASA-KRN-002"])
+	}
+	if !byID["LASA-MNT-008"].Mandatory {
+		t.Fatalf("database overlay should mark LASA-MNT-008 mandatory: %+v", byID["LASA-MNT-008"])
+	}
+	if assess.AssuranceMetrics == nil || assess.AssuranceMetrics.TotalControls != len(results) {
+		t.Fatalf("expected populated AssuranceMetrics, got %+v", assess.AssuranceMetrics)
+	}
+}

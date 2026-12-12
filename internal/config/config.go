@@ -12,6 +12,7 @@ type Config struct {
 	BaselineFile      string
 	VulnDBPath        string
 	IntegrityBaseline string
+	OfflineRoot       string
 	SensorDuration    time.Duration
 	Timeout           time.Duration
 	Workers           int
@@ -136,6 +137,9 @@ func (c Config) Validate() error {
 		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
 			return fmt.Errorf("--roots entry %q must be an absolute, normalized path narrower than / (for example /etc/ssh)", p)
 		}
+	}
+	if c.OfflineRoot != "" && !filepath.IsAbs(c.OfflineRoot) {
+		return fmt.Errorf("--offline-root must be an absolute path, got %q", c.OfflineRoot)
 	}
 	return nil
 }

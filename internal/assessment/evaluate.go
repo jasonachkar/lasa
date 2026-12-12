@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -46,7 +47,16 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	reqOverride := map[string]bool{}
 	optOverride := map[string]bool{}
 	exclOverride := map[string]string{}
+	now := snap.Completed
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	if opts.Policy != nil {
+		for _, ov := range opts.Policy.Overlays {
+			for _, id := range NamedOverlayControls[strings.ToLower(strings.TrimSpace(ov))] {
+				reqOverride[id] = true
+			}
+		}
 		for _, id := range opts.Policy.Require {
 			reqOverride[strings.ToUpper(strings.TrimSpace(id))] = true
 		}
@@ -54,7 +64,12 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			optOverride[strings.ToUpper(strings.TrimSpace(id))] = true
 		}
 		for _, ex := range opts.Policy.Exclude {
-			exclOverride[strings.ToUpper(strings.TrimSpace(ex.ID))] = strings.TrimSpace(ex.Reason)
+			id := strings.ToUpper(strings.TrimSpace(ex.ID))
+			if exp, hasExp, err := ParseExpiry(ex.Expires); err == nil && hasExp && now.After(exp) {
+				// Expired exception is no longer honored!
+				continue
+			}
+			exclOverride[id] = strings.TrimSpace(ex.Reason)
 		}
 	}
 

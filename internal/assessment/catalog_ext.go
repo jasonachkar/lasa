@@ -672,5 +672,259 @@ func extendedCatalog() []ControlSpec {
 			MandatoryIn:  serverHardened, Applicable: appNotContainer,
 			Evaluate:     evalZero("cred.world_readable_coredumps"),
 		},
+
+		// =====================================================================
+		// TLS, WORKLOADS, CLOUD-HOST & DESKTOP POSTURE (M4)
+		// =====================================================================
+		{
+			ID: "LASA-TLS-001", Version: "1", Domain: "tls", Severity: "high",
+			Title:        "No expired public TLS certificates installed in audited service directories",
+			Expected:     "tls.expired_certs_count = 0",
+			Explanation:  "Parses public X.509 certificates under /etc/letsencrypt/live, /etc/nginx/ssl, /etc/apache2/ssl, /etc/haproxy/certs, and /etc/pki/tls/certs without reading private keys.",
+			Impact:       "Expired certificates disrupt TLS trust and encourage clients to disable certificate verification.",
+			Remediation:  "Renew and reload expired service certificates.",
+			Verification: "openssl x509 -enddate -noout -in <cert.pem>",
+			References:   []string{"https://ssl-config.mozilla.org/"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if n, ok, _ := c.obsInt("tls.certs_scanned"); !ok || n == 0 {
+					return false, "no service TLS certificates found in audited directories"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("tls.expired_certs_count"),
+		},
+		{
+			ID: "LASA-TLS-002", Version: "1", Domain: "tls", Severity: "high",
+			Title:        "Audited TLS certificates use strong signatures and >= 2048-bit RSA keys",
+			Expected:     "tls.weak_sig_certs_count = 0 AND tls.weak_key_certs_count = 0",
+			Explanation:  "Flags MD5/SHA-1 signed certificates and RSA keys shorter than 2048 bits.",
+			Impact:       "Weak certificate signatures or short RSA keys enable forgery and practical cryptographic attacks.",
+			Remediation:  "Reissue certificates with SHA-256+ signatures and >= 2048-bit RSA or P-256/Ed25519 keys.",
+			Verification: "openssl x509 -text -noout -in <cert.pem>",
+			References:   []string{"https://ssl-config.mozilla.org/"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if n, ok, _ := c.obsInt("tls.certs_scanned"); !ok || n == 0 {
+					return false, "no service TLS certificates found in audited directories"
+				}
+				return true, ""
+			},
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				s, okS, _ := ctx.obsInt("tls.weak_sig_certs_count")
+				k, okK, _ := ctx.obsInt("tls.weak_key_certs_count")
+				if !okS || !okK {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "certificate strength metrics unavailable", Confidence: "low"}
+				}
+				if s == 0 && k == 0 {
+					return evalOutcome{Status: domain.ControlPass, Actual: "weak_sig=0 weak_key=0", Reason: "all audited certificates use strong signatures and key lengths", Confidence: "high"}
+				}
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("weak_sig=%d weak_key=%d", s, k), Reason: "weak TLS certificate signatures or key lengths detected", Confidence: "high"}
+			},
+		},
+		{
+			ID: "LASA-TLS-003", Version: "1", Domain: "tls", Severity: "high",
+			Title:        "No sensitive plaintext protocols (FTP/Telnet/Redis/Memcached/Elasticsearch/MongoDB) bound beyond loopback",
+			Expected:     "tls.plaintext_sensitive_listeners = 0",
+			Explanation:  "Detects listening sockets on standard plaintext sensitive service ports bound to non-loopback interfaces.",
+			Impact:       "Exposing plaintext caches, databases, or legacy protocols beyond loopback risks credential disclosure and unauthenticated data access.",
+			Remediation:  "Bind internal services to 127.0.0.1/::1 or require TLS and authentication with strict firewall rules.",
+			Verification: "ss -tulpn",
+			References:   []string{"https://owasp.org/www-project-top-ten/"},
+			MandatoryIn:  serverHardened, Applicable: appAlways,
+			Evaluate:     evalZero("tls.plaintext_sensitive_listeners"),
+		},
+		{
+			ID: "LASA-WKL-001", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "Installed web servers and reverse proxies (Nginx/Apache/Caddy/HAProxy/Traefik) avoid insecure TLS and unauthenticated dashboards",
+			Expected:     "workload.web_proxy_issues_count = 0",
+			Explanation:  "Audits Nginx, Apache, Caddy, HAProxy, and Traefik configuration files for legacy TLSv1/1.1/SSLv3, TraceEnable, autoindex, or unauthenticated admin dashboards.",
+			Impact:       "Insecure web/proxy settings expose encrypted traffic to downgrade attacks or expose unauthenticated control planes.",
+			Remediation:  "Enforce TLS 1.2+, disable autoindex/TraceEnable, and require authentication on HAProxy/Traefik admin endpoints.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://ssl-config.mozilla.org/"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.web_proxy_issues_count"]; !ok {
+					return false, "no web/proxy workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.web_proxy_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-002", Version: "1", Domain: "workloads", Severity: "critical",
+			Title:        "Installed databases (PostgreSQL/MySQL/MariaDB/MongoDB) enforce authentication and TLS",
+			Expected:     "workload.database_issues_count = 0",
+			Explanation:  "Audits PostgreSQL pg_hba.conf/postgresql.conf, MySQL/MariaDB configs, and mongod.conf for trust auth, skip-grant-tables, disabled SSL, or unauthenticated 0.0.0.0 binds.",
+			Impact:       "Unauthenticated or plaintext database exposure allows immediate full data compromise.",
+			Remediation:  "Replace trust auth with scram-sha-256, remove skip-grant-tables, enable TLS, and restrict listen/bind addresses.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://www.postgresql.org/docs/current/auth-pg-hba-conf.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.database_issues_count"]; !ok {
+					return false, "no database workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.database_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-003", Version: "1", Domain: "workloads", Severity: "critical",
+			Title:        "Installed caches (Redis/Memcached) enforce protected mode, authentication, and loopback binding",
+			Expected:     "workload.cache_issues_count = 0",
+			Explanation:  "Audits Redis and Memcached configs for protected-mode no or unauthenticated 0.0.0.0 network binding.",
+			Impact:       "Unauthenticated network-exposed Redis or Memcached frequently leads to remote code execution or cache poisoning.",
+			Remediation:  "Bind Redis/Memcached to 127.0.0.1, enable protected-mode yes, and configure ACL/requirepass authentication.",
+			Verification: "grep -iE '^(bind|protected-mode|requirepass|aclfile)' /etc/redis/redis.conf 2>/dev/null",
+			References:   []string{"https://redis.io/docs/latest/operate/oss_and_stack/management/security/"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.cache_issues_count"]; !ok {
+					return false, "no cache workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.cache_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-004", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "Installed search engines and message brokers (Elasticsearch/OpenSearch/RabbitMQ/Kafka/Mosquitto) enforce authentication",
+			Expected:     "workload.search_broker_issues_count = 0",
+			Explanation:  "Audits Elasticsearch, OpenSearch, RabbitMQ, Kafka, and Mosquitto configs for disabled security, remote guest users, anonymous MQTT, or plaintext public listeners.",
+			Impact:       "Unauthenticated search indices or message brokers expose sensitive organizational data and allow arbitrary event injection.",
+			Remediation:  "Enable native security plugins, disable anonymous/remote-guest access, and enforce TLS.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://www.elastic.co/guide/en/elasticsearch/reference/current/security-minimal-setup.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.search_broker_issues_count"]; !ok {
+					return false, "no search/broker workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.search_broker_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-005", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "File sharing services (Samba/NFS/FTP) prohibit anonymous/guest access, SMBv1, and NFS no_root_squash",
+			Expected:     "workload.fileshare_issues_count = 0",
+			Explanation:  "Audits /etc/samba/smb.conf, /etc/exports, and /etc/vsftpd.conf for guest shares, SMBv1/NT1, NFS no_root_squash, wildcard rw exports, and anonymous plaintext FTP.",
+			Impact:       "NFS no_root_squash or anonymous file shares enable direct root privilege escalation or unauthorized data exfiltration.",
+			Remediation:  "Replace no_root_squash with root_squash, restrict NFS exports to explicit subnets, disable SMBv1 and guest/anonymous access.",
+			Verification: "cat /etc/exports 2>/dev/null",
+			References:   []string{"https://man7.org/linux/man-pages/man5/exports.5.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.fileshare_issues_count"]; !ok {
+					return false, "no file-sharing workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.fileshare_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-006", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "DNS and Mail servers (BIND/Postfix/Dovecot) prohibit open recursion, open relay, and disabled TLS",
+			Expected:     "workload.dns_mail_issues_count = 0",
+			Explanation:  "Audits BIND, Postfix, and Dovecot configurations for open recursion/zone transfers, open SMTP relay, and disabled TLS.",
+			Impact:       "Open DNS resolvers and mail relays are actively abused for amplification DDoS and spoofing.",
+			Remediation:  "Restrict allow-recursion/allow-transfer to authorized ranges, tighten Postfix mynetworks, and enforce TLS.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://www.postfix.org/TLS_README.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.dns_mail_issues_count"]; !ok {
+					return false, "no DNS/Mail workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.dns_mail_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-007", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "Observability and CI/CD workloads (Grafana/Jenkins/GitLab Runner) enforce authentication and non-privileged execution",
+			Expected:     "workload.obs_cicd_issues_count = 0",
+			Explanation:  "Checks Grafana anonymous auth, Jenkins useSecurity=false, and GitLab Runner privileged=true Docker executors.",
+			Impact:       "Privileged CI runners or unauthenticated Jenkins/Grafana instances allow immediate host takeover or credential theft.",
+			Remediation:  "Enable authentication on Grafana/Jenkins and disable privileged Docker executors on CI runners.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://docs.gitlab.com/runner/security/"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.obs_cicd_issues_count"]; !ok {
+					return false, "no observability/CI workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.obs_cicd_issues_count"),
+		},
+		{
+			ID: "LASA-WKL-008", Version: "1", Domain: "workloads", Severity: "high",
+			Title:        "Virtualization services (libvirt/QEMU) prohibit unauthenticated TCP and public VNC bindings",
+			Expected:     "workload.virtualization_issues_count = 0",
+			Explanation:  "Audits /etc/libvirt/libvirtd.conf and /etc/libvirt/qemu.conf for insecure TCP listeners and vnc_listen=0.0.0.0.",
+			Impact:       "Unauthenticated libvirt TCP or exposed VNC consoles grant direct control over virtual machines and host storage.",
+			Remediation:  "Disable listen_tcp or require TLS+SASL, and restrict VNC/SPICE consoles to 127.0.0.1.",
+			Verification: "grep -iE 'listen_tcp|auth_tcp|vnc_listen' /etc/libvirt/libvirtd.conf /etc/libvirt/qemu.conf 2>/dev/null",
+			References:   []string{"https://libvirt.org/auth.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["workload.virtualization_issues_count"]; !ok {
+					return false, "no virtualization workload configuration collected"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("workload.virtualization_issues_count"),
+		},
+		{
+			ID: "LASA-CLD-001", Version: "1", Domain: "cloud", Severity: "high",
+			Title:        "Cloud-init configuration does not enable password SSH login or root SSH access",
+			Expected:     "cloud.cloud_init_insecure_ssh = 0",
+			Explanation:  "Checks local /etc/cloud/cloud.cfg for ssh_pwauth: true or disable_root: false without performing any cloud metadata network requests.",
+			Impact:       "Permissive cloud-init defaults can re-enable password or root SSH access on newly provisioned or rebooted cloud VMs.",
+			Remediation:  "Set 'ssh_pwauth: false' and 'disable_root: true' in /etc/cloud/cloud.cfg.",
+			Verification: "grep -iE 'ssh_pwauth|disable_root' /etc/cloud/cloud.cfg",
+			References:   []string{"https://cloudinit.readthedocs.io/"},
+			MandatoryIn:  serverHardened,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if v, ok, _ := c.obsBool("cloud.cloud_init_present"); !ok || !v {
+					return false, "/etc/cloud/cloud.cfg not present"
+				}
+				return true, ""
+			},
+			Evaluate: evalBoolIs("cloud.cloud_init_insecure_ssh", false),
+		},
+		{
+			ID: "LASA-DSK-001", Version: "1", Domain: "desktop", Severity: "high",
+			Title:        "Display manager automatic login is disabled",
+			Expected:     "desktop.autologin_enabled = 0",
+			Explanation:  "Audits GDM3, LightDM, and SDDM configuration files for enabled automatic graphical login.",
+			Impact:       "Automatic desktop login allows anyone with physical or console access to enter a user session without authenticating.",
+			Remediation:  "Disable AutomaticLoginEnable / autologin-user in your display manager configuration.",
+			Verification: "grep -rnE 'AutomaticLogin|autologin' /etc/gdm3 /etc/lightdm /etc/sddm.conf 2>/dev/null",
+			References:   []string{"https://help.gnome.org/admin/system-admin-guide/stable/login-automatic.html.en"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if v, ok, _ := c.obsBool("desktop.display_manager_present"); !ok || !v {
+					return false, "no graphical display manager configuration present"
+				}
+				return true, ""
+			},
+			Evaluate: evalBoolIs("desktop.autologin_enabled", false),
+		},
+		{
+			ID: "LASA-DSK-002", Version: "1", Domain: "desktop", Severity: "low",
+			Title:        "Unnecessary workstation peripheral daemons (CUPS/Avahi/Bluetooth) disabled on servers",
+			Expected:     "desktop.peripheral_daemons_count = 0",
+			Explanation:  "Checks running processes for cupsd, avahi-daemon, and bluetoothd on server/hardened hosts.",
+			Impact:       "Print spoolers, mDNS responders, and Bluetooth stacks expand local and adjacent-network attack surface on headless servers.",
+			Remediation:  "Disable and mask cups, avahi-daemon, and bluetooth services where not required.",
+			Verification: "systemctl is-active cups avahi-daemon bluetooth 2>/dev/null || true",
+			References:   []string{"https://www.cisecurity.org/cis-benchmarks"},
+			MandatoryIn:  serverHardened, Applicable: appNativeHost,
+			Evaluate:     evalZero("desktop.peripheral_daemons_count"),
+		},
 	}
 }
