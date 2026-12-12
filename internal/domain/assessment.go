@@ -137,15 +137,22 @@ type Vulnerability struct {
 	Remediation      string   `json:"remediation,omitempty"`
 }
 
-// VulnDBStatus reports the availability and freshness of the local offline
-// vulnerability advisory database used during scanning.
+// VulnDBStatus reports the availability, freshness, provenance, and parse
+// integrity of the local offline vulnerability advisory database used during scanning.
 type VulnDBStatus struct {
-	Available     bool      `json:"available"`
-	Stale         bool      `json:"stale"`
-	Source        string    `json:"source,omitempty"`
-	UpdatedAt     time.Time `json:"updated_at,omitempty"`
-	AgeHours      int       `json:"age_hours,omitempty"`
-	AdvisoryCount int       `json:"advisory_count,omitempty"`
-	DistroCovered bool      `json:"distro_covered"`
-	Reason        string    `json:"reason,omitempty"`
+	Available         bool      `json:"available"`
+	Stale             bool      `json:"stale"`
+	FutureTimestamp   bool      `json:"future_timestamp,omitempty"`
+	Partial           bool      `json:"partial,omitempty"`
+	Source            string    `json:"source,omitempty"`
+	TrustModel        string    `json:"trust_model,omitempty"` // local_integrity, https_transport, signed_manifest
+	UpdatedAt         time.Time `json:"updated_at,omitempty"`
+	AgeHours          int       `json:"age_hours,omitempty"`
+	AdvisoryCount     int       `json:"advisory_count,omitempty"`
+	InvalidRecords    int       `json:"invalid_records,omitempty"`
+	UnsupportedRanges int       `json:"unsupported_ranges,omitempty"`
+	WithdrawnCount    int       `json:"withdrawn_count,omitempty"`
+	FeedErrors        []string  `json:"feed_errors,omitempty"`
+	DistroCovered     bool      `json:"distro_covered"`
+	Reason            string    `json:"reason,omitempty"`
 }

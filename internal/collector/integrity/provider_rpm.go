@@ -29,24 +29,32 @@ const (
 var criticalRPMPackages = map[string]bool{
 	"audit":           true,
 	"coreutils":       true,
+	"cron":            true,
 	"cronie":          true,
+	"crypto-policies": true,
 	"dnf":             true,
 	"dnf5":            true,
 	"glibc":           true,
 	"gnupg2":          true,
+	"gpg2":            true,
 	"iptables":        true,
 	"iptables-nft":    true,
+	"libopenssl1_1":   true,
+	"libopenssl3":     true,
 	"nftables":        true,
+	"openssh":         true,
 	"openssh-clients": true,
 	"openssh-server":  true,
 	"openssl-libs":    true,
 	"pam":             true,
 	"polkit":          true,
 	"rpm":             true,
+	"shadow":          true,
 	"shadow-utils":    true,
 	"sudo":            true,
 	"systemd":         true,
 	"util-linux":      true,
+	"zypper":          true,
 }
 
 // verifyRPM inspects native RPM SQLite databases (/usr/lib/sysimage/rpm/rpmdb.sqlite
@@ -67,9 +75,10 @@ func verifyRPM(ctx context.Context, rootPath string, root linux.Reader, verifier
 			sum.Error = readErr.Error()
 			return sum
 		}
-		sum.Provider = "rpm-unsupported-db"
+		backend, detail := detectNonSQLiteRPMBackend(rootPath, root)
+		sum.Provider = backend
 		sum.UnsupportedDB = true
-		sum.Error = "RPM database uses a non-SQLite backend (BerkeleyDB or NDB) that LASA does not parse without subprocesses"
+		sum.Error = detail
 		return sum
 	}
 
@@ -249,4 +258,33 @@ func parseRPMHeaderEntries(blob []byte, seen map[string]bool) ([]FileExpectation
 		out = append(out, exp)
 	}
 	return out, invalid
+}
+
+func detectNonSQLiteRPMBackend(rootPath string, root linux.Reader) (string, string) {
+	exists := func(rel string) bool {
+		if rootPath != "" {
+			f, err := linux.OpenRegular(rootPath, rel)
+			if err == nil {
+				_ = f.Close()
+				return true
+			}
+			return false
+		}
+		if root != nil {
+			_, err := root.Read(rel)
+			return err == nil
+		}
+		return false
+	}
+	for _, p := range []string{"usr/lib/sysimage/rpm/Packages.db", "var/lib/rpm/Packages.db"} {
+		if exists(p) {
+			return "rpm-ndb-unsupported", fmt.Sprintf("RPM database uses NDB backend (/%s); LASA pure-Go reader supports rpmdb.sqlite only", p)
+		}
+	}
+	for _, p := range []string{"var/lib/rpm/Packages", "usr/lib/sysimage/rpm/Packages"} {
+		if exists(p) {
+			return "rpm-bdb-unsupported", fmt.Sprintf("RPM database uses legacy BerkeleyDB backend (/%s); LASA pure-Go reader supports rpmdb.sqlite only", p)
+		}
+	}
+	return "rpm-unsupported-db", "no readable rpmdb.sqlite database found (unsupported BerkeleyDB/NDB backend or absent RPM database)"
 }

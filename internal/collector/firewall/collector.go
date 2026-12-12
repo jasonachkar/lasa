@@ -271,6 +271,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// Emit listener correlation facts
 	var allowedListeners []string
+	var blockedListeners []string
 	var unknownListeners []string
 	for _, l := range pa.Listeners {
 		nsTag := ""
@@ -281,17 +282,21 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		switch l.Classification {
 		case "allowed_by_local_filter":
 			allowedListeners = append(allowedListeners, tag)
+		case "blocked_by_local_filter":
+			blockedListeners = append(blockedListeners, tag)
 		case "unknown":
 			unknownListeners = append(unknownListeners, tag)
 		}
 	}
 	if bothComplete {
 		fact("firewall.listeners_allowed_count", strconv.Itoa(len(allowedListeners)), "kernel:netfilter", domain.Observed)
+		fact("firewall.listeners_blocked_count", strconv.Itoa(len(blockedListeners)), "kernel:netfilter", domain.Observed)
 		if len(allowedListeners) > 0 {
 			fact("firewall.listeners_allowed_detail", strings.Join(allowedListeners[:min(12, len(allowedListeners))], ", "), "kernel:netfilter", domain.Observed)
 		}
 	} else if len(unknownListeners) > 0 {
 		factErr("firewall.listeners_allowed_count", "", "kernel:netfilter", "INCOMPLETE")
+		factErr("firewall.listeners_blocked_count", "", "kernel:netfilter", "INCOMPLETE")
 	}
 
 	return b

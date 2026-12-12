@@ -1635,6 +1635,9 @@ func Catalog() []ControlSpec {
 					}
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb unavailable", Reason: reason, Confidence: "low"}
 				}
+				if st.FutureTimestamp {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb future timestamp", Reason: st.Reason, Confidence: "low"}
+				}
 				if st.Stale {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("vulndb stale (%dh old)", st.AgeHours), Reason: st.Reason, Confidence: "low"}
 				}
@@ -1647,10 +1650,17 @@ func Catalog() []ControlSpec {
 						affected = append(affected, fmt.Sprintf("%s (%s %s)", v.ID, v.Package, v.InstalledVersion))
 					}
 				}
-				if len(affected) == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "0 critical/high CVEs", Reason: fmt.Sprintf("matched %d packages against %d advisories (%dh old)", len(ctx.Snapshot.Packages), st.AdvisoryCount, st.AgeHours), Confidence: "high"}
+				if len(affected) > 0 {
+					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d critical/high CVE(s)", len(affected)), Reason: "installed packages have known critical or high distribution advisories", Confidence: "high", Affected: affected}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d critical/high CVE(s)", len(affected)), Reason: "installed packages have known critical or high distribution advisories", Confidence: "high", Affected: affected}
+				if st.Partial {
+					reason := st.Reason
+					if reason == "" {
+						reason = fmt.Sprintf("offline vulnerability database is partial (invalid=%d unsupported_ranges=%d feed_errors=%d)", st.InvalidRecords, st.UnsupportedRanges, len(st.FeedErrors))
+					}
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb partial coverage", Reason: reason, Confidence: "low"}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "0 critical/high CVEs", Reason: fmt.Sprintf("matched %d packages against %d advisories (%dh old)", len(ctx.Snapshot.Packages), st.AdvisoryCount, st.AgeHours), Confidence: "high"}
 			},
 		},
 		{
@@ -2488,6 +2498,38 @@ func Catalog() []ControlSpec {
 				}
 				detail := ctx.obsVal("wsl.config_runtime_drift_detail")
 				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d drift item(s)", n), Reason: "saved /etc/wsl.conf differs from active WSL runtime state (restart may be pending): " + detail, Confidence: "high"}
+			},
+		},
+		{
+			ID: "LASA-WSL-007", Version: "1", Domain: "wsl", Severity: "medium",
+			Title:        "WSL2 Linux guest has an active runtime inbound firewall (Windows host firewall not assumed)",
+			Expected:     "firewall.active = true AND firewall.default_input_deny = true",
+			Explanation:  "Evaluates live Linux kernel netfilter state inside WSL2. In mirrored or bridged WSL2 networking modes, Linux services can be directly reachable beyond loopback, and LASA cannot verify Windows host Defender Firewall rules from inside the Linux guest.",
+			Impact:       "Without guest-side filtering, listening services inside WSL2 rely solely on unverified Windows host firewall controls.",
+			Remediation:  "Configure nftables or iptables inside WSL2 with default-deny inbound rules, and separately verify Windows host firewall rules on the Windows host.",
+			Verification: "sudo nft list ruleset",
+			References:   []string{"https://learn.microsoft.com/en-us/windows/wsl/networking"},
+			Limitations:  []string{"Assesses the Linux WSL2 guest firewall only; Windows host Hyper-V and Windows Defender Firewall controls are outside Linux scanner scope."},
+			MandatoryIn:  hardenedOnly,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if ok, r := appWSLOnly(c); !ok {
+					return false, r
+				}
+				if c.obsVal("platform.wsl_version") == "1" {
+					return false, "WSL1 does not run a Linux netfilter stack"
+				}
+				return true, ""
+			},
+			Evaluate: func(ctx *EvalContext) evalOutcome {
+				active, okAct, _ := ctx.obsBool("firewall.active")
+				deny, okDeny, _ := ctx.obsBool("firewall.default_input_deny")
+				if !okAct || !okDeny {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("active=%t default_input_deny=%t", active, deny), Reason: "WSL2 Linux guest kernel firewall state could not be verified (elevated NET_ADMIN / root may be required)", Confidence: "low"}
+				}
+				if active && deny {
+					return evalOutcome{Status: domain.ControlPass, Actual: "active=true default_input_deny=true", Reason: "WSL2 Linux guest has an active default-deny inbound firewall (Windows host firewall not verified)", Confidence: "high"}
+				}
+				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("active=%t default_input_deny=%t", active, deny), Reason: "WSL2 Linux guest lacks an active default-deny inbound firewall", Confidence: "high"}
 			},
 		},
 	}

@@ -268,4 +268,77 @@ func TestStrictCompletenessAndFalseAssuranceRegressions(t *testing.T) {
 			t.Fatalf("expected LASA-WSL-003 FAIL on manual DrvFs mount without metadata even when automount=false, got %+v", r)
 		}
 	}
+
+	// 3. LASA-PKG-004 partial/future VulnDB MUST NEVER PASS, while confirmed critical CVE MUST FAIL even on partial DB.
+	pkgPartialSnap := &domain.Snapshot{
+		Host: domain.Host{ID: "h-pkg"},
+		VulnDB: &domain.VulnDBStatus{
+			Available: true, DistroCovered: true, Partial: true, AdvisoryCount: 10, InvalidRecords: 2,
+		},
+	}
+	pRes, _, _ := Evaluate(pkgPartialSnap, Options{Baseline: "general"})
+	for _, r := range pRes {
+		if r.ID == "LASA-PKG-004" && r.Status != domain.ControlUnknown {
+			t.Fatalf("expected LASA-PKG-004 UNKNOWN on partial DB with 0 CVEs, got %+v", r)
+		}
+	}
+	pkgFutureSnap := &domain.Snapshot{
+		Host: domain.Host{ID: "h-pkg-fut"},
+		VulnDB: &domain.VulnDBStatus{
+			Available: true, DistroCovered: true, FutureTimestamp: true, Reason: "future timestamp",
+		},
+	}
+	pfRes2, _, _ := Evaluate(pkgFutureSnap, Options{Baseline: "general"})
+	for _, r := range pfRes2 {
+		if r.ID == "LASA-PKG-004" && r.Status != domain.ControlUnknown {
+			t.Fatalf("expected LASA-PKG-004 UNKNOWN on future timestamp DB, got %+v", r)
+		}
+	}
+	pkgPartialWithCVE := &domain.Snapshot{
+		Host: domain.Host{ID: "h-pkg-cve"},
+		VulnDB: &domain.VulnDBStatus{
+			Available: true, DistroCovered: true, Partial: true, AdvisoryCount: 10,
+		},
+		Vulnerabilities: []domain.Vulnerability{
+			{ID: "CVE-2025-9999", Package: "openssl", InstalledVersion: "3.0.1", Severity: "critical"},
+		},
+	}
+	pcRes, _, _ := Evaluate(pkgPartialWithCVE, Options{Baseline: "general"})
+	for _, r := range pcRes {
+		if r.ID == "LASA-PKG-004" && r.Status != domain.ControlFail {
+			t.Fatalf("expected LASA-PKG-004 FAIL when confirmed critical CVE exists even on partial DB, got %+v", r)
+		}
+	}
+
+	// 4. LASA-WSL-007: WSL1 NOT_APPLICABLE, WSL2 active default-deny PASS.
+	wsl1Snap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-wsl1"},
+		Platform: &domain.PlatformInfo{Environment: "wsl1", WSLVersion: 1},
+		Observations: []domain.Observation{
+			domain.Fact("h-wsl1", "platform.environment", "wsl1", "platform", "platform", domain.Observed, now),
+			domain.Fact("h-wsl1", "platform.wsl_version", "1", "platform", "platform", domain.Observed, now),
+		},
+	}
+	w1Res, _, _ := Evaluate(wsl1Snap, Options{Baseline: "wsl"})
+	for _, r := range w1Res {
+		if r.ID == "LASA-WSL-007" && r.Status != domain.ControlNotApplicable {
+			t.Fatalf("expected LASA-WSL-007 NOT_APPLICABLE on WSL1, got %+v", r)
+		}
+	}
+	wsl2FW := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-wsl2-fw"},
+		Platform: &domain.PlatformInfo{Environment: "wsl2", WSLVersion: 2},
+		Observations: []domain.Observation{
+			domain.Fact("h-wsl2-fw", "platform.environment", "wsl2", "platform", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2-fw", "platform.wsl_version", "2", "platform", "platform", domain.Observed, now),
+			domain.Fact("h-wsl2-fw", "firewall.active", "true", "nftables", "firewall", domain.Observed, now),
+			domain.Fact("h-wsl2-fw", "firewall.default_input_deny", "true", "nftables", "firewall", domain.Observed, now),
+		},
+	}
+	w2FWRes, _, _ := Evaluate(wsl2FW, Options{Baseline: "wsl"})
+	for _, r := range w2FWRes {
+		if r.ID == "LASA-WSL-007" && r.Status != domain.ControlPass {
+			t.Fatalf("expected LASA-WSL-007 PASS on WSL2 with active drop firewall, got %+v", r)
+		}
+	}
 }
