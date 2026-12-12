@@ -92,7 +92,7 @@ d = json.load(open("fx.json"))
 labels = {n["id"]: n["label"] for n in d["graph"]["nodes"]}
 sys.exit(1 if any("/decoy/" in labels.get(f["subject"], "") for f in d["findings"]) else 0)'
 render fx.json 110 > compact.txt
-check "compact report retains findings and omits expanded evidence" bash -c "grep -q 'Sudoers configuration' compact.txt && grep -q 'SEVERITY DISTRIBUTION' compact.txt && ! grep -q 'RECORDED EVIDENCE' compact.txt && ! grep -q 'mode 0666 (rw-rw-rw-), owner uid' compact.txt"
+check "compact report retains findings and omits expanded evidence" bash -c "grep -q 'Sudoers' compact.txt && grep -q 'etc/sudoers.d/evil' compact.txt && grep -q 'SEVERITY DISTRIBUTION' compact.txt && ! grep -q 'RECORDED EVIDENCE' compact.txt && ! grep -q 'mode 0666 (rw-rw-rw-), owner uid' compact.txt"
 render fx.json 110 --verbose > fx.txt
 check "findings show mode and owner" grep -q 'mode 0666 (rw-rw-rw-), owner uid' fx.txt
 check "findings use rule-specific risk text" bash -c "grep -q 'add its own SSH key' fx.txt && ! grep -q 'If an attacker first gains control' fx.txt"
