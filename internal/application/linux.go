@@ -11,6 +11,7 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/collector/auth"
+	"github.com/jasonachkar/lasa/internal/collector/credentials"
 	sensor "github.com/jasonachkar/lasa/internal/collector/ebpf"
 	"github.com/jasonachkar/lasa/internal/collector/filesystem"
 	"github.com/jasonachkar/lasa/internal/collector/firewall"
@@ -80,6 +81,7 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			sudo.Collector{Root: root, HostID: host.ID},
 			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID},
 			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
+			credentials.Collector{Root: root, RootPath: "/", HostID: host.ID},
 			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
 		}
 		if c.Profile == "sensor" {

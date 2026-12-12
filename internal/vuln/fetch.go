@@ -203,9 +203,12 @@ func ParseOSVZipWithStats(ctx context.Context, data []byte, defaultEco string, m
 	var out []Advisory
 	var stats ParseStats
 	ecoSet := map[string]struct{}{}
-	seenKey := map[string]struct{}{}
+	seenIdx := map[string]int{}
 
-	for _, f := range zr.File {
+	files := append([]*zip.File(nil), zr.File...)
+	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
+
+	for _, f := range files {
 		if ctx.Err() != nil {
 			return out, nil, stats, fmt.Errorf("OSV parse deadline/cancelled: %w", ctx.Err())
 		}
@@ -247,14 +250,16 @@ func ParseOSVZipWithStats(ctx context.Context, data []byte, defaultEco string, m
 		stats.WithdrawnCount += recStats.WithdrawnCount
 		for _, a := range advs {
 			k := a.ID + "|" + a.Ecosystem + "|" + strings.ToLower(a.Package)
-			if _, dup := seenKey[k]; dup {
+			if idx, dup := seenIdx[k]; dup {
 				stats.DuplicateCount++
+				out[idx].Ranges = append(out[idx].Ranges, a.Ranges...)
+				out[idx].Versions = append(out[idx].Versions, a.Versions...)
 				continue
 			}
-			seenKey[k] = struct{}{}
 			if len(out) >= maxAdvisoriesPerArchive {
 				return nil, nil, stats, fmt.Errorf("advisory count exceeds %d limit", maxAdvisoriesPerArchive)
 			}
+			seenIdx[k] = len(out)
 			out = append(out, a)
 			if a.Ecosystem != "" {
 				ecoSet[a.Ecosystem] = struct{}{}

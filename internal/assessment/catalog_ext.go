@@ -512,5 +512,165 @@ func extendedCatalog() []ControlSpec {
 			},
 			Evaluate: evalBoolIs("log.remote_forwarding_tls", true),
 		},
+
+		// =====================================================================
+		// STORAGE, BOOT, HARDWARE, ELF HARDENING & CREDENTIAL POSTURE (M3)
+		// =====================================================================
+		{
+			ID: "LASA-MNT-008", Version: "1", Domain: "storage", Severity: "medium",
+			Title:        "Active swap space is encrypted (or swap is disabled)",
+			Expected:     "storage.swap_unencrypted_count = 0",
+			Explanation:  "Correlates /proc/swaps against dm-crypt/LUKS and zram devices to identify unencrypted swap partitions or files.",
+			Impact:       "Unencrypted swap can persist sensitive memory pages, session keys, or credentials to disk across power cycles.",
+			Remediation:  "Configure encrypted swap via dm-crypt/LUKS or zram, or disable unneeded swap partitions.",
+			Verification: "cat /proc/swaps && lsblk -o NAME,TYPE,FSTYPE",
+			References:   []string{"https://docs.kernel.org/admin-guide/device-mapper/dm-crypt.html"},
+			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
+			Evaluate:     evalZero("storage.swap_unencrypted_count"),
+		},
+		{
+			ID: "LASA-BOOT-005", Version: "1", Domain: "boot", Severity: "high",
+			Title:        "UEFI firmware is not left in Setup Mode",
+			Expected:     "boot.uefi_setup_mode = 0",
+			Explanation:  "Inspects UEFI SetupMode EFI variable when UEFI is active; SetupMode=1 allows unauthenticated enrollment of Platform Keys.",
+			Impact:       "UEFI Setup Mode disables Secure Boot key authentication and permits unauthorized boot key replacement.",
+			Remediation:  "Enroll Platform Key (PK) and lock UEFI firmware into User Mode with Secure Boot enabled.",
+			Verification: "mokutil --sb-state",
+			References:   []string{"https://uefi.org/specifications"},
+			MandatoryIn:  hardenedOnly,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["boot.uefi_setup_mode"]; !ok {
+					return false, "UEFI SetupMode variable not present on this system"
+				}
+				return true, ""
+			},
+			Evaluate: evalBoolIs("boot.uefi_setup_mode", false),
+		},
+		{
+			ID: "LASA-BOOT-006", Version: "1", Domain: "boot", Severity: "low",
+			Title:        "Initramfs boot images are not world-readable",
+			Expected:     "boot.initramfs_world_readable_count = 0",
+			Explanation:  "Audits permissions on /boot/initrd* and /boot/initramfs* images.",
+			Impact:       "World-readable initramfs images can expose early-boot scripts, disk layout hints, or embedded configuration to unprivileged users.",
+			Remediation:  "Configure initramfs UMASK=0077 (e.g., /etc/initramfs-tools/initramfs.conf or dracut) and regenerate initramfs.",
+			Verification: "ls -la /boot/initrd* /boot/initramfs* 2>/dev/null",
+			References:   []string{"https://manpages.debian.org/initramfs.conf.5"},
+			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
+			Evaluate:     evalZero("boot.initramfs_world_readable_count"),
+		},
+		{
+			ID: "LASA-BOOT-007", Version: "1", Domain: "boot", Severity: "low",
+			Title:        "TPM 2.0 device available for hardware-backed measured boot and key sealing",
+			Expected:     "boot.tpm_present = 1",
+			Explanation:  "Checks /sys/class/tpm/tpm0 presence for hardware or vTPM availability.",
+			Impact:       "Without a TPM, boot measurements and disk encryption unlock keys cannot be sealed to hardware PCR state.",
+			Remediation:  "Enable TPM 2.0 in firmware or attach a vTPM on supported hypervisors.",
+			Verification: "ls -la /sys/class/tpm/",
+			References:   []string{"https://docs.kernel.org/security/tpm/"},
+			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
+			Evaluate:     evalBoolIs("boot.tpm_present", true),
+		},
+		{
+			ID: "LASA-ELF-001", Version: "1", Domain: "integrity", Severity: "high",
+			Title:        "Audited running executables enforce non-executable stacks (NX / PT_GNU_STACK)",
+			Expected:     "elf.executable_stack_count = 0",
+			Explanation:  "Inspects PT_GNU_STACK flags of running Linux executables via LASA's bounded pure-Go ELF analyzer.",
+			Impact:       "Executable stacks allow stack-based shellcode execution if a memory corruption bug occurs.",
+			Remediation:  "Rebuild or upgrade affected binaries without -z execstack so PT_GNU_STACK omits PF_X.",
+			Verification: "readelf -lW <binary> | grep GNU_STACK",
+			References:   []string{"https://man7.org/linux/man-pages/man5/elf.5.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if n, ok, _ := c.obsInt("elf.binaries_audited"); !ok || n == 0 {
+					return false, "no running ELF executables were audited"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("elf.executable_stack_count"),
+		},
+		{
+			ID: "LASA-ELF-002", Version: "1", Domain: "integrity", Severity: "high",
+			Title:        "Audited running executables contain no unsafe RPATH/RUNPATH entries",
+			Expected:     "elf.unsafe_rpath_count = 0",
+			Explanation:  "Checks DT_RPATH and DT_RUNPATH entries of running executables for relative, empty, parent-traversal, or temporary directory paths.",
+			Impact:       "Unsafe RPATH/RUNPATH entries allow shared-library hijacking when privileged or service binaries load dependencies.",
+			Remediation:  "Relink affected executables with trusted absolute library paths and remove empty/relative/temp RPATH entries.",
+			Verification: "readelf -d <binary> | grep -E 'RPATH|RUNPATH'",
+			References:   []string{"https://man7.org/linux/man-pages/man8/ld.so.8.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if n, ok, _ := c.obsInt("elf.binaries_audited"); !ok || n == 0 {
+					return false, "no running ELF executables were audited"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("elf.unsafe_rpath_count"),
+		},
+		{
+			ID: "LASA-ELF-003", Version: "1", Domain: "integrity", Severity: "medium",
+			Title:        "No running processes execute from deleted on-disk executables",
+			Expected:     "proc.deleted_executables_count = 0",
+			Explanation:  "Inspects /proc/<pid>/exe targets for '(deleted)' markers indicating unpatched services pending restart or fileless/replaced binaries.",
+			Impact:       "Processes running deleted executables may still execute vulnerable pre-patch code or indicate unauthorized binary replacement.",
+			Remediation:  "Restart affected services after package updates or investigate unexpected deleted running binaries.",
+			Verification: "ls -la /proc/*/exe 2>/dev/null | grep deleted || true",
+			References:   []string{"https://man7.org/linux/man-pages/man5/proc.5.html"},
+			MandatoryIn:  serverHardened, Applicable: appAlways,
+			Evaluate:     evalZero("proc.deleted_executables_count"),
+		},
+		{
+			ID: "LASA-ELF-004", Version: "1", Domain: "integrity", Severity: "high",
+			Title:        "Dynamic linker configuration contains no relative or world-writable search paths",
+			Expected:     "pkg.ldso_unsafe_paths_count = 0",
+			Explanation:  "Audits /etc/ld.so.conf and /etc/ld.so.conf.d/*.conf for relative, temp, or world-writable shared-library search directories.",
+			Impact:       "An attacker who can write to a dynamic linker directory can hijack shared libraries across all dynamically linked processes.",
+			Remediation:  "Remove unsafe entries from /etc/ld.so.conf.d and secure directory permissions to root:root 0755.",
+			Verification: "cat /etc/ld.so.conf /etc/ld.so.conf.d/*.conf 2>/dev/null",
+			References:   []string{"https://man7.org/linux/man-pages/man8/ld.so.8.html"},
+			MandatoryIn:  allBaselines,
+			Applicable: func(c *EvalContext) (bool, string) {
+				if _, ok := c.Obs["pkg.ldso_unsafe_paths_count"]; !ok {
+					return false, "/etc/ld.so.conf not present"
+				}
+				return true, ""
+			},
+			Evaluate: evalZero("pkg.ldso_unsafe_paths_count"),
+		},
+		{
+			ID: "LASA-CRED-001", Version: "1", Domain: "credentials", Severity: "critical",
+			Title:        "System TLS private key files are not world-readable or group/world-writable",
+			Expected:     "cred.unsafe_tls_private_keys = 0",
+			Explanation:  "Verifies file permissions under /etc/ssl/private, /etc/pki/tls/private, and /etc/kubernetes/pki using stat metadata only (never reads key material).",
+			Impact:       "Exposed TLS private keys allow traffic decryption and server impersonation.",
+			Remediation:  "Restrict private key permissions to 0600 or 0640 owned by root and the dedicated service group.",
+			Verification: "find /etc/ssl/private /etc/pki/tls/private -type f -perm /027 2>/dev/null",
+			References:   []string{"https://ssl-config.mozilla.org/"},
+			MandatoryIn:  allBaselines, Applicable: appAlways,
+			Evaluate:     evalZero("cred.unsafe_tls_private_keys"),
+		},
+		{
+			ID: "LASA-CRED-002", Version: "1", Domain: "credentials", Severity: "high",
+			Title:        "Cloud, Kubernetes, SSH, and client credential files restrict permissions to owner-only (0600)",
+			Expected:     "cred.unsafe_secret_file_perms = 0",
+			Explanation:  "Checks permissions on kubeconfigs, AWS/Azure/GCP credential files, .docker/config.json, .netrc, .pgpass, and user SSH private keys without reading file contents.",
+			Impact:       "Group- or world-readable credential files allow lateral movement to cloud accounts, clusters, or remote hosts by local users.",
+			Remediation:  "Run chmod 0600 on affected credential and private-key files.",
+			Verification: "lasa scan --profile deep --verbose",
+			References:   []string{"https://man.openbsd.org/ssh#FILES"},
+			MandatoryIn:  allBaselines, Applicable: appAlways,
+			Evaluate:     evalZero("cred.unsafe_secret_file_perms"),
+		},
+		{
+			ID: "LASA-CRED-003", Version: "1", Domain: "credentials", Severity: "medium",
+			Title:        "Core dump directories contain no world-readable crash dump files",
+			Expected:     "cred.world_readable_coredumps = 0",
+			Explanation:  "Audits /var/lib/systemd/coredump and /var/crash for world-readable core dump files.",
+			Impact:       "Crash dumps frequently contain process memory with session tokens, keys, or sensitive user data.",
+			Remediation:  "Restrict crash dump directory permissions to 0700 and remove stale world-readable dumps.",
+			Verification: "find /var/lib/systemd/coredump /var/crash -type f -perm /004 2>/dev/null",
+			References:   []string{"https://www.freedesktop.org/software/systemd/man/coredump.conf.html"},
+			MandatoryIn:  serverHardened, Applicable: appNotContainer,
+			Evaluate:     evalZero("cred.world_readable_coredumps"),
+		},
 	}
 }

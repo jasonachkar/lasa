@@ -203,6 +203,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// 5. Repository trust, signature verification, transport, auto-updates & cache age
 	c.collectRepoTrust(manager, at, fact, &b)
+	c.collectSupplyChainAndLinkerExtensions(&b, at)
 
 	return b
 }
