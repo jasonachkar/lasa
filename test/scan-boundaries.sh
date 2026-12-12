@@ -35,7 +35,21 @@ forbidden = {
     'io_uring_setup', 'io_uring_enter', 'io_uring_register',
 }
 executions = 0
-for line in (work / 'syscalls').read_text(errors='replace').splitlines():
+pending = {}
+syscalls = []
+for raw in (work / 'syscalls').read_text(errors='replace').splitlines():
+    m_unf = re.match(r'^\s*(\d+)\s+(.*?)\s+<unfinished \.\.\.>$', raw)
+    if m_unf:
+        pending[m_unf[1]] = f'{m_unf[1]} {m_unf[2]}'
+        continue
+    m_res = re.match(r'^\s*(\d+)\s+<\.\.\.\s+\w+\s+resumed>(.*)$', raw)
+    if m_res and m_res[1] in pending:
+        syscalls.append(pending.pop(m_res[1]) + m_res[2])
+        continue
+    syscalls.append(raw)
+syscalls.extend(pending.values())
+
+for line in syscalls:
     match = re.match(r'^\s*\d+\s+(\w+)\(', line)
     if not match:
         continue
