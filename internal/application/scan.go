@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/correlation"
@@ -17,6 +18,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/graph"
 	"github.com/jasonachkar/lasa/internal/rules"
+	"github.com/jasonachkar/lasa/internal/vuln"
 )
 
 type Stage func(*domain.Snapshot) []collector.Collector
@@ -25,6 +27,9 @@ type Engine struct {
 	Stages      []Stage
 	Rules       []rules.Rule
 	Diagnostics []domain.Diagnostic
+	// AssessControls enables security baseline control evaluation and offline
+	// vulnerability matching. Enabled automatically by Linux().
+	AssessControls bool
 	// ExportLimit overrides the JSON export size budget; zero uses the
 	// report reader limit.
 	ExportLimit int
@@ -105,8 +110,8 @@ func (e Engine) ScanWithEvents(parent context.Context, c config.Config, onEvent 
 	emit(ScanEvent{Phase: ScanCollecting, Name: "collect", Status: EventStarted})
 	for _, stage := range e.Stages {
 		collectors := stage(&s)
-		if len(collectors) > 8 {
-			return s, fmt.Errorf("collector stage exceeds concurrency budget of 8")
+		if len(collectors) > 16 {
+			return s, fmt.Errorf("collector stage exceeds concurrency budget of 16")
 		}
 		results := make(chan domain.Batch, len(collectors))
 		var wg sync.WaitGroup
@@ -164,12 +169,12 @@ func (e Engine) ScanWithEvents(parent context.Context, c config.Config, onEvent 
 		}
 	}
 	collected := cloneCollected(s)
-	if err := e.analyzeWithEvents(&s, emit); err != nil {
+	if err := e.analyzeWithConfig(&s, c, emit); err != nil {
 		return s, err
 	}
 	// s is not referenced after this call, so the full analysis can be
 	// reclaimed while a reduced scope is analyzed.
-	fitted, err := e.fitExport(collected, s)
+	fitted, err := e.fitExport(collected, s, c)
 	if err != nil {
 		return fitted, err
 	}
@@ -199,13 +204,9 @@ func collectorProgressDetail(name string, b domain.Batch) string {
 	}
 }
 
-// analyze derives graph relationships and evaluates rules over collected
-// evidence. It is deterministic for a given collected snapshot.
-func (e Engine) analyze(s *domain.Snapshot) error {
-	return e.analyzeWithEvents(s, nil)
-}
-
-func (e Engine) analyzeWithEvents(s *domain.Snapshot, emit func(ScanEvent)) error {
+// analyzeWithConfig derives graph relationships and evaluates rules over
+// collected evidence. It is deterministic for a given collected snapshot.
+func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func(ScanEvent)) error {
 	if _, err := graph.Build(s); err != nil {
 		if emit != nil {
 			emit(ScanEvent{Phase: ScanEvaluating, Name: "correlate", Status: EventFailed})
@@ -223,14 +224,60 @@ func (e Engine) analyzeWithEvents(s *domain.Snapshot, emit func(ScanEvent)) erro
 		emit(ScanEvent{Phase: ScanEvaluating, Name: "evaluate", Status: EventStarted})
 	}
 	correlation.Evaluate(s, e.Rules)
+	if e.AssessControls {
+		// 1. Offline package vulnerability matching (strictly zero network calls).
+		dbPath := c.VulnDBPath
+		if dbPath == "" {
+			dbPath = vuln.DefaultDBPath()
+		}
+		db, loadErr := vuln.LoadDB(dbPath)
+		distro, release := "", ""
+		if s.Platform != nil {
+			distro = s.Platform.DistroID
+			release = s.Platform.DistroVersion
+		}
+		vulns, dbStatus := vuln.Match(s.Packages, distro, release, db, loadErr, time.Now().UTC(), vuln.DefaultMaxAge)
+		s.Vulnerabilities = vulns
+		s.VulnDB = &dbStatus
+
+		// 2. Cross-domain risk correlation (listeners + firewall + MAC + CVEs).
+		correlation.EvaluateCrossDomain(s)
+
+		// 3. Explicit security control catalog & baseline verdict.
+		var policy *assessment.PolicyFile
+		if c.BaselineFile != "" {
+			var perr error
+			policy, perr = assessment.LoadPolicyFile(c.BaselineFile)
+			if perr != nil {
+				return fmt.Errorf("BASELINE_POLICY_INVALID: %w", perr)
+			}
+		}
+		ctrls, baseAssess, ctrlFindings := assessment.Evaluate(s, assessment.Options{
+			Baseline:     c.Baseline,
+			Policy:       policy,
+			EmitFindings: true,
+		})
+		s.ControlResults = ctrls
+		s.Assessment = &baseAssess
+		existing := make(map[string]bool, len(s.Findings))
+		for _, f := range s.Findings {
+			existing[f.ID] = true
+		}
+		for _, cf := range ctrlFindings {
+			if !existing[cf.ID] {
+				s.Findings = append(s.Findings, cf)
+				existing[cf.ID] = true
+			}
+		}
+	}
 	if emit != nil {
 		emit(ScanEvent{
 			Phase:      ScanEvaluating,
 			Name:       "evaluate",
 			Status:     EventCompleted,
-			Attempted:  len(e.Rules),
+			Attempted:  len(e.Rules) + len(s.ControlResults),
 			Successful: len(s.Findings),
-			Detail:     fmt.Sprintf("%d findings from %d rules", len(s.Findings), len(e.Rules)),
+			Detail:     fmt.Sprintf("%d findings, %d controls", len(s.Findings), len(s.ControlResults)),
 		})
 	}
 	sort.Slice(s.Diagnostics, func(i, j int) bool {
@@ -253,6 +300,7 @@ func cloneCollected(s domain.Snapshot) domain.Snapshot {
 	c.Services = slices.Clone(s.Services)
 	c.Containers = slices.Clone(s.Containers)
 	c.Controls = slices.Clone(s.Controls)
+	c.Packages = slices.Clone(s.Packages)
 	c.Observations = slices.Clone(s.Observations)
 	c.RuntimeEvents = slices.Clone(s.RuntimeEvents)
 	c.Diagnostics = slices.Clone(s.Diagnostics)
@@ -260,6 +308,10 @@ func cloneCollected(s domain.Snapshot) domain.Snapshot {
 	c.Graph = domain.Graph{}
 	c.Findings = nil
 	c.Evaluations = nil
+	c.ControlResults = nil
+	c.Assessment = nil
+	c.Vulnerabilities = nil
+	c.VulnDB = nil
 	return c
 }
 func merge(s *domain.Snapshot, b domain.Batch) {
@@ -273,6 +325,10 @@ func merge(s *domain.Snapshot, b domain.Batch) {
 	s.Services = append(s.Services, b.Services...)
 	s.Containers = append(s.Containers, b.Containers...)
 	s.Controls = append(s.Controls, b.Controls...)
+	s.Packages = append(s.Packages, b.Packages...)
+	if b.Platform != nil {
+		s.Platform = b.Platform
+	}
 	s.Observations = append(s.Observations, b.Observations...)
 	s.Diagnostics = append(s.Diagnostics, b.Diagnostics...)
 	s.Coverage = append(s.Coverage, b.Coverage)

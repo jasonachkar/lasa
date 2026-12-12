@@ -41,6 +41,7 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 
 	totals := summarizeFindings(s.Findings)
 	blocks = append(blocks, t.renderOverviewPanels(s, totals))
+	blocks = append(blocks, t.renderAssessmentPanels(s)...)
 
 	matching, shown := selectFindings(s.Findings, options)
 	if options.Compact {

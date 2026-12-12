@@ -80,6 +80,88 @@
       ],
       "type": "object"
     },
+    "BaselineAssessment": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_detected": {
+          "type": "boolean"
+        },
+        "baseline": {
+          "type": "string"
+        },
+        "domain_summary": {
+          "items": {
+            "$ref": "#/$defs/DomainSummary"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "mandatory_controls": {
+          "type": "integer"
+        },
+        "mandatory_errors": {
+          "type": "integer"
+        },
+        "mandatory_failed": {
+          "type": "integer"
+        },
+        "mandatory_unknown": {
+          "type": "integer"
+        },
+        "not_applicable": {
+          "type": "integer"
+        },
+        "not_assessed": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer"
+        },
+        "total_controls": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        },
+        "verdict": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "INCONCLUSIVE"
+          ],
+          "type": "string"
+        },
+        "verdict_reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "baseline",
+        "auto_detected",
+        "verdict",
+        "verdict_reason",
+        "total_controls",
+        "mandatory_controls",
+        "passed",
+        "failed",
+        "unknown",
+        "not_applicable",
+        "errors",
+        "not_assessed",
+        "mandatory_failed",
+        "mandatory_unknown",
+        "mandatory_errors"
+      ],
+      "type": "object"
+    },
     "Container": {
       "additionalProperties": false,
       "properties": {
@@ -101,6 +183,116 @@
         "process",
         "hint",
         "confidence"
+      ],
+      "type": "object"
+    },
+    "ControlResult": {
+      "additionalProperties": false,
+      "properties": {
+        "actual": {
+          "type": "string"
+        },
+        "affected": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": "string"
+        },
+        "domain": {
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "expected": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "impact": {
+          "type": "string"
+        },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "mandatory": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "remediation": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE",
+            "ERROR",
+            "NOT_ASSESSED"
+          ],
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "verification": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "title",
+        "domain",
+        "status",
+        "severity",
+        "confidence",
+        "mandatory",
+        "expected",
+        "explanation",
+        "impact",
+        "remediation",
+        "verification"
       ],
       "type": "object"
     },
@@ -248,6 +440,46 @@
         "impact",
         "remediation",
         "recoverable"
+      ],
+      "type": "object"
+    },
+    "DomainSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "errors": {
+          "type": "integer"
+        },
+        "failed": {
+          "type": "integer"
+        },
+        "not_applicable": {
+          "type": "integer"
+        },
+        "not_assessed": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "unknown": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "domain",
+        "total",
+        "passed",
+        "failed",
+        "unknown",
+        "not_applicable",
+        "errors",
+        "not_assessed"
       ],
       "type": "object"
     },
@@ -843,6 +1075,156 @@
       ],
       "type": "object"
     },
+    "Package": {
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "distro": {
+          "type": "string"
+        },
+        "manager": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "release": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "source_version": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "manager"
+      ],
+      "type": "object"
+    },
+    "PlatformInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "arch": {
+          "type": "string"
+        },
+        "distro_family": {
+          "type": "string"
+        },
+        "distro_id": {
+          "type": "string"
+        },
+        "distro_version": {
+          "type": "string"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "hypervisor": {
+          "type": "string"
+        },
+        "init_system": {
+          "type": "string"
+        },
+        "is_host_root": {
+          "type": "boolean"
+        },
+        "kernel_version": {
+          "type": "string"
+        },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "package_manager": {
+          "type": "string"
+        },
+        "security_mechanisms": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "user_namespace_root": {
+          "type": "boolean"
+        },
+        "wsl_append_win_path": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
+        "wsl_automount": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
+        "wsl_automount_metadata": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
+        "wsl_interop": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
+        "wsl_systemd": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown",
+            "not_applicable"
+          ],
+          "type": "string"
+        },
+        "wsl_version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "is_host_root",
+        "user_namespace_root"
+      ],
+      "type": "object"
+    },
     "Process": {
       "additionalProperties": false,
       "properties": {
@@ -1065,6 +1447,16 @@
     "Snapshot": {
       "additionalProperties": false,
       "properties": {
+        "assessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BaselineAssessment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "complete": {
           "type": "boolean"
         },
@@ -1075,6 +1467,15 @@
         "containers": {
           "items": {
             "$ref": "#/$defs/Container"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "control_results": {
+          "items": {
+            "$ref": "#/$defs/ControlResult"
           },
           "type": [
             "array",
@@ -1172,6 +1573,25 @@
             "null"
           ]
         },
+        "packages": {
+          "items": {
+            "$ref": "#/$defs/Package"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "platform": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlatformInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "processes": {
           "items": {
             "$ref": "#/$defs/Process"
@@ -1223,6 +1643,25 @@
         "started": {
           "format": "date-time",
           "type": "string"
+        },
+        "vuln_db": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VulnDBStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vulnerabilities": {
+          "items": {
+            "$ref": "#/$defs/Vulnerability"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1312,6 +1751,99 @@
         "namespace",
         "owners",
         "exposure"
+      ],
+      "type": "object"
+    },
+    "VulnDBStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "advisory_count": {
+          "type": "integer"
+        },
+        "age_hours": {
+          "type": "integer"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "distro_covered": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "available",
+        "stale",
+        "distro_covered"
+      ],
+      "type": "object"
+    },
+    "Vulnerability": {
+      "additionalProperties": false,
+      "properties": {
+        "advisory_source": {
+          "type": "string"
+        },
+        "distro": {
+          "type": "string"
+        },
+        "ecosystem": {
+          "type": "string"
+        },
+        "fixed_version": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "installed_version": {
+          "type": "string"
+        },
+        "package": {
+          "type": "string"
+        },
+        "references": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "remediation": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string"
+        },
+        "severity_source": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "package",
+        "installed_version",
+        "distro",
+        "ecosystem",
+        "severity",
+        "advisory_source"
       ],
       "type": "object"
     }

@@ -30,17 +30,59 @@ func (c Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{ID: "filesystem", Version: "1", Features: []string{"openat2", "stat", "xattr"}, OptionalPrivileges: []string{"directory search permission for explicitly scoped sensitive paths"}}
 }
 func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
-	b = collector.Begin("filesystem", "metadata only; configured roots, at most two directory levels, bounded entry budget; no symlinks")
+	maxDepth := c.Config.MaxDepth
+	if maxDepth <= 0 {
+		maxDepth = 2
+	}
+	b = collector.Begin("filesystem", fmt.Sprintf("metadata only; configured roots, at most %d directory levels, bounded entry budget; no symlinks", maxDepth))
 	defer collector.Finish(&b)
 	type item struct {
 		path  string
 		depth int
+		root  string
 	}
 	var queue []item
+	perRootLimit := c.Config.MaxFiles
+	if len(c.Config.Roots) > 1 {
+		// Prevent one large directory tree (e.g. /usr/bin) from starving critical config roots.
+		perRootLimit = max(128, (c.Config.MaxFiles*3)/(len(c.Config.Roots)*2))
+	}
+	rootCount := map[string]int{}
 	for _, r := range c.Config.Roots {
-		queue = append(queue, item{r, 0})
+		queue = append(queue, item{path: r, depth: 0, root: r})
 	}
 	seen := map[string]bool{}
+	at := time.Now().UTC()
+
+	// Check sticky bit on conventional world-writable temporary directories (/tmp, /var/tmp, /dev/shm)
+	missingSticky := []string{}
+	stickyChecked := 0
+	for _, tmpDir := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+		h, err := linux.Open("/", strings.TrimPrefix(tmpDir, "/"), unix.O_PATH|unix.O_NOFOLLOW)
+		if err != nil {
+			continue
+		}
+		var st unix.Stat_t
+		serr := unix.Fstat(int(h.Fd()), &st)
+		_ = h.Close()
+		if serr != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			continue
+		}
+		stickyChecked++
+		if st.Mode&0o002 != 0 && st.Mode&unix.S_ISVTX == 0 {
+			missingSticky = append(missingSticky, tmpDir)
+		}
+	}
+	if stickyChecked > 0 {
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.tmp_missing_sticky", strconv.Itoa(len(missingSticky)), "/tmp,/var/tmp,/dev/shm", "filesystem", domain.Observed, at))
+		if len(missingSticky) > 0 {
+			b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.tmp_missing_sticky_detail", strings.Join(missingSticky, ","), "/tmp,/var/tmp,/dev/shm", "filesystem", domain.Observed, at))
+		}
+	}
+
+	unexpectedSUID := []string{}
+	worldWritableSensitive := []string{}
+
 	for len(queue) > 0 {
 		if e := ctx.Err(); e != nil {
 			b.Diagnostics = append(b.Diagnostics, diagnostics.New("filesystem", "collect", "configured roots", e))
@@ -58,6 +100,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			b.Coverage.Skipped += len(queue) + 1
 			break
 		}
+		if it.depth > 0 && rootCount[it.root] >= perRootLimit {
+			b.Coverage.Skipped++
+			continue
+		}
+		rootCount[it.root]++
 		b.Coverage.Attempted++
 		h, e := linux.Open("/", strings.TrimPrefix(it.path, "/"), unix.O_PATH|unix.O_NOFOLLOW)
 		if e != nil {
@@ -193,7 +240,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			return domain.Observed
 		}())
-		if st.Mode&unix.S_IFMT == unix.S_IFDIR && it.depth < 2 {
+		if st.Mode&unix.S_IFMT == unix.S_IFREG && st.Mode&unix.S_ISUID != 0 && !isConventionalSUID(it.path) {
+			unexpectedSUID = append(unexpectedSUID, it.path)
+		}
+		if potentialWrite && (f.Kind == "sudoers" || f.Kind == "service_config" || f.Kind == "authorized_keys" || f.Kind == "cron" || f.Kind == "pam" || f.Kind == "runtime_socket") {
+			worldWritableSensitive = append(worldWritableSensitive, it.path)
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFDIR && it.depth < maxDepth {
 			remaining := c.Config.MaxFiles - b.Coverage.Attempted - len(queue)
 			if remaining < 1 {
 				b.Coverage.Skipped++
@@ -213,11 +266,30 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			sort.Strings(names)
 			for _, name := range names {
-				queue = append(queue, item{filepath.Join(it.path, name), it.depth + 1})
+				queue = append(queue, item{path: filepath.Join(it.path, name), depth: it.depth + 1, root: it.root})
 			}
 		}
 	}
+	b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.unexpected_suid_count", strconv.Itoa(len(unexpectedSUID)), "scoped roots", "filesystem", domain.Observed, at))
+	if len(unexpectedSUID) > 0 {
+		sort.Strings(unexpectedSUID)
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.unexpected_suid_detail", strings.Join(unexpectedSUID[:min(10, len(unexpectedSUID))], ", "), "scoped roots", "filesystem", domain.Observed, at))
+	}
+	b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.writable_sensitive_count", strconv.Itoa(len(worldWritableSensitive)), "scoped roots", "filesystem", domain.Observed, at))
+	if len(worldWritableSensitive) > 0 {
+		sort.Strings(worldWritableSensitive)
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "fs.writable_sensitive_detail", strings.Join(worldWritableSensitive[:min(10, len(worldWritableSensitive))], ", "), "scoped roots", "filesystem", domain.Observed, at))
+	}
 	return
+}
+
+func isConventionalSUID(path string) bool {
+	base := filepath.Base(path)
+	switch base {
+	case "sudo", "su", "passwd", "chsh", "chfn", "newgrp", "gpasswd", "mount", "umount", "ping", "fusermount", "fusermount3", "pkexec", "unix_chkpwd", "crontab", "chage", "expiry", "ssh-keysign", "polkit-agent-helper-1", "dbus-daemon-launch-helper":
+		return strings.HasPrefix(path, "/usr/bin/") || strings.HasPrefix(path, "/usr/sbin/") || strings.HasPrefix(path, "/bin/") || strings.HasPrefix(path, "/sbin/") || strings.HasPrefix(path, "/usr/lib/")
+	}
+	return false
 }
 
 // unitDirectories are systemd unit search paths. Matching them as path
@@ -237,6 +309,10 @@ func kind(path string, mode uint32) string {
 		return "authorized_keys"
 	case regular && isUnitConfiguration(path):
 		return "service_config"
+	case regular && (strings.HasPrefix(path, "/etc/cron") || strings.Contains(path, "/etc/cron")):
+		return "cron"
+	case regular && (strings.HasPrefix(path, "/etc/pam.d/") || strings.Contains(path, "/etc/pam.d/")):
+		return "pam"
 	case mode&unix.S_IFMT == unix.S_IFSOCK && (strings.HasSuffix(path, "/docker.sock") || strings.HasSuffix(path, "/containerd.sock") || strings.HasSuffix(path, "/crio.sock") || strings.HasSuffix(path, "/podman.sock")):
 		return "runtime_socket"
 	case mode&unix.S_IFMT == unix.S_IFDIR:

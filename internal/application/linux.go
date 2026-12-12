@@ -10,12 +10,23 @@ import (
 	"syscall"
 
 	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/collector/auth"
 	sensor "github.com/jasonachkar/lasa/internal/collector/ebpf"
 	"github.com/jasonachkar/lasa/internal/collector/filesystem"
+	"github.com/jasonachkar/lasa/internal/collector/firewall"
 	"github.com/jasonachkar/lasa/internal/collector/identity"
+	"github.com/jasonachkar/lasa/internal/collector/integrity"
 	"github.com/jasonachkar/lasa/internal/collector/kernel"
+	"github.com/jasonachkar/lasa/internal/collector/logging"
+	"github.com/jasonachkar/lasa/internal/collector/mac"
 	"github.com/jasonachkar/lasa/internal/collector/network"
+	"github.com/jasonachkar/lasa/internal/collector/packages"
+	"github.com/jasonachkar/lasa/internal/collector/platform"
 	"github.com/jasonachkar/lasa/internal/collector/process"
+	"github.com/jasonachkar/lasa/internal/collector/services"
+	"github.com/jasonachkar/lasa/internal/collector/ssh"
+	"github.com/jasonachkar/lasa/internal/collector/storage"
+	"github.com/jasonachkar/lasa/internal/collector/sudo"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/diagnostics"
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -57,18 +68,38 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 		d.Recoverable = false
 		return Engine{}, d
 	}
-	e := Engine{Host: host, Rules: pack, Diagnostics: ds}
+	root := linux.FS{Root: "/", Limit: c.MaxRead}
+	pkgRoot := linux.FS{Root: "/", Limit: 16 << 20}
+	e := Engine{Host: host, Rules: pack, Diagnostics: ds, AssessControls: true}
 	e.Stages = []Stage{func(*domain.Snapshot) []collector.Collector {
-		sources := []collector.Collector{process.Collector{FS: proc, Config: c, Host: host}, kernel.Collector{Proc: proc, Sys: sys, HostID: host.ID}}
+		sources := []collector.Collector{
+			process.Collector{FS: proc, Config: c, Host: host},
+			platform.Collector{Root: root, Proc: proc, Sys: sys, HostID: host.ID},
+			kernel.Collector{Proc: proc, Sys: sys, Root: root, HostID: host.ID},
+			auth.Collector{Root: root, HostID: host.ID},
+			sudo.Collector{Root: root, HostID: host.ID},
+			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID},
+			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
+			integrity.Collector{Root: root, BinaryRoot: pkgRoot, BaselinePath: c.IntegrityBaseline, HostID: host.ID},
+		}
 		if c.Profile == "sensor" {
 			sources = append(sources, sensor.Collector{Duration: c.SensorDuration, MaxEvents: 4096, BootID: host.BootID})
 		}
 		return sources
 	}, func(s *domain.Snapshot) []collector.Collector {
-		return []collector.Collector{network.Collector{FS: proc, Processes: s.Processes, Host: host}, identity.Collector{FS: proc, Processes: s.Processes, Host: host}}
+		return []collector.Collector{
+			network.Collector{FS: proc, Processes: s.Processes, Host: host},
+			identity.Collector{FS: proc, Processes: s.Processes, Host: host},
+			ssh.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
+			firewall.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
+			services.Collector{Root: root, RootPath: "/", HostID: host.ID},
+			logging.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
+		}
 	}, func(s *domain.Snapshot) []collector.Collector {
-
-		return []collector.Collector{filesystem.Collector{Config: c, HostID: host.ID}}
+		return []collector.Collector{
+			filesystem.Collector{Config: c, HostID: host.ID},
+			mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
+		}
 	}}
 	return e, nil
 }

@@ -89,8 +89,22 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 		}
 		nodes[n.ID] = true
 	}
-	if len(s.Processes) > 65536 || len(s.Sockets) > 65536 || len(s.Mounts) > 32768 || len(s.Files) > 100000 || len(s.Evaluations) > 2000000 {
+	if len(s.Processes) > 65536 || len(s.Sockets) > 65536 || len(s.Mounts) > 32768 || len(s.Files) > 100000 || len(s.Evaluations) > 2000000 || len(s.Packages) > 65536 || len(s.ControlResults) > 4096 || len(s.Vulnerabilities) > 65536 {
 		return s, fmt.Errorf("report entity budget exceeded")
+	}
+	for _, cr := range s.ControlResults {
+		switch cr.Status {
+		case domain.ControlPass, domain.ControlFail, domain.ControlUnknown, domain.ControlNotApplicable, domain.ControlError, domain.ControlNotAssessed:
+		default:
+			return s, fmt.Errorf("invalid control status %q", cr.Status)
+		}
+	}
+	if s.Assessment != nil {
+		switch s.Assessment.Verdict {
+		case domain.VerdictPass, domain.VerdictFail, domain.VerdictInconclusive:
+		default:
+			return s, fmt.Errorf("invalid baseline verdict %q", s.Assessment.Verdict)
+		}
 	}
 	for _, c := range s.Coverage {
 		if s.Complete && !c.Complete {

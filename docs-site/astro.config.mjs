@@ -39,8 +39,15 @@ export default defineConfig({
         { label: 'Standard scan', slug: 'standard-scan' },
         { label: 'Deep scan', slug: 'deep-scan' },
         { label: 'Container scan', slug: 'container-scan' },
+        { label: 'WSL security', slug: 'wsl-security' },
         { label: 'Runtime sensor', slug: 'runtime-sensor' },
         { label: 'Custom scan configuration', slug: 'custom-scan-configuration' },
+      ] },
+      { label: 'Security assessment', items: [
+        { label: 'Assessment & strict verdicts', slug: 'security-assessment' },
+        { label: 'Baselines & custom policies', slug: 'baselines' },
+        { label: 'Security control catalog', slug: 'control-catalog' },
+        { label: 'Offline vulnerability scanning', slug: 'vulnerability-scanning' },
       ] },
       { label: 'Investigating findings', items: [
         { label: 'Understanding findings', slug: 'results' },

@@ -14,8 +14,8 @@ func (unavailable) Readlink(string) (string, error)           { return "", fs.Er
 func (unavailable) Names(string, int) ([]string, bool, error) { return nil, false, fs.ErrPermission }
 func TestUnknownControls(t *testing.T) {
 	b := (Collector{Proc: unavailable{}, Sys: unavailable{}, HostID: "h"}).Collect(context.Background())
-	if b.Coverage.Complete || len(b.Controls) != 12 {
-		t.Fatal("controls not represented")
+	if b.Coverage.Complete || len(b.Controls) != len(controls) {
+		t.Fatalf("controls not represented: got %d want %d", len(b.Controls), len(controls))
 	}
 	for _, o := range b.Observations {
 		if o.State != "unknown" {
@@ -80,7 +80,7 @@ func TestAbsentControlsAreNotApplicableOnlyWithVisibleWitness(t *testing.T) {
 			t.Errorf("%s: state %q, want %q", name, states[name], want)
 		}
 	}
-	if b.Coverage.Unsupported != 2 || b.Coverage.Inconclusive != 3 || b.Coverage.Complete {
+	if b.Coverage.Attempted != len(controls) || b.Coverage.Successful != 7 || b.Coverage.Unsupported == 0 || b.Coverage.Inconclusive == 0 || b.Coverage.Complete {
 		t.Fatalf("unexpected coverage %+v", b.Coverage)
 	}
 	for _, d := range b.Diagnostics {

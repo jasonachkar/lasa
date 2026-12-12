@@ -36,9 +36,11 @@ const (
 	tabAttackPath
 	tabCoverage
 	tabDiagnostics
+	tabControls
+	tabVulnerabilities
 )
 
-var tabNames = []string{"Findings", "Attack Path", "Coverage", "Diagnostics"}
+var tabNames = []string{"Findings", "Attack Path", "Coverage", "Diagnostics", "Controls", "Vulnerabilities"}
 
 type sortMode int
 
@@ -229,6 +231,12 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.detailScroll = 0
 		case "4":
 			m.tab = tabDiagnostics
+			m.detailScroll = 0
+		case "5":
+			m.tab = tabControls
+			m.detailScroll = 0
+		case "6":
+			m.tab = tabVulnerabilities
 			m.detailScroll = 0
 		case "f":
 			m.sevIdx = (m.sevIdx + 1) % len(severityFilters)
@@ -425,6 +433,10 @@ func (m ExplorerModel) renderScreen() string {
 			body = m.renderCoverageView(p, bodyH)
 		case tabDiagnostics:
 			body = m.renderDiagnosticsView(p, bodyH)
+		case tabControls:
+			body = m.renderControlsView(p, bodyH)
+		case tabVulnerabilities:
+			body = m.renderVulnerabilitiesView(p, bodyH)
 		}
 	}
 	footer := m.renderFooter(p)
@@ -762,6 +774,88 @@ func (m ExplorerModel) renderDiagnosticsView(p tuiPalette, height int) string {
 	return m.scrollableBox(p, raw, m.width, height, innerH)
 }
 
+func (m ExplorerModel) renderControlsView(p tuiPalette, height int) string {
+	innerW := max(24, m.width-4)
+	innerH := max(3, height-2)
+	if len(m.snapshot.ControlResults) == 0 {
+		return m.scrollableBox(p, p.fg(p.muted, false, "No security baseline controls were evaluated in this snapshot."), m.width, height, innerH)
+	}
+	subtitle := fmt.Sprintf("%d controls", len(m.snapshot.ControlResults))
+	if m.snapshot.Assessment != nil {
+		a := m.snapshot.Assessment
+		subtitle = fmt.Sprintf("Baseline: %s · Verdict: %s (%d pass, %d fail, %d unknown, %d n/a)", a.Baseline, a.Verdict, a.Passed, a.Failed, a.Unknown+a.Errors+a.NotAssessed, a.NotApplicable)
+	}
+	rows := make([][]string, 0, len(m.snapshot.ControlResults))
+	for _, cr := range m.snapshot.ControlResults {
+		req := "opt"
+		if cr.Mandatory {
+			req = "req"
+		}
+		obs := cr.Actual
+		if obs == "" {
+			obs = cr.Reason
+		}
+		rows = append(rows, []string{cr.ID, string(cr.Status), req, cr.Domain, cr.Title, obs})
+	}
+	sections := []report.TerminalSection{{
+		Title: "Security Controls",
+		Table: &report.TerminalTable{
+			Headers:   []string{"ID", "Status", "Scope", "Domain", "Control", "Observed"},
+			Rows:      rows,
+			StatusCol: 1,
+		},
+	}}
+	raw := string(report.RenderText("Security Controls", subtitle, sections, m.reportOpts(innerW)))
+	return m.scrollableBox(p, raw, m.width, height, innerH)
+}
+
+func (m ExplorerModel) renderVulnerabilitiesView(p tuiPalette, height int) string {
+	innerW := max(24, m.width-4)
+	innerH := max(3, height-2)
+	var sections []report.TerminalSection
+	dbSummary := "Offline vulnerability database status not recorded."
+	if m.snapshot.VulnDB != nil {
+		db := m.snapshot.VulnDB
+		dbSummary = db.Reason
+		badge := "PASS"
+		if !db.Available || db.Stale || !db.DistroCovered {
+			badge = "WARN"
+		}
+		sections = append(sections, report.TerminalSection{
+			Title: "Offline Advisory Database",
+			Items: []report.TerminalItem{
+				{Status: badge, Title: "Status", Detail: db.Reason},
+				{Status: "INFO", Title: "Packages inventoried", Detail: fmt.Sprintf("%d", len(m.snapshot.Packages))},
+			},
+		})
+	}
+	if len(m.snapshot.Vulnerabilities) > 0 {
+		rows := make([][]string, 0, len(m.snapshot.Vulnerabilities))
+		for _, v := range m.snapshot.Vulnerabilities {
+			fixed := v.FixedVersion
+			if fixed == "" {
+				fixed = "unfixed"
+			}
+			rows = append(rows, []string{v.ID, strings.ToUpper(v.Severity), v.Package, v.InstalledVersion, fixed, v.AdvisorySource})
+		}
+		sections = append(sections, report.TerminalSection{
+			Title: "Matched Package Vulnerabilities",
+			Table: &report.TerminalTable{
+				Headers:   []string{"CVE", "Severity", "Package", "Installed", "Fixed", "Source"},
+				Rows:      rows,
+				StatusCol: -1,
+			},
+		})
+	} else {
+		sections = append(sections, report.TerminalSection{
+			Title: "Matched Package Vulnerabilities",
+			Items: []report.TerminalItem{{Status: "INFO", Title: "No matched package advisories", Detail: dbSummary}},
+		})
+	}
+	raw := string(report.RenderText("Package Vulnerabilities", fmt.Sprintf("%d matched · %d packages", len(m.snapshot.Vulnerabilities), len(m.snapshot.Packages)), sections, m.reportOpts(innerW)))
+	return m.scrollableBox(p, raw, m.width, height, innerH)
+}
+
 func (m ExplorerModel) scrollableBox(p tuiPalette, raw string, width, height, innerH int) string {
 	allLines := strings.Split(strings.TrimRight(raw, "\n"), "\n")
 	maxScroll := max(0, len(allLines)-innerH)
@@ -782,8 +876,8 @@ func (m ExplorerModel) renderHelp(p tuiPalette, height int) string {
 		"  PgUp / PgDn      Scroll detail view faster (or Ctrl+u / Ctrl+d)",
 		"  Enter            Toggle detail pane focus / expand finding",
 		"  Esc              Back to list / clear active search or filters",
-		"  Tab / Shift+Tab  Switch views (Findings, Attack Path, Coverage, Diagnostics)",
-		"  1 / 2 / 3 / 4    Jump directly to view tab",
+		"  Tab / Shift+Tab  Switch views (Findings, Attack Path, Coverage, Diagnostics, Controls, Vulnerabilities)",
+		"  1 .. 6           Jump directly to view tab",
 		"  /                Live search across findings, resources, and evidence",
 		"  f                Cycle severity filter (All, Critical, High+, Medium+, Low+)",
 		"  s                Cycle sort order (Priority, Severity, Rule ID)",

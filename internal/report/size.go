@@ -19,15 +19,19 @@ func Size(s domain.Snapshot) (int, error) {
 	total := len("{\n") + len("}")
 	fields := 0
 	for i := 0; i < t.NumField(); i++ {
-		name, ok := jsonName(t.Field(i))
+		name, omitEmpty, ok := jsonName(t.Field(i))
 		if !ok {
+			continue
+		}
+		fv := v.Field(i)
+		if omitEmpty && isEmptyValue(fv) {
 			continue
 		}
 		if fields > 0 {
 			total += len(",\n")
 		}
 		fields++
-		n, e := valueSize(v.Field(i))
+		n, e := valueSize(fv)
 		if e != nil {
 			return 0, e
 		}
@@ -73,16 +77,36 @@ func valueSize(v reflect.Value) (int, error) {
 	return n, nil
 }
 
-func jsonName(f reflect.StructField) (string, bool) {
+func jsonName(f reflect.StructField) (string, bool, bool) {
 	if !f.IsExported() {
-		return "", false
+		return "", false, false
 	}
 	tag := f.Tag.Get("json")
 	if tag == "-" {
-		return "", false
+		return "", false, false
 	}
-	if name, _, _ := strings.Cut(tag, ","); name != "" {
-		return name, true
+	name, opts, _ := strings.Cut(tag, ",")
+	omitEmpty := strings.Contains(opts, "omitempty")
+	if name != "" {
+		return name, omitEmpty, true
 	}
-	return f.Name, true
+	return f.Name, omitEmpty, true
+}
+
+func isEmptyValue(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Array, reflect.Map, reflect.Slice, reflect.String:
+		return v.Len() == 0
+	case reflect.Bool:
+		return !v.Bool()
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		return v.Int() == 0
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.Uint() == 0
+	case reflect.Float32, reflect.Float64:
+		return v.Float() == 0
+	case reflect.Interface, reflect.Pointer:
+		return v.IsNil()
+	}
+	return false
 }

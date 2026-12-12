@@ -1,0 +1,151 @@
+package domain
+
+import "time"
+
+// ControlStatus is the explicit evaluation outcome of a security control.
+// A missing or inaccessible observation never produces ControlPass.
+type ControlStatus string
+
+const (
+	ControlPass          ControlStatus = "PASS"
+	ControlFail          ControlStatus = "FAIL"
+	ControlUnknown       ControlStatus = "UNKNOWN"
+	ControlNotApplicable ControlStatus = "NOT_APPLICABLE"
+	ControlError         ControlStatus = "ERROR"
+	ControlNotAssessed   ControlStatus = "NOT_ASSESSED"
+)
+
+// Verdict summarizes overall baseline posture independently from collector completion.
+type Verdict string
+
+const (
+	VerdictPass         Verdict = "PASS"
+	VerdictFail         Verdict = "FAIL"
+	VerdictInconclusive Verdict = "INCONCLUSIVE"
+)
+
+// PlatformInfo captures evidence-backed host, OS, virtualization, container,
+// package-manager, and WSL detection results.
+type PlatformInfo struct {
+	DistroID           string   `json:"distro_id,omitempty"`
+	DistroVersion      string   `json:"distro_version,omitempty"`
+	DistroFamily       string   `json:"distro_family,omitempty"`
+	KernelVersion      string   `json:"kernel_version,omitempty"`
+	Arch               string   `json:"arch,omitempty"`
+	InitSystem         string   `json:"init_system,omitempty"`
+	Environment        string   `json:"environment,omitempty"` // native, vm, wsl1, wsl2, container, rootless-container
+	Hypervisor         string   `json:"hypervisor,omitempty"`
+	PackageManager     string   `json:"package_manager,omitempty"`
+	IsHostRoot         bool     `json:"is_host_root"`
+	UserNamespaceRoot  bool     `json:"user_namespace_root"`
+	WSLVersion         int      `json:"wsl_version,omitempty"` // 0 (not WSL), 1, or 2
+	WSLInterop         State    `json:"wsl_interop,omitempty"`
+	WSLAppendWinPath   State    `json:"wsl_append_win_path,omitempty"`
+	WSLAutomount       State    `json:"wsl_automount,omitempty"`
+	WSLAutomountMeta   State    `json:"wsl_automount_metadata,omitempty"`
+	WSLSystemd         State    `json:"wsl_systemd,omitempty"`
+	SecurityMechanisms []string `json:"security_mechanisms,omitempty"`
+	Limitations        []string `json:"limitations,omitempty"`
+}
+
+// ControlResult records one evaluated security control with explicit evidence,
+// expected vs actual condition, applicability, and limitations.
+type ControlResult struct {
+	ID           string        `json:"id"`
+	Version      string        `json:"version"`
+	Title        string        `json:"title"`
+	Domain       string        `json:"domain"`
+	Status       ControlStatus `json:"status"`
+	Severity     string        `json:"severity"`
+	Confidence   string        `json:"confidence"`
+	Mandatory    bool          `json:"mandatory"`
+	Expected     string        `json:"expected"`
+	Actual       string        `json:"actual,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	Affected     []string      `json:"affected,omitempty"`
+	Evidence     []string      `json:"evidence,omitempty"`
+	Explanation  string        `json:"explanation"`
+	Impact       string        `json:"impact"`
+	Remediation  string        `json:"remediation"`
+	Verification string        `json:"verification"`
+	References   []string      `json:"references,omitempty"`
+	Limitations  []string      `json:"limitations,omitempty"`
+}
+
+// DomainSummary aggregates control outcomes for a single security domain.
+type DomainSummary struct {
+	Domain        string `json:"domain"`
+	Total         int    `json:"total"`
+	Passed        int    `json:"passed"`
+	Failed        int    `json:"failed"`
+	Unknown       int    `json:"unknown"`
+	NotApplicable int    `json:"not_applicable"`
+	Errors        int    `json:"errors"`
+	NotAssessed   int    `json:"not_assessed"`
+}
+
+// BaselineAssessment records the active security baseline, aggregate counts,
+// and strict security verdict.
+type BaselineAssessment struct {
+	Baseline          string          `json:"baseline"`
+	AutoDetected      bool            `json:"auto_detected"`
+	Verdict           Verdict         `json:"verdict"`
+	VerdictReason     string          `json:"verdict_reason"`
+	TotalControls     int             `json:"total_controls"`
+	MandatoryControls int             `json:"mandatory_controls"`
+	Passed            int             `json:"passed"`
+	Failed            int             `json:"failed"`
+	Unknown           int             `json:"unknown"`
+	NotApplicable     int             `json:"not_applicable"`
+	Errors            int             `json:"errors"`
+	NotAssessed       int             `json:"not_assessed"`
+	MandatoryFailed   int             `json:"mandatory_failed"`
+	MandatoryUnknown  int             `json:"mandatory_unknown"`
+	MandatoryErrors   int             `json:"mandatory_errors"`
+	DomainSummary     []DomainSummary `json:"domain_summary,omitempty"`
+}
+
+// Package represents one installed OS package collected via a read-only native
+// inventory adapter.
+type Package struct {
+	Name          string `json:"name"`
+	Version       string `json:"version"`
+	Arch          string `json:"arch,omitempty"`
+	Source        string `json:"source,omitempty"`
+	SourceVersion string `json:"source_version,omitempty"`
+	Distro        string `json:"distro,omitempty"`
+	Release       string `json:"release,omitempty"`
+	Manager       string `json:"manager"`
+	Origin        string `json:"origin,omitempty"`
+	State         string `json:"state,omitempty"`
+}
+
+// Vulnerability records a distribution-aware vulnerability matched against an
+// installed package using native package version comparison.
+type Vulnerability struct {
+	ID               string   `json:"id"`
+	Package          string   `json:"package"`
+	InstalledVersion string   `json:"installed_version"`
+	FixedVersion     string   `json:"fixed_version,omitempty"`
+	Distro           string   `json:"distro"`
+	Ecosystem        string   `json:"ecosystem"`
+	Severity         string   `json:"severity"`
+	SeveritySource   string   `json:"severity_source,omitempty"`
+	AdvisorySource   string   `json:"advisory_source"`
+	Summary          string   `json:"summary,omitempty"`
+	References       []string `json:"references,omitempty"`
+	Remediation      string   `json:"remediation,omitempty"`
+}
+
+// VulnDBStatus reports the availability and freshness of the local offline
+// vulnerability advisory database used during scanning.
+type VulnDBStatus struct {
+	Available     bool      `json:"available"`
+	Stale         bool      `json:"stale"`
+	Source        string    `json:"source,omitempty"`
+	UpdatedAt     time.Time `json:"updated_at,omitempty"`
+	AgeHours      int       `json:"age_hours,omitempty"`
+	AdvisoryCount int       `json:"advisory_count,omitempty"`
+	DistroCovered bool      `json:"distro_covered"`
+	Reason        string    `json:"reason,omitempty"`
+}

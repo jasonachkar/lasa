@@ -25,6 +25,12 @@ func schema(t reflect.Type) map[string]any {
 	if t == reflect.TypeFor[domain.Exposure]() {
 		return map[string]any{"type": "string", "enum": []string{"confirmed", "potential", "local", "unknown"}}
 	}
+	if t == reflect.TypeFor[domain.ControlStatus]() {
+		return map[string]any{"type": "string", "enum": []string{"PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE", "ERROR", "NOT_ASSESSED"}}
+	}
+	if t == reflect.TypeFor[domain.Verdict]() {
+		return map[string]any{"type": "string", "enum": []string{"PASS", "FAIL", "INCONCLUSIVE"}}
+	}
 	switch t.Kind() {
 	case reflect.Pointer:
 		s := schema(t.Elem())
