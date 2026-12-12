@@ -89,6 +89,127 @@ def snapshot(count, coverage, adversarial=False):
 for name, count, coverage, adversarial in (
     ("0", 0, "complete", False), ("1", 1, "complete", False), ("3", 3, "partial", False),
     ("10", 10, "partial", False), ("50", 50, "complete", False), ("100", 100, "partial", False),
-    ("1000", 1000, "partial", False), ("failed", 0, "failed", False), ("unsafe", 3, "partial", True),
+    ("220", 220, "partial", False), ("1000", 1000, "partial", False), ("failed", 0, "failed", False), ("unsafe", 3, "partial", True),
 ):
     (out / f"{name}.json").write_text(json.dumps(snapshot(count, coverage, adversarial), ensure_ascii=False) + "\n")
+
+
+def branched_snapshot():
+    """Branched and cyclic attack paths across all severities with unknown conditions."""
+    rep = snapshot(6, "partial", False)
+    rep["scan_id"] = identifier("fixture-branched-paths")
+    rep["host"]["distribution"] = "Ubuntu 24.04.2 LTS (synthetic fixture)"
+    rep["host"]["kernel"] = "6.8.0-fixture"
+    rep["profile"] = "standard"
+    proc_id = identifier("fixture-proc-api")
+    sock1_id = identifier("fixture-sock-8443")
+    sock2_id = identifier("fixture-sock-9090")
+    cap_id = identifier("fixture-cap-net-admin")
+    exe_id = identifier("fixture-exe-api")
+    obs_sock = identifier("fixture-obs-sock")
+    obs_cap = identifier("fixture-obs-cap")
+    obs_unk = identifier("fixture-obs-unk")
+
+    rep["processes"].append({
+        "id": proc_id, "stable_id": proc_id, "pid": 4120, "ppid": 1, "start_time_ticks": 1200,
+        "name": "edge-proxy", "executable": "/usr/local/bin/edge-proxy",
+        "identity": {"uid": [0, 0, 0, 0], "gid": [0, 0, 0, 0], "groups": [0], "uid_map": "0 0 4294967295", "gid_map": "0 0 4294967295"},
+        "capabilities": {"CapEff": 4096}, "namespaces": {"pid": "pid:[4026531836]", "user": "user:[4026531837]"},
+        "seccomp": 0, "seccomp_filters": 0, "no_new_privs": 0, "cgroups": [], "socket_inodes": [], "fd_complete": True, "container_hint": False,
+    })
+    rep["sockets"].extend([
+        {"id": sock1_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 8443, "state": "LISTEN", "inode": 1001, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},
+        {"id": sock2_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 9090, "state": "LISTEN", "inode": 1002, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},
+    ])
+    rep["graph"]["nodes"].extend([
+        {"id": proc_id, "stable_id": proc_id, "kind": "process", "label": "/usr/local/bin/edge-proxy"},
+        {"id": sock1_id, "stable_id": sock1_id, "kind": "socket", "label": "tcp 0.0.0.0:8443"},
+        {"id": sock2_id, "stable_id": sock2_id, "kind": "socket", "label": "tcp 0.0.0.0:9090"},
+        {"id": cap_id, "stable_id": cap_id, "kind": "capability", "label": "CAP_NET_ADMIN in initial user namespace"},
+        {"id": exe_id, "stable_id": exe_id, "kind": "file", "label": ""},
+    ])
+    rep["observations"].extend([
+        {"id": obs_sock, "subject": proc_id, "key": "socket.endpoint", "value": "tcp 0.0.0.0:8443", "source": "/proc/net/tcp", "collector": "network", "state": "observed", "at": "2026-10-01T14:03:22Z", "derived": False, "redacted": False, "evidence": []},
+        {"id": obs_cap, "subject": proc_id, "key": "network.potential", "value": "true", "source": "graph correlation", "collector": "graph", "state": "observed", "at": "2026-10-01T14:03:22Z", "derived": True, "redacted": False, "evidence": [obs_sock]},
+        {"id": obs_unk, "subject": proc_id, "key": "network.confirmed", "value": "false", "source": "graph correlation", "collector": "graph", "state": "unknown", "at": "2026-10-01T14:03:22Z", "derived": True, "redacted": False, "evidence": []},
+    ])
+    edges = [
+        {"from": proc_id, "to": sock1_id, "type": "LISTENS_ON", "evidence": [obs_sock]},
+        {"from": proc_id, "to": sock2_id, "type": "LISTENS_ON", "evidence": [obs_sock]},
+        {"from": proc_id, "to": cap_id, "type": "HAS_CAPABILITY", "evidence": [obs_cap]},
+        {"from": cap_id, "to": proc_id, "type": "SCOPES_PROCESS", "evidence": [obs_cap]},
+        {"from": proc_id, "to": exe_id, "type": "EXECUTES", "evidence": [obs_sock]},
+    ]
+    rep["graph"]["edges"].extend(edges)
+    rep["findings"][0].update(
+        id=identifier("fixture-branched-critical"),
+        rule_id="LASA-001",
+        title="Privileged network listener holds CAP_NET_ADMIN without seccomp",
+        description="Process binds non-loopback TCP ports while running as euid 0 with CAP_NET_ADMIN and no seccomp filter.",
+        subject=proc_id,
+        subjects=[proc_id],
+        stable_subject=proc_id,
+        severity="critical",
+        confidence="high",
+        exposure="potential",
+        priority=96,
+        evidence=[obs_sock, obs_cap, obs_unk],
+        prerequisites=[
+            "Network traffic must reach tcp/8443 or tcp/9090 past host firewall and upstream routing.",
+            "An attacker must first compromise or authenticate to edge-proxy.",
+        ],
+        warnings=[
+            "Conditional scenario: no vulnerability, successful compromise, or exploitation has been established.",
+            "Internet reachability is unknown from local socket metadata alone.",
+        ],
+        remediation="Run edge-proxy under a dedicated non-root account, drop CAP_NET_ADMIN, enable seccomp and NoNewPrivs, and restrict bind addresses.",
+        factors=[
+            {"name": "rule.severity", "contribution": 50, "reason": "Critical severity rule"},
+            {"name": "privilege.host_root", "contribution": 26, "reason": "Effective UID 0 in initial user namespace"},
+            {"name": "network.potential", "contribution": 20, "reason": "Wildcard non-loopback TCP listener observed"},
+        ],
+        attack_path={
+            "id": identifier("fixture-branched-path"),
+            "entities": [proc_id, sock1_id, sock2_id, cap_id, exe_id],
+            "edges": edges,
+            "evidence": [obs_sock, obs_cap, obs_unk],
+            "entry_conditions": [
+                "Network path to 0.0.0.0:8443 or 0.0.0.0:9090",
+                "Application flaw or credential compromise in edge-proxy",
+            ],
+            "conditional_step": "If an attacker gains code execution in edge-proxy, CAP_NET_ADMIN and euid 0 could alter host network state.",
+            "potential_impact": "Host network stack tampering or privilege escalation within visible namespaces.",
+            "uncertainties": [
+                "Upstream firewall, NAT, and cloud security groups are unknown.",
+                "Application authentication and vulnerability posture were not tested.",
+            ],
+            "factors": [
+                {"name": "rule.severity", "contribution": 50, "reason": "Critical severity rule"},
+                {"name": "privilege.host_root", "contribution": 26, "reason": "Effective UID 0 in initial user namespace"},
+                {"name": "network.potential", "contribution": 20, "reason": "Wildcard non-loopback TCP listener observed"},
+            ],
+        },
+    )
+    return rep
+
+
+def missing_evidence_snapshot():
+    """Finding with no attached observations and unknown prerequisites."""
+    rep = snapshot(1, "partial", False)
+    rep["scan_id"] = identifier("fixture-missing-evidence")
+    rep["findings"][0].update(
+        evidence=[],
+        prerequisites=[],
+        factors=[],
+        warnings=["Supporting evidence was omitted or unavailable in this fixture."],
+    )
+    rep["findings"][0]["attack_path"].update(
+        edges=[], evidence=[], entry_conditions=[],
+        conditional_step="", potential_impact="",
+        uncertainties=["Missing observation references; verify collector coverage."],
+    )
+    return rep
+
+
+(out / "branched.json").write_text(json.dumps(branched_snapshot(), ensure_ascii=False) + "\n")
+(out / "missing-evidence.json").write_text(json.dumps(missing_evidence_snapshot(), ensure_ascii=False) + "\n")

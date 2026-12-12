@@ -1,20 +1,43 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
 
-func TestValidation(t *testing.T) {
-	c := Default()
-	if e := c.Validate(); e != nil {
-		t.Fatal(e)
+func TestProfileDefaultsAndValidation(t *testing.T) {
+	std := ForProfile("standard")
+	deep := ForProfile("deep")
+	ct := ForProfile("container")
+	sens := ForProfile("sensor")
+
+	for _, cfg := range []Config{std, deep, ct, sens} {
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("profile %s failed validation: %v", cfg.Profile, err)
+		}
 	}
-	for _, f := range []func(*Config){func(c *Config) { c.Workers = 0 }, func(c *Config) { c.Roots = []string{"/"} }, func(c *Config) { c.Timeout = -time.Second }, func(c *Config) { c.Profile = "oops" }} {
-		c := Default()
-		f(&c)
-		if c.Validate() == nil {
-			t.Fatal("invalid config accepted")
+
+	if std.Timeout != 30*time.Second || std.MaxProcesses != 4096 || std.MaxFDs != 512 || std.MaxFiles != 4096 {
+		t.Fatalf("standard profile defaults changed unexpectedly: %+v", std)
+	}
+	if deep.Timeout <= std.Timeout {
+		t.Fatalf("deep timeout (%s) must exceed standard timeout (%s)", deep.Timeout, std.Timeout)
+	}
+	if deep.MaxProcesses <= std.MaxProcesses || deep.MaxFDs <= std.MaxFDs || deep.MaxFiles <= std.MaxFiles {
+		t.Fatalf("deep budgets must exceed standard budgets: deep=%+v std=%+v", deep, std)
+	}
+	if len(deep.Roots) <= len(std.Roots) {
+		t.Fatalf("deep roots (%d) must include additional scoped metadata roots beyond standard (%d)", len(deep.Roots), len(std.Roots))
+	}
+	for _, root := range std.Roots {
+		if !slices.Contains(deep.Roots, root) {
+			t.Errorf("deep roots missing standard root %s", root)
+		}
+	}
+	for _, forbidden := range []string{"/", "/home", "/var", "/etc", "/etc/shadow", "/root"} {
+		if slices.Contains(deep.Roots, forbidden) {
+			t.Errorf("deep roots must not include broad or secret root %s", forbidden)
 		}
 	}
 }

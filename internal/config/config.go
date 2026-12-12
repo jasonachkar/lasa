@@ -19,8 +19,70 @@ type Config struct {
 	Proc           string
 }
 
+// StandardRoots are the default metadata roots inspected by standard, container
+// and sensor profiles (metadata only, max depth 2, O_NOFOLLOW).
+var StandardRoots = []string{
+	"/usr/bin",
+	"/usr/sbin",
+	"/usr/local/bin",
+	"/etc/systemd/system",
+	"/usr/lib/systemd/system",
+	"/etc/sudoers",
+	"/etc/sudoers.d",
+	"/etc/ssh",
+	"/root/.ssh",
+	"/run/docker.sock",
+	"/run/containerd/containerd.sock",
+}
+
+// DeepAdditionalRoots are carefully scoped privileged metadata roots added by
+// the deep profile. LASA reads only inode/permission/xattr metadata, never
+// file contents or credentials, and never follows symbolic links.
+var DeepAdditionalRoots = []string{
+	"/usr/local/sbin",
+	"/run/systemd/system",
+	"/lib/systemd/system",
+	"/usr/local/lib/systemd/system",
+	"/etc/cron.d",
+	"/etc/cron.daily",
+	"/etc/cron.hourly",
+	"/etc/cron.weekly",
+	"/etc/cron.monthly",
+	"/etc/pam.d",
+	"/etc/ld.so.conf.d",
+	"/run/crio/crio.sock",
+	"/run/podman/podman.sock",
+}
+
 func Default() Config {
-	return Config{Profile: "standard", SensorDuration: 3 * time.Second, Timeout: 30 * time.Second, Workers: 4, MaxProcesses: 4096, MaxFDs: 512, MaxFiles: 4096, MaxRead: 1 << 20, Proc: "/proc", Roots: []string{"/usr/bin", "/usr/sbin", "/usr/local/bin", "/etc/systemd/system", "/usr/lib/systemd/system", "/etc/sudoers", "/etc/sudoers.d", "/etc/ssh", "/root/.ssh", "/run/docker.sock", "/run/containerd/containerd.sock"}}
+	return ForProfile("standard")
+}
+
+// ForProfile returns bounded, profile-specific defaults. Explicit CLI flags
+// always take precedence over profile defaults.
+func ForProfile(profile string) Config {
+	roots := append([]string(nil), StandardRoots...)
+	cfg := Config{
+		Profile:        profile,
+		SensorDuration: 3 * time.Second,
+		Timeout:        30 * time.Second,
+		Workers:        4,
+		MaxProcesses:   4096,
+		MaxFDs:         512,
+		MaxFiles:       4096,
+		MaxRead:        1 << 20,
+		Proc:           "/proc",
+		Roots:          roots,
+	}
+	if profile == "deep" {
+		cfg.Timeout = 2 * time.Minute
+		cfg.Workers = 8
+		cfg.MaxProcesses = 16384
+		cfg.MaxFDs = 2048
+		cfg.MaxFiles = 16384
+		cfg.Roots = append(roots, DeepAdditionalRoots...)
+	}
+	return cfg
 }
 func (c Config) Validate() error {
 	switch c.Profile {

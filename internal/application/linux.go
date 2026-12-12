@@ -74,8 +74,11 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 }
 func hostInfo(proc linux.Reader, profile string) (domain.Host, []domain.Diagnostic) {
 	h := domain.Host{OS: runtime.GOOS, Architecture: runtime.GOARCH, Scope: "Visible process and network namespaces; scoped file metadata. Host boundary and upstream reachability are not assumed."}
-	if profile == "container" {
+	switch profile {
+	case "container":
 		h.Scope = "Container-view scan: only namespaces and mounted metadata visible to this process; no claim of full host visibility."
+	case "deep":
+		h.Scope = "Elevated deep-profile scan (euid 0): expanded process, descriptor and privileged metadata budgets within visible namespaces. Host boundary and upstream reachability are not assumed."
 	}
 	var ds []domain.Diagnostic
 	read := func(path string) string {

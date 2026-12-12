@@ -89,22 +89,41 @@ func doctorCommand() *cobra.Command {
 				return e
 			}
 		} else if interactive(c) {
-			section := report.TerminalSection{Title: "Checks"}
+			var reqRows, optRows [][]string
+			var fixes []report.TerminalItem
 			for _, check := range checks {
-				detail := check.Detail
+				row := []string{strings.ReplaceAll(check.Name, "_", " "), doctorStatus(check), check.Detail}
 				if check.Required {
-					detail = "Required · " + detail
+					reqRows = append(reqRows, row)
+				} else {
+					optRows = append(optRows, row)
 				}
 				if d := check.Diagnostic; d != nil && d.Remediation != "" {
-					detail += " " + d.Remediation
+					fixes = append(fixes, report.TerminalItem{
+						Status: doctorStatus(check),
+						Title:  strings.ReplaceAll(check.Name, "_", " "),
+						Detail: d.Remediation,
+					})
 				}
-				section.Items = append(section.Items, report.TerminalItem{Title: strings.ReplaceAll(check.Name, "_", " "), Detail: detail, Status: doctorStatus(check)})
 			}
 			summary := "Static scan prerequisites are available."
 			if !requiredOK {
 				summary = "Some required checks could not be completed."
 			}
-			if e := show(c, "Doctor", summary, section); e != nil {
+			sections := []report.TerminalSection{
+				{
+					Title: "Required prerequisites",
+					Table: &report.TerminalTable{Headers: []string{"Check", "Status", "Detail"}, Rows: reqRows, StatusCol: 1},
+				},
+				{
+					Title: "Optional capabilities & environment",
+					Table: &report.TerminalTable{Headers: []string{"Capability", "Status", "Detail"}, Rows: optRows, StatusCol: 1},
+				},
+			}
+			if len(fixes) > 0 {
+				sections = append(sections, report.TerminalSection{Title: "Actionable fixes", Items: fixes})
+			}
+			if e := show(c, "Doctor", summary, sections...); e != nil {
 				return e
 			}
 		} else {
