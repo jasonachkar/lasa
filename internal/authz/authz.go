@@ -711,11 +711,17 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 
 	// 1. Mount namespace scoping and mount restrictions
 	if target.Mount != nil {
-		// Never apply mount restrictions from an unrelated mount namespace!
+		// Never apply mount restrictions from an unrelated OR unverified mount namespace!
 		if target.Mount.Namespace != "" && s.MountNamespace != "" && target.Mount.Namespace != s.MountNamespace {
 			dec.Outcome = OutcomeUnknown
 			dec.MissingEvidence = append(dec.MissingEvidence, "mount_namespace_mismatch:"+target.Mount.Namespace)
 			dec.Reason = fmt.Sprintf("mount metadata namespace %s differs from subject mount namespace %s", target.Mount.Namespace, s.MountNamespace)
+			return dec
+		}
+		if (target.Mount.Namespace != "" && s.MountNamespace == "") || (target.Mount.Namespace == "" && s.MountNamespace != "") {
+			dec.Outcome = OutcomeUnknown
+			dec.MissingEvidence = append(dec.MissingEvidence, "mount_namespace_scope_unverified")
+			dec.Reason = "mount namespace identity missing on subject or mount; cannot confirm mount applies to subject"
 			return dec
 		}
 		if target.Mount.IDMapped && len(target.Mount.IDMap) == 0 {
@@ -799,8 +805,10 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		return dec
 	}
 
-	// 8. MAC confinement: enforcing AppArmor/SELinux/Landlock/Smack/TOMOYO can deny access even when DAC permits it.
-	if strings.EqualFold(s.MACState, "enforcing") {
+	// 8. MAC confinement: enforcing AppArmor/SELinux/Landlock/Smack/TOMOYO — OR
+	// explicitly unknown MAC confinement state — makes DAC-permitted access
+	// Conditional rather than claiming unconditional effective access!
+	if strings.EqualFold(s.MACState, "enforcing") || strings.EqualFold(s.MACState, "unknown") {
 		dec.Outcome = OutcomeConditional
 		macDesc := s.MACSystem
 		if macDesc == "" {
@@ -809,8 +817,13 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		if s.MACLabel != "" {
 			macDesc += ":" + s.MACLabel
 		}
-		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_enforcing:"+macDesc)
-		dec.Reason = fmt.Sprintf("DAC permits %s (%s), subject to enforcing MAC policy (%s)", mode.String(), dac.Reason, macDesc)
+		if strings.EqualFold(s.MACState, "unknown") {
+			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_state_unknown:"+macDesc)
+			dec.Reason = fmt.Sprintf("DAC permits %s (%s), but MAC confinement state is unknown (cannot infer unconfined)", mode.String(), dac.Reason)
+		} else {
+			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_enforcing:"+macDesc)
+			dec.Reason = fmt.Sprintf("DAC permits %s (%s), subject to enforcing MAC policy (%s)", mode.String(), dac.Reason, macDesc)
+		}
 		return dec
 	}
 

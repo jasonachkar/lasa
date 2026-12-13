@@ -12,40 +12,42 @@ import (
 
 const SecureObsExportSchema = "lasa.secureobs-host/v1"
 
-// secretRedactRE defends in depth against accidental secret/hash/token leakage
-// in any exported string field.
+// secretRedactRE serves as defense-in-depth redaction on top of LASA's
+// dedicated field-allowlisted export structs (never the primary privacy boundary).
 var secretRedactRE = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._\-]{16,}|\$(?:1|2[aby]|5|6|y)\$[A-Za-z0-9./$=_+-]{16,})`)
 
 // SecureObsHostExport is LASA's local, standalone, explicitly invoked,
-// privacy-sanitized JSON export renderer for future SecureObs ingestion.
+// field-allowlisted JSON export renderer for future SecureObs ingestion.
+// Every resource collection uses a dedicated export struct rather than raw
+// internal domain structs.
 //
 // NOTE: This produces a local versioned JSON document (`lasa.secureobs-host/v1`);
 // LASA does not include an automatic network upload client and requires no
 // SecureObs account or API key.
 type SecureObsHostExport struct {
-	Schema              string                   `json:"schema"`
-	SnapshotCompletedAt time.Time                `json:"snapshot_completed_at"`
-	ScannerVersion      string                   `json:"scanner_version"`
-	ScanID              string                   `json:"scan_id"`
-	OS                  string                   `json:"os"` // linux (future: windows, darwin)
-	Architecture        string                   `json:"architecture"`
-	HostID              string                   `json:"host_id"`
-	Distribution        string                   `json:"distribution,omitempty"`
-	Kernel              string                   `json:"kernel,omitempty"`
-	Environment         string                   `json:"environment,omitempty"`
-	Profile             string                   `json:"profile"`
-	ScanComplete        bool                     `json:"scan_complete"`
-	PostureSummary      SecureObsPostureSummary  `json:"posture_summary"`
-	Controls            []SecureObsControlExport `json:"controls,omitempty"`
-	Findings            []SecureObsFindingExport `json:"findings,omitempty"`
-	Vulnerabilities     []domain.Vulnerability   `json:"vulnerabilities,omitempty"`
-	Packages            []domain.Package         `json:"packages,omitempty"`
-	Coverage            []domain.Coverage        `json:"coverage,omitempty"`
-	GraphSummary        SecureObsGraphSummary    `json:"graph_summary"`
-	Limitations         []string                 `json:"limitations,omitempty"`
+	Schema              string                    `json:"schema"`
+	SnapshotCompletedAt time.Time                 `json:"snapshot_completed_at"`
+	ScannerVersion      string                    `json:"scanner_version"`
+	ScanID              string                    `json:"scan_id"`
+	OS                  string                    `json:"os"` // linux (future: windows, darwin)
+	Architecture        string                    `json:"architecture"`
+	HostID              string                    `json:"host_id"`
+	Distribution        string                    `json:"distribution,omitempty"`
+	Kernel              string                    `json:"kernel,omitempty"`
+	Environment         string                    `json:"environment,omitempty"`
+	Profile             string                    `json:"profile"`
+	ScanComplete        bool                      `json:"scan_complete"`
+	PostureSummary      SecureObsPostureSummary   `json:"posture_summary"`
+	Controls            []SecureObsControlExport  `json:"controls,omitempty"`
+	Findings            []SecureObsFindingExport  `json:"findings,omitempty"`
+	Vulnerabilities     []SecureObsVulnExport     `json:"vulnerabilities,omitempty"`
+	Packages            []SecureObsPackageExport  `json:"packages,omitempty"`
+	Coverage            []SecureObsCoverageExport `json:"coverage,omitempty"`
+	GraphSummary        SecureObsGraphSummary     `json:"graph_summary"`
+	Limitations         []string                  `json:"limitations,omitempty"`
 }
 
-// SecureObsControlExport is a minimized, sanitized control outcome record.
+// SecureObsControlExport is a dedicated field-allowlisted control export record.
 type SecureObsControlExport struct {
 	ID               string                   `json:"id"`
 	Domain           string                   `json:"domain"`
@@ -61,7 +63,7 @@ type SecureObsControlExport struct {
 	ResourceCoverage *domain.ResourceCoverage `json:"resource_coverage,omitempty"`
 }
 
-// SecureObsFindingExport is a minimized, sanitized finding record.
+// SecureObsFindingExport is a dedicated field-allowlisted finding export record.
 type SecureObsFindingExport struct {
 	ID            string          `json:"id"`
 	RuleID        string          `json:"rule_id"`
@@ -74,6 +76,46 @@ type SecureObsFindingExport struct {
 	Priority      int             `json:"priority"`
 	Suppressed    bool            `json:"suppressed,omitempty"`
 	Remediation   string          `json:"remediation,omitempty"`
+}
+
+// SecureObsPackageExport is a dedicated field-allowlisted software inventory record.
+type SecureObsPackageExport struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	Arch    string `json:"arch,omitempty"`
+	Manager string `json:"manager"`
+	Distro  string `json:"distro,omitempty"`
+	Release string `json:"release,omitempty"`
+}
+
+// SecureObsVulnExport is a dedicated field-allowlisted vulnerability export record.
+type SecureObsVulnExport struct {
+	ID               string  `json:"id"`
+	Package          string  `json:"package"`
+	InstalledVersion string  `json:"installed_version"`
+	FixedVersion     string  `json:"fixed_version,omitempty"`
+	Distro           string  `json:"distro"`
+	Ecosystem        string  `json:"ecosystem"`
+	Severity         string  `json:"severity"`
+	AdvisorySource   string  `json:"advisory_source"`
+	ContextPriority  int     `json:"context_priority,omitempty"`
+	RuntimeState     string  `json:"runtime_state,omitempty"`
+	KnownExploited   bool    `json:"known_exploited,omitempty"`
+	EPSSScore        float64 `json:"epss_score,omitempty"`
+	RestartRequired  bool    `json:"restart_required,omitempty"`
+	Summary          string  `json:"summary,omitempty"`
+}
+
+// SecureObsCoverageExport is a dedicated field-allowlisted collector coverage record.
+type SecureObsCoverageExport struct {
+	Collector    string `json:"collector"`
+	Version      string `json:"version"`
+	Attempted    int    `json:"attempted"`
+	Successful   int    `json:"successful"`
+	Skipped      int    `json:"skipped"`
+	Unsupported  int    `json:"unsupported"`
+	Inconclusive int    `json:"inconclusive"`
+	Complete     bool   `json:"complete"`
 }
 
 // SecureObsPostureSummary separates observed posture, completeness, assurance,
@@ -119,30 +161,54 @@ func sanitizeExportText(raw string) string {
 	}, clean)
 }
 
-// BuildSecureObsExport constructs a deterministic, minimized, privacy-sanitized
-// SecureObsHostExport from a Snapshot without mutating or sending network traffic.
+// ValidateSecureObsExport enforces required schema invariants on a SecureObsHostExport.
+func ValidateSecureObsExport(exp SecureObsHostExport) error {
+	if exp.Schema != SecureObsExportSchema {
+		return fmt.Errorf("unexpected SecureObs export schema %q", exp.Schema)
+	}
+	if exp.HostID == "" || exp.ScanID == "" || exp.OS == "" {
+		return fmt.Errorf("SecureObs export requires non-empty host_id, scan_id, and os")
+	}
+	nodeIDs := make(map[string]bool, len(exp.GraphSummary.Nodes))
+	for _, n := range exp.GraphSummary.Nodes {
+		nodeIDs[n.ID] = true
+	}
+	for _, e := range exp.GraphSummary.Edges {
+		if !nodeIDs[e.From] || !nodeIDs[e.To] {
+			return fmt.Errorf("exported graph edge %s -> %s references missing node", e.From, e.To)
+		}
+	}
+	return nil
+}
+
+// BuildSecureObsExport constructs a deterministic, field-allowlisted,
+// privacy-sanitized SecureObsHostExport from a Snapshot without network calls.
 func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
 	exp := SecureObsHostExport{
 		Schema:              SecureObsExportSchema,
 		SnapshotCompletedAt: s.Completed,
-		ScannerVersion:      s.ScannerVersion,
-		ScanID:              s.ScanID,
-		OS:                  s.Host.OS,
-		Architecture:        s.Host.Architecture,
-		HostID:              s.Host.ID,
+		ScannerVersion:      sanitizeExportText(s.ScannerVersion),
+		ScanID:              sanitizeExportText(s.ScanID),
+		OS:                  sanitizeExportText(s.Host.OS),
+		Architecture:        sanitizeExportText(s.Host.Architecture),
+		HostID:              sanitizeExportText(s.Host.ID),
 		Distribution:        sanitizeExportText(s.Host.Distribution),
 		Kernel:              sanitizeExportText(s.Host.Kernel),
-		Profile:             s.Profile,
+		Profile:             sanitizeExportText(s.Profile),
 		ScanComplete:        s.Complete,
-		Vulnerabilities:     s.Vulnerabilities,
-		Packages:            s.Packages,
-		Coverage:            s.Coverage,
 		GraphSummary: SecureObsGraphSummary{
 			NodeCount: len(s.Graph.Nodes),
 			EdgeCount: len(s.Graph.Edges),
 		},
 	}
 	for _, c := range s.ControlResults {
+		var sanitizedRO []domain.ResourceOutcome
+		for _, ro := range c.ResourceOutcomes {
+			ro.ResourceName = sanitizeExportText(ro.ResourceName)
+			ro.Actual = sanitizeExportText(ro.Actual)
+			ro.Reason = sanitizeExportText(ro.Reason)
+			sanitizedRO = append(sanitizedRO, ro)
+		}
 		exp.Controls = append(exp.Controls, SecureObsControlExport{
 			ID:               c.ID,
 			Domain:           c.Domain,
@@ -154,7 +220,7 @@ func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
 			Mandatory:        c.Mandatory,
 			Actual:           sanitizeExportText(c.Actual),
 			Reason:           sanitizeExportText(c.Reason),
-			ResourceOutcomes: c.ResourceOutcomes,
+			ResourceOutcomes: sanitizedRO,
 			ResourceCoverage: c.ResourceCoverage,
 		})
 	}
@@ -173,15 +239,55 @@ func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
 			Remediation:   sanitizeExportText(f.Remediation),
 		})
 	}
+	for _, p := range s.Packages {
+		exp.Packages = append(exp.Packages, SecureObsPackageExport{
+			Name:    sanitizeExportText(p.Name),
+			Version: sanitizeExportText(p.Version),
+			Arch:    sanitizeExportText(p.Arch),
+			Manager: sanitizeExportText(p.Manager),
+			Distro:  sanitizeExportText(p.Distro),
+			Release: sanitizeExportText(p.Release),
+		})
+	}
+	for _, v := range s.Vulnerabilities {
+		exp.Vulnerabilities = append(exp.Vulnerabilities, SecureObsVulnExport{
+			ID:               sanitizeExportText(v.ID),
+			Package:          sanitizeExportText(v.Package),
+			InstalledVersion: sanitizeExportText(v.InstalledVersion),
+			FixedVersion:     sanitizeExportText(v.FixedVersion),
+			Distro:           sanitizeExportText(v.Distro),
+			Ecosystem:        sanitizeExportText(v.Ecosystem),
+			Severity:         sanitizeExportText(v.Severity),
+			AdvisorySource:   sanitizeExportText(v.AdvisorySource),
+			ContextPriority:  v.ContextPriority,
+			RuntimeState:     sanitizeExportText(v.RuntimeState),
+			KnownExploited:   v.KnownExploited,
+			EPSSScore:        v.EPSSScore,
+			RestartRequired:  v.RestartRequired,
+			Summary:          sanitizeExportText(v.Summary),
+		})
+	}
+	for _, cov := range s.Coverage {
+		exp.Coverage = append(exp.Coverage, SecureObsCoverageExport{
+			Collector:    sanitizeExportText(cov.Collector),
+			Version:      sanitizeExportText(cov.Version),
+			Attempted:    cov.Attempted,
+			Successful:   cov.Successful,
+			Skipped:      cov.Skipped,
+			Unsupported:  cov.Unsupported,
+			Inconclusive: cov.Inconclusive,
+			Complete:     cov.Complete,
+		})
+	}
 	if s.Platform != nil {
-		exp.Environment = s.Platform.Environment
+		exp.Environment = sanitizeExportText(s.Platform.Environment)
 		for _, lim := range s.Platform.Limitations {
 			exp.Limitations = append(exp.Limitations, sanitizeExportText(lim))
 		}
 	}
 	if s.Assessment != nil {
 		exp.PostureSummary = SecureObsPostureSummary{
-			Baseline:            s.Assessment.Baseline,
+			Baseline:            sanitizeExportText(s.Assessment.Baseline),
 			Verdict:             string(s.Assessment.Verdict),
 			VerdictReason:       sanitizeExportText(s.Assessment.VerdictReason),
 			TotalControls:       s.Assessment.TotalControls,
@@ -222,7 +328,11 @@ func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
 	return exp
 }
 
-// RenderSecureObsJSON marshals BuildSecureObsExport deterministically.
+// RenderSecureObsJSON marshals and validates BuildSecureObsExport deterministically.
 func RenderSecureObsJSON(s domain.Snapshot) ([]byte, error) {
-	return json.MarshalIndent(BuildSecureObsExport(s), "", "  ")
+	exp := BuildSecureObsExport(s)
+	if err := ValidateSecureObsExport(exp); err != nil {
+		return nil, err
+	}
+	return json.MarshalIndent(exp, "", "  ")
 }

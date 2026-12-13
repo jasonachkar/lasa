@@ -157,15 +157,30 @@ func TestDirectoryReplacementRenameAndMountNamespaces(t *testing.T) {
 	}
 
 	// Remote NFS mount yields Conditional rather than unconditional Allow
-	nfsFile := FileMeta{Path: "/opt/nfs", Mode: 0o0666, UID: 0, GID: 0, ACLKnown: true, Mount: &MountInfo{Target: "/opt", Filesystem: "nfs4"}}
+	nfsFile := FileMeta{Path: "/opt/nfs", Mode: 0o0666, UID: 0, GID: 0, ACLKnown: true, Mount: &MountInfo{Target: "/opt", Namespace: "mnt:[4026531840]", Filesystem: "nfs4"}}
 	if d := CanWrite(alice, nfsFile, []FileMeta{dirRoot, dirWritable}); d.Outcome != OutcomeConditional {
 		t.Fatalf("NFS mount should yield Conditional, got %+v", d)
 	}
 
 	// nodev blocks device node access
-	devNode := FileMeta{Path: "/opt/null", IsDevice: true, Mode: 0o0666, UID: 0, GID: 0, ACLKnown: true, Mount: &MountInfo{Target: "/opt", NoDev: true}}
+	devNode := FileMeta{Path: "/opt/null", IsDevice: true, Mode: 0o0666, UID: 0, GID: 0, ACLKnown: true, Mount: &MountInfo{Target: "/opt", Namespace: "mnt:[4026531840]", NoDev: true}}
 	if d := CanRead(alice, devNode, []FileMeta{dirRoot, dirWritable}); d.Outcome != OutcomeDeny {
 		t.Fatalf("nodev mount must deny device node access, got %+v", d)
+	}
+
+	// Asymmetric missing mount namespace (mount has Namespace but subject has none) -> Unknown!
+	noNSSubj := alice
+	noNSSubj.MountNamespace = ""
+	if d := CanWrite(noNSSubj, nfsFile, []FileMeta{dirRoot, dirWritable}); d.Outcome != OutcomeUnknown {
+		t.Fatalf("missing subject mount namespace against scoped mount must yield Unknown, got %+v", d)
+	}
+
+	// Explicitly unknown MAC state must yield Conditional (never infer unconfined!)
+	unkMAC := alice
+	unkMAC.MACState = "unknown"
+	plainFile := FileMeta{Path: "/opt/plain", Mode: 0o0666, UID: 0, GID: 0, ACLKnown: true}
+	if d := CanWrite(unkMAC, plainFile, []FileMeta{dirRoot, dirWritable}); d.Outcome != OutcomeConditional {
+		t.Fatalf("unknown MAC state must yield Conditional, got %+v", d)
 	}
 }
 
