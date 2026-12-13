@@ -20,13 +20,21 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 	}
 
 	// 1. Secondary package ecosystems (strictly read-only metadata, zero execution!)
+	// Never invent placeholder versions like "snap" or "flatpak": extract actual
+	// revision/version metadata or record "unknown".
 	snapCount := 0
 	if names, _, err := c.Root.Names("var/lib/snapd/snaps", 256); err == nil {
+		sort.Strings(names)
 		for _, n := range names {
 			if strings.HasSuffix(n, ".snap") {
 				snapCount++
-				pkgName := strings.TrimSuffix(n, ".snap")
-				b.Packages = append(b.Packages, domain.Package{Name: pkgName, Version: "snap", Manager: "snap"})
+				stem := strings.TrimSuffix(n, ".snap")
+				pkgName, rev := stem, "unknown"
+				if idx := strings.LastIndexByte(stem, '_'); idx > 0 && idx < len(stem)-1 {
+					pkgName = stem[:idx]
+					rev = "rev" + stem[idx+1:]
+				}
+				b.Packages = append(b.Packages, domain.Package{Name: pkgName, Version: rev, Manager: "snap"})
 			}
 		}
 	}
@@ -39,7 +47,17 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 		sort.Strings(names)
 		for _, n := range names {
 			flatpakCount++
-			b.Packages = append(b.Packages, domain.Package{Name: n, Version: "flatpak", Manager: "flatpak"})
+			ver := "unknown"
+			if metaRaw, merr := c.Root.Read("var/lib/flatpak/app/" + n + "/current/active/metadata"); merr == nil {
+				for _, line := range strings.Split(string(metaRaw), "\n") {
+					if k, v, ok := strings.Cut(line, "="); ok && strings.TrimSpace(k) == "runtime" {
+						if parts := strings.Split(strings.TrimSpace(v), "/"); len(parts) >= 3 && parts[2] != "" {
+							ver = parts[2]
+						}
+					}
+				}
+			}
+			b.Packages = append(b.Packages, domain.Package{Name: n, Version: ver, Manager: "flatpak"})
 		}
 	}
 	if flatpakCount > 0 {

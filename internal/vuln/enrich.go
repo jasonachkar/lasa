@@ -1,15 +1,19 @@
 package vuln
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-// Explicit runtime vulnerability classification states (Section 41).
+// Explicit runtime vulnerability classification states.
 const (
 	RuntimeInstalled           = "installed"
 	RuntimeObservedRunning     = "observed_running"
@@ -22,8 +26,78 @@ const (
 // ThreatIntelCatalog holds optional offline-loaded CISA KEV and FIRST EPSS
 // enrichment records. Ordinary scans never fetch these over the network.
 type ThreatIntelCatalog struct {
-	KEV  map[string]bool    // CVE ID -> known exploited
-	EPSS map[string]float64 // CVE ID -> EPSS probability [0.0, 1.0]
+	KEV           map[string]bool    `json:"kev,omitempty"`
+	EPSS          map[string]float64 `json:"epss,omitempty"`
+	KEVAvailable  bool               `json:"kev_available"`
+	EPSSAvailable bool               `json:"epss_available"`
+	UpdatedAt     time.Time          `json:"updated_at,omitempty"`
+}
+
+// LoadThreatIntelCatalog loads optional offline KEV (kev.json) and EPSS
+// (epss.json) catalogs from the same local directory as dbPath without making
+// any network requests. Missing files leave KEVAvailable/EPSSAvailable = false
+// (never claiming a CVE is not exploited or has 0.0 probability).
+func LoadThreatIntelCatalog(dbPath string) *ThreatIntelCatalog {
+	if strings.TrimSpace(dbPath) == "" {
+		dbPath = DefaultDBPath()
+	}
+	dir := filepath.Dir(dbPath)
+	cat := &ThreatIntelCatalog{
+		KEV:  map[string]bool{},
+		EPSS: map[string]float64{},
+	}
+	if f, err := os.Open(filepath.Join(dir, "kev.json")); err == nil { // #nosec G304 -- local cache sidecar
+		raw, rerr := io.ReadAll(io.LimitReader(f, 16<<20))
+		_ = f.Close()
+		if rerr == nil {
+			var doc struct {
+				UpdatedAt       time.Time `json:"updated_at"`
+				Vulnerabilities []struct {
+					CVEID string `json:"cveID"`
+				} `json:"vulnerabilities"`
+				CVEs []string `json:"cves"`
+			}
+			if json.Unmarshal(raw, &doc) == nil {
+				for _, v := range doc.Vulnerabilities {
+					if v.CVEID != "" {
+						cat.KEV[strings.ToUpper(strings.TrimSpace(v.CVEID))] = true
+					}
+				}
+				for _, id := range doc.CVEs {
+					if id != "" {
+						cat.KEV[strings.ToUpper(strings.TrimSpace(id))] = true
+					}
+				}
+				if len(cat.KEV) > 0 {
+					cat.KEVAvailable = true
+					if !doc.UpdatedAt.IsZero() {
+						cat.UpdatedAt = doc.UpdatedAt
+					}
+				}
+			}
+		}
+	}
+	if f, err := os.Open(filepath.Join(dir, "epss.json")); err == nil { // #nosec G304 -- local cache sidecar
+		raw, rerr := io.ReadAll(io.LimitReader(f, 16<<20))
+		_ = f.Close()
+		if rerr == nil {
+			var doc struct {
+				Scores map[string]float64 `json:"scores"`
+			}
+			if json.Unmarshal(raw, &doc) == nil && len(doc.Scores) > 0 {
+				for k, v := range doc.Scores {
+					if v >= 0 && v <= 1 {
+						cat.EPSS[strings.ToUpper(strings.TrimSpace(k))] = v
+					}
+				}
+				cat.EPSSAvailable = len(cat.EPSS) > 0
+			}
+		}
+	}
+	if !cat.KEVAvailable && !cat.EPSSAvailable {
+		return nil
+	}
+	return cat
 }
 
 // PrioritizedVulnerability pairs a matched vulnerability with transparent,
@@ -42,8 +116,7 @@ type PrioritizedVulnerability struct {
 }
 
 // EnrichSnapshot enriches snap.Vulnerabilities in-place with runtime execution
-// context, listener exposure, privilege/confinement context, stale-binary
-// restart detection, and optional offline KEV/EPSS feeds.
+// context, listener exposure, privilege context, and optional offline KEV/EPSS.
 // Authoritative vendor Severity is NEVER overwritten by local ContextPriority.
 func EnrichSnapshot(snap *domain.Snapshot, intel *ThreatIntelCatalog) []PrioritizedVulnerability {
 	prioritized := PrioritizeWithContext(snap, intel)
@@ -65,15 +138,17 @@ func EnrichSnapshot(snap *domain.Snapshot, intel *ThreatIntelCatalog) []Prioriti
 }
 
 // PrioritizeWithContext enriches matched distribution vulnerabilities with
-// actual local execution state (running processes, listening sockets, root
-// privileges, confinement, firewall, deleted binaries) and optional offline
-// KEV/EPSS feeds without fabricating reachability.
+// actual local execution state without making unsupported assumptions:
+//   - Process-name matches are explicitly tagged as low-confidence hints.
+//   - Seccomp presence is recorded informatively but NEVER blindly reduces risk score.
+//   - Global firewall active state is NEVER assumed to protect every listener.
+//   - fix_installed_runtime_stale is emitted ONLY when installed version >= FixedVersion
+//     AND a positively associated running process still executes a deleted binary.
 func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []PrioritizedVulnerability {
 	if snap == nil || len(snap.Vulnerabilities) == 0 {
 		return nil
 	}
 
-	// Build map of listening sockets by owning process ID.
 	listeningByOwner := map[string][]string{}
 	nonLoopbackByOwner := map[string][]string{}
 	for _, s := range snap.Sockets {
@@ -91,25 +166,14 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 		}
 	}
 
-	// Check whether process inventory was actually collected (e.g. live host vs offline rootfs).
 	procObserved := len(snap.Processes) > 0
-	fwActive := false
-	hasDeletedBins := false
-	for _, o := range snap.Observations {
-		if o.Key == "firewall.active" && o.State == domain.Observed && (o.Value == "true" || o.Value == "1") {
-			fwActive = true
-		}
-		if (o.Key == "proc.deleted_executables_count" || o.Key == "proc.deleted_mapped_libs_count") && o.State == domain.Observed && o.Value != "0" && o.Value != "" {
-			hasDeletedBins = true
-		}
-	}
 
 	type procActivity struct {
 		running      bool
 		listening    bool
 		nonLoopback  bool
 		privileged   bool
-		confined     bool
+		seccompSeen  bool
 		staleDeleted bool
 		procNames    map[string]bool
 		listeners    map[string]bool
@@ -118,7 +182,8 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 	for _, p := range snap.Processes {
 		keys := []string{strings.ToLower(p.Name)}
 		if p.Executable != "" {
-			keys = append(keys, strings.ToLower(filepath.Base(p.Executable)))
+			cleanExe := strings.TrimSuffix(p.Executable, " (deleted)")
+			keys = append(keys, strings.ToLower(filepath.Base(cleanExe)))
 		}
 		isList := len(listeningByOwner[p.ID]) > 0
 		isNonLoop := len(nonLoopbackByOwner[p.ID]) > 0
@@ -138,7 +203,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 			act.listening = act.listening || isList
 			act.nonLoopback = act.nonLoopback || isNonLoop
 			act.privileged = act.privileged || isPriv
-			act.confined = act.confined || isConf
+			act.seccompSeen = act.seccompSeen || isConf
 			act.staleDeleted = act.staleDeleted || isDeleted
 			act.procNames[fmt.Sprintf("%s(pid=%d)", p.Name, p.PID)] = true
 			for _, ep := range nonLoopbackByOwner[p.ID] {
@@ -158,7 +223,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 		pkgLow := strings.ToLower(v.Package)
 		procSet := map[string]bool{}
 		listenerSet := map[string]bool{}
-		anyConfined := false
+		anySeccomp := false
 		anyNonLoop := false
 		anyStale := false
 		for procName, act := range byName {
@@ -167,7 +232,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 				pv.NetworkListener = pv.NetworkListener || act.listening
 				anyNonLoop = anyNonLoop || act.nonLoopback
 				pv.PrivilegedProc = pv.PrivilegedProc || act.privileged
-				anyConfined = anyConfined || act.confined
+				anySeccomp = anySeccomp || act.seccompSeen
 				anyStale = anyStale || act.staleDeleted
 				for pn := range act.procNames {
 					procSet[pn] = true
@@ -187,44 +252,39 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 		}
 		sort.Strings(pv.Vulnerability.ExposedListeners)
 
+		installedFixed := v.FixedVersion != "" && v.InstalledVersion != "" && Compare(v.Ecosystem, v.InstalledVersion, v.FixedVersion) >= 0
+
 		switch {
 		case !procObserved:
 			pv.RuntimeState = RuntimeExposureUnknown
 			pv.ContextReasons = append(pv.ContextReasons, "process_inventory_unavailable")
-		case anyStale:
+		case installedFixed && anyStale:
 			pv.RuntimeState = RuntimeFixInstalledStale
 			pv.RestartRequired = true
-			pv.ContextReasons = append(pv.ContextReasons, "process_running_deleted_binary")
+			pv.ContextReasons = append(pv.ContextReasons, "installed_version_fixed_but_running_deleted_binary")
 		case anyNonLoop:
 			pv.RuntimeState = RuntimePotentiallyExposed
 		case pv.RunningProcess:
 			pv.RuntimeState = RuntimeObservedRunning
-			if hasDeletedBins {
-				pv.RestartRequired = true
-			}
 		default:
 			pv.RuntimeState = RuntimeInstalled
 		}
 
 		if pv.RunningProcess {
 			pv.ContextScore += 10
-			pv.ContextReasons = append(pv.ContextReasons, "matching_process_running")
+			pv.ContextReasons = append(pv.ContextReasons, "matching_process_running(match_confidence=process_name_hint)")
 		}
 		if pv.NetworkListener {
 			pv.ContextScore += 15
 			pv.ContextReasons = append(pv.ContextReasons, "matching_process_has_listener")
-			if fwActive {
-				pv.ContextReasons = append(pv.ContextReasons, "host_firewall_active_compensating")
-			}
 		}
 		if pv.PrivilegedProc {
 			pv.ContextScore += 10
 			pv.ContextReasons = append(pv.ContextReasons, "matching_process_privileged")
 		}
-		if anyConfined {
-			pv.Vulnerability.Confinement = "seccomp_present"
-			pv.ContextScore -= 5
-			pv.ContextReasons = append(pv.ContextReasons, "seccomp_confinement_observed")
+		if anySeccomp {
+			pv.Vulnerability.Confinement = "seccomp_present(policy_not_modeled)"
+			pv.ContextReasons = append(pv.ContextReasons, "seccomp_present_not_discounted")
 		} else if pv.RunningProcess {
 			pv.Vulnerability.Confinement = "unconfined_or_unknown"
 		}
@@ -232,24 +292,24 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 			pv.ContextReasons = append(pv.ContextReasons, "vendor_fix_available="+v.FixedVersion)
 		}
 		if intel != nil {
-			if intel.KEV[v.ID] {
+			cveKey := strings.ToUpper(strings.TrimSpace(v.ID))
+			if intel.KEV[cveKey] {
 				pv.KnownExploited = true
 				pv.ContextScore += 20
 				pv.ContextReasons = append(pv.ContextReasons, "cisa_kev_listed")
 			}
-			if epss, ok := intel.EPSS[v.ID]; ok && epss > 0 {
+			if epss, ok := intel.EPSS[cveKey]; ok && epss > 0 {
 				pv.EPSSScore = epss
 				if epss >= 0.5 {
 					pv.ContextScore += 10
 					pv.ContextReasons = append(pv.ContextReasons, fmt.Sprintf("epss=%.2f(high)", epss))
 				}
 			}
+		} else {
+			pv.ContextReasons = append(pv.ContextReasons, "kev_epss_offline_catalog_unavailable")
 		}
 		if pv.ContextScore > 100 {
 			pv.ContextScore = 100
-		}
-		if pv.ContextScore < 0 {
-			pv.ContextScore = 0
 		}
 		out = append(out, pv)
 	}

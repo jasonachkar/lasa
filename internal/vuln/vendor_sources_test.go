@@ -6,8 +6,12 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/jasonachkar/lasa/internal/domain"
 )
 
 func TestVendorAdaptersAndPrecedence(t *testing.T) {
@@ -126,5 +130,82 @@ func TestSignedAdvisoryManifestVerification(t *testing.T) {
 	bad.SignatureB64 = base64.StdEncoding.EncodeToString(sig)
 	if err := VerifySignedAdvisoryManifest(payload, bad, pub); err == nil {
 		t.Fatal("expected tampered signature to fail verification")
+	}
+}
+
+func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.T) {
+	// 1. CSAF product_tree with PURL + relationships resolving opaque product_id
+	csaf := []byte(`{
+	  "document": {"title": "RHSA-2026:9999", "tracking": {"id": "RHSA-2026:9999"}, "aggregate_severity": {"text": "Critical"}},
+	  "product_tree": {
+	    "branches": [{
+	      "category": "architecture", "name": "x86_64",
+	      "branches": [{
+	        "category": "product_version", "name": "openssl",
+	        "product": {
+	          "name": "openssl", "product_id": "PROD-OPENSSL-X64",
+	          "product_identification_helper": {"purl": "pkg:rpm/redhat/openssl@3.0.7-28.el9?arch=x86_64"}
+	        }
+	      }]
+	    }],
+	    "relationships": [{
+	      "product_reference": "PROD-OPENSSL-X64",
+	      "relates_to_product_reference": "AppStream-9.4",
+	      "full_product_name": {"name": "openssl on EL9", "product_id": "REL-EL9-OPENSSL-X64"}
+	    }]
+	  },
+	  "vulnerabilities": [{"cve": "CVE-2026-4444", "product_status": {"fixed": ["REL-EL9-OPENSSL-X64"]}}]
+	}`)
+	recs, err := (CSAFVEXAdapter{DistroID: "rhel"}).Parse(csaf)
+	if err != nil || len(recs) != 1 || recs[0].BinaryPackage != "openssl" || recs[0].FixedVersion != "3.0.7-28.el9" || recs[0].Arch != "x86_64" || recs[0].Release != "9" {
+		t.Fatalf("CSAF product_tree resolution failed: err=%v recs=%+v", err, recs)
+	}
+
+	// 2. Arch-scoped not_affected MUST NOT suppress generic advisory for other architectures!
+	osv := []Advisory{{ID: "CVE-2026-7777", Distro: "rhel", Release: "9", Package: "curl", FixedVersion: "8.0.0", Severity: "high", AdvisorySource: "OSV"}}
+	archNotAff := []VendorAdvisoryRecord{{ID: "CVE-2026-7777", Distro: "rhel", Release: "9", BinaryPackage: "curl", Arch: "s390x", Status: VendorNotAffected}}
+	merged := MergeVendorPrecedence(osv, archNotAff)
+	if len(merged) != 1 {
+		t.Fatalf("arch-specific not_affected must NOT suppress generic advisory across all arches, got %+v", merged)
+	}
+
+	// 3. Secondary ecosystem (pip/npm/snap) must NOT match native OS advisories!
+	db := &AdvisoryDB{
+		SchemaVersion: DBSchemaVersion,
+		UpdatedAt:     time.Now().UTC(),
+		Ecosystems:    []string{"Ubuntu:24.04"},
+		Advisories:    []Advisory{{ID: "CVE-2026-1234", Distro: "ubuntu", Release: "24.04", Package: "requests", Ranges: []AffectedRange{{Type: "ECOSYSTEM", Introduced: "0", Fixed: "9.0.0"}}, Severity: "high"}},
+	}
+	matched, _ := Match([]domain.Package{{Name: "requests", Version: "2.31.0", Manager: "pip"}}, "ubuntu", "24.04", db, nil, time.Now().UTC(), DefaultMaxAge)
+	if len(matched) != 0 {
+		t.Fatalf("pip package must NEVER match native Ubuntu OS advisory, got %+v", matched)
+	}
+
+	// 4. Offline KEV/EPSS sidecars load cleanly without network calls; seccomp does NOT reduce priority; unpatched deleted bin != fix_installed_runtime_stale!
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "vulndb.json")
+	if err := os.WriteFile(filepath.Join(dir, "kev.json"), []byte(`{"cves":["CVE-2026-5555"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "epss.json"), []byte(`{"scores":{"CVE-2026-5555":0.92}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	intel := LoadThreatIntelCatalog(dbPath)
+	if intel == nil || !intel.KEV["CVE-2026-5555"] || intel.EPSS["CVE-2026-5555"] < 0.9 {
+		t.Fatalf("expected offline KEV/EPSS loaded, got %+v", intel)
+	}
+	snap := &domain.Snapshot{
+		Processes: []domain.Process{{ID: "p1", PID: 10, Name: "nginx", Executable: "/usr/sbin/nginx (deleted)", Seccomp: 2}},
+		Vulnerabilities: []domain.Vulnerability{
+			{ID: "CVE-2026-5555", Package: "nginx", InstalledVersion: "1.20.0", FixedVersion: "1.24.0", Ecosystem: "Ubuntu:24.04", Severity: "high"},
+		},
+	}
+	EnrichSnapshot(snap, intel)
+	v := snap.Vulnerabilities[0]
+	if v.RuntimeState == RuntimeFixInstalledStale {
+		t.Fatalf("unpatched installed version 1.20.0 < 1.24.0 must NOT claim fix_installed_runtime_stale!")
+	}
+	if !v.KnownExploited || v.EPSSScore < 0.9 || v.ContextPriority < 90 {
+		t.Fatalf("expected KEV+EPSS enriched priority without seccomp discount, got %+v", v)
 	}
 }

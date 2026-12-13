@@ -41,7 +41,7 @@ func TestSecondaryEcosystemInventoryAndUnsafeLDSoConf(t *testing.T) {
 		if p.Manager == "npm" && p.Name == "eslint" && p.Version == "9.0.0" {
 			foundNode = true
 		}
-		if p.Manager == "snap" && p.Name == "core24_1" {
+		if p.Manager == "snap" && p.Name == "core24" && p.Version == "rev1" {
 			foundSnap = true
 		}
 	}

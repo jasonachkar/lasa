@@ -240,7 +240,8 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 		vulns, dbStatus := vuln.Match(s.Packages, distro, release, db, loadErr, time.Now().UTC(), vuln.DefaultMaxAge)
 		s.Vulnerabilities = vulns
 		s.VulnDB = &dbStatus
-		vuln.EnrichSnapshot(s, nil)
+		intel := vuln.LoadThreatIntelCatalog(dbPath)
+		vuln.EnrichSnapshot(s, intel)
 
 		// Normalize evidence assurance metadata across observations so downstream
 		// controls, policy checks, and reports share one authoritative model.

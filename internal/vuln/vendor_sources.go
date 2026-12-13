@@ -231,6 +231,18 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 	if len(raw) > maxVendorFeedBytes {
 		return nil, fmt.Errorf("csaf/vex payload exceeds %d byte cap", maxVendorFeedBytes)
 	}
+	type csafBranch struct {
+		Category string `json:"category"`
+		Name     string `json:"name"`
+		Product  *struct {
+			Name      string `json:"name"`
+			ProductID string `json:"product_id"`
+			Helper    *struct {
+				PURL string `json:"purl"`
+			} `json:"product_identification_helper"`
+		} `json:"product"`
+		Branches []csafBranch `json:"branches"`
+	}
 	var doc struct {
 		Document struct {
 			Title    string `json:"title"`
@@ -244,6 +256,24 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 				Text string `json:"text"`
 			} `json:"aggregate_severity"`
 		} `json:"document"`
+		ProductTree struct {
+			Branches        []csafBranch `json:"branches"`
+			FullProductName []struct {
+				Name      string `json:"name"`
+				ProductID string `json:"product_id"`
+				Helper    *struct {
+					PURL string `json:"purl"`
+				} `json:"product_identification_helper"`
+			} `json:"full_product_names"`
+			Relationships []struct {
+				ProductRef          string `json:"product_reference"`
+				RelatesToProductRef string `json:"relates_to_product_reference"`
+				FullProductName     struct {
+					Name      string `json:"name"`
+					ProductID string `json:"product_id"`
+				} `json:"full_product_name"`
+			} `json:"relationships"`
+		} `json:"product_tree"`
 		Vulnerabilities []struct {
 			CVE           string `json:"cve"`
 			ProductStatus struct {
@@ -260,6 +290,95 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 	if doc.Document.Tracking.ID == "" {
 		return nil, fmt.Errorf("csaf document missing tracking.id")
 	}
+
+	// Resolve CSAF product_tree product_id -> (release, pkg, ver, arch) via branches,
+	// full_product_names, PURLs, and relationships (never relying only on raw ID splitting).
+	type resolvedProd struct {
+		release string
+		pkg     string
+		ver     string
+		arch    string
+	}
+	prodMap := map[string]resolvedProd{}
+	parsePURL := func(purl string) (pkg, ver, arch string) {
+		// e.g. pkg:rpm/redhat/openssl@3.0.7-27.el9?arch=x86_64
+		rest := purl
+		if idx := strings.LastIndex(rest, "/"); idx >= 0 {
+			rest = rest[idx+1:]
+		}
+		if base, query, hasQ := strings.Cut(rest, "?"); hasQ {
+			rest = base
+			for _, kv := range strings.Split(query, "&") {
+				if k, v, ok := strings.Cut(kv, "="); ok && k == "arch" {
+					arch = v
+				}
+			}
+		}
+		pkg, ver, _ = strings.Cut(rest, "@")
+		return pkg, ver, arch
+	}
+	var walkBranch func(brs []csafBranch, curArch string)
+	walkBranch = func(brs []csafBranch, curArch string) {
+		for _, br := range brs {
+			arch := curArch
+			if br.Category == "architecture" && br.Name != "" {
+				arch = br.Name
+			}
+			if br.Product != nil && br.Product.ProductID != "" {
+				rel, pkg, ver := parseCSAFProductToken(br.Product.ProductID)
+				aOut := arch
+				if br.Product.Helper != nil && br.Product.Helper.PURL != "" {
+					pPkg, pVer, pArch := parsePURL(br.Product.Helper.PURL)
+					if pPkg != "" {
+						pkg = pPkg
+					}
+					if pVer != "" {
+						ver = pVer
+					}
+					if pArch != "" {
+						aOut = pArch
+					}
+				}
+				prodMap[br.Product.ProductID] = resolvedProd{release: rel, pkg: pkg, ver: ver, arch: aOut}
+			}
+			if len(br.Branches) > 0 {
+				walkBranch(br.Branches, arch)
+			}
+		}
+	}
+	walkBranch(doc.ProductTree.Branches, "")
+	for _, fp := range doc.ProductTree.FullProductName {
+		rel, pkg, ver := parseCSAFProductToken(fp.ProductID)
+		arch := ""
+		if fp.Helper != nil && fp.Helper.PURL != "" {
+			pPkg, pVer, pArch := parsePURL(fp.Helper.PURL)
+			if pPkg != "" {
+				pkg = pPkg
+			}
+			if pVer != "" {
+				ver = pVer
+			}
+			arch = pArch
+		}
+		prodMap[fp.ProductID] = resolvedProd{release: rel, pkg: pkg, ver: ver, arch: arch}
+	}
+	for _, rel := range doc.ProductTree.Relationships {
+		rp := prodMap[rel.ProductRef]
+		target := prodMap[rel.RelatesToProductRef]
+		rOut := rp
+		if rOut.release == "" {
+			rOut.release = target.release
+		}
+		if rOut.release == "" {
+			rRel, _, _ := parseCSAFProductToken(rel.RelatesToProductRef + ":x")
+			rOut.release = rRel
+		}
+		if rOut.pkg == "" {
+			_, rOut.pkg, rOut.ver = parseCSAFProductToken(rel.FullProductName.ProductID)
+		}
+		prodMap[rel.FullProductName.ProductID] = rOut
+	}
+
 	pub, _ := time.Parse(time.RFC3339, doc.Document.Tracking.InitialReleaseDate)
 	mod, _ := time.Parse(time.RFC3339, doc.Document.Tracking.CurrentReleaseDate)
 	sev := normalizeVendorSeverity(doc.Document.AggregateSeverity.Text)
@@ -275,12 +394,18 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 			id = doc.Document.Tracking.ID
 		}
 		for _, prod := range items {
-			rel, pkg, ver := parseCSAFProductToken(prod)
+			var rel, pkg, ver, arch string
+			if rp, ok := prodMap[prod]; ok && rp.pkg != "" {
+				rel, pkg, ver, arch = rp.release, rp.pkg, rp.ver, rp.arch
+			} else {
+				rel, pkg, ver = parseCSAFProductToken(prod)
+			}
 			rec := VendorAdvisoryRecord{
 				ID:            id,
 				Distro:        distro,
 				Release:       rel,
 				BinaryPackage: pkg,
+				Arch:          arch,
 				Status:        st,
 				Severity:      sev,
 				Published:     pub,
@@ -441,40 +566,68 @@ func (ArchTrackerAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 }
 
 // MergeVendorPrecedence combines authoritative vendor advisories with generic
-// OSV advisories, guaranteeing that an authoritative vendor determination
-// (such as VendorNotAffected or a distribution backported fix version) is
-// NEVER overridden by a generic upstream advisory for the same CVE/distro/release/package.
+// OSV advisories while preserving multiple records across architectures,
+// releases, and product channels. An architecture-specific VendorNotAffected
+// record NEVER suppresses a generic vulnerability affecting other architectures,
+// and VendorUnderInvest is never treated as confirmed affected or unaffected.
 func MergeVendorPrecedence(osvAdvisories []Advisory, vendorRecords []VendorAdvisoryRecord) []Advisory {
-	vendorIndex := map[string]VendorAdvisoryRecord{}
+	byScope := map[string][]VendorAdvisoryRecord{}
 	for _, vr := range vendorRecords {
 		pkg := strings.ToLower(vr.BinaryPackage)
 		if pkg == "" {
 			pkg = strings.ToLower(vr.SourcePackage)
 		}
 		key := strings.ToUpper(vr.ID) + "|" + strings.ToLower(vr.Distro) + "|" + strings.ToLower(vr.Release) + "|" + pkg
-		vendorIndex[key] = vr
+		byScope[key] = append(byScope[key], vr)
 	}
 
 	out := make([]Advisory, 0, len(osvAdvisories)+len(vendorRecords))
-	replaced := map[string]bool{}
+	handled := map[string]bool{}
 	for _, a := range osvAdvisories {
 		key := strings.ToUpper(a.ID) + "|" + strings.ToLower(a.Distro) + "|" + strings.ToLower(a.Release) + "|" + strings.ToLower(a.Package)
-		if vr, ok := vendorIndex[key]; ok {
-			replaced[key] = true
-			if vr.Status == VendorNotAffected || vr.Withdrawn {
-				// Authoritative vendor says not-affected/withdrawn: suppress generic match.
+		vrs, ok := byScope[key]
+		if !ok {
+			out = append(out, a)
+			continue
+		}
+		handled[key] = true
+		// Suppress generic advisory ONLY when ALL vendor records for this exact scope
+		// are unconditional (arch-agnostic) VendorNotAffected or Withdrawn.
+		allUnconditionallyNotAffected := true
+		for _, vr := range vrs {
+			if (vr.Status != VendorNotAffected && !vr.Withdrawn) || vr.Arch != "" {
+				allUnconditionallyNotAffected = false
+			}
+			if vr.Status == VendorNotAffected || vr.Withdrawn || vr.Status == VendorUnderInvest {
 				continue
 			}
 			out = append(out, vendorRecordToAdvisory(vr))
+		}
+		if allUnconditionallyNotAffected {
 			continue
 		}
-		out = append(out, a)
+		// If vendor only had arch-scoped or under_investigation records, keep generic advisory as fallback.
+		hasConcreteVendor := false
+		for _, vr := range vrs {
+			if vr.Status == VendorFixed || vr.Status == VendorAffected {
+				hasConcreteVendor = true
+				break
+			}
+		}
+		if !hasConcreteVendor {
+			out = append(out, a)
+		}
 	}
-	for key, vr := range vendorIndex {
-		if replaced[key] || vr.Status == VendorNotAffected || vr.Withdrawn {
+	for key, vrs := range byScope {
+		if handled[key] {
 			continue
 		}
-		out = append(out, vendorRecordToAdvisory(vr))
+		for _, vr := range vrs {
+			if vr.Status == VendorNotAffected || vr.Withdrawn || vr.Status == VendorUnderInvest {
+				continue
+			}
+			out = append(out, vendorRecordToAdvisory(vr))
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ID != out[j].ID {
@@ -483,7 +636,10 @@ func MergeVendorPrecedence(osvAdvisories []Advisory, vendorRecords []VendorAdvis
 		if out[i].Distro != out[j].Distro {
 			return out[i].Distro < out[j].Distro
 		}
-		return out[i].Package < out[j].Package
+		if out[i].Package != out[j].Package {
+			return out[i].Package < out[j].Package
+		}
+		return out[i].FixedVersion < out[j].FixedVersion
 	})
 	return out
 }

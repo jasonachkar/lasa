@@ -1,6 +1,7 @@
 package vuln
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -86,6 +87,14 @@ func DefaultDBPath() string {
 // LoadDB reads and validates a local advisory database file. If a `.sha256`
 // integrity sidecar exists alongside the file, its digest must match.
 func LoadDB(path string) (*AdvisoryDB, error) {
+	return LoadDBWithTrust(path, nil)
+}
+
+// LoadDBWithTrust loads a local AdvisoryDB and, when trustedPubKey is provided
+// and a `.manifest.json` exists alongside the DB, cryptographically verifies
+// publisher authenticity via Ed25519 (setting TrustModel = "signed_manifest").
+// Never trusts a public key embedded inside an untrusted database directory.
+func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB, error) {
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
@@ -121,6 +130,21 @@ func LoadDB(path string) (*AdvisoryDB, error) {
 	}
 	if db.SchemaVersion != DBSchemaVersion {
 		return nil, fmt.Errorf("unsupported vulnerability database schema %q", db.SchemaVersion)
+	}
+
+	if len(trustedPubKey) > 0 {
+		mRaw, merr := os.ReadFile(path + ".manifest.json") // #nosec G304 -- companion signed manifest
+		if merr != nil {
+			return nil, fmt.Errorf("trusted publisher key configured but signed manifest missing: %w", merr)
+		}
+		var m SignedAdvisoryManifest
+		if err := json.Unmarshal(mRaw, &m); err != nil {
+			return nil, fmt.Errorf("decode signed advisory manifest: %w", err)
+		}
+		if err := VerifySignedAdvisoryManifest(raw, m, trustedPubKey); err != nil {
+			return nil, err
+		}
+		db.TrustModel = "signed_manifest"
 	}
 	return &db, nil
 }
@@ -210,6 +234,10 @@ func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 		return err
 	}
 
+	// Preserve last-known-good copy before replacing the active database file.
+	if prevBytes, perr := os.ReadFile(path); perr == nil && len(prevBytes) > 0 { // #nosec G304 -- local cache path
+		_ = os.WriteFile(path+".lkg", prevBytes, 0o600)
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
@@ -313,6 +341,15 @@ func Match(packages []domain.Package, distro, release string, db *AdvisoryDB, lo
 	var matches []domain.Vulnerability
 
 	for _, pkg := range packages {
+		// Never match secondary non-OS ecosystems (pip, npm, snap, flatpak) against
+		// native Linux OS distribution advisories!
+		switch strings.ToLower(strings.TrimSpace(pkg.Manager)) {
+		case "pip", "npm", "snap", "flatpak", "cargo", "gomod", "dotnet", "jar":
+			continue
+		}
+		if pkg.Version == "" || strings.EqualFold(pkg.Version, "unknown") {
+			continue
+		}
 		// Check both binary package name and source package name (Debian/Ubuntu/RPM advisories
 		// frequently index by source package while dpkg/rpm report binary packages).
 		candidates := []struct {
