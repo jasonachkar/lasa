@@ -209,3 +209,16 @@ func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.
 		t.Fatalf("expected KEV+EPSS enriched priority without seccomp discount, got %+v", v)
 	}
 }
+
+func FuzzVendorAdvisoryAdapters(f *testing.F) {
+	f.Add([]byte(`{"openssl":{"CVE-2026-1":{"releases":{"bookworm":{"status":"resolved","fixed_version":"1.0"}}}}}`))
+	f.Add([]byte(`{"document":{"tracking":{"id":"RHSA-1"}},"vulnerabilities":[{"cve":"CVE-2026-1"}]}`))
+	f.Add([]byte(`{"distroversion":"v3.20","packages":[]}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = (DebianTrackerAdapter{}).Parse(data)
+		_, _ = (UbuntuTrackerAdapter{}).Parse(data)
+		_, _ = (CSAFVEXAdapter{DistroID: "rhel"}).Parse(data)
+		_, _ = (AlpineSecDBAdapter{}).Parse(data)
+		_, _ = (ArchTrackerAdapter{}).Parse(data)
+	})
+}

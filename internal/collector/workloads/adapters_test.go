@@ -120,3 +120,16 @@ func TestStructuredWorkloadParsersSectionIsolationMalformedYAMLAndCycleSafety(t 
 		t.Fatalf("cyclic Nginx include failed to parse cleanly: %+v", obs["workload.nginx.autoindex_on"])
 	}
 }
+
+func FuzzWorkloadConfigParsers(f *testing.F) {
+	f.Add([]byte("server { ssl_protocols TLSv1.2; autoindex off; }\n"))
+	f.Add([]byte("[auth.anonymous]\nenabled = false\n"))
+	f.Add([]byte("security:\n  authorization: enabled\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		lines := []string{string(data)}
+		_ = ParseNginxDirectives(lines)
+		_ = ParseINISections(lines, "#;")
+		_, _ = ParseRedisDirectives(lines)
+		_, _ = ParseBoundedYAML(data)
+	})
+}

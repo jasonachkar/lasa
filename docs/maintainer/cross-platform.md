@@ -5,7 +5,8 @@
 ## Current support boundary
 
 - **Native host scanning**: Linux (`amd64`, `arm64`) **only**.
-- **Portable offline report consumption**: Linux, macOS, and Windows (validating, rendering, diffing, policy checking, and simulating remediation over saved `lasa.report/v1` snapshots — explicitly NOT host assessment on Windows or macOS).
+- **Portable offline report consumption**: Linux, macOS, and Windows (validating, rendering, diffing, policy checking, and simulating remediation over saved `lasa.report/v1` snapshots — explicitly NOT host assessment on Windows or macOS). Note: compiling pure-Go Linux packages such as `internal/authz` on macOS establishes Go build portability only, NOT cross-platform authorization semantics (Linux UID/GID/capabilities/POSIX ACLs remain Linux-specific).
+- **SecureObs export scope**: `--format secureobs` is a local, offline JSON renderer (`lasa.secureobs-host/v1`); LASA does not include a live upload client and does not claim live SecureObs backend ingestion without a separate SecureObs-side endpoint.
 - **Explicitly unimplemented**: Native Windows and native macOS host scanning, collectors, authorization engines, and runtime sensors. Do not advertise Windows or macOS scanning as supported until natively implemented and verified.
 
 ## Shared vs OS-specific component boundaries
