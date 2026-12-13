@@ -1,0 +1,82 @@
+package application
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+func TestTemporalResourceAndControlDrift(t *testing.T) {
+	now := time.Now().UTC()
+	oldSnap := domain.Snapshot{
+		ScanID:   "s1",
+		Profile:  "deep",
+		Complete: true,
+		Host:     domain.Host{ID: "h-drift"},
+		Sockets:  []domain.Socket{{ID: "sock1", Protocol: "tcp", Address: "127.0.0.1", Port: 5432}},
+		Packages: []domain.Package{{Name: "openssl", Version: "3.0.10", Manager: "apt"}},
+		Observations: []domain.Observation{
+			domain.Fact("h-drift", "firewall.active", "true", "netlink", "firewall", domain.Observed, now),
+		},
+		ControlResults: []domain.ControlResult{
+			{ID: "LASA-KRN-001", Domain: "kernel", Status: domain.ControlFail, Assurance: domain.AssuranceKernelEnforced},
+			{ID: "LASA-NET-001", Domain: "network", Status: domain.ControlPass, Assurance: domain.AssuranceKernelEnforced},
+			{ID: "LASA-SSH-001", Domain: "ssh", Status: domain.ControlPass, Assurance: domain.AssuranceCrossValidated},
+		},
+		Assessment: &domain.BaselineAssessment{Baseline: "general"},
+	}
+	newSnap := domain.Snapshot{
+		ScanID:   "s2",
+		Profile:  "deep",
+		Complete: true,
+		Host:     domain.Host{ID: "h-drift"},
+		Sockets: []domain.Socket{
+			{ID: "sock1", Protocol: "tcp", Address: "127.0.0.1", Port: 5432},
+			{ID: "sock2", Protocol: "tcp", Address: "0.0.0.0", Port: 8080},
+		},
+		Packages: []domain.Package{
+			{Name: "openssl", Version: "3.0.13", Manager: "apt"},
+			{Name: "curl", Version: "8.5.0", Manager: "apt"},
+		},
+		Processes: []domain.Process{
+			{ID: "p1", Executable: "/usr/sbin/newdaemon", Identity: domain.Credentials{UID: [4]uint32{0, 0, 0, 0}}},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h-drift", "firewall.active", "false", "netlink", "firewall", domain.Observed, now),
+		},
+		ControlResults: []domain.ControlResult{
+			{ID: "LASA-KRN-001", Domain: "kernel", Status: domain.ControlPass, Assurance: domain.AssuranceKernelEnforced},
+			{ID: "LASA-NET-001", Domain: "network", Status: domain.ControlUnknown, Assurance: domain.AssuranceNone},
+			{ID: "LASA-SSH-001", Domain: "ssh", Status: domain.ControlPass, Assurance: domain.AssuranceDeclaredConfig},
+		},
+		Assessment: &domain.BaselineAssessment{Baseline: "hardened"},
+	}
+
+	diff, err := Diff(oldSnap, newSnap)
+	if err != nil {
+		t.Fatalf("Diff failed: %v", err)
+	}
+	if diff.ControlDrift == nil || len(diff.ControlDrift.Improved) != 1 || len(diff.ControlDrift.LostVisibility) != 1 {
+		t.Fatalf("expected 1 improved + 1 lost_visibility control drift, got %+v", diff.ControlDrift)
+	}
+	rd := diff.ResourceDrift
+	if rd == nil {
+		t.Fatal("expected ResourceDrift to be populated")
+	}
+	if len(rd.NewListeners) != 1 || rd.NewListeners[0] != "tcp://0.0.0.0:8080" {
+		t.Errorf("unexpected NewListeners: %v", rd.NewListeners)
+	}
+	if len(rd.AddedPackages) != 1 || len(rd.ChangedPackages) != 1 {
+		t.Errorf("unexpected package drift: added=%v changed=%v", rd.AddedPackages, rd.ChangedPackages)
+	}
+	if len(rd.NewPrivilegedProcs) != 1 {
+		t.Errorf("expected 1 new privileged proc, got %v", rd.NewPrivilegedProcs)
+	}
+	if rd.BaselineChangedFrom != "general" || rd.BaselineChangedTo != "hardened" {
+		t.Errorf("expected baseline drift general->hardened, got %s->%s", rd.BaselineChangedFrom, rd.BaselineChangedTo)
+	}
+	if len(rd.AssuranceDowngraded) < 1 || rd.FirewallChanged == "" {
+		t.Errorf("expected assurance downgrade and firewall transition, got %+v", rd)
+	}
+}

@@ -71,17 +71,20 @@ type ExcludedEntry struct {
 }
 
 // NamedOverlayControls maps composable workload/environment overlays to extra
-// mandatory control IDs.
+// mandatory control IDs across all 12 standard Linux host profiles.
 var NamedOverlayControls = map[string][]string{
-	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-SSH-017", "LASA-SSH-018"},
-	"database":        {"LASA-WKL-002", "LASA-TLS-001", "LASA-CRED-001", "LASA-MNT-008"},
-	"ci-runner":       {"LASA-WKL-007", "LASA-SUDO-012", "LASA-CRED-002", "LASA-ELF-002"},
-	"workstation":     {"LASA-DSK-001", "LASA-MNT-008", "LASA-CRED-002"},
+	"general":         {"LASA-KRN-001", "LASA-SSH-001", "LASA-SUDO-001", "LASA-AUTH-013"},
+	"hardened":        {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-SVC-010", "LASA-SVC-011", "LASA-MAC-007", "LASA-MAC-009"},
+	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-WKL-009", "LASA-WKL-012", "LASA-SSH-017", "LASA-SSH-018"},
+	"bastion":         {"LASA-SSH-017", "LASA-SSH-018", "LASA-SSH-019", "LASA-SSH-020", "LASA-LOG-008", "LASA-KRN-026"},
+	"database":        {"LASA-WKL-002", "LASA-WKL-016", "LASA-WKL-017", "LASA-WKL-018", "LASA-WKL-020", "LASA-TLS-001", "LASA-CRED-001", "LASA-MNT-008"},
+	"ci-runner":       {"LASA-WKL-007", "LASA-WKL-040", "LASA-WKL-041", "LASA-WKL-042", "LASA-WKL-043", "LASA-SUDO-012", "LASA-CRED-002", "LASA-ELF-002"},
+	"workstation":     {"LASA-DSK-001", "LASA-DSK-003", "LASA-DSK-004", "LASA-DSK-005", "LASA-MNT-008", "LASA-CRED-002"},
+	"cloud-vm":        {"LASA-CLD-001", "LASA-CLD-002", "LASA-CLD-003", "LASA-CLD-004", "LASA-SSH-019", "LASA-CRED-002"},
 	"container-host":  {"LASA-SUDO-012", "LASA-CTR-001", "LASA-CTR-002", "LASA-CTR-003", "LASA-CTR-004"},
-	"k8s-node":        {"LASA-CRED-001", "LASA-CRED-002", "LASA-KRN-021", "LASA-ELF-001"},
-	"cloud-vm":        {"LASA-CLD-001", "LASA-SSH-019", "LASA-CRED-002"},
-	"bastion":         {"LASA-SSH-017", "LASA-SSH-018", "LASA-SSH-019", "LASA-SSH-020", "LASA-LOG-008"},
-	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-BOOT-005", "LASA-MAC-006", "LASA-LOG-008"},
+	"k8s-node":        {"LASA-CRED-001", "LASA-CRED-002", "LASA-KRN-021", "LASA-KRN-026", "LASA-ELF-001"},
+	"wsl":             {"LASA-WSL-001", "LASA-WSL-002", "LASA-WSL-007"},
+	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-KRN-030", "LASA-KRN-032", "LASA-BOOT-005", "LASA-MAC-006", "LASA-MAC-009", "LASA-LOG-008"},
 }
 
 // ParseExpiry parses YYYY-MM-DD or RFC3339 expiry timestamps on ExcludedEntry.
