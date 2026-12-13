@@ -2,6 +2,7 @@
 
 Branch: `features/linux-production-readiness` ([PR #63](https://github.com/jasonachkar/lasa/pull/63))  
 Independently reviewed baseline: `29d671894d27d226641541e78b13984b0286718f`  
+Implementation commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
 This ledger covers the follow-on implementation that closes Gap A (status-only `VerifyFixed` without filesystem records) and Gap B (permissive journal correlation / unauthenticated journals).
 
 Trust-model boundary (applies to all authenticated rows below): Ed25519 local evidence establishes signer identity against an independently configured trust store within a documented local trust boundary. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay of historical artifacts without independent freshness/state.

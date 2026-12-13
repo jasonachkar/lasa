@@ -1,6 +1,6 @@
 # LASA — Final Independent Linux Security Audit & Readiness Review
 
-Verified code commit: _(updated after resource-state & authenticated provenance landing; see §0)_  
+Verified code commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
 Prior reconciled commit: `2169296cc996e677a5547b518e58d9e967dfb424`  
 Independently reviewed baseline for Gap A/B close-out: `29d671894d27d226641541e78b13984b0286718f`  
 Stabilization range (post-`2770610`): `277061005a2b94692c369a212428908ce644f3ef..2169296cc996e677a5547b518e58d9e967dfb424` (`bc1273c`, `ca22615`, `dc66d86`, `5cd1c50`, `4e0cb1a`, `f2b3b4e`, `5f760cd`, `7007f30`, `f959e5c`, `2169296`) plus follow-on resource-state/provenance work  
