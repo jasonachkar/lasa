@@ -2,12 +2,15 @@ package remediation
 
 import (
 	"bytes"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/jasonachkar/lasa/internal/evidence"
 )
 
 const (
@@ -31,38 +34,70 @@ type ApplyOptions struct {
 	Policy         TrustedOperationPolicy // Independently trusted allowlist policy
 	MaxSnapshotAge time.Duration
 	Now            func() time.Time
+	// SigningKeyDir is an optional absolute 0700 directory containing a LASA
+	// Ed25519 signing identity. When set for non-dry-run execution, every
+	// durable journal persistence re-signs an authenticated evidence envelope.
+	// Authenticated execution fails closed before mutation if signing cannot
+	// be performed safely.
+	SigningKeyDir string
+	// RequireAuthenticatedEvidence refuses non-dry-run mutation when signing
+	// material is unavailable. Implies SigningKeyDir must be usable.
+	RequireAuthenticatedEvidence bool
 }
 
 // ExecutionRecord logs the durable auditable lifecycle of one remediation step.
 type ExecutionRecord struct {
-	ActionID       string    `json:"action_id"`
-	Operation      string    `json:"operation"`
-	TargetResource string    `json:"target_resource"`
-	DryRun         bool      `json:"dry_run"`
-	State          string    `json:"state"` // pending, preconditions_verified, recovery_persisted, mutation_attempted, mutation_verified, mutation_failed, rollback_attempted, rollback_verified, rollback_failed, recovery_required, skipped_recommendation_only
-	Status         string    `json:"status"`
-	BeforeMode     string    `json:"before_mode,omitempty"`
-	AfterMode      string    `json:"after_mode,omitempty"`
-	RollbackBundle string    `json:"rollback_bundle,omitempty"`
-	BundleDigest   string    `json:"bundle_digest,omitempty"`
-	JournalPath    string    `json:"journal_path,omitempty"`
-	Timestamp      time.Time `json:"timestamp"`
-	Detail         string    `json:"detail"`
+	ActionID               string    `json:"action_id"`
+	ExecutionID            string    `json:"execution_id,omitempty"`
+	AttemptID              string    `json:"attempt_id,omitempty"`
+	Operation              string    `json:"operation"`
+	TargetResource         string    `json:"target_resource"`
+	ResourceType           string    `json:"resource_type,omitempty"`
+	DryRun                 bool      `json:"dry_run"`
+	State                  string    `json:"state"` // pending, preconditions_verified, recovery_persisted, mutation_intent, mutation_attempted, mutation_verified, mutation_failed, rollback_attempted, rollback_verified, rollback_failed, recovery_required, skipped_recommendation_only
+	Status                 string    `json:"status"`
+	BeforeMode             string    `json:"before_mode,omitempty"`
+	AfterMode              string    `json:"after_mode,omitempty"`
+	HasDevice              bool      `json:"has_device,omitempty"`
+	Device                 uint64    `json:"device,omitempty"`
+	HasInode               bool      `json:"has_inode,omitempty"`
+	Inode                  uint64    `json:"inode,omitempty"`
+	HasMountID             bool      `json:"has_mount_id,omitempty"`
+	MountID                uint64    `json:"mount_id,omitempty"`
+	HasFSMagic             bool      `json:"has_fs_magic,omitempty"`
+	FSMagic                int64     `json:"fs_magic,omitempty"`
+	HasUID                 bool      `json:"has_uid,omitempty"`
+	UID                    uint32    `json:"uid,omitempty"`
+	HasGID                 bool      `json:"has_gid,omitempty"`
+	GID                    uint32    `json:"gid,omitempty"`
+	RollbackBundle         string    `json:"rollback_bundle,omitempty"`
+	BundleDigest           string    `json:"bundle_digest,omitempty"`
+	JournalPath            string    `json:"journal_path,omitempty"`
+	SnapshotEvidenceDigest string    `json:"snapshot_evidence_digest,omitempty"`
+	MutationAttemptedAt    time.Time `json:"mutation_attempted_at,omitempty"`
+	MutationVerifiedAt     time.Time `json:"mutation_verified_at,omitempty"`
+	Timestamp              time.Time `json:"timestamp"`
+	Detail                 string    `json:"detail"`
 }
 
 // ExecutionJournal durably records per-action execution state so partial
 // execution outcomes are never lost when a later step fails.
 type ExecutionJournal struct {
-	Schema       string            `json:"schema"` // lasa.remediation-journal/v1
-	PlanDigest   string            `json:"plan_digest"`
-	HostID       string            `json:"host_id"`
-	BootID       string            `json:"boot_id,omitempty"`
-	DryRun       bool              `json:"dry_run"`
-	StartedAt    time.Time         `json:"started_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
-	Records      []ExecutionRecord `json:"records"`
-	PartialError string            `json:"partial_error,omitempty"`
+	Schema                 string             `json:"schema"` // lasa.remediation-journal/v1
+	PlanDigest             string             `json:"plan_digest"`
+	SnapshotEvidenceDigest string             `json:"snapshot_evidence_digest,omitempty"`
+	HostID                 string             `json:"host_id"`
+	BootID                 string             `json:"boot_id,omitempty"`
+	DryRun                 bool               `json:"dry_run"`
+	StartedAt              time.Time          `json:"started_at"`
+	UpdatedAt              time.Time          `json:"updated_at"`
+	Records                []ExecutionRecord  `json:"records"`
+	PartialError           string             `json:"partial_error,omitempty"`
+	EvidenceEnvelope       *evidence.Envelope `json:"evidence_envelope,omitempty"`
 }
+
+// Ensure encoding/json is referenced for RawMessage payloads inside envelopes.
+var _ = json.RawMessage(nil)
 
 // RollbackBundle preserves verified, tamper-evident private recovery metadata
 // for reversible operations inside a trusted 0700 recovery directory.

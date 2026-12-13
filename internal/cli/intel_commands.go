@@ -108,8 +108,8 @@ func remediateCommand() *cobra.Command {
 	_ = simCmd.MarkFlagRequired("input")
 
 	// Subcommand: lasa remediate apply (experimental, strictly locally host-bound)
-	var applyPlanPath, approveDigest, recoveryDir, applyOut string
-	var dryRun bool
+	var applyPlanPath, approveDigest, recoveryDir, applyOut, applySigningKeyDir string
+	var dryRun, applyRequireAuth bool
 	applyCmd := &cobra.Command{
 		Use:   "apply",
 		Short: "Apply allowlisted low-risk reversible remediation actions from an approved plan (experimental)",
@@ -120,11 +120,13 @@ func remediateCommand() *cobra.Command {
 				return failure("REMEDIATION_REJECTED", "resolve_host_identity", applyPlanPath, herr)
 			}
 			opts := remediation.ApplyOptions{
-				LocalHost:      &localHost,
-				ApprovedDigest: approveDigest,
-				DryRun:         dryRun,
-				RecoveryDir:    recoveryDir,
-				Policy:         remediation.TrustedOperationPolicy{AllowedRoot: "/"},
+				LocalHost:                    &localHost,
+				ApprovedDigest:               approveDigest,
+				DryRun:                       dryRun,
+				RecoveryDir:                  recoveryDir,
+				Policy:                       remediation.TrustedOperationPolicy{AllowedRoot: "/"},
+				SigningKeyDir:                applySigningKeyDir,
+				RequireAuthenticatedEvidence: applyRequireAuth,
 			}
 			plan, err := remediation.LoadAndValidatePlan(applyPlanPath, opts)
 			if err != nil {
@@ -138,17 +140,22 @@ func remediateCommand() *cobra.Command {
 	applyCmd.Flags().StringVar(&approveDigest, "approve-digest", "", "explicit SHA-256 plan digest approval required when --dry-run=false")
 	applyCmd.Flags().StringVar(&recoveryDir, "recovery-dir", "", "trusted 0700 directory owned by caller for rollback bundles and execution journal")
 	applyCmd.Flags().BoolVar(&dryRun, "dry-run", true, "verify preconditions without mutating host state (default true)")
+	applyCmd.Flags().StringVar(&applySigningKeyDir, "signing-key-dir", "", "optional absolute 0700 directory with a LASA Ed25519 signing identity for authenticated journals")
+	applyCmd.Flags().BoolVar(&applyRequireAuth, "require-authenticated", false, "refuse non-dry-run mutation unless journal signing succeeds")
 	applyCmd.Flags().StringVar(&applyOut, "output", "", "private atomic JSON destination")
 	_ = applyCmd.MarkFlagRequired("plan")
 
 	// Subcommand: lasa remediate verify
 	var beforePath, afterPath, verifyPlanPath, verifyActionID, verifyJournalPath, controlID, verifyOut string
+	var verifyAttemptID, verifyTrustedKey, verifyTrustStore, verifyMinAssurance string
+	var verifyRequireAuth bool
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify planned remediation operations or run historical control posture comparisons (read-only)",
-		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to strictly verify an original remediation plan's targeted actions (enforcing chronology, snapshot_scan_id, execution scope, canonical policy fingerprint, and exact resource identity), optionally adding --journal to correlate against a local execution journal. Omit --plan for a general historical control-level posture comparison.",
+		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to strictly verify an original remediation plan's targeted actions (enforcing chronology, snapshot_scan_id, execution scope, canonical policy fingerprint, exact resource identity, and exact planned postconditions), optionally adding --journal for local execution correlation and --require-authenticated for Ed25519 provenance against an independently trusted public key. Omit --plan for a general historical control-level posture comparison.",
 		Example: "  lasa remediate verify --plan plan.json --before before.json --after after.json\n" +
 			"  lasa remediate verify --plan plan.json --journal journal.json --before before.json --after after.json\n" +
+			"  lasa remediate verify --plan plan.json --journal journal.json --before before.json --after after.json --require-authenticated --trusted-key pubkey.json\n" +
 			"  lasa remediate verify --plan plan.json --action REM-DIR-1234abcd --before before.json --after after.json\n" +
 			"  lasa remediate verify --before before.json --after after.json --control LASA-FS-004",
 		Args: cobra.NoArgs,
@@ -161,6 +168,12 @@ func remediateCommand() *cobra.Command {
 			}
 			if verifyJournalPath != "" && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--journal", fmt.Errorf("--journal requires --plan"))
+			}
+			if verifyRequireAuth && verifyJournalPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --journal"))
+			}
+			if (verifyTrustedKey != "" || verifyTrustStore != "") && verifyPlanPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--trusted-key", fmt.Errorf("trusted key options require --plan"))
 			}
 			before, err := readReport(c, beforePath)
 			if err != nil {
@@ -177,8 +190,13 @@ func remediateCommand() *cobra.Command {
 					return failure("REMEDIATION_REJECTED", "load_plan", verifyPlanPath, perr)
 				}
 				planResults, verr := remediation.VerifyPlanWithOptions(&before, &after, plan, remediation.VerifyOptions{
-					ActionFilter: verifyActionID,
-					JournalPath:  verifyJournalPath,
+					ActionFilter:         verifyActionID,
+					JournalPath:          verifyJournalPath,
+					AttemptID:            verifyAttemptID,
+					RequireAuthenticated: verifyRequireAuth,
+					TrustedKeyPath:       verifyTrustedKey,
+					TrustStoreDir:        verifyTrustStore,
+					MinAssurance:         verifyMinAssurance,
 				})
 				if verr != nil {
 					return failure("CONFIG_INVALID", "verify_plan", verifyActionID, verr)
@@ -207,6 +225,11 @@ func remediateCommand() *cobra.Command {
 	verifyCmd.Flags().StringVar(&verifyPlanPath, "plan", "", "approved lasa.remediation-plan/v1 JSON plan for strict resource-specific verification")
 	verifyCmd.Flags().StringVar(&verifyActionID, "action", "", "optional specific action ID inside --plan to verify")
 	verifyCmd.Flags().StringVar(&verifyJournalPath, "journal", "", "optional read-only lasa.remediation-journal/v1 JSON path for local execution correlation")
+	verifyCmd.Flags().StringVar(&verifyAttemptID, "attempt", "", "optional execution attempt ID when a journal contains multiple attempts")
+	verifyCmd.Flags().BoolVar(&verifyRequireAuth, "require-authenticated", false, "require a valid Ed25519 journal signature against an independently trusted public key")
+	verifyCmd.Flags().StringVar(&verifyTrustedKey, "trusted-key", "", "path to a lasa.evidence-pubkey/v1 JSON public key trusted for this verification")
+	verifyCmd.Flags().StringVar(&verifyTrustStore, "trust-store-dir", "", "absolute 0700 directory containing trusted_keys.json")
+	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for historical control-level comparison (without --plan)")
@@ -215,13 +238,16 @@ func remediateCommand() *cobra.Command {
 	_ = verifyCmd.MarkFlagRequired("after")
 
 	// Subcommand: lasa remediate rollback
-	var bundlePath, rbOut string
+	var bundlePath, rbOut, rbSigningKeyDir string
 	rbCmd := &cobra.Command{
 		Use:   "rollback",
 		Short: "Restore an explicitly applied low-risk operation from its private rollback bundle",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			rec, err := remediation.Rollback(bundlePath)
+			rec, err := remediation.RollbackWithOptions(bundlePath, remediation.RollbackOptions{
+				RecoveryDir:   filepath.Dir(bundlePath),
+				SigningKeyDir: rbSigningKeyDir,
+			})
 			if err != nil {
 				return failure("ROLLBACK_FAILED", "rollback", bundlePath, err)
 			}
@@ -236,6 +262,7 @@ func remediateCommand() *cobra.Command {
 		},
 	}
 	rbCmd.Flags().StringVar(&bundlePath, "bundle", "", "path to lasa.remediation-rollback/v1 JSON bundle")
+	rbCmd.Flags().StringVar(&rbSigningKeyDir, "signing-key-dir", "", "required when the journal carries an authenticated evidence envelope")
 	rbCmd.Flags().StringVar(&rbOut, "output", "", "private atomic JSON destination")
 	_ = rbCmd.MarkFlagRequired("bundle")
 

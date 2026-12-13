@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/evidence"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
 	"github.com/jasonachkar/lasa/internal/storage"
 	"golang.org/x/sys/unix"
@@ -231,12 +232,26 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 	}
 
 	journal := ExecutionJournal{
-		Schema:     "lasa.remediation-journal/v1",
-		PlanDigest: p.PlanDigest,
-		HostID:     opts.LocalHost.HostID,
-		BootID:     opts.LocalHost.BootID,
-		DryRun:     opts.DryRun,
-		StartedAt:  nowFn().UTC(),
+		Schema:                 "lasa.remediation-journal/v1",
+		PlanDigest:             p.PlanDigest,
+		SnapshotEvidenceDigest: p.SnapshotEvidenceDigest,
+		HostID:                 opts.LocalHost.HostID,
+		BootID:                 opts.LocalHost.BootID,
+		DryRun:                 opts.DryRun,
+		StartedAt:              nowFn().UTC(),
+	}
+
+	var signingKP *evidence.KeyPair
+	needAuth := opts.RequireAuthenticatedEvidence || strings.TrimSpace(opts.SigningKeyDir) != ""
+	if !opts.DryRun && needAuth {
+		if strings.TrimSpace(opts.SigningKeyDir) == "" {
+			return nil, fmt.Errorf("authenticated evidence required but --signing-key-dir was not provided")
+		}
+		kp, kerr := evidence.LoadSigningIdentity(opts.SigningKeyDir)
+		if kerr != nil {
+			return nil, fmt.Errorf("authenticated evidence required but signing identity unavailable (refusing mutation): %w", kerr)
+		}
+		signingKP = kp
 	}
 
 	flushJournal := func() (string, error) {
@@ -244,7 +259,21 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 			return "", nil
 		}
 		journal.UpdatedAt = nowFn().UTC()
-		raw, err := json.MarshalIndent(journal, "", "  ")
+		if signingKP != nil {
+			// Sign journal body excluding any prior envelope (immutable re-sign of current records).
+			unsigned := journal
+			unsigned.EvidenceEnvelope = nil
+			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, unsigned, opts.LocalHost.HostID, journal.UpdatedAt, uint64(len(journal.Records)), "")
+			if serr != nil {
+				return "", fmt.Errorf("authenticated journal signing failed (refusing to persist unsigned authenticated journal): %w", serr)
+			}
+			journal.EvidenceEnvelope = &env
+		} else if opts.RequireAuthenticatedEvidence {
+			return "", fmt.Errorf("authenticated evidence required but signing identity is unavailable")
+		}
+		// Compact JSON only: MarshalIndent rewrites nested evidence envelope
+		// payload RawMessage bytes and invalidates Ed25519 payload digests.
+		raw, err := json.Marshal(journal)
 		if err != nil {
 			return "", err
 		}
@@ -359,6 +388,26 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 
 	curMode := vt.st.Mode & 0o7777
 	rec.BeforeMode = fmt.Sprintf("%04o", curMode)
+	rec.ResourceType = a.ResourceType
+	rec.HasDevice = true
+	rec.Device = uint64(vt.st.Dev)
+	rec.HasInode = true
+	rec.Inode = vt.st.Ino
+	rec.HasMountID = true
+	rec.MountID = vt.mountID
+	rec.HasFSMagic = true
+	rec.FSMagic = vt.fsMagic
+	rec.HasUID = true
+	rec.UID = vt.st.Uid
+	rec.HasGID = true
+	rec.GID = vt.st.Gid
+	rec.SnapshotEvidenceDigest = p.SnapshotEvidenceDigest
+	if rec.ExecutionID == "" {
+		if tok, err := randomHex(8); err == nil {
+			rec.ExecutionID = "exec-" + tok
+			rec.AttemptID = rec.ExecutionID
+		}
+	}
 	rec.State = "preconditions_verified"
 
 	if opts.DryRun {
@@ -446,6 +495,7 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	}
 
 	rec.State = "mutation_attempted"
+	rec.MutationAttemptedAt = now
 	if err := unix.Fchmod(targetFD, a.ProposedMode); err != nil {
 		rec.State = "mutation_failed"
 		rec.Status = "rejected"
@@ -477,9 +527,17 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 
 	rec.State = "mutation_verified"
 	rec.Status = "applied_verified"
+	rec.MutationVerifiedAt = nowFnSafe(opts.Now, now)
 	rec.AfterMode = fmt.Sprintf("%04o", post.Mode&0o7777)
 	rec.Detail = fmt.Sprintf("verified fchmod %s (%04o -> %04o); private rollback saved at %s", a.TargetResource, curMode, a.ProposedMode, bundlePath)
 	return rec, nil
+}
+
+func nowFnSafe(fn func() time.Time, fallback time.Time) time.Time {
+	if fn == nil {
+		return fallback
+	}
+	return fn().UTC()
 }
 
 // RollbackOptions governs explicitly authorized, locally host-bound,
@@ -490,6 +548,9 @@ type RollbackOptions struct {
 	Policy      TrustedOperationPolicy // Independently trusted target policy
 	Force       bool                   // Explicit opt-in only if intervening admin drift occurred (default false)
 	Now         func() time.Time
+	// SigningKeyDir re-signs authenticated journals after lifecycle updates.
+	// Required when the loaded journal already carries an EvidenceEnvelope.
+	SigningKeyDir string
 }
 
 func Rollback(bundlePath string) (ExecutionRecord, error) {
@@ -534,7 +595,7 @@ func verifyJournalProvenanceState(st *storage.State, bundleBase string, b Rollba
 	return ExecutionJournal{}, -1, "", fmt.Errorf("recovery_artifact_invalid: no matching lifecycle journal entry found for rollback bundle %q (fabricated bundle rejected)", bundleBase)
 }
 
-func persistJournalRollbackState(st *storage.State, journalFile string, j *ExecutionJournal, recIdx int, state, status, detail string, now time.Time) error {
+func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j *ExecutionJournal, recIdx int, state, status, detail string, now time.Time, kp *evidence.KeyPair) error {
 	if j == nil || recIdx < 0 || recIdx >= len(j.Records) {
 		return nil
 	}
@@ -542,7 +603,18 @@ func persistJournalRollbackState(st *storage.State, journalFile string, j *Execu
 	j.Records[recIdx].Status = status
 	j.Records[recIdx].Detail = detail
 	j.UpdatedAt = now
-	raw, err := json.MarshalIndent(j, "", "  ")
+	if kp != nil {
+		unsigned := *j
+		unsigned.EvidenceEnvelope = nil
+		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, unsigned, j.HostID, now, uint64(len(j.Records)), "")
+		if err != nil {
+			return fmt.Errorf("re-signing authenticated journal after lifecycle update failed: %w", err)
+		}
+		j.EvidenceEnvelope = &env
+	} else if j.EvidenceEnvelope != nil {
+		return fmt.Errorf("authenticated journal lifecycle update requires signing identity (refusing to silently drop or leave a stale signature)")
+	}
+	raw, err := json.Marshal(j)
 	if err != nil {
 		return err
 	}
@@ -621,6 +693,20 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	journal, jIdx, jState, err := verifyJournalProvenanceState(stDir, bundleBase, b)
 	if err != nil {
 		return ExecutionRecord{}, err
+	}
+	var rollbackKP *evidence.KeyPair
+	if journal.EvidenceEnvelope != nil {
+		if strings.TrimSpace(opts.SigningKeyDir) == "" {
+			return ExecutionRecord{}, fmt.Errorf("authenticated journal requires signing-key-dir for rollback lifecycle updates (refusing silent signature downgrade)")
+		}
+		kp, kerr := evidence.LoadSigningIdentity(opts.SigningKeyDir)
+		if kerr != nil {
+			return ExecutionRecord{}, fmt.Errorf("authenticated journal signing identity unavailable for rollback: %w", kerr)
+		}
+		rollbackKP = kp
+	}
+	persistJournal := func(state, status, detail string, at time.Time) error {
+		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail, at, rollbackKP)
 	}
 
 	// Reconcile finalized vs interrupted-finalization lifecycle states BEFORE
@@ -731,7 +817,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 					return ExecutionRecord{}, herr
 				}
 			}
-			if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, finalJournalState, finalStatus, detail, now); jerr != nil {
+			if jerr := persistJournal(finalJournalState, finalStatus, detail, now); jerr != nil {
 				return ExecutionRecord{}, fmt.Errorf("persist journal %s state: %w", finalJournalState, jerr)
 			}
 		}
@@ -776,7 +862,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 					return ExecutionRecord{}, herr
 				}
 			}
-			if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, finalJournalState, finalStatus, detail, now); jerr != nil {
+			if jerr := persistJournal(finalJournalState, finalStatus, detail, now); jerr != nil {
 				return ExecutionRecord{}, fmt.Errorf("persist journal %s state: %w", finalJournalState, jerr)
 			}
 			return ExecutionRecord{
@@ -805,12 +891,12 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	defer func() { _ = unix.Close(targetFD) }()
 
 	// Durably record rollback_attempted in the pinned journal BEFORE fchmod!
-	if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, "rollback_attempted", "rollback_attempted", fmt.Sprintf("attempting restore of %s from %04o to %04o", b.TargetPath, curMode, b.OriginalMode), now); jerr != nil {
+	if jerr := persistJournal("rollback_attempted", "rollback_attempted", fmt.Sprintf("attempting restore of %s from %04o to %04o", b.TargetPath, curMode, b.OriginalMode), now); jerr != nil {
 		return ExecutionRecord{}, fmt.Errorf("persist journal rollback_attempted state: %w", jerr)
 	}
 
 	if err := unix.Fchmod(targetFD, b.OriginalMode); err != nil {
-		_ = persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, "rollback_failed", "rollback_failed", fmt.Sprintf("rollback fchmod failed: %v", err), now)
+		_ = persistJournal("rollback_failed", "rollback_failed", fmt.Sprintf("rollback fchmod failed: %v", err), now)
 		return ExecutionRecord{
 			ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
 			State: "rollback_failed", Status: "rollback_failed", RollbackBundle: absBundle,
@@ -819,7 +905,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	}
 	var post unix.Stat_t
 	if err := unix.Fstat(targetFD, &post); err != nil || (post.Mode&0o7777) != b.OriginalMode {
-		_ = persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, "rollback_failed", "rollback_failed", "post-rollback verification mismatch", now)
+		_ = persistJournal("rollback_failed", "rollback_failed", "post-rollback verification mismatch", now)
 		return ExecutionRecord{
 			ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
 			State: "rollback_failed", Status: "rollback_failed", RollbackBundle: absBundle,
@@ -866,7 +952,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			}, fmt.Errorf("persist journal rollback_verified state: %w", herr)
 		}
 	}
-	if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, "rollback_verified", "rolled_back", detail, now); jerr != nil {
+	if jerr := persistJournal("rollback_verified", "rolled_back", detail, now); jerr != nil {
 		return ExecutionRecord{
 			ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
 			State: "recovery_required", Status: "recovery_required", RollbackBundle: absBundle,

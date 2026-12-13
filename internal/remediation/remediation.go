@@ -54,16 +54,22 @@ const (
 	VerifyAlreadyPassing        = "already_passing"
 	VerifyIncomparable          = "incomparable_scope"
 	VerifyResourceReplaced      = "resource_replaced"
+	VerifyPostureImproved       = "posture_improved_different_state"
+	VerifyExactPostcondition    = "exact_planned_postcondition_verified"
+	VerifyAuthenticated         = "authenticated_execution_verified"
 )
 
 // Distinct verification assurance modes separating historical comparisons,
 // resource-specific comparisons, strict plan verification, local journal
-// correlation, post-reboot reassessment, and legacy limited-assurance reports.
+// correlation, authenticated provenance, post-reboot reassessment, and legacy
+// limited-assurance reports.
 const (
 	ModeHistoricalControlComparison = "historical_control_comparison"
 	ModeResourcePostureComparison   = "resource_posture_comparison"
 	ModePlannedOperation            = "planned_operation"
+	ModeExactPlannedPostcondition   = "exact_planned_postcondition_verified"
 	ModeJournalCorrelated           = "journal_correlated_verification"
+	ModeAuthenticatedProvenance     = "authenticated_execution_provenance"
 	ModePostRebootReassessment      = "post_reboot_reassessment"
 	ModeLegacyLimitedAssurance      = "legacy_limited_assurance_comparison"
 )
@@ -72,9 +78,12 @@ const (
 // Note: ProvenanceLocalJournal correlates an unkeyed SHA-256 PlanDigest against
 // a locally written ExecutionJournal; it is tamper-evident local correlation,
 // NOT independent cryptographic publisher authentication.
+// ProvenanceAuthenticated additionally requires a valid Ed25519 signature
+// verified against an independently trusted public key.
 const (
 	ProvenanceUnprovenSnapshot = "unproven_snapshot_comparison"
 	ProvenanceLocalJournal     = "local_execution_journal_correlated"
+	ProvenanceAuthenticated    = "authenticated_local_execution_provenance"
 )
 
 // Plan summarizes prioritized, resource-specific remediation actions and
@@ -95,6 +104,7 @@ type Plan struct {
 	PolicyFingerprintVersion string    `json:"policy_fingerprint_version,omitempty"`
 	PolicyEquivalent         bool      `json:"policy_equivalent"`
 	SnapshotScanID           string    `json:"snapshot_scan_id,omitempty"`
+	SnapshotEvidenceDigest   string    `json:"snapshot_evidence_digest,omitempty"`
 	SnapshotCompletedAt      time.Time `json:"snapshot_completed_at,omitempty"`
 	CreatedAt                time.Time `json:"created_at,omitempty"`
 	ExpiresAt                time.Time `json:"expires_at,omitempty"`
@@ -228,6 +238,9 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 	p.CollectionScope = snap.Host.Scope
 	p.SnapshotScanID = snap.ScanID
 	p.SnapshotCompletedAt = snap.Completed
+	if dig, derr := ComputeSnapshotEvidenceDigest(snap); derr == nil {
+		p.SnapshotEvidenceDigest = dig
+	}
 	if strings.HasPrefix(snap.Host.Scope, "Offline rootfs scan") {
 		p.OfflineRoot = snap.Host.Scope
 	}
@@ -600,11 +613,16 @@ func SimulateCounterfactualWithOptions(snap *domain.Snapshot, action Action, opt
 }
 
 // VerifyOptions configures strict plan-based verification and optional
-// read-only local execution-journal correlation.
+// read-only local execution-journal correlation and authenticated provenance.
 type VerifyOptions struct {
-	ActionFilter string
-	JournalPath  string
-	Now          func() time.Time
+	ActionFilter         string
+	JournalPath          string
+	AttemptID            string // optional explicit execution attempt selection
+	RequireAuthenticated bool
+	TrustedKeyPath       string // optional single trusted public key JSON
+	TrustStoreDir        string // optional trust-store directory
+	MinAssurance         string // planned_operation | exact_postcondition | journal_correlated | authenticated
+	Now                  func() time.Time
 }
 
 // VerificationResult reports host-bound, chronologically validated,
@@ -614,28 +632,41 @@ type VerifyOptions struct {
 // execution journal (and even then, an unkeyed SHA-256 digest provides local
 // integrity correlation rather than independent cryptographic authentication).
 type VerificationResult struct {
-	ActionID            string               `json:"action_id"`
-	VerificationMode    string               `json:"verification_mode,omitempty"`
-	ExecutionProvenance string               `json:"execution_provenance,omitempty"`
-	PlanDigest          string               `json:"plan_digest,omitempty"`
-	ControlID           string               `json:"control_id,omitempty"`
-	TargetResource      string               `json:"target_resource"`
-	TargetResourceID    string               `json:"target_resource_id,omitempty"`
-	HostID              string               `json:"host_id,omitempty"`
-	Status              string               `json:"status"`
-	BeforeStatus        domain.ControlStatus `json:"before_status,omitempty"`
-	AfterStatus         domain.ControlStatus `json:"after_status,omitempty"`
-	VerifiedAt          time.Time            `json:"verified_at"`
-	BeforeScanID        string               `json:"before_scan_id,omitempty"`
-	AfterScanID         string               `json:"after_scan_id,omitempty"`
-	JournalPath         string               `json:"journal_path,omitempty"`
-	JournalState        string               `json:"journal_state,omitempty"`
-	JournalTimestamp    time.Time            `json:"journal_timestamp,omitempty"`
-	NewFailures         []string             `json:"new_failures,omitempty"`
-	LostAssurance       []string             `json:"lost_assurance,omitempty"`
-	Evidence            []string             `json:"evidence,omitempty"`
-	Limitations         []string             `json:"limitations,omitempty"`
-	Detail              string               `json:"detail"`
+	ActionID                string               `json:"action_id"`
+	VerificationMode        string               `json:"verification_mode,omitempty"`
+	ExecutionProvenance     string               `json:"execution_provenance,omitempty"`
+	PlanDigest              string               `json:"plan_digest,omitempty"`
+	SnapshotEvidenceDigest  string               `json:"snapshot_evidence_digest,omitempty"`
+	ControlID               string               `json:"control_id,omitempty"`
+	TargetResource          string               `json:"target_resource"`
+	TargetResourceID        string               `json:"target_resource_id,omitempty"`
+	HostID                  string               `json:"host_id,omitempty"`
+	Status                  string               `json:"status"`
+	BeforeStatus            domain.ControlStatus `json:"before_status,omitempty"`
+	AfterStatus             domain.ControlStatus `json:"after_status,omitempty"`
+	ResourceIdentityStatus  string               `json:"resource_identity_status,omitempty"`
+	BeforeResourceState     string               `json:"before_resource_state,omitempty"`
+	ExpectedAfterState      string               `json:"expected_after_state,omitempty"`
+	ActualAfterState        string               `json:"actual_after_state,omitempty"`
+	PostconditionStatus     string               `json:"postcondition_status,omitempty"`
+	ExactPostconditionMatch bool                 `json:"exact_postcondition_match,omitempty"`
+	SecurityPostureImproved bool                 `json:"security_posture_improved,omitempty"`
+	UnintendedChanges       []string             `json:"unintended_changes,omitempty"`
+	VerifiedAt              time.Time            `json:"verified_at"`
+	BeforeScanID            string               `json:"before_scan_id,omitempty"`
+	AfterScanID             string               `json:"after_scan_id,omitempty"`
+	JournalPath             string               `json:"journal_path,omitempty"`
+	JournalState            string               `json:"journal_state,omitempty"`
+	JournalTimestamp        time.Time            `json:"journal_timestamp,omitempty"`
+	ExecutionAttemptID      string               `json:"execution_attempt_id,omitempty"`
+	SignatureStatus         string               `json:"signature_status,omitempty"`
+	TrustedKeyID            string               `json:"trusted_key_id,omitempty"`
+	ChronologyStatus        string               `json:"chronology_status,omitempty"`
+	NewFailures             []string             `json:"new_failures,omitempty"`
+	LostAssurance           []string             `json:"lost_assurance,omitempty"`
+	Evidence                []string             `json:"evidence,omitempty"`
+	Limitations             []string             `json:"limitations,omitempty"`
+	Detail                  string               `json:"detail"`
 }
 
 // VerifyPlan verifies actions from an original remediation Plan (or one
@@ -647,8 +678,10 @@ func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) 
 
 // VerifyPlanWithOptions performs strict plan-based verification enforcing
 // mandatory chronology, execution scope, canonical policy identity, complete
-// resource identity, collector coverage, post-reboot classification, legacy
-// report classification, and optional read-only execution-journal correlation.
+// resource identity, actual filesystem before/after state, exact planned
+// postconditions, collector coverage, post-reboot classification, legacy
+// report classification, optional journal correlation, and optional
+// authenticated provenance verification.
 //
 // NOTE: Expired execution plans (plan.ExpiresAt in the past) remain valid for
 // historical post-remediation verification.
@@ -681,13 +714,16 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 		res.VerifiedAt = now
 		res.VerificationMode = ModePlannedOperation
 		res.PlanDigest = plan.PlanDigest
+		res.SnapshotEvidenceDigest = plan.SnapshotEvidenceDigest
 		res.ExecutionProvenance = ProvenanceUnprovenSnapshot
+		res.ChronologyStatus = "pending"
 
 		statusOverride, errMsg, postReboot, legacyPolicy, lims := validatePlanVerifyScope(before, after, plan, act, now)
 		res.Limitations = append(res.Limitations, lims...)
 		if statusOverride != "" {
 			res.Status = statusOverride
 			res.Detail = errMsg
+			res.ChronologyStatus = "rejected"
 			if postReboot {
 				res.VerificationMode = ModePostRebootReassessment
 			} else if legacyPolicy {
@@ -696,16 +732,108 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			results = append(results, res)
 			continue
 		}
+		res.ChronologyStatus = "ok"
 
-		// Classify verification assurance level distinctly.
-		if postReboot {
-			res.VerificationMode = ModePostRebootReassessment
-			res.Detail += " (post-reboot posture reassessment; does not prove original same-boot execution context)"
-		} else if legacyPolicy {
-			res.VerificationMode = ModeLegacyLimitedAssurance
+		// Bind originating before snapshot evidence digest when present on the plan.
+		if plan.SnapshotEvidenceDigest != "" {
+			gotDigest, derr := ComputeSnapshotEvidenceDigest(before)
+			if derr != nil || !strings.EqualFold(gotDigest, plan.SnapshotEvidenceDigest) {
+				res.Status = VerifyIncomparable
+				res.Detail = fmt.Sprintf("before snapshot evidence digest mismatch against plan binding (plan=%s computed=%s err=%v)", shortFP(plan.SnapshotEvidenceDigest), shortFP(gotDigest), derr)
+				results = append(results, res)
+				continue
+			}
 		}
 
-		// Optional read-only execution-journal correlation.
+		// Actual resource-state verification is MANDATORY for filesystem-targeted actions.
+		var stateCheck ResourceStateCheck
+		if act.ResourceType == "file" || act.ResourceType == "directory" || act.TargetResourceID != "" {
+			stateCheck = VerifyPlannedResourceState(before, after, act)
+			res.ResourceIdentityStatus = stateCheck.AfterResolution.Status
+			if stateCheck.BeforeResolution.Status != ResourceFound {
+				res.ResourceIdentityStatus = stateCheck.BeforeResolution.Status
+			}
+			res.BeforeResourceState = stateCheck.BeforeState
+			res.ExpectedAfterState = stateCheck.ExpectedAfterState
+			res.ActualAfterState = stateCheck.ActualAfterState
+			res.PostconditionStatus = stateCheck.PostconditionStatus
+			res.ExactPostconditionMatch = stateCheck.ExactPostconditionMatch
+			res.SecurityPostureImproved = stateCheck.SecurityPostureImproved
+			res.UnintendedChanges = stateCheck.UnintendedChanges
+			res.Limitations = append(res.Limitations, stateCheck.Limitations...)
+
+			switch stateCheck.PostconditionStatus {
+			case PostconditionExactMatch:
+				// Exact planned postcondition established — refine control outcome status.
+				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed {
+					res.Status = VerifyExactPostcondition
+					res.VerificationMode = ModeExactPlannedPostcondition
+					res.Detail = stateCheck.Detail + "; " + res.Detail
+				} else if res.Status == VerifyStillFailing {
+					// Exact chmod succeeded on target but aggregate control still fails peers.
+					res.Status = VerifyPartiallyFixed
+					res.VerificationMode = ModeExactPlannedPostcondition
+					res.Detail = stateCheck.Detail + "; control still fails on peer resources"
+				} else if res.Status == VerifyAlreadyPassing {
+					// Keep already_passing — exact state may match but was already compliant.
+					res.Detail = stateCheck.Detail + "; " + res.Detail
+				}
+			case PostconditionImprovedDifferent, PostconditionPartial:
+				res.Status = VerifyPostureImproved
+				res.VerificationMode = ModePlannedOperation
+				res.Detail = stateCheck.Detail + " (control compliance and exact operation correctness are distinct)"
+			case PostconditionResourceReplaced:
+				res.Status = VerifyResourceReplaced
+				res.Detail = stateCheck.Detail
+				results = append(results, res)
+				continue
+			case PostconditionResourceMissing:
+				res.Status = VerifyUnknownLostVisibility
+				res.Detail = stateCheck.Detail
+				results = append(results, res)
+				continue
+			case PostconditionUnchanged:
+				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed {
+					// Aggregate outcome claimed PASS without actual mode change — refuse.
+					res.Status = VerifyIncomparable
+					res.Detail = "control outcome claimed PASS but actual resource mode is unchanged from before-state: " + stateCheck.Detail
+					results = append(results, res)
+					continue
+				}
+				res.Detail = stateCheck.Detail
+			case PostconditionRegressed:
+				res.Status = VerifyRegressed
+				res.Detail = stateCheck.Detail
+				results = append(results, res)
+				continue
+			default:
+				// Missing/contradictory/incomplete resource evidence cannot establish strict success.
+				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed || res.Status == VerifyExactPostcondition {
+					res.Status = VerifyUnknownLostVisibility
+				}
+				if res.Status == "" || res.Status == VerifyStillFailing {
+					res.Status = VerifyUnknownLostVisibility
+				}
+				res.Detail = stateCheck.Detail
+				if !stateCheck.BeforeStateOK {
+					results = append(results, res)
+					continue
+				}
+			}
+		}
+
+		if postReboot {
+			res.VerificationMode = ModePostRebootReassessment
+			res.Detail += " (post-reboot posture reassessment; does not prove original same-boot execution context or uninterrupted resource lifetime)"
+			res.Limitations = append(res.Limitations, "post_reboot: device/inode equality after reboot does not prove continuity with the pre-reboot resource")
+		} else if legacyPolicy {
+			// Missing canonical policy identity never advertises modern strict assurance,
+			// even when the observed resource mode matches the proposed postcondition.
+			res.VerificationMode = ModeLegacyLimitedAssurance
+			res.Detail += " (legacy limited-assurance comparison: canonical policy fingerprint unavailable)"
+		}
+
+		// Optional read-only execution-journal correlation (strict mandatory fields).
 		if strings.TrimSpace(opts.JournalPath) != "" {
 			if journalLoadErr != nil {
 				res.Status = VerifyIncomparable
@@ -713,7 +841,7 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 				results = append(results, res)
 				continue
 			}
-			jRec, jErr := correlateExecutionJournal(*loadedJournal, plan, act, before, after)
+			jRec, jErr := correlateExecutionJournalStrict(*loadedJournal, plan, act, before, after, stateCheck, opts.AttemptID)
 			if jErr != nil {
 				res.Status = VerifyIncomparable
 				res.Detail = fmt.Sprintf("execution journal correlation mismatch: %v", jErr)
@@ -723,14 +851,49 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.JournalPath = opts.JournalPath
 			res.JournalState = jRec.State
 			res.JournalTimestamp = jRec.Timestamp
+			res.ExecutionAttemptID = jRec.AttemptID
+			if res.ExecutionAttemptID == "" {
+				res.ExecutionAttemptID = jRec.ExecutionID
+			}
 			res.ExecutionProvenance = ProvenanceLocalJournal
-			res.Limitations = append(res.Limitations, "trust_boundary: local execution journal correlation relies on an unkeyed SHA-256 plan digest inside local storage and is not independent cryptographic authentication")
+			res.Limitations = append(res.Limitations, "trust_boundary: local execution journal correlation relies on an unkeyed SHA-256 plan digest inside local storage and is not independent cryptographic authentication unless RequireAuthenticated is set")
 			if !postReboot && !legacyPolicy {
 				res.VerificationMode = ModeJournalCorrelated
-				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed {
-					res.Detail = fmt.Sprintf("target resource %s transitioned FAIL -> PASS and correlated with local execution journal %s (%s at %s; local integrity correlation, not independent cryptographic authentication)", act.TargetResourceID, filepath.Base(opts.JournalPath), jRec.State, jRec.Timestamp.UTC().Format(time.RFC3339))
+				if res.ExactPostconditionMatch {
+					res.Detail = fmt.Sprintf("exact planned postcondition on %s correlated with local execution journal %s (attempt=%s state=%s at %s; local integrity correlation, not independent cryptographic authentication)", act.TargetResourceID, filepath.Base(opts.JournalPath), res.ExecutionAttemptID, jRec.State, jRec.Timestamp.UTC().Format(time.RFC3339))
 				}
 			}
+		}
+
+		// Optional authenticated provenance (Ed25519 against independently trusted keys).
+		if opts.RequireAuthenticated || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != "" {
+			sigStatus, keyID, sigDetail, sigErr := verifyAuthenticatedJournal(opts, loadedJournal, journalLoadErr, plan)
+			res.SignatureStatus = sigStatus
+			res.TrustedKeyID = keyID
+			if sigErr != nil {
+				res.Status = VerifyIncomparable
+				res.Detail = sigDetail
+				results = append(results, res)
+				continue
+			}
+			if opts.RequireAuthenticated && sigStatus != "valid_signature_trusted_key" {
+				res.Status = VerifyIncomparable
+				res.Detail = "authenticated verification required but signature was not trusted: " + sigDetail
+				results = append(results, res)
+				continue
+			}
+			if sigStatus == "valid_signature_trusted_key" && res.ExactPostconditionMatch {
+				res.ExecutionProvenance = ProvenanceAuthenticated
+				res.VerificationMode = ModeAuthenticatedProvenance
+				res.Status = VerifyAuthenticated
+				res.Detail = sigDetail + "; " + res.Detail
+				res.Limitations = append(res.Limitations, "trust_boundary: authenticated local evidence proves signer identity within the configured trust store; it does not prove the host kernel was uncompromised")
+			}
+		}
+
+		if err := enforceMinAssurance(res, opts.MinAssurance); err != nil {
+			res.Status = VerifyIncomparable
+			res.Detail = err.Error()
 		}
 		results = append(results, res)
 	}
@@ -740,68 +903,42 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 	return results, nil
 }
 
-func loadExecutionJournalReadOnly(path string) (ExecutionJournal, error) {
-	raw, err := ReadBoundedFile(path, MaxPlanBytes)
-	if err != nil {
-		return ExecutionJournal{}, err
+func enforceMinAssurance(res VerificationResult, min string) error {
+	min = strings.TrimSpace(strings.ToLower(min))
+	if min == "" {
+		return nil
 	}
-	var j ExecutionJournal
-	if err := StrictDecodeJSON(raw, &j); err != nil {
-		return ExecutionJournal{}, fmt.Errorf("decode execution journal: %w", err)
+	rank := func(mode string) int {
+		switch mode {
+		case ModeAuthenticatedProvenance:
+			return 4
+		case ModeJournalCorrelated:
+			return 3
+		case ModeExactPlannedPostcondition:
+			return 2
+		case ModePlannedOperation, ModePostRebootReassessment, ModeLegacyLimitedAssurance:
+			return 1
+		default:
+			return 0
+		}
 	}
-	if j.Schema != "lasa.remediation-journal/v1" {
-		return ExecutionJournal{}, fmt.Errorf("unsupported execution journal schema %q", j.Schema)
+	need := 0
+	switch min {
+	case "planned_operation":
+		need = 1
+	case "exact_postcondition", "exact_planned_postcondition":
+		need = 2
+	case "journal_correlated":
+		need = 3
+	case "authenticated":
+		need = 4
+	default:
+		return fmt.Errorf("unsupported --min-assurance %q", min)
 	}
-	if j.DryRun {
-		return ExecutionJournal{}, fmt.Errorf("execution journal was recorded in dry-run mode and does not attest execution")
+	if rank(res.VerificationMode) < need {
+		return fmt.Errorf("verification mode %q does not meet required minimum assurance %q", res.VerificationMode, min)
 	}
-	return j, nil
-}
-
-func correlateExecutionJournal(j ExecutionJournal, plan Plan, act Action, before, after *domain.Snapshot) (ExecutionRecord, error) {
-	if plan.PlanDigest == "" || !strings.EqualFold(j.PlanDigest, plan.PlanDigest) {
-		return ExecutionRecord{}, fmt.Errorf("journal plan_digest %q does not match plan digest %q", j.PlanDigest, plan.PlanDigest)
-	}
-	if j.HostID == "" || j.HostID != plan.HostID {
-		return ExecutionRecord{}, fmt.Errorf("journal host_id %q does not match plan host_id %q", j.HostID, plan.HostID)
-	}
-	if j.BootID == "" || j.BootID != plan.BootID {
-		return ExecutionRecord{}, fmt.Errorf("journal boot_id %q does not match plan boot_id %q", j.BootID, plan.BootID)
-	}
-	for _, r := range j.Records {
-		if r.ActionID != act.ID {
-			continue
-		}
-		if r.DryRun {
-			return ExecutionRecord{}, fmt.Errorf("journal record for %s is marked dry_run", act.ID)
-		}
-		if r.TargetResource != act.TargetResource {
-			return ExecutionRecord{}, fmt.Errorf("journal target_resource %q does not match action target %q", r.TargetResource, act.TargetResource)
-		}
-		if r.Operation != "" && act.Operation != "" && r.Operation != act.Operation {
-			return ExecutionRecord{}, fmt.Errorf("journal operation %q does not match action operation %q", r.Operation, act.Operation)
-		}
-		if r.State != "mutation_verified" {
-			return ExecutionRecord{}, fmt.Errorf("journal record for %s has state %q (expected mutation_verified)", act.ID, r.State)
-		}
-		if act.HasExpectedMode && r.BeforeMode != "" && r.BeforeMode != fmt.Sprintf("%04o", act.ExpectedBeforeMode) {
-			return ExecutionRecord{}, fmt.Errorf("journal before_mode %q does not match action expected_before_mode %04o", r.BeforeMode, act.ExpectedBeforeMode)
-		}
-		if act.ProposedMode != 0 && r.AfterMode != "" && r.AfterMode != fmt.Sprintf("%04o", act.ProposedMode) {
-			return ExecutionRecord{}, fmt.Errorf("journal after_mode %q does not match action proposed_mode %04o", r.AfterMode, act.ProposedMode)
-		}
-		if r.Timestamp.IsZero() {
-			return ExecutionRecord{}, fmt.Errorf("journal record for %s missing execution timestamp", act.ID)
-		}
-		if r.Timestamp.Before(before.Completed) {
-			return ExecutionRecord{}, fmt.Errorf("journal execution timestamp %s precedes before snapshot %s", r.Timestamp.UTC().Format(time.RFC3339), before.Completed.UTC().Format(time.RFC3339))
-		}
-		if !after.Completed.After(r.Timestamp) {
-			return ExecutionRecord{}, fmt.Errorf("after snapshot %s must be strictly after journal execution timestamp %s", after.Completed.UTC().Format(time.RFC3339), r.Timestamp.UTC().Format(time.RFC3339))
-		}
-		return r, nil
-	}
-	return ExecutionRecord{}, fmt.Errorf("no matching execution record for action %s found in journal", act.ID)
+	return nil
 }
 
 func validatePlanVerifyScope(before, after *domain.Snapshot, plan Plan, act Action, now time.Time) (statusOverride string, detail string, postReboot bool, legacyPolicy bool, limitations []string) {

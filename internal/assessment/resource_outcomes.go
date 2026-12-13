@@ -336,12 +336,18 @@ func fileMetadataConsistent(obs domain.Observation, f domain.File) bool {
 	return valid
 }
 
-// validateFileMetadataObservation strictly parses and validates a file.metadata
+// ValidateFileMetadataObservation strictly parses and validates a file.metadata
 // observation against f. Empty, malformed, duplicate, unexpected-key,
 // conflicting, or incomplete observations never validate as compliant.
 // Legacy reports containing only mode/uid/gid (without inode/device) are
 // explicitly classified with legacy=true so they surface a clear
 // legacy_report_limitation rather than passing or failing ambiguously.
+func ValidateFileMetadataObservation(obs domain.Observation, f domain.File) (valid bool, legacy bool, reason string) {
+	return validateFileMetadataObservation(obs, f)
+}
+
+// validateFileMetadataObservation is the unexported implementation used by
+// resource outcome evaluation and exported via ValidateFileMetadataObservation.
 func validateFileMetadataObservation(obs domain.Observation, f domain.File) (valid bool, legacy bool, reason string) {
 	trimmed := strings.TrimSpace(obs.Value)
 	if trimmed == "" {

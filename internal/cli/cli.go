@@ -167,7 +167,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), remediateCommand(), policyCommand(), monitorCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), remediateCommand(), keysCommand(), evidenceCommand(), policyCommand(), monitorCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if interactive(c) {
 			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
 		}

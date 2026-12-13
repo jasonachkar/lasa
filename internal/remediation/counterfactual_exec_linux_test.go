@@ -899,7 +899,19 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		Exclude: []assessment.ExcludedEntry{{ID: "LASA-SSH-001", Reason: "approved exception", Expires: "2027-01-01"}},
 	}, nil, tBefore)
 
+	fileID := "f-usr-local-bin"
+	metaVal := func(mode uint32) string {
+		return fmt.Sprintf("mode=%04o uid=0 gid=0 inode=1234 device=7", mode)
+	}
+	dirFile := func(mode uint32) domain.File {
+		return domain.File{
+			ID: fileID, Path: "/usr/local/bin", Inode: 1234, Device: 7,
+			Mode: 0o040000 | mode, UID: 0, GID: 0, Kind: "directory",
+			ACL: domain.NotObserved, MountNamespace: "mnt:[10]", FSType: 0xef53, MountID: 55,
+		}
+	}
 	baseBefore := func() *domain.Snapshot {
+		f := dirFile(0o777)
 		return &domain.Snapshot{
 			ScanID: "scan-orig-01", Profile: "deep", Completed: tBefore,
 			Host: domain.Host{
@@ -908,6 +920,10 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 			},
 			Platform: &domain.PlatformInfo{Environment: "native", DistroID: "ubuntu"},
 			Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
+			Files:    []domain.File{f},
+			Observations: []domain.Observation{
+				domain.Fact(fileID, "file.metadata", metaVal(0o777), "/usr/local/bin", "filesystem", domain.Observed, tBefore),
+			},
 			Assessment: &domain.BaselineAssessment{
 				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
 			},
@@ -920,6 +936,7 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		}
 	}
 	baseAfter := func() *domain.Snapshot {
+		f := dirFile(0o755)
 		return &domain.Snapshot{
 			ScanID: "scan-after-02", Profile: "deep", Completed: tAfter,
 			Host: domain.Host{
@@ -928,6 +945,10 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 			},
 			Platform: &domain.PlatformInfo{Environment: "native", DistroID: "ubuntu"},
 			Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
+			Files:    []domain.File{f},
+			Observations: []domain.Observation{
+				domain.Fact(fileID, "file.metadata", metaVal(0o755), "/usr/local/bin", "filesystem", domain.Observed, tAfter),
+			},
 			Assessment: &domain.BaselineAssessment{
 				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
 			},
@@ -940,20 +961,25 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		}
 	}
 	basePlan := func() Plan {
+		b := baseBefore()
+		dig, _ := ComputeSnapshotEvidenceDigest(b)
 		p := Plan{
 			Schema: PlanSchemaVersion, HostID: hostID, BootID: "boot-1", Platform: "linux",
 			MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
 			Profile: "deep", CollectionScope: "Host Linux scan",
 			Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
-			SnapshotScanID: "scan-orig-01", SnapshotCompletedAt: tBefore,
+			SnapshotScanID: "scan-orig-01", SnapshotEvidenceDigest: dig, SnapshotCompletedAt: tBefore,
 			CreatedAt: tPlan, ExpiresAt: tPlan.Add(24 * time.Hour),
 			Actions: []Action{{
 				ID: "REM-DIR-1", ControlID: "LASA-FS-004", Domain: "filesystem",
 				TargetResource: "/usr/local/bin", TargetResourceID: rid, TargetNamespace: "mnt:[10]",
-				ResourceType: "directory", Operation: OpChmodDir,
+				ResourceType: "directory", Operation: OpChmodDir, ResourceCategory: "search_dir",
 				HasExpectedDevice: true, ExpectedDevice: 7,
 				HasExpectedInode: true, ExpectedInode: 1234,
 				HasExpectedMountID: true, ExpectedMountID: 55,
+				HasExpectedFSType: true, ExpectedFSType: 0xef53,
+				HasExpectedUID: true, ExpectedUID: 0,
+				HasExpectedGID: true, ExpectedGID: 0,
 				HasExpectedMode: true, ExpectedBeforeMode: 0o777,
 				ProposedMode: 0o755,
 				Platform:     "linux",
@@ -964,15 +990,26 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	}
 	verifyOpts := VerifyOptions{Now: func() time.Time { return tNow }}
 
-	// 1. Valid plan + originating before + compatible after -> VerifyFixed + ModePlannedOperation + unproven provenance.
+	// 1. Valid plan + actual filesystem records -> exact planned postcondition (NOT status-only VerifyFixed).
 	resOK, err := VerifyPlanWithOptions(baseBefore(), baseAfter(), basePlan(), verifyOpts)
 	if err != nil || len(resOK) != 1 {
 		t.Fatalf("unexpected VerifyPlan error: %v %+v", err, resOK)
 	}
-	if resOK[0].Status != VerifyFixed || resOK[0].VerificationMode != ModePlannedOperation ||
-		resOK[0].ExecutionProvenance != ProvenanceUnprovenSnapshot ||
+	if resOK[0].Status != VerifyExactPostcondition || resOK[0].VerificationMode != ModeExactPlannedPostcondition ||
+		!resOK[0].ExactPostconditionMatch || resOK[0].ExecutionProvenance != ProvenanceUnprovenSnapshot ||
 		resOK[0].PlanDigest == "" || !strings.Contains(resOK[0].Detail, "does not prove LASA executed") {
 		t.Fatalf("unexpected valid VerifyPlan result: %+v", resOK[0])
+	}
+
+	// 1a. Aggregate PASS without filesystem records MUST NOT establish exact operation success!
+	bNoFiles, aNoFiles := baseBefore(), baseAfter()
+	bNoFiles.Files = nil
+	bNoFiles.Observations = nil
+	aNoFiles.Files = nil
+	aNoFiles.Observations = nil
+	gotNoFiles, _ := VerifyPlanWithOptions(bNoFiles, aNoFiles, basePlan(), verifyOpts)
+	if len(gotNoFiles) != 1 || gotNoFiles[0].ExactPostconditionMatch || gotNoFiles[0].Status == VerifyExactPostcondition || gotNoFiles[0].Status == VerifyFixed {
+		t.Fatalf("status-only fixtures without filesystem records must not establish exact success, got %+v", gotNoFiles)
 	}
 
 	// 1b. Expired execution plan (ExpiresAt in the past) MUST STILL verify historically!
@@ -980,8 +1017,17 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	expiredPlan.ExpiresAt = tPlan.Add(30 * time.Second) // already expired before tNow
 	expiredPlan.PlanDigest, _ = expiredPlan.ComputeDigest()
 	resExp, err := VerifyPlanWithOptions(baseBefore(), baseAfter(), expiredPlan, verifyOpts)
-	if err != nil || len(resExp) != 1 || resExp[0].Status != VerifyFixed {
+	if err != nil || len(resExp) != 1 || resExp[0].Status != VerifyExactPostcondition {
 		t.Fatalf("expired execution plan must still be valid for historical verification, got err=%v res=%+v", err, resExp)
+	}
+
+	// 1c. Expected 0755 but observed 0700 -> posture improved, NOT exact postcondition!
+	a0700 := baseAfter()
+	a0700.Files[0].Mode = 0o040700
+	a0700.Observations[0] = domain.Fact(fileID, "file.metadata", metaVal(0o700), "/usr/local/bin", "filesystem", domain.Observed, tAfter)
+	got0700, _ := VerifyPlanWithOptions(baseBefore(), a0700, basePlan(), verifyOpts)
+	if len(got0700) != 1 || got0700[0].Status != VerifyPostureImproved || got0700[0].ExactPostconditionMatch {
+		t.Fatalf("expected 0755 observed 0700 must be VerifyPostureImproved, got %+v", got0700)
 	}
 
 	// 2. Strict chronology, scope, policy fingerprint, and resource-identity negative cases -> VerifyIncomparable!
@@ -1047,8 +1093,10 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		t.Fatalf("duplicate resource_outcomes must yield VerifyUnknownLostVisibility, got %+v", gotDup)
 	}
 
-	// 5. Replaced resource (different ResourceID at same path) -> VerifyResourceReplaced!
+	// 5. Replaced resource (different inode at same path) -> VerifyResourceReplaced!
 	aRep := baseAfter()
+	aRep.Files[0].Inode = 9999
+	aRep.Observations[0] = domain.Fact(fileID, "file.metadata", "mode=0755 uid=0 gid=0 inode=9999 device=7", "/usr/local/bin", "filesystem", domain.Observed, tAfter)
 	aRep.ControlResults[0].ResourceOutcomes = []domain.ResourceOutcome{
 		{ResourceID: domain.Hash(hostID, "file", "mnt:[10]", "7:9999", "/usr/local/bin"), ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
 	}
@@ -1062,9 +1110,10 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	bLeg.Assessment.PolicyFingerprint = ""
 	aLeg.Assessment.PolicyFingerprint = ""
 	pLeg.PolicyFingerprint = ""
+	pLeg.SnapshotEvidenceDigest = ""
 	pLeg.PlanDigest, _ = pLeg.ComputeDigest()
 	gotLeg, _ := VerifyPlanWithOptions(bLeg, aLeg, pLeg, verifyOpts)
-	if len(gotLeg) != 1 || gotLeg[0].Status != VerifyFixed || gotLeg[0].VerificationMode != ModeLegacyLimitedAssurance || len(gotLeg[0].Limitations) == 0 {
+	if len(gotLeg) != 1 || !gotLeg[0].ExactPostconditionMatch || gotLeg[0].VerificationMode != ModeLegacyLimitedAssurance || len(gotLeg[0].Limitations) == 0 {
 		t.Fatalf("legacy report missing policy_fingerprint must classify as ModeLegacyLimitedAssurance, got %+v", gotLeg)
 	}
 
@@ -1075,7 +1124,7 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	aReboot.Host.UserNamespace = "user:[501]"
 	aReboot.Host.PIDNamespace = "pid:[502]"
 	gotReboot, _ := VerifyPlanWithOptions(baseBefore(), aReboot, basePlan(), verifyOpts)
-	if len(gotReboot) != 1 || gotReboot[0].Status != VerifyFixed || gotReboot[0].VerificationMode != ModePostRebootReassessment ||
+	if len(gotReboot) != 1 || !gotReboot[0].ExactPostconditionMatch || gotReboot[0].VerificationMode != ModePostRebootReassessment ||
 		!strings.Contains(gotReboot[0].Detail, "post-reboot") {
 		t.Fatalf("different after boot_id must classify as ModePostRebootReassessment, got %+v", gotReboot)
 	}
@@ -1103,14 +1152,21 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		return jp
 	}
 	validP := basePlan()
+	validRec := ExecutionRecord{
+		ActionID: "REM-DIR-1", AttemptID: "attempt-1", ExecutionID: "attempt-1",
+		Operation: OpChmodDir, TargetResource: "/usr/local/bin", ResourceType: "directory",
+		DryRun: false, State: "mutation_verified", Status: "applied_verified",
+		BeforeMode: "0777", AfterMode: "0755", Timestamp: tExec,
+		HasDevice: true, Device: 7, HasInode: true, Inode: 1234,
+		HasMountID: true, MountID: 55, HasFSMagic: true, FSMagic: 0xef53,
+		HasUID: true, UID: 0, HasGID: true, GID: 0,
+		MutationAttemptedAt: tExec, MutationVerifiedAt: tExec,
+	}
 	validJ := ExecutionJournal{
 		Schema: "lasa.remediation-journal/v1", PlanDigest: validP.PlanDigest,
-		HostID: hostID, BootID: "boot-1", DryRun: false, StartedAt: tExec, UpdatedAt: tExec,
-		Records: []ExecutionRecord{{
-			ActionID: "REM-DIR-1", Operation: OpChmodDir, TargetResource: "/usr/local/bin",
-			DryRun: false, State: "mutation_verified", Status: "applied_verified",
-			BeforeMode: "0777", AfterMode: "0755", Timestamp: tExec,
-		}},
+		SnapshotEvidenceDigest: validP.SnapshotEvidenceDigest,
+		HostID:                 hostID, BootID: "boot-1", DryRun: false, StartedAt: tExec, UpdatedAt: tExec,
+		Records: []ExecutionRecord{validRec},
 	}
 	validJPath := writeJournal("valid-journal.json", validJ)
 
@@ -1119,25 +1175,33 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		JournalPath: validJPath,
 		Now:         func() time.Time { return tNow },
 	})
-	if len(gotCorr) != 1 || gotCorr[0].Status != VerifyFixed ||
+	if len(gotCorr) != 1 || !gotCorr[0].ExactPostconditionMatch ||
 		gotCorr[0].VerificationMode != ModeJournalCorrelated ||
 		gotCorr[0].ExecutionProvenance != ProvenanceLocalJournal ||
 		gotCorr[0].JournalState != "mutation_verified" {
 		t.Fatalf("expected successful ModeJournalCorrelated verification, got %+v", gotCorr)
 	}
 
-	// 8c. Mismatched execution journal (wrong digest, wrong mode, bad chronology, dry-run) -> VerifyIncomparable!
+	// 8c. Mismatched execution journal (wrong digest, wrong mode, bad chronology, dry-run, missing before_mode) -> VerifyIncomparable!
 	badDigestJ := validJ
 	badDigestJ.PlanDigest = "deadbeef"
 	badTimeJ := validJ
-	badTimeJ.Records = []ExecutionRecord{validJ.Records[0]}
-	badTimeJ.Records[0].Timestamp = tAfter.Add(1 * time.Minute) // execution after the after-snapshot!
+	badTimeJ.Records = []ExecutionRecord{validRec}
+	badTimeJ.Records[0].Timestamp = tAfter.Add(1 * time.Minute)
 	dryRunJ := validJ
 	dryRunJ.DryRun = true
+	missingBeforeJ := validJ
+	missingBeforeJ.Records = []ExecutionRecord{validRec}
+	missingBeforeJ.Records[0].BeforeMode = ""
+	missingOpJ := validJ
+	missingOpJ.Records = []ExecutionRecord{validRec}
+	missingOpJ.Records[0].Operation = ""
 	for name, j := range map[string]ExecutionJournal{
-		"wrong_digest":  badDigestJ,
-		"bad_timestamp": badTimeJ,
-		"dry_run":       dryRunJ,
+		"wrong_digest":        badDigestJ,
+		"bad_timestamp":       badTimeJ,
+		"dry_run":             dryRunJ,
+		"missing_before_mode": missingBeforeJ,
+		"missing_operation":   missingOpJ,
 	} {
 		jp := writeJournal("bad-"+name+".json", j)
 		gotBadJ, _ := VerifyPlanWithOptions(baseBefore(), baseAfter(), validP, VerifyOptions{
