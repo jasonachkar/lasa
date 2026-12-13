@@ -188,3 +188,82 @@ func TestFIMPrunesWatchesWhenDirectoryMovesOutsideAuthorizedRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestFIMMovedOutTreeSuppressesGhostEventsAndPendingMovesExhaustion(t *testing.T) {
+	// Part A: Writing inside a moved-out directory BEFORE MoveExpireWindow elapses
+	// MUST NOT emit ghost events under the stale original in-scope path!
+	monitored := t.TempDir()
+	outside := t.TempDir()
+	sub := filepath.Join(monitored, "child")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Summary, 1)
+	go func() {
+		sum, _ := Watch(ctx, Options{
+			Paths:            []string{monitored},
+			Duration:         2 * time.Second,
+			Recursive:        true,
+			MoveExpireWindow: 400 * time.Millisecond,
+		})
+		done <- sum
+	}()
+
+	time.Sleep(120 * time.Millisecond)
+	movedOut := filepath.Join(outside, "child")
+	if err := os.Rename(sub, movedOut); err != nil {
+		t.Fatal(err)
+	}
+	// Write inside outside/child IMMEDIATELY while move cookie is still pending!
+	time.Sleep(40 * time.Millisecond)
+	if err := os.WriteFile(filepath.Join(movedOut, "ghost.conf"), []byte("out-of-scope"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	cancel()
+
+	sum := <-done
+	for _, ev := range sum.Events {
+		if filepath.Base(ev.Path) == "ghost.conf" {
+			t.Fatalf("GHOST EVENT: file written inside moved-out dir was emitted as in-scope event: %+v", ev)
+		}
+	}
+	if sum.OutOfScopePruned < 1 {
+		t.Fatalf("expected moved-out subtree to be pruned, got %+v", sum)
+	}
+
+	// Part B: Pending rename-cookie table exhaustion MUST mark PendingMovesExhausted + GapDetected + unhealthy!
+	m2 := t.TempDir()
+	o2 := t.TempDir()
+	f1 := filepath.Join(m2, "f1.conf")
+	f2 := filepath.Join(m2, "f2.conf")
+	_ = os.WriteFile(f1, []byte("1"), 0o600)
+	_ = os.WriteFile(f2, []byte("2"), 0o600)
+
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	done2 := make(chan Summary, 1)
+	go func() {
+		s2, _ := Watch(ctx2, Options{
+			Paths:            []string{m2},
+			Duration:         2 * time.Second,
+			Recursive:        true,
+			MaxPendingMoves:  1,
+			MoveExpireWindow: 5 * time.Second,
+		})
+		done2 <- s2
+	}()
+	time.Sleep(120 * time.Millisecond)
+	_ = os.Rename(f1, filepath.Join(o2, "f1.conf"))
+	_ = os.Rename(f2, filepath.Join(o2, "f2.conf"))
+	time.Sleep(200 * time.Millisecond)
+	cancel2()
+
+	s2 := <-done2
+	if !s2.PendingMovesExhausted || !s2.GapDetected || s2.Health == nil || s2.Health.Healthy {
+		t.Fatalf("expected PendingMovesExhausted + GapDetected + unhealthy on rename table overflow, got %+v health=%+v", s2, s2.Health)
+	}
+}

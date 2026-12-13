@@ -35,6 +35,7 @@ type Options struct {
 	Duration         time.Duration
 	MaxWatches       int
 	MaxEvents        int
+	MaxPendingMoves  int           // bounded rename-cookie correlation table cap (default 256)
 	Recursive        bool          // recursively watch subdirectories and dynamically watch new dirs
 	SameDeviceOnly   bool          // do not cross mount boundaries when recursing
 	CoalesceWindow   time.Duration // debounce/coalesce repeated events on the same path
@@ -88,10 +89,11 @@ type Summary struct {
 	QueueOverflow    bool                `json:"queue_overflow"`
 	GapDetected      bool                `json:"gap_detected"`
 	GapReason        string              `json:"gap_reason,omitempty"`
-	DynamicDirsAdded int                 `json:"dynamic_dirs_added,omitempty"`
-	OutOfScopePruned int                 `json:"out_of_scope_pruned,omitempty"`
-	InvalidatedWDs   int                 `json:"invalidated_wds,omitempty"`
-	RootReplaced     bool                `json:"root_replaced,omitempty"`
-	Reassessment     *ReassessmentResult `json:"reassessment,omitempty"`
-	Health           *HealthReport       `json:"health,omitempty"`
+	DynamicDirsAdded      int                 `json:"dynamic_dirs_added,omitempty"`
+	OutOfScopePruned      int                 `json:"out_of_scope_pruned,omitempty"`
+	InvalidatedWDs        int                 `json:"invalidated_wds,omitempty"`
+	PendingMovesExhausted bool                `json:"pending_moves_exhausted,omitempty"`
+	RootReplaced          bool                `json:"root_replaced,omitempty"`
+	Reassessment          *ReassessmentResult `json:"reassessment,omitempty"`
+	Health                *HealthReport       `json:"health,omitempty"`
 }

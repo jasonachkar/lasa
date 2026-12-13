@@ -254,17 +254,61 @@ func shortDigest(s string) string {
 	return s
 }
 
-// ReassessmentResult summarizes one bounded event-driven security reassessment
-// triggered by coalesced FIM events (strictly read-only; never auto-remediates).
+// ReassessmentResult summarizes one bounded opt-in post-session targeted
+// filesystem security reassessment (strictly read-only; never auto-remediates
+// and never substitutes for a full authentication/network/service scan).
 type ReassessmentResult struct {
-	TriggeredAt  time.Time `json:"triggered_at"`
-	EventCount   int       `json:"event_count"`
-	Domains      []string  `json:"domains"`
-	Controls     []string  `json:"controls"`
-	EvaluatedIDs []string  `json:"evaluated_control_ids,omitempty"`
-	FailedIDs    []string  `json:"failed_control_ids,omitempty"`
-	UnknownIDs   []string  `json:"unknown_control_ids,omitempty"`
-	Detail       string    `json:"detail,omitempty"`
+	TriggeredAt        time.Time `json:"triggered_at"`
+	Scope              string    `json:"scope,omitempty"`
+	EventCount         int       `json:"event_count"`
+	Domains            []string  `json:"domains"`
+	Controls           []string  `json:"controls"`
+	EvaluatedIDs       []string  `json:"evaluated_control_ids,omitempty"`
+	FailedIDs          []string  `json:"failed_control_ids,omitempty"`
+	UnknownIDs         []string  `json:"unknown_control_ids,omitempty"`
+	UnassessedControls []string  `json:"unassessed_control_ids,omitempty"`
+	AssessedPaths      int       `json:"assessed_paths,omitempty"`
+	TruncatedPaths     bool      `json:"truncated_paths,omitempty"`
+	OmittedPaths       int       `json:"omitted_paths,omitempty"`
+	RejectedOutOfScope int       `json:"rejected_out_of_scope_paths,omitempty"`
+	Cancelled          bool      `json:"cancelled,omitempty"`
+	BudgetExhausted    bool      `json:"budget_exhausted,omitempty"`
+	Error              string    `json:"error,omitempty"`
+	Limitations        []string  `json:"limitations,omitempty"`
+	Detail             string    `json:"detail,omitempty"`
+}
+
+// IsWithinAuthorizedRoots returns true iff target equals or lies lexically
+// beneath one of the cleaned authorized roots.
+func IsWithinAuthorizedRoots(target string, roots []string) bool {
+	if strings.TrimSpace(target) == "" || len(roots) == 0 {
+		return false
+	}
+	cleanTarget := filepath.Clean(target)
+	for _, r := range roots {
+		if strings.TrimSpace(r) == "" {
+			continue
+		}
+		cleanRoot := filepath.Clean(r)
+		if cleanRoot == string(os.PathSeparator) {
+			if strings.HasPrefix(cleanTarget, string(os.PathSeparator)) {
+				return true
+			}
+			continue
+		}
+		if cleanTarget == cleanRoot || strings.HasPrefix(cleanTarget, cleanRoot+string(os.PathSeparator)) {
+			return true
+		}
+	}
+	return false
+}
+
+// IsFilesystemReassessableControl reports whether controlID can be meaningfully
+// reevaluated from filesystem-only post-session reassessment evidence.
+// Non-filesystem domains (auth, ssh, sudo, network, services, kernel, packages)
+// require full multi-collector scanning and are reported as unassessed.
+func IsFilesystemReassessableControl(controlID string) bool {
+	return strings.HasPrefix(controlID, "LASA-FS-")
 }
 
 // ReassessFunc is invoked with coalesced affected domains and controls under a
@@ -272,7 +316,8 @@ type ReassessmentResult struct {
 type ReassessFunc func(ctx context.Context, domains, controls []string) (string, error)
 
 // ScheduleReassessment coalesces events into a deduplicated set of affected
-// security domains and controls and runs fn within budget (strictly read-only).
+// security domains and controls and runs fn within budget (strictly read-only),
+// preserving cancellation, timeout budget exhaustion, and callback errors.
 func ScheduleReassessment(ctx context.Context, events []Event, budget time.Duration, fn ReassessFunc) (ReassessmentResult, error) {
 	domSet := map[string]bool{}
 	ctrlSet := map[string]bool{}
@@ -288,7 +333,11 @@ func ScheduleReassessment(ctx context.Context, events []Event, budget time.Durat
 			ctrlSet[c] = true
 		}
 	}
-	res := ReassessmentResult{TriggeredAt: time.Now().UTC(), EventCount: len(events)}
+	res := ReassessmentResult{
+		TriggeredAt: time.Now().UTC(),
+		Scope:       "filesystem_only_targeted_post_session",
+		EventCount:  len(events),
+	}
 	for d := range domSet {
 		res.Domains = append(res.Domains, d)
 	}
@@ -307,6 +356,15 @@ func ScheduleReassessment(ctx context.Context, events []Event, budget time.Durat
 	defer cancel()
 	detail, err := fn(rctx, res.Domains, res.Controls)
 	res.Detail = detail
+	if errors.Is(rctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		res.BudgetExhausted = true
+	}
+	if errors.Is(rctx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+		res.Cancelled = true
+	}
+	if err != nil {
+		res.Error = err.Error()
+	}
 	return res, err
 }
 

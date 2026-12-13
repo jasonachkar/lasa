@@ -29,6 +29,11 @@ type pendingMove struct {
 	at    time.Time
 }
 
+type watchMeta struct {
+	dev uint64
+	ino uint64
+}
+
 // Watch monitors opts.Paths via native Linux inotify with recursive directory
 // coverage, dynamic subtree discovery on create or moved-in populated
 // directories, watch-path updates on moves, bounded rename-cookie correlation,
@@ -49,6 +54,10 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 	maxEvents := opts.MaxEvents
 	if maxEvents <= 0 {
 		maxEvents = DefaultMaxEvents
+	}
+	maxPending := opts.MaxPendingMoves
+	if maxPending <= 0 {
+		maxPending = maxPendingMoves
 	}
 	if opts.Duration > 0 {
 		var cancel context.CancelFunc
@@ -79,9 +88,32 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 
 	wdToPath := map[int32]string{}
 	pathToWD := map[string]int32{}
+	wdMeta := map[int32]watchMeta{}
+	suspendedWDs := map[int32]uint32{} // wd -> move cookie while directory move destination is unresolved
 	rootSet := map[string]bool{}
+	cleanRoots := make([]string, 0, len(opts.Paths))
 	rootDevs := map[string]uint64{}
 	expectedWatches := 0
+
+	dropWatchSubtree := func(prefixPath string) int {
+		oldPrefix := prefixPath + string(os.PathSeparator)
+		var toDrop []int32
+		for wd, wp := range wdToPath {
+			if wp == prefixPath || strings.HasPrefix(wp, oldPrefix) {
+				toDrop = append(toDrop, wd)
+			}
+		}
+		for _, wd := range toDrop {
+			wp := wdToPath[wd]
+			_, _ = unix.InotifyRmWatch(fd, uint32(wd)) // #nosec G115 -- valid watch descriptor
+			delete(wdToPath, wd)
+			delete(pathToWD, wp)
+			delete(wdMeta, wd)
+			delete(suspendedWDs, wd)
+			sum.OutOfScopePruned++
+		}
+		return len(toDrop)
+	}
 
 	addWatch := func(p string) bool {
 		clean := filepath.Clean(p)
@@ -94,14 +126,28 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 			sum.GapReason = fmt.Sprintf("watch limit (%d) reached; remaining paths omitted", maxWatches)
 			return false
 		}
+		var st unix.Stat_t
+		if err := unix.Lstat(clean, &st); err != nil {
+			sum.WatchErrors = append(sum.WatchErrors, fmt.Sprintf("%s: %v", clean, err))
+			sum.GapDetected = true
+			if sum.GapReason == "" {
+				sum.GapReason = fmt.Sprintf("watch coverage uncertain: lstat failed on %s", clean)
+			}
+			return false
+		}
 		wd, werr := unix.InotifyAddWatch(fd, clean, watchMask)
 		if werr != nil {
 			sum.WatchErrors = append(sum.WatchErrors, fmt.Sprintf("%s: %v", clean, werr))
+			sum.GapDetected = true
+			if sum.GapReason == "" {
+				sum.GapReason = fmt.Sprintf("watch coverage uncertain: inotify_add_watch failed on %s", clean)
+			}
 			return false
 		}
 		wd32 := int32(wd) // #nosec G115 -- inotify watch descriptors are small non-negative ints
 		wdToPath[wd32] = clean
 		pathToWD[clean] = wd32
+		wdMeta[wd32] = watchMeta{dev: uint64(st.Dev), ino: st.Ino}
 		return true
 	}
 
@@ -176,6 +222,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 	for _, raw := range opts.Paths {
 		clean := filepath.Clean(raw)
 		rootSet[clean] = true
+		cleanRoots = append(cleanRoots, clean)
 		var st unix.Stat_t
 		if err := unix.Lstat(clean, &st); err == nil {
 			rootDevs[clean] = uint64(st.Dev)
@@ -203,20 +250,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				if pm.isDir {
 					// Directory moved outside all monitored roots: remove its watch and
 					// all watched descendants so LASA stops monitoring out-of-scope paths!
-					oldPrefix := pm.path + string(os.PathSeparator)
-					var toDrop []int32
-					for wd, wp := range wdToPath {
-						if wp == pm.path || strings.HasPrefix(wp, oldPrefix) {
-							toDrop = append(toDrop, wd)
-						}
-					}
-					for _, wd := range toDrop {
-						wp := wdToPath[wd]
-						_, _ = unix.InotifyRmWatch(fd, uint32(wd)) // #nosec G115 -- valid watch descriptor
-						delete(wdToPath, wd)
-						delete(pathToWD, wp)
-						sum.OutOfScopePruned++
-					}
+					dropWatchSubtree(pm.path)
 				}
 			}
 		}
@@ -268,18 +302,31 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				sum.GapReason = "kernel inotify event queue overflowed (IN_Q_OVERFLOW); exact number of lost events is unknown; reconciliation required"
 				continue
 			}
-			base := wdToPath[ev.Wd]
+			base, wdKnown := wdToPath[ev.Wd]
 			if ev.Mask&unix.IN_IGNORED != 0 {
-				sum.InvalidatedWDs++
-				delete(wdToPath, ev.Wd)
-				delete(pathToWD, base)
-				sum.GapDetected = true
-				if rootSet[base] {
-					sum.RootReplaced = true
-					sum.GapReason = fmt.Sprintf("monitored root %s watch was invalidated/removed", base)
-				} else if sum.GapReason == "" {
-					sum.GapReason = fmt.Sprintf("watch invalidated on %s; reconciliation recommended", base)
+				if wdKnown {
+					sum.InvalidatedWDs++
+					delete(wdToPath, ev.Wd)
+					delete(pathToWD, base)
+					delete(wdMeta, ev.Wd)
+					delete(suspendedWDs, ev.Wd)
+					sum.GapDetected = true
+					if rootSet[base] {
+						sum.RootReplaced = true
+						sum.GapReason = fmt.Sprintf("monitored root %s watch was invalidated/removed", base)
+					} else if sum.GapReason == "" {
+						sum.GapReason = fmt.Sprintf("watch invalidated on %s; reconciliation recommended", base)
+					}
 				}
+				continue
+			}
+			if !wdKnown {
+				// Event from a pruned out-of-scope watch descriptor; never emit!
+				continue
+			}
+			// Suppress events on directory watches suspended by an unresolved IN_MOVED_FROM
+			// (prevents moved-out directory trees from emitting ghost events under old in-scope paths!).
+			if _, suspended := suspendedWDs[ev.Wd]; suspended {
 				continue
 			}
 			full := base
@@ -291,37 +338,94 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				sum.RootReplaced = true
 				sum.GapDetected = true
 				sum.GapReason = fmt.Sprintf("monitored root %s was deleted or moved; coverage interrupted", base)
+			} else if ev.Mask&unix.IN_MOVE_SELF != 0 {
+				// Validate current path identity (dev, ino) after non-root directory move!
+				meta := wdMeta[ev.Wd]
+				var curSt unix.Stat_t
+				if lerr := unix.Lstat(base, &curSt); lerr != nil || uint64(curSt.Dev) != meta.dev || curSt.Ino != meta.ino {
+					// Directory is no longer at its recorded path with original identity:
+					// stop emitting under stale path immediately!
+					dropWatchSubtree(base)
+					continue
+				}
 			}
 
 			// Rename correlation via inotify cookie + directory watch path remapping!
 			renamedFrom := ""
 			if ev.Cookie != 0 {
 				if ev.Mask&unix.IN_MOVED_FROM != 0 {
-					if len(pendingMoves) < maxPendingMoves {
-						pendingMoves[ev.Cookie] = pendingMove{path: full, isDir: ev.Mask&unix.IN_ISDIR != 0, at: now}
+					isDirMove := ev.Mask&unix.IN_ISDIR != 0
+					if isDirMove {
+						// Immediately suspend watches on the moving directory subtree so
+						// moved-out trees cannot emit events under stale in-scope paths!
+						oldPrefix := full + string(os.PathSeparator)
+						for wd, wp := range wdToPath {
+							if wp == full || strings.HasPrefix(wp, oldPrefix) {
+								suspendedWDs[wd] = ev.Cookie
+							}
+						}
+					}
+					if len(pendingMoves) >= maxPending {
+						pruneExpiredMoves(now)
+					}
+					if len(pendingMoves) < maxPending {
+						pendingMoves[ev.Cookie] = pendingMove{path: full, isDir: isDirMove, at: now}
+					} else {
+						sum.PendingMovesExhausted = true
+						sum.GapDetected = true
+						sum.GapReason = fmt.Sprintf("pending rename-cookie table exhausted (%d entries); watch scope and rename correlation uncertain", maxPending)
+						if isDirMove {
+							// Conservatively prune suspended directory subtree when rename cannot be tracked!
+							dropWatchSubtree(full)
+						}
 					}
 				} else if ev.Mask&unix.IN_MOVED_TO != 0 {
 					if pm, ok := pendingMoves[ev.Cookie]; ok {
 						renamedFrom = pm.path
 						delete(pendingMoves, ev.Cookie)
 						if pm.isDir {
-							// Remap existing watched paths from old prefix -> new prefix!
+							// Validate destination stays within authorized roots and matches watched (dev, ino)!
+							if !IsWithinAuthorizedRoots(full, cleanRoots) {
+								dropWatchSubtree(pm.path)
+								continue
+							}
 							oldPrefix := pm.path + string(os.PathSeparator)
+							var remapErr bool
 							for wd, wp := range wdToPath {
+								var newPath string
 								if wp == pm.path {
-									delete(pathToWD, wp)
-									wdToPath[wd] = full
-									pathToWD[full] = wd
+									newPath = full
 								} else if strings.HasPrefix(wp, oldPrefix) {
-									newPath := filepath.Join(full, strings.TrimPrefix(wp, oldPrefix))
-									delete(pathToWD, wp)
-									wdToPath[wd] = newPath
-									pathToWD[newPath] = wd
+									newPath = filepath.Join(full, strings.TrimPrefix(wp, oldPrefix))
+								} else {
+									continue
 								}
+								meta := wdMeta[wd]
+								var curSt unix.Stat_t
+								if lerr := unix.Lstat(newPath, &curSt); lerr != nil || uint64(curSt.Dev) != meta.dev || curSt.Ino != meta.ino {
+									remapErr = true
+									continue
+								}
+								delete(pathToWD, wp)
+								delete(suspendedWDs, wd)
+								wdToPath[wd] = newPath
+								pathToWD[newPath] = wd
+							}
+							if remapErr {
+								sum.GapDetected = true
+								if sum.GapReason == "" {
+									sum.GapReason = fmt.Sprintf("path identity verification failed after directory move to %s; watch coverage uncertain", full)
+								}
+								dropWatchSubtree(pm.path)
 							}
 						}
 					}
 				}
+			}
+
+			// Never emit events whose path falls outside authorized monitored roots!
+			if !IsWithinAuthorizedRoots(full, cleanRoots) {
+				continue
 			}
 
 			// Dynamic recursive subtree discovery for newly created OR populated moved-in directories.
