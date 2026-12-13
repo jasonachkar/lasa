@@ -295,4 +295,35 @@ func TestNativeKernelAuthorizationOracle(t *testing.T) {
 	if (replaceDec.Outcome == OutcomeAllow) != replaceKernel {
 		t.Fatalf("directory replacement discrepancy: modeled=%s kernel=%t", replaceDec.Outcome, replaceKernel)
 	}
+
+	// Case 7: FSGID != EGID kernel oracle (process EGID=0, thread FSGID=gidBob on root:gidAlice 0660 file -> kernel DENIES!)
+	fsgidSubject := Subject{
+		RealUID: 0, EffectiveUID: 0, FSUID: uidBob, HasFSUID: true,
+		RealGID: 0, EffectiveGID: gidAlice, FSGID: gidBob, HasFSGID: true,
+	}
+	f3Meta, f3Ancs := statMeta(f3) // owned by root:gidAlice mode 0660
+	fsgidModel := CanRead(fsgidSubject, f3Meta, f3Ancs)
+	fsgidKernel := kernelCanOpen(uidBob, gidBob, f3, unix.O_RDONLY)
+	if (fsgidModel.Outcome == OutcomeAllow) != fsgidKernel {
+		t.Fatalf("FSGID != EGID oracle discrepancy: modeled=%s kernel=%t", fsgidModel.Outcome, fsgidKernel)
+	}
+
+	// Case 8: Directory with write but NO search bit (0766) -> kernel DENIES create
+	noSearchDir := filepath.Join(labDir, "no-search")
+	if err := os.Mkdir(noSearchDir, 0o766); err != nil {
+		t.Fatal(err)
+	}
+	_ = unix.Chmod(noSearchDir, 0o766)
+	nsMeta, nsAncs := statMeta(noSearchDir)
+	createModel := CanCreateInDir(alice, nsMeta, nsAncs)
+	createKernel := asFSUser(uidAlice, gidAlice, func() error {
+		fd, err := unix.Open(filepath.Join(noSearchDir, "probe"), unix.O_CREAT|unix.O_WRONLY|unix.O_CLOEXEC, 0o600)
+		if err != nil {
+			return err
+		}
+		return unix.Close(fd)
+	}) == nil
+	if (createModel.Outcome == OutcomeAllow) != createKernel {
+		t.Fatalf("no-search dir create discrepancy: modeled=%s kernel=%t", createModel.Outcome, createKernel)
+	}
 }

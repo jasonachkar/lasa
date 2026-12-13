@@ -137,9 +137,11 @@ func (s Subject) HasCap(c uint) bool {
 	return (s.CapEffective & (uint64(1) << c)) != 0
 }
 
-// InGroup reports whether gid matches effective/fs GID or any supplementary group.
+// InGroup reports whether gid matches the subject's Linux filesystem GID
+// (fsgid, falling back to egid only when HasFSGID is false) or any
+// supplementary group, matching Linux kernel in_group_p() VFS semantics.
 func (s Subject) InGroup(gid uint32) bool {
-	if s.fsgid() == gid || s.EffectiveGID == gid {
+	if s.fsgid() == gid {
 		return true
 	}
 	for _, g := range s.SupplementaryGIDs {
@@ -215,36 +217,41 @@ func (s Subject) InUserNamespaceRoot() bool {
 	return !ok || hostUID != 0
 }
 
-// HasCapabilityForResource determines whether capability c held by subject s
-// applies to a resource owned by resourceUserNS.
-// A capability inside a remapped user namespace does NOT grant authority over
-// host/initial-user-namespace resources.
+// HasCapabilityForResource conservatively determines whether capability c held
+// by subject s applies to a resource owned by resourceUserNS.
+//
+// Empty namespace identifiers NEVER establish initial-user-namespace authority.
+// An observed 0->0 UID mapping alone is insufficient without matching the
+// verified initial user namespace identity.
 func (s Subject) HasCapabilityForResource(c uint, resourceUserNS string) Outcome {
 	if !s.HasCap(c) {
 		return OutcomeDeny
 	}
-	// If subject is positively known to be in a non-initial user namespace:
-	if s.InUserNamespaceRoot() || (s.InitialUserNS != "" && s.UserNamespace != "" && s.UserNamespace != s.InitialUserNS) {
-		if resourceUserNS != "" && s.UserNamespace != "" && resourceUserNS == s.UserNamespace {
-			return OutcomeAllow
-		}
+	// Exact same verified user namespace: capability applies within its own namespace.
+	if resourceUserNS != "" && s.UserNamespace != "" && resourceUserNS == s.UserNamespace {
+		return OutcomeAllow
+	}
+	// Positively verified initial user namespace root: applies across host and child namespaces.
+	if s.UserNamespace != "" && s.InitialUserNS != "" && s.UserNamespace == s.InitialUserNS && s.IsInitialNSRoot() {
+		return OutcomeAllow
+	}
+	// Positively remapped user namespace targeting host/initial resource -> DENY.
+	if s.InUserNamespaceRoot() {
 		if resourceUserNS == "" {
-			// Host/initial-NS resource: child userns cap does NOT apply.
 			return OutcomeDeny
 		}
-		// Nested/unrelated userns: cannot prove ancestor ownership without tree.
 		return OutcomeUnknown
 	}
-	// If UIDMap is present and maps 0->non-zero, subject is in a remapped userns even if fsuid != 0.
 	if len(s.UIDMap) > 0 {
 		if hostZero, ok := s.MapUIDToHost(0); !ok || hostZero != 0 {
-			if resourceUserNS != "" && s.UserNamespace != "" && resourceUserNS == s.UserNamespace {
-				return OutcomeAllow
+			if resourceUserNS == "" {
+				return OutcomeDeny
 			}
-			return OutcomeDeny
+			return OutcomeUnknown
 		}
 	}
-	return OutcomeAllow
+	// Missing namespace identity, missing initial userns anchor, or unverified nested ancestry -> UNKNOWN.
+	return OutcomeUnknown
 }
 
 // ACLTag enumerates POSIX.1e ACL entry types.
@@ -843,6 +850,8 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 			dec.Reason = "permitted via scoped CAP_DAC_READ_SEARCH"
 			return dec
 		}
+	} else if capScope == OutcomeUnknown {
+		dec.MissingEvidence = append(dec.MissingEvidence, "capability_userns_scope_unknown")
 	}
 
 	// POSIX.1e ACL evaluation precedence (strictly ignoring Default:true entries!):
@@ -867,12 +876,18 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		return dec
 	}
 
-	// If extended ACLs exist on the file but were not collected, we cannot rule out a
-	// named-user or named-group ACL grant/restriction -> Unknown.
-	if target.ExtendedACLPresent && !target.ACLKnown {
+	// If ACL presence itself is unknown (e.g. getxattr error / EACCES) OR extended
+	// ACLs exist but were not collected, we cannot establish non-owner access from
+	// mode bits alone -> Unknown (never silently fall back to mode bits!).
+	if !target.ACLKnown {
 		dec.Outcome = OutcomeUnknown
-		dec.MissingEvidence = append(dec.MissingEvidence, "extended_posix_acl_uncollected:"+target.Path)
-		dec.Reason = "extended POSIX ACL is present on target but entries were not collected"
+		if target.ExtendedACLPresent {
+			dec.MissingEvidence = append(dec.MissingEvidence, "extended_posix_acl_uncollected:"+target.Path)
+			dec.Reason = "extended POSIX ACL is present on target but entries were not collected"
+		} else {
+			dec.MissingEvidence = append(dec.MissingEvidence, "posix_acl_presence_unknown:"+target.Path)
+			dec.Reason = "POSIX ACL presence on target was not verified (collection incomplete or denied)"
+		}
 		return dec
 	}
 
@@ -969,20 +984,50 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	return dec
 }
 
-// ParseIDMap parses /proc/<pid>/uid_map or gid_map text into structured IDMappings.
-func ParseIDMap(raw string) []IDMapping {
+// ParseIDMapStrict parses and validates /proc/<pid>/uid_map or gid_map text,
+// rejecting malformed lines, zero-length extents, uint32 range overflows, and
+// overlapping inside ID ranges.
+func ParseIDMapStrict(raw string) ([]IDMapping, error) {
 	var out []IDMapping
 	for _, line := range strings.Split(raw, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
+		s := strings.TrimSpace(line)
+		if s == "" {
 			continue
 		}
-		var in, outID, length uint32
-		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &in, &outID, &length); err == nil {
-			out = append(out, IDMapping{InsideID: in, OutsideID: outID, Length: length})
+		fields := strings.Fields(s)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("malformed id_map line %q", s)
 		}
+		var in, outID, length uint64
+		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &in, &outID, &length); err != nil {
+			return nil, fmt.Errorf("invalid numeric id_map line %q: %w", s, err)
+		}
+		const maxU32 = uint64(^uint32(0))
+		if length == 0 || in > maxU32 || outID > maxU32 || length > maxU32+1 || in+length > maxU32+1 || outID+length > maxU32+1 {
+			return nil, fmt.Errorf("id_map range overflow or zero length in %q", s)
+		}
+		m := IDMapping{InsideID: uint32(in), OutsideID: uint32(outID), Length: uint32(length)}
+		// Check for overlapping inside ranges.
+		for _, prev := range out {
+			pStart, pEnd := uint64(prev.InsideID), uint64(prev.InsideID)+uint64(prev.Length)
+			cStart, cEnd := uint64(m.InsideID), uint64(m.InsideID)+uint64(m.Length)
+			if pStart < cEnd && cStart < pEnd {
+				return nil, fmt.Errorf("overlapping id_map inside ranges: %+v vs %+v", prev, m)
+			}
+		}
+		out = append(out, m)
 	}
-	return out
+	return out, nil
+}
+
+// ParseIDMap parses /proc/<pid>/uid_map or gid_map text into structured IDMappings,
+// returning nil if the mapping is malformed or invalid.
+func ParseIDMap(raw string) []IDMapping {
+	m, err := ParseIDMapStrict(raw)
+	if err != nil {
+		return nil
+	}
+	return m
 }
 
 // NonRootWritableAncestor checks whether any ancestor directory of targetPath is

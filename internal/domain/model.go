@@ -227,9 +227,20 @@ type Edge struct {
 	Derivation string   `json:"derivation,omitempty"` // observed, derived, conditional, unknown
 	Evidence   []string `json:"evidence"`
 }
+// GraphStats explicitly surfaces bounded graph construction completeness and
+// truncation so bounded edge/candidate caps never imply complete coverage.
+type GraphStats struct {
+	AuthzCandidates     int  `json:"authz_candidates"`
+	AuthzEvaluated      int  `json:"authz_evaluated"`
+	AuthzOmitted        int  `json:"authz_omitted,omitempty"`
+	AuthzEdgesTruncated bool `json:"authz_edges_truncated,omitempty"`
+	Cancelled           bool `json:"cancelled,omitempty"`
+}
+
 type Graph struct {
-	Nodes []Node `json:"nodes"`
-	Edges []Edge `json:"edges"`
+	Nodes []Node      `json:"nodes"`
+	Edges []Edge      `json:"edges"`
+	Stats *GraphStats `json:"stats,omitempty"`
 }
 type Factor struct {
 	Name         string `json:"name"`

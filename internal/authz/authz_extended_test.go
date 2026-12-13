@@ -207,3 +207,44 @@ func FuzzParsePOSIXACLXattr(f *testing.F) {
 		_, _ = ParsePOSIXACLXattr(data, false)
 	})
 }
+
+func TestFSGIDvsEGIDConservativeCapScopeUnknownACLAndStrictIDMap(t *testing.T) {
+	// 1. FSGID differs from EGID: Linux VFS checks fsgid, NOT egid!
+	sDiffGID := Subject{
+		EffectiveUID: 1000, FSUID: 1000, HasFSUID: true,
+		EffectiveGID: 2000, // EGID is group 2000 (file's group)
+		FSGID:        3000, // FSGID is group 3000 (NOT file's group!)
+		HasFSGID:     true,
+	}
+	if sDiffGID.InGroup(2000) {
+		t.Fatal("CRITICAL: InGroup() must check FSGID (3000), not EGID (2000), when HasFSGID is true")
+	}
+	if !sDiffGID.InGroup(3000) {
+		t.Fatal("InGroup() must match FSGID (3000)")
+	}
+
+	// 2. Empty namespace identifier with CAP_DAC_OVERRIDE MUST yield OutcomeUnknown (not Allow!)
+	noNS := Subject{EffectiveUID: 0, FSUID: 0, HasFSUID: true, CapEffective: uint64(1) << CapDACOverride}
+	if out := noNS.HasCapabilityForResource(CapDACOverride, ""); out != OutcomeUnknown {
+		t.Fatalf("empty UserNamespace/UIDMap must yield OutcomeUnknown for capability scope, got %s", out)
+	}
+
+	// 3. Unknown ACL presence (ACLKnown=false, ExtendedACLPresent=false) MUST yield OutcomeUnknown for non-owner!
+	dirRoot := FileMeta{Path: "/", IsDir: true, Mode: 0o0755, UID: 0, GID: 0, ACLKnown: true}
+	unknownACL := FileMeta{Path: "/mystery", Mode: 0o0644, UID: 0, GID: 0, ACLKnown: false, ExtendedACLPresent: false}
+	alice := Subject{EffectiveUID: 1000, FSUID: 1000, HasFSUID: true, EffectiveGID: 1000, FSGID: 1000, HasFSGID: true}
+	if d := CanRead(alice, unknownACL, []FileMeta{dirRoot}); d.Outcome != OutcomeUnknown {
+		t.Fatalf("unknown ACL presence must return OutcomeUnknown instead of falling back to mode bits, got %+v", d)
+	}
+
+	// 4. ParseIDMapStrict rejects overflow, zero length, and overlapping ranges
+	if _, err := ParseIDMapStrict("0 0 0\n"); err == nil {
+		t.Error("expected zero-length id_map rejected")
+	}
+	if _, err := ParseIDMapStrict("4294967290 0 100\n"); err == nil {
+		t.Error("expected uint32 overflow id_map rejected")
+	}
+	if _, err := ParseIDMapStrict("0 1000 100\n50 2000 100\n"); err == nil {
+		t.Error("expected overlapping inside range id_map rejected")
+	}
+}

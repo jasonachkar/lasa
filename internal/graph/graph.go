@@ -2,6 +2,7 @@
 package graph
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"sort"
@@ -109,11 +110,20 @@ func (g *Index) Export() domain.Graph {
 	return out
 }
 func Build(s *domain.Snapshot) (*Index, error) {
+	return BuildContext(context.Background(), s)
+}
+
+// BuildContext constructs the provenance-backed security trust graph with
+// context cancellation, namespace-scoped resource identities, MAC-aware
+// effective authorization edges, and explicit truncation statistics.
+func BuildContext(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 	g := New()
 	g.AddNode(domain.Node{ID: s.Host.ID, StableID: s.Host.ID, Kind: "host", Label: "visible Linux host scope"})
 	facts := map[string]map[string][]domain.Observation{}
 	known := map[string]bool{}
 	positions := map[string]int{}
+	hostMACSystem, hostMACState := "", ""
+	var hostMACEvIDs []string
 	for pos, o := range s.Observations {
 		positions[o.ID] = pos
 		known[o.ID] = true
@@ -121,6 +131,17 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			facts[o.Subject] = map[string][]domain.Observation{}
 		}
 		facts[o.Subject][o.Key] = append(facts[o.Subject][o.Key], o)
+		if o.State == domain.Observed {
+			if o.Key == "mac.selinux_mode" && strings.EqualFold(strings.TrimSpace(o.Value), "enforcing") {
+				hostMACSystem = "selinux"
+				hostMACState = "enforcing"
+				hostMACEvIDs = append(hostMACEvIDs, o.ID)
+			} else if o.Key == "mac.apparmor_enabled" && (o.Value == "1" || strings.EqualFold(o.Value, "true")) && hostMACState == "" {
+				hostMACSystem = "apparmor"
+				hostMACState = "enforcing"
+				hostMACEvIDs = append(hostMACEvIDs, o.ID)
+			}
+		}
 	}
 	refs := func(subject, key string) []string {
 		var ids []string
@@ -167,17 +188,22 @@ func Build(s *domain.Snapshot) (*Index, error) {
 	}
 
 	files := map[string]domain.File{}
+	filesByPath := map[string]domain.File{}
 	fileMetas := map[string]authz.FileMeta{}
 	for _, f := range s.Files {
 		clean := filepath.Clean(f.Path)
-		files[clean] = f
+		scopedKey := nsPathKey(f.MountNamespace, clean)
+		files[scopedKey] = f
+		if _, exists := filesByPath[clean]; !exists {
+			filesByPath[clean] = f
+		}
 		nodeKind := "file"
 		if f.Kind == "directory" || (f.Mode&0o170000 == 0o040000) {
 			nodeKind = "directory"
 		}
-		g.AddNode(domain.Node{ID: f.ID, StableID: domain.Hash(s.Host.ID, clean), Kind: nodeKind, Label: clean})
+		g.AddNode(domain.Node{ID: f.ID, StableID: domain.Hash(s.Host.ID, f.MountNamespace, clean), Kind: nodeKind, Label: clean})
 		meta := buildAuthzFileMeta(f, s.Mounts)
-		fileMetas[clean] = meta
+		fileMetas[scopedKey] = meta
 		// Record ownedBy edge to the owning UID identity node when file metadata is observed.
 		if fRefs := refs(f.ID, "file.metadata"); len(fRefs) > 0 {
 			ownerID := domain.Hash(s.Host.UserNamespace, strconv.FormatUint(uint64(f.UID), 10))
@@ -189,7 +215,7 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			if meta.Mount != nil && (meta.Mount.ReadOnly || meta.Mount.NoExec || meta.Mount.NoSUID || meta.Mount.NoDev) {
 				for _, m := range s.Mounts {
 					if m.Target == meta.Mount.Target && (meta.Mount.Namespace == "" || m.Namespace == meta.Mount.Namespace) {
-						g.AddNode(domain.Node{ID: m.ID, StableID: domain.Hash(s.Host.ID, m.Target, m.Source), Kind: "mount", Label: m.Target})
+						g.AddNode(domain.Node{ID: m.ID, StableID: domain.Hash(s.Host.ID, m.Namespace, m.Target, m.Source), Kind: "mount", Label: m.Target})
 						if mRefs := refs(m.ID, "mount.options"); len(mRefs) > 0 {
 							if err := typedEdge(f.ID, m.ID, EdgeRestrictedBy, DerivationObserved, append(fRefs, mRefs...)); err != nil {
 								return nil, err
@@ -202,7 +228,7 @@ func Build(s *domain.Snapshot) (*Index, error) {
 		}
 	}
 	for _, sock := range s.Sockets {
-		g.AddNode(domain.Node{ID: sock.ID, StableID: domain.Hash(s.Host.ID, sock.Protocol, sock.Address, strconv.Itoa(int(sock.Port))), Kind: "socket", Label: sock.Protocol + " " + sock.Address + ":" + strconv.Itoa(int(sock.Port))})
+		g.AddNode(domain.Node{ID: sock.ID, StableID: domain.Hash(s.Host.ID, sock.Namespace, sock.Protocol, sock.Address, strconv.Itoa(int(sock.Port))), Kind: "socket", Label: sock.Protocol + " " + sock.Address + ":" + strconv.Itoa(int(sock.Port))})
 	}
 	for _, iface := range s.Interfaces {
 		g.AddNode(domain.Node{ID: iface.ID, StableID: domain.Hash(s.Host.ID, "iface", iface.Name), Kind: "interface", Label: iface.Name})
@@ -256,20 +282,34 @@ func Build(s *domain.Snapshot) (*Index, error) {
 		}
 	}
 
-	// Collect candidate sensitive/executable files for bounded authz edge derivation.
-	var authzTargets []domain.File
+	// Collect candidate sensitive/executable files deterministically and track explicit completeness stats.
+	var allCandidates []domain.File
 	for _, f := range s.Files {
 		if f.Kind == "sudoers" || f.Kind == "service_config" || f.Kind == "authorized_keys" || f.Kind == "cron" || f.Kind == "pam" || f.Kind == "runtime_socket" || f.Mode&0o111 != 0 {
-			authzTargets = append(authzTargets, f)
-		}
-		if len(authzTargets) >= 128 {
-			break
+			allCandidates = append(allCandidates, f)
 		}
 	}
+	sort.Slice(allCandidates, func(i, j int) bool {
+		if allCandidates[i].Path != allCandidates[j].Path {
+			return allCandidates[i].Path < allCandidates[j].Path
+		}
+		return allCandidates[i].MountNamespace < allCandidates[j].MountNamespace
+	})
+	stats := &domain.GraphStats{AuthzCandidates: len(allCandidates)}
+	authzTargets := allCandidates
+	if len(authzTargets) > 128 {
+		stats.AuthzOmitted = len(authzTargets) - 128
+		authzTargets = authzTargets[:128]
+	}
+	stats.AuthzEvaluated = len(authzTargets)
 	authzEdgesAdded := 0
 	const maxAuthzEdges = 2048
 
 	for _, p := range s.Processes {
+		if ctx.Err() != nil {
+			stats.Cancelled = true
+			break
+		}
 		g.AddNode(domain.Node{ID: p.ID, StableID: p.StableID, Kind: "process", Label: p.Executable})
 		id := domain.Hash(p.Namespaces["user"], strconv.FormatUint(uint64(p.Identity.UID[1]), 10))
 		g.AddNode(domain.Node{ID: id, StableID: id, Kind: "identity", Label: "euid " + strconv.FormatUint(uint64(p.Identity.UID[1]), 10)})
@@ -378,7 +418,7 @@ func Build(s *domain.Snapshot) (*Index, error) {
 				}
 			}
 		}
-		if f, ok := files[p.Executable]; ok {
+		if f, ok := files[nsPathKey(p.Namespaces["mnt"], filepath.Clean(p.Executable))]; ok || func() bool { f, ok = filesByPath[filepath.Clean(p.Executable)]; return ok }() {
 			ids := append(refs(p.ID, "process.executable_inode"), refs(f.ID, "file.metadata")...)
 			if p.ExecutableInode == f.Inode && p.ExecutableDevice == f.Device && p.ExecutableInode != 0 {
 				if e := edge(p.ID, f.ID, "EXECUTES", ids); e != nil {
@@ -397,22 +437,33 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			}
 		}
 
-		// Derive effective authorization edges (canRead, canWrite, canExecute) via internal/authz.
+		// Derive effective authorization edges (canRead, canWrite, canExecute) via internal/authz,
+		// incorporating MAC confinement and complete ancestor/mount evidence references.
 		// Never emit a confirmed edge from incomplete metadata!
-		if authzEdgesAdded < maxAuthzEdges && len(authzTargets) > 0 && len(euidRefs) > 0 {
-			subj := buildAuthzSubject(p, s.Host.UserNamespace)
+		if len(authzTargets) > 0 && len(euidRefs) > 0 {
+			subj := buildAuthzSubject(p, s.Host.UserNamespace, hostMACSystem, hostMACState)
 			for _, tf := range authzTargets {
 				if authzEdgesAdded >= maxAuthzEdges {
+					stats.AuthzEdgesTruncated = true
 					break
 				}
+				if tf.MountNamespace != "" && p.Namespaces["mnt"] != "" && tf.MountNamespace != p.Namespaces["mnt"] {
+					continue
+				}
 				cleanPath := filepath.Clean(tf.Path)
-				meta := fileMetas[cleanPath]
-				ancs := ancestorsForFile(cleanPath, fileMetas)
+				meta := fileMetas[nsPathKey(tf.MountNamespace, cleanPath)]
+				ancs, ancKeys := ancestorsForFileScoped(tf.MountNamespace, cleanPath, fileMetas)
 				fRefs := refs(tf.ID, "file.metadata")
 				if len(fRefs) == 0 {
 					continue
 				}
 				evIDs := append(append([]string(nil), euidRefs...), fRefs...)
+				for _, ak := range ancKeys {
+					if af, ok := files[ak]; ok {
+						evIDs = append(evIDs, refs(af.ID, "file.metadata")...)
+					}
+				}
+				evIDs = append(evIDs, hostMACEvIDs...)
 				wDec := authz.CanWrite(subj, meta, ancs)
 				if wDec.Outcome == authz.OutcomeAllow || wDec.Outcome == authz.OutcomeConditional {
 					deriv := DerivationDerived
@@ -494,25 +545,29 @@ func Build(s *domain.Snapshot) (*Index, error) {
 	}
 
 	// Evaluate unsafe writable parent directories using authz.NonRootWritableAncestor
-	// instead of raw mode bitmask heuristics.
+	// scoped to each file's mount namespace.
 	for _, f := range s.Files {
 		clean := filepath.Clean(f.Path)
-		ancs := ancestorsForFile(clean, fileMetas)
+		ancs, ancKeys := ancestorsForFileScoped(f.MountNamespace, clean, fileMetas)
 		writableAncs := authz.NonRootWritableAncestor(clean, ancs)
 		var ids []string
 		for _, ap := range writableAncs {
-			if pf, ok := files[ap]; ok {
+			if pf, ok := files[nsPathKey(f.MountNamespace, ap)]; ok {
 				ids = append(ids, refs(pf.ID, "file.metadata")...)
+			} else if pf2, ok2 := filesByPath[ap]; ok2 {
+				ids = append(ids, refs(pf2.ID, "file.metadata")...)
 			}
 		}
-		// Only classify unsafe_parent=false as Observed when ALL ancestor directories were collected!
 		allAncestorsKnown := true
 		for cur := filepath.Dir(clean); cur != "/" && cur != "."; cur = filepath.Dir(cur) {
-			if _, ok := fileMetas[cur]; !ok {
-				allAncestorsKnown = false
-				break
+			if _, ok := fileMetas[nsPathKey(f.MountNamespace, cur)]; !ok {
+				if _, ok2 := fileMetas[nsPathKey("", cur)]; !ok2 {
+					allAncestorsKnown = false
+					break
+				}
 			}
 		}
+		_ = ancKeys
 		writableParent := len(writableAncs) > 0
 		st := domain.Unknown
 		if writableParent {
@@ -523,7 +578,9 @@ func Build(s *domain.Snapshot) (*Index, error) {
 		}
 		derived(f.ID, "file.unsafe_parent", writableParent, st, ids)
 	}
-	s.Graph = g.Export()
+	exported := g.Export()
+	exported.Stats = stats
+	s.Graph = exported
 	return g, nil
 }
 func state(ok bool) domain.State {

@@ -207,8 +207,10 @@ func buildAuthzFileMeta(f domain.File, mounts []domain.Mount) authz.FileMeta {
 	return meta
 }
 
-// buildAuthzSubject constructs an authz.Subject from a collected domain.Process.
-func buildAuthzSubject(p domain.Process, initialUserNS string) authz.Subject {
+// buildAuthzSubject constructs an authz.Subject from a collected domain.Process
+// plus observed MAC confinement context from the host snapshot so enforcing
+// SELinux/AppArmor makes DAC-permitted access Conditional rather than unconditional.
+func buildAuthzSubject(p domain.Process, initialUserNS string, hostMACSystem, hostMACState string) authz.Subject {
 	s := authz.Subject{
 		RealUID:           p.Identity.UID[0],
 		EffectiveUID:      p.Identity.UID[1],
@@ -226,6 +228,8 @@ func buildAuthzSubject(p domain.Process, initialUserNS string) authz.Subject {
 		MountNamespace:    p.Namespaces["mnt"],
 		UIDMap:            authz.ParseIDMap(p.Identity.UIDMap),
 		GIDMap:            authz.ParseIDMap(p.Identity.GIDMap),
+		MACSystem:         hostMACSystem,
+		MACState:          hostMACState,
 	}
 	if v, ok := p.Capabilities["CapEff"]; ok {
 		s.CapEffective = v
@@ -241,13 +245,26 @@ func buildAuthzSubject(p domain.Process, initialUserNS string) authz.Subject {
 	return s
 }
 
-func ancestorsForFile(targetPath string, allMeta map[string]authz.FileMeta) []authz.FileMeta {
+func nsPathKey(mntNS, cleanPath string) string {
+	return mntNS + "\x00" + cleanPath
+}
+
+func ancestorsForFileScoped(mntNS, targetPath string, allMeta map[string]authz.FileMeta) ([]authz.FileMeta, []string) {
 	clean := filepath.Clean(targetPath)
 	var out []authz.FileMeta
+	var keys []string
 	cur := filepath.Dir(clean)
 	for {
-		if m, ok := allMeta[cur]; ok {
+		k := nsPathKey(mntNS, cur)
+		if m, ok := allMeta[k]; ok {
 			out = append(out, m)
+			keys = append(keys, k)
+		} else if mntNS != "" {
+			// Fallback to unscoped root metadata only if mount-namespace-specific entry wasn't tagged.
+			if m2, ok2 := allMeta[nsPathKey("", cur)]; ok2 {
+				out = append(out, m2)
+				keys = append(keys, nsPathKey("", cur))
+			}
 		}
 		if cur == "/" || cur == "." {
 			break
@@ -258,5 +275,5 @@ func ancestorsForFile(targetPath string, allMeta map[string]authz.FileMeta) []au
 		}
 		cur = next
 	}
-	return out
+	return out, keys
 }

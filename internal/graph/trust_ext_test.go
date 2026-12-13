@@ -146,3 +146,64 @@ func TestGraphDenseStressAndCancellation(t *testing.T) {
 		t.Fatalf("expected Cancelled=true and Truncated=true on cancelled context, got %+v", cRes)
 	}
 }
+
+func TestGraphEnforcingMACConditionalEdgesAndMountNamespaceIsolation(t *testing.T) {
+	now := time.Now().UTC()
+	hostID := "host-mac"
+	pID := "proc-1"
+	dirRoot1 := domain.File{ID: "r1", Path: "/", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", MountNamespace: "mnt:[1]", ACL: domain.NotObserved}
+	dirOpt1 := domain.File{ID: "o1", Path: "/opt", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", MountNamespace: "mnt:[1]", ACL: domain.NotObserved}
+	fSameNS := domain.File{ID: "f1", Path: "/opt/app.conf", Mode: 0o100666, UID: 0, GID: 0, Kind: "service_config", MountNamespace: "mnt:[1]", ACL: domain.NotObserved}
+	fOtherNS := domain.File{ID: "f2", Path: "/opt/app.conf", Mode: 0o100666, UID: 0, GID: 0, Kind: "service_config", MountNamespace: "mnt:[2]", ACL: domain.NotObserved}
+
+	macObs := domain.Fact(hostID, "mac.selinux_mode", "enforcing", "/sys/fs/selinux/enforce", "mac", domain.Observed, now)
+	snap := &domain.Snapshot{
+		Host:      domain.Host{ID: hostID, UserNamespace: "user:[4026531837]"},
+		Completed: now,
+		Processes: []domain.Process{
+			{
+				ID: pID, StableID: "s-1", PID: 10, Name: "app", Executable: "/usr/bin/app",
+				Identity:   domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}, GID: [4]uint32{1000, 1000, 1000, 1000}},
+				Namespaces: map[string]string{"user": "user:[4026531837]", "mnt": "mnt:[1]"},
+			},
+		},
+		Files: []domain.File{dirRoot1, dirOpt1, fSameNS, fOtherNS},
+		Observations: []domain.Observation{
+			macObs,
+			domain.Fact(pID, "identity.euid", "1000", "/proc/10/status", "process", domain.Observed, now),
+			domain.Fact(pID, "namespace.user", "user:[4026531837]", "/proc/10/ns/user", "process", domain.Observed, now),
+			domain.Fact(pID, "namespace.mnt", "mnt:[1]", "/proc/10/ns/mnt", "process", domain.Observed, now),
+			domain.Fact(dirRoot1.ID, "file.metadata", "mode=0755", "/", "filesystem", domain.Observed, now),
+			domain.Fact(dirOpt1.ID, "file.metadata", "mode=0755", "/opt", "filesystem", domain.Observed, now),
+			domain.Fact(fSameNS.ID, "file.metadata", "mode=0666", "/opt/app.conf", "filesystem", domain.Observed, now),
+			domain.Fact(fOtherNS.ID, "file.metadata", "mode=0666", "/opt/app.conf", "filesystem", domain.Observed, now),
+		},
+	}
+
+	if _, err := Build(snap); err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	foundSameCond := false
+	foundOther := false
+	for _, e := range snap.Graph.Edges {
+		if e.From == pID && e.To == fSameNS.ID && e.Type == EdgeCanWrite {
+			if e.Derivation != DerivationConditional {
+				t.Errorf("enforcing SELinux must mark canWrite edge Conditional, got %q", e.Derivation)
+			}
+			// Must include ancestor & MAC evidence IDs (more than just euid + target)!
+			if len(e.Evidence) < 4 {
+				t.Errorf("expected full prerequisite evidence (euid+target+ancestors+MAC), got %v", e.Evidence)
+			}
+			foundSameCond = true
+		}
+		if e.From == pID && e.To == fOtherNS.ID && e.Type == EdgeCanWrite {
+			foundOther = true
+		}
+	}
+	if !foundSameCond {
+		t.Error("expected Conditional canWrite edge in matching mount namespace under enforcing SELinux")
+	}
+	if foundOther {
+		t.Error("CRITICAL: cross-mount-namespace canWrite edge emitted across mnt:[1] -> mnt:[2]!")
+	}
+}
