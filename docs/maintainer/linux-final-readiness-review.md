@@ -1,6 +1,6 @@
 # LASA — Final Independent Linux Security Audit & Readiness Review
 
-Verified code commit: _(pending push of authenticated-payload-binding fix; see §0)_  
+Verified code commit: `29ed918a7ec5bd7c0a8a542cc85af1fc1186184b`  
 Prior resource-state commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
 Independently reviewed baseline for this pass: `6014ab8975d0762c3ec33743961dd4affc7d10c5`  
 Stabilization range (post-`2770610`): `277061005a2b94692c369a212428908ce644f3ef..2169296cc996e677a5547b518e58d9e967dfb424` (`bc1273c`, `ca22615`, `dc66d86`, `5cd1c50`, `4e0cb1a`, `f2b3b4e`, `5f760cd`, `7007f30`, `f959e5c`, `2169296`) plus follow-on resource-state/provenance work  

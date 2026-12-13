@@ -2,6 +2,7 @@
 
 Branch: `features/linux-production-readiness` ([PR #63](https://github.com/jasonachkar/lasa/pull/63))  
 Independently reviewed baseline: `6014ab8975d0762c3ec33743961dd4affc7d10c5`  
+Implementation commit: `29ed918a7ec5bd7c0a8a542cc85af1fc1186184b`  
 Prior implementation commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
 
 Trust-model boundary: Ed25519 local evidence establishes signer identity against an independently configured trust store. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay without independent freshness/state.
