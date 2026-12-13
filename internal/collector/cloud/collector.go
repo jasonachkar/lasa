@@ -76,8 +76,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			sshPWAuth := strings.Contains(low, "ssh_pwauth: true") || strings.Contains(low, "ssh_pwauth: 1")
 			disableRootFalse := strings.Contains(low, "disable_root: false") || strings.Contains(low, "disable_root: 0")
 			fact("cloud.cloud_init_insecure_ssh", bool01(sshPWAuth || disableRootFalse), "/etc/cloud/cloud.cfg", domain.Observed)
-			nopasswd := strings.Contains(low, "nopasswd:all")
-			fact("cloud.cloud_init_nopasswd_sudo", bool01(nopasswd), "/etc/cloud/cloud.cfg", domain.Observed)
+			unrestrictedSudo := strings.Contains(low, "nopasswd:all")
+			fact("cloud.cloud_init_nopasswd_sudo", bool01(unrestrictedSudo), "/etc/cloud/cloud.cfg", domain.Observed)
 		} else {
 			b.Coverage.Successful++
 		}

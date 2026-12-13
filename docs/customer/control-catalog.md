@@ -347,7 +347,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WKL-013` | `medium` | `server`, `hardened` | Caddy preserves automatic HTTPS enforcement | `workload.caddy.auto_https_off = 0` |
 | `LASA-WKL-014` | `high` | `server`, `hardened` | HAProxy stats interface requires authentication | `workload.haproxy.unauth_stats = 0` |
 | `LASA-WKL-015` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Traefik disables insecure unauthenticated dashboard/API mode | `workload.traefik.api_insecure = 0` |
-| `LASA-WKL-016` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | PostgreSQL pg_hba.conf prohibits passwordless network 'trust' authentication | `workload.postgresql.host_trust_auth = 0` |
+| `LASA-WKL-016` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | PostgreSQL pg_hba.conf prohibits unauthenticated network 'trust' logins | `workload.postgresql.host_trust_auth = 0` |
 | `LASA-WKL-017` | `high` | `server`, `hardened` | PostgreSQL enables TLS encryption (ssl != off) | `workload.postgresql.ssl_off = 0` |
 | `LASA-WKL-018` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | MySQL/MariaDB prohibits skip-grant-tables authentication bypass | `workload.mysql.skip_grant_tables = 0` |
 | `LASA-WKL-019` | `high` | `server`, `hardened` | MySQL/MariaDB does not bind indiscriminately to 0.0.0.0 | `workload.mysql.public_bind = 0` |
