@@ -142,21 +142,25 @@ func remediateCommand() *cobra.Command {
 	_ = applyCmd.MarkFlagRequired("plan")
 
 	// Subcommand: lasa remediate verify
-	var beforePath, afterPath, verifyPlanPath, verifyActionID, controlID, verifyOut string
+	var beforePath, afterPath, verifyPlanPath, verifyActionID, verifyJournalPath, controlID, verifyOut string
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify planned remediation operations or run historical control posture comparisons (read-only)",
-		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to verify an original remediation plan's targeted actions against its originating before snapshot (matching snapshot_scan_id, chronology, execution scope, and target_resource_id), or omit --plan for a general historical control-level posture comparison. Snapshot comparison verifies observed state transitions and does not prove LASA executed the change.",
+		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to strictly verify an original remediation plan's targeted actions (enforcing chronology, snapshot_scan_id, execution scope, canonical policy fingerprint, and exact resource identity), optionally adding --journal to correlate against a local execution journal. Omit --plan for a general historical control-level posture comparison.",
 		Example: "  lasa remediate verify --plan plan.json --before before.json --after after.json\n" +
+			"  lasa remediate verify --plan plan.json --journal journal.json --before before.json --after after.json\n" +
 			"  lasa remediate verify --plan plan.json --action REM-DIR-1234abcd --before before.json --after after.json\n" +
 			"  lasa remediate verify --before before.json --after after.json --control LASA-FS-004",
 		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if verifyPlanPath != "" && controlID != "" {
-				return failure("CONFIG_INVALID", "validate", "--control", fmt.Errorf("--plan (exact resource-action verification) and --control (aggregate control verification) cannot be combined; use --action with --plan"))
+				return failure("CONFIG_INVALID", "validate", "--control", fmt.Errorf("--plan (strict plan verification) and --control (historical control comparison) cannot be combined; use --action with --plan"))
 			}
 			if verifyActionID != "" && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--action", fmt.Errorf("--action requires --plan"))
+			}
+			if verifyJournalPath != "" && verifyPlanPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--journal", fmt.Errorf("--journal requires --plan"))
 			}
 			before, err := readReport(c, beforePath)
 			if err != nil {
@@ -172,7 +176,10 @@ func remediateCommand() *cobra.Command {
 				if perr != nil {
 					return failure("REMEDIATION_REJECTED", "load_plan", verifyPlanPath, perr)
 				}
-				planResults, verr := remediation.VerifyPlan(&before, &after, plan, verifyActionID)
+				planResults, verr := remediation.VerifyPlanWithOptions(&before, &after, plan, remediation.VerifyOptions{
+					ActionFilter: verifyActionID,
+					JournalPath:  verifyJournalPath,
+				})
 				if verr != nil {
 					return failure("CONFIG_INVALID", "verify_plan", verifyActionID, verr)
 				}
@@ -197,11 +204,12 @@ func remediateCommand() *cobra.Command {
 			return write(c, append(raw, '\n'), verifyOut)
 		},
 	}
-	verifyCmd.Flags().StringVar(&verifyPlanPath, "plan", "", "approved lasa.remediation-plan/v1 JSON plan for exact resource-specific verification")
+	verifyCmd.Flags().StringVar(&verifyPlanPath, "plan", "", "approved lasa.remediation-plan/v1 JSON plan for strict resource-specific verification")
 	verifyCmd.Flags().StringVar(&verifyActionID, "action", "", "optional specific action ID inside --plan to verify")
+	verifyCmd.Flags().StringVar(&verifyJournalPath, "journal", "", "optional read-only lasa.remediation-journal/v1 JSON path for local execution correlation")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
-	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for aggregate control-level verification (without --plan)")
+	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for historical control-level comparison (without --plan)")
 	verifyCmd.Flags().StringVar(&verifyOut, "output", "", "private atomic JSON destination")
 	_ = verifyCmd.MarkFlagRequired("before")
 	_ = verifyCmd.MarkFlagRequired("after")

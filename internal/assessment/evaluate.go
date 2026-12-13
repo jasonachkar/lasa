@@ -1,6 +1,9 @@
 package assessment
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,6 +11,9 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
+
+// PolicyFingerprintVersion versions the canonical policy fingerprint schema.
+const PolicyFingerprintVersion = "lasa.policy-fp/v1"
 
 // Options configures control evaluation and baseline scoring.
 type Options struct {
@@ -199,8 +205,135 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	assessment := ComputeAssessment(effectiveName, autoDetected, results)
+	assessment.PolicyFingerprintVersion = PolicyFingerprintVersion
+	assessment.PolicyFingerprint = ComputePolicyFingerprint(baseline, effectiveName, opts.Policy, specs, now)
 	assessment.AssuranceMetrics = computeAssuranceMetrics(snap, results, obs)
 	return results, assessment, findings
+}
+
+type canonicalPolicyControl struct {
+	ID                string `json:"id"`
+	Version           string `json:"version"`
+	Mandatory         bool   `json:"mandatory"`
+	Excluded          bool   `json:"excluded,omitempty"`
+	ExclusionReason   string `json:"exclusion_reason,omitempty"`
+	RequiredAssurance string `json:"required_assurance,omitempty"`
+}
+
+type canonicalPolicyDoc struct {
+	Version           string                   `json:"version"`
+	BaseBaseline      string                   `json:"base_baseline"`
+	EffectiveName     string                   `json:"effective_name"`
+	PolicyAPIVersion  string                   `json:"policy_api_version"`
+	Overlays          []string                 `json:"overlays,omitempty"`
+	MinAssurance      string                   `json:"min_assurance,omitempty"`
+	MaxFreshnessHours int                      `json:"max_freshness_hours,omitempty"`
+	Controls          []canonicalPolicyControl `json:"controls"`
+}
+
+// ComputePolicyFingerprint produces a deterministic, versioned SHA-256
+// fingerprint covering the effective baseline, policy version, overlays,
+// mandatory controls, required assurance levels, active exceptions, and
+// freshness settings at evalTime. Two assessments with the same baseline name
+// but different effective policy rules produce distinct fingerprints.
+func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile, specs []ControlSpec, evalTime time.Time) string {
+	if len(specs) == 0 {
+		specs = Catalog()
+	}
+	if evalTime.IsZero() {
+		evalTime = time.Now().UTC()
+	}
+	reqOverride := map[string]bool{}
+	optOverride := map[string]bool{}
+	exclOverride := map[string]string{}
+	apiVersion := "builtin/v1"
+	var overlays []string
+	minAssurance := ""
+	maxFreshness := 0
+
+	if policy != nil {
+		if strings.TrimSpace(policy.APIVersion) != "" {
+			apiVersion = strings.TrimSpace(policy.APIVersion)
+		}
+		seenOv := map[string]bool{}
+		for _, ov := range policy.Overlays {
+			norm := strings.ToLower(strings.TrimSpace(ov))
+			if norm == "" || seenOv[norm] {
+				continue
+			}
+			seenOv[norm] = true
+			overlays = append(overlays, norm)
+			for _, id := range NamedOverlayControls[norm] {
+				reqOverride[id] = true
+			}
+		}
+		sort.Strings(overlays)
+		if lvl := ParseAssuranceLevel(policy.MinAssurance); lvl > 0 {
+			minAssurance = lvl.String()
+		}
+		maxFreshness = policy.MaxFreshnessHours
+		for _, id := range policy.Require {
+			reqOverride[strings.ToUpper(strings.TrimSpace(id))] = true
+		}
+		for _, id := range policy.Optional {
+			optOverride[strings.ToUpper(strings.TrimSpace(id))] = true
+		}
+		for _, ex := range policy.Exclude {
+			id := strings.ToUpper(strings.TrimSpace(ex.ID))
+			if exp, hasExp, err := ParseExpiry(ex.Expires); err == nil && hasExp && evalTime.After(exp) {
+				continue
+			}
+			exclOverride[id] = strings.TrimSpace(ex.Reason)
+		}
+	}
+
+	controls := make([]canonicalPolicyControl, 0, len(specs))
+	for _, spec := range specs {
+		mandatory := spec.IsMandatory(baseline)
+		if reqOverride[spec.ID] {
+			mandatory = true
+		}
+		if optOverride[spec.ID] {
+			mandatory = false
+		}
+		exReason, excluded := exclOverride[spec.ID]
+		if excluded {
+			mandatory = false
+		}
+		reqAssurance := spec.RequiredAssurance
+		if policy != nil {
+			if pMin := policy.RequiredAssuranceLevel(spec.ID); pMin > reqAssurance {
+				reqAssurance = pMin
+			}
+		}
+		reqAssuranceStr := ""
+		if reqAssurance > 0 {
+			reqAssuranceStr = reqAssurance.String()
+		}
+		controls = append(controls, canonicalPolicyControl{
+			ID:                spec.ID,
+			Version:           spec.Version,
+			Mandatory:         mandatory,
+			Excluded:          excluded,
+			ExclusionReason:   exReason,
+			RequiredAssurance: reqAssuranceStr,
+		})
+	}
+	sort.Slice(controls, func(i, j int) bool { return controls[i].ID < controls[j].ID })
+
+	doc := canonicalPolicyDoc{
+		Version:           PolicyFingerprintVersion,
+		BaseBaseline:      baseline,
+		EffectiveName:     effectiveName,
+		PolicyAPIVersion:  apiVersion,
+		Overlays:          overlays,
+		MinAssurance:      minAssurance,
+		MaxFreshnessHours: maxFreshness,
+		Controls:          controls,
+	}
+	raw, _ := json.Marshal(doc)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
 }
 
 func obsByID(list []domain.Observation) map[string]domain.Observation {

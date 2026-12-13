@@ -118,23 +118,25 @@ type DomainSummary struct {
 // BaselineAssessment records the active security baseline, aggregate counts,
 // and strict security verdict.
 type BaselineAssessment struct {
-	Baseline          string            `json:"baseline"`
-	AutoDetected      bool              `json:"auto_detected"`
-	Verdict           Verdict           `json:"verdict"`
-	VerdictReason     string            `json:"verdict_reason"`
-	TotalControls     int               `json:"total_controls"`
-	MandatoryControls int               `json:"mandatory_controls"`
-	Passed            int               `json:"passed"`
-	Failed            int               `json:"failed"`
-	Unknown           int               `json:"unknown"`
-	NotApplicable     int               `json:"not_applicable"`
-	Errors            int               `json:"errors"`
-	NotAssessed       int               `json:"not_assessed"`
-	MandatoryFailed   int               `json:"mandatory_failed"`
-	MandatoryUnknown  int               `json:"mandatory_unknown"`
-	MandatoryErrors   int               `json:"mandatory_errors"`
-	DomainSummary     []DomainSummary   `json:"domain_summary,omitempty"`
-	AssuranceMetrics  *AssuranceMetrics `json:"assurance_metrics,omitempty"`
+	Baseline                 string            `json:"baseline"`
+	PolicyFingerprint        string            `json:"policy_fingerprint,omitempty"`
+	PolicyFingerprintVersion string            `json:"policy_fingerprint_version,omitempty"`
+	AutoDetected             bool              `json:"auto_detected"`
+	Verdict                  Verdict           `json:"verdict"`
+	VerdictReason            string            `json:"verdict_reason"`
+	TotalControls            int               `json:"total_controls"`
+	MandatoryControls        int               `json:"mandatory_controls"`
+	Passed                   int               `json:"passed"`
+	Failed                   int               `json:"failed"`
+	Unknown                  int               `json:"unknown"`
+	NotApplicable            int               `json:"not_applicable"`
+	Errors                   int               `json:"errors"`
+	NotAssessed              int               `json:"not_assessed"`
+	MandatoryFailed          int               `json:"mandatory_failed"`
+	MandatoryUnknown         int               `json:"mandatory_unknown"`
+	MandatoryErrors          int               `json:"mandatory_errors"`
+	DomainSummary            []DomainSummary   `json:"domain_summary,omitempty"`
+	AssuranceMetrics         *AssuranceMetrics `json:"assurance_metrics,omitempty"`
 }
 
 // Package represents one installed OS package collected via a read-only native

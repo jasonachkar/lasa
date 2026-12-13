@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/storage"
@@ -883,18 +884,33 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	tBefore := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
 	tPlan := tBefore.Add(1 * time.Minute)
+	tExec := tBefore.Add(3 * time.Minute)
 	tAfter := tBefore.Add(5 * time.Minute)
+	tNow := tBefore.Add(10 * time.Minute)
 	hostID := "host-plan-verify"
 	rid := domain.Hash(hostID, "file", "mnt:[10]", "7:1234", "/usr/local/bin")
+	policyFP := assessment.ComputePolicyFingerprint("server", "server", nil, nil, tBefore)
+	altPolicyFP := assessment.ComputePolicyFingerprint("server", "server", &assessment.PolicyFile{
+		APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server",
+		Require: []string{"LASA-KRN-021"},
+	}, nil, tBefore)
+	excPolicyFP := assessment.ComputePolicyFingerprint("server", "server", &assessment.PolicyFile{
+		APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server",
+		Exclude: []assessment.ExcludedEntry{{ID: "LASA-SSH-001", Reason: "approved exception", Expires: "2027-01-01"}},
+	}, nil, tBefore)
 
 	baseBefore := func() *domain.Snapshot {
 		return &domain.Snapshot{
 			ScanID: "scan-orig-01", Profile: "deep", Completed: tBefore,
 			Host: domain.Host{
-				ID: hostID, BootID: "boot-1",
+				ID: hostID, BootID: "boot-1", OS: "linux", Scope: "Host Linux scan",
 				MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
 			},
-			Assessment: &domain.BaselineAssessment{Baseline: "server"},
+			Platform: &domain.PlatformInfo{Environment: "native", DistroID: "ubuntu"},
+			Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
+			Assessment: &domain.BaselineAssessment{
+				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
+			},
 			ControlResults: []domain.ControlResult{{
 				ID: "LASA-FS-004", Status: domain.ControlFail,
 				ResourceOutcomes: []domain.ResourceOutcome{
@@ -907,10 +923,14 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 		return &domain.Snapshot{
 			ScanID: "scan-after-02", Profile: "deep", Completed: tAfter,
 			Host: domain.Host{
-				ID: hostID, BootID: "boot-1",
+				ID: hostID, BootID: "boot-1", OS: "linux", Scope: "Host Linux scan",
 				MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
 			},
-			Assessment: &domain.BaselineAssessment{Baseline: "server"},
+			Platform: &domain.PlatformInfo{Environment: "native", DistroID: "ubuntu"},
+			Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
+			Assessment: &domain.BaselineAssessment{
+				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
+			},
 			ControlResults: []domain.ControlResult{{
 				ID: "LASA-FS-004", Status: domain.ControlPass,
 				ResourceOutcomes: []domain.ResourceOutcome{
@@ -921,9 +941,10 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 	}
 	basePlan := func() Plan {
 		p := Plan{
-			Schema: PlanSchemaVersion, HostID: hostID, BootID: "boot-1",
+			Schema: PlanSchemaVersion, HostID: hostID, BootID: "boot-1", Platform: "linux",
 			MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
-			Profile: "deep", Baseline: "server",
+			Profile: "deep", CollectionScope: "Host Linux scan",
+			Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
 			SnapshotScanID: "scan-orig-01", SnapshotCompletedAt: tBefore,
 			CreatedAt: tPlan, ExpiresAt: tPlan.Add(24 * time.Hour),
 			Actions: []Action{{
@@ -932,48 +953,199 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 				ResourceType: "directory", Operation: OpChmodDir,
 				HasExpectedDevice: true, ExpectedDevice: 7,
 				HasExpectedInode: true, ExpectedInode: 1234,
-				Platform: "linux",
+				HasExpectedMountID: true, ExpectedMountID: 55,
+				HasExpectedMode: true, ExpectedBeforeMode: 0o777,
+				ProposedMode: 0o755,
+				Platform:     "linux",
 			}},
 		}
 		p.PlanDigest, _ = p.ComputeDigest()
 		return p
 	}
+	verifyOpts := VerifyOptions{Now: func() time.Time { return tNow }}
 
-	// 1. Valid plan + originating before snapshot + later compatible after snapshot -> VerifyFixed with explicit unproven provenance!
-	resOK, err := VerifyPlan(baseBefore(), baseAfter(), basePlan(), "")
+	// 1. Valid plan + originating before + compatible after -> VerifyFixed + ModePlannedOperation + unproven provenance.
+	resOK, err := VerifyPlanWithOptions(baseBefore(), baseAfter(), basePlan(), verifyOpts)
 	if err != nil || len(resOK) != 1 {
 		t.Fatalf("unexpected VerifyPlan error: %v %+v", err, resOK)
 	}
-	if resOK[0].Status != VerifyFixed || resOK[0].VerificationMode != "planned_operation" ||
-		resOK[0].ExecutionProvenance != "unproven_snapshot_comparison" ||
+	if resOK[0].Status != VerifyFixed || resOK[0].VerificationMode != ModePlannedOperation ||
+		resOK[0].ExecutionProvenance != ProvenanceUnprovenSnapshot ||
 		resOK[0].PlanDigest == "" || !strings.Contains(resOK[0].Detail, "does not prove LASA executed") {
 		t.Fatalf("unexpected valid VerifyPlan result: %+v", resOK[0])
 	}
 
-	// 2. Every snapshot-identity, chronology, scope, and resource-identity mismatch MUST yield VerifyIncomparable!
-	cases := []struct {
+	// 1b. Expired execution plan (ExpiresAt in the past) MUST STILL verify historically!
+	expiredPlan := basePlan()
+	expiredPlan.ExpiresAt = tPlan.Add(30 * time.Second) // already expired before tNow
+	expiredPlan.PlanDigest, _ = expiredPlan.ComputeDigest()
+	resExp, err := VerifyPlanWithOptions(baseBefore(), baseAfter(), expiredPlan, verifyOpts)
+	if err != nil || len(resExp) != 1 || resExp[0].Status != VerifyFixed {
+		t.Fatalf("expired execution plan must still be valid for historical verification, got err=%v res=%+v", err, resExp)
+	}
+
+	// 2. Strict chronology, scope, policy fingerprint, and resource-identity negative cases -> VerifyIncomparable!
+	incompCases := []struct {
 		name   string
 		mutate func(b, a *domain.Snapshot, p *Plan)
 	}{
+		{"missing_before_timestamp", func(b, _ *domain.Snapshot, _ *Plan) { b.Completed = time.Time{} }},
+		{"missing_after_timestamp", func(_, a *domain.Snapshot, _ *Plan) { a.Completed = time.Time{} }},
+		{"missing_plan_created_at", func(_, _ *domain.Snapshot, p *Plan) { p.CreatedAt = time.Time{} }},
+		{"missing_plan_snapshot_completed_at", func(_, _ *domain.Snapshot, p *Plan) { p.SnapshotCompletedAt = time.Time{} }},
+		{"identical_before_after_timestamps", func(b, a *domain.Snapshot, _ *Plan) { a.Completed = b.Completed }},
+		{"reversed_chronology", func(b, a *domain.Snapshot, _ *Plan) { a.Completed = b.Completed.Add(-1 * time.Minute) }},
+		{"future_dated_after_snapshot", func(_, a *domain.Snapshot, _ *Plan) { a.Completed = tNow.Add(30 * time.Minute) }},
 		{"wrong_before_scan_id", func(b, _ *domain.Snapshot, _ *Plan) { b.ScanID = "scan-unrelated-99" }},
 		{"missing_plan_snapshot_scan_id", func(_, _ *domain.Snapshot, p *Plan) { p.SnapshotScanID = "" }},
 		{"same_after_and_before_scan_id", func(b, a *domain.Snapshot, _ *Plan) { a.ScanID = b.ScanID }},
 		{"before_time_mismatch", func(b, _ *domain.Snapshot, _ *Plan) { b.Completed = tBefore.Add(-10 * time.Minute) }},
 		{"after_predates_plan_creation", func(_, a *domain.Snapshot, _ *Plan) { a.Completed = tBefore.Add(10 * time.Second) }},
+		{"missing_baseline_info", func(_, a *domain.Snapshot, _ *Plan) { a.Assessment = nil }},
+		{"identical_baseline_different_policy_fp", func(_, a *domain.Snapshot, _ *Plan) { a.Assessment.PolicyFingerprint = altPolicyFP }},
+		{"modified_policy_exceptions_fp", func(_, a *domain.Snapshot, _ *Plan) { a.Assessment.PolicyFingerprint = excPolicyFP }},
 		{"profile_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Profile = "standard" }},
-		{"baseline_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Assessment.Baseline = "hardened" }},
+		{"missing_collection_scope", func(b, _ *domain.Snapshot, _ *Plan) { b.Host.Scope = "" }},
+		{"missing_mount_namespace", func(_, a *domain.Snapshot, _ *Plan) { a.Host.MountNamespace = "" }},
+		{"missing_user_namespace", func(_, a *domain.Snapshot, _ *Plan) { a.Host.UserNamespace = "" }},
+		{"missing_pid_namespace", func(_, a *domain.Snapshot, _ *Plan) { a.Host.PIDNamespace = "" }},
 		{"before_boot_id_mismatch", func(b, _ *domain.Snapshot, _ *Plan) { b.Host.BootID = "boot-other" }},
-		{"mount_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.MountNamespace = "mnt:[99]" }},
-		{"user_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.UserNamespace = "user:[99]" }},
-		{"pid_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.PIDNamespace = "pid:[99]" }},
+		{"missing_after_boot_id", func(_, a *domain.Snapshot, _ *Plan) { a.Host.BootID = "" }},
+		{"mount_ns_mismatch_same_boot", func(_, a *domain.Snapshot, _ *Plan) { a.Host.MountNamespace = "mnt:[99]" }},
+		{"missing_device_flag", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].HasExpectedDevice = false }},
+		{"missing_inode_flag", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].HasExpectedInode = false }},
+		{"missing_mount_id_flag", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].HasExpectedMountID = false }},
+		{"missing_expected_before_mode", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].HasExpectedMode = false }},
+		{"missing_proposed_mode", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].ProposedMode = 0 }},
+		{"non_canonical_path", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].TargetResource = "/usr/local/../local/bin" }},
 		{"inconsistent_target_resource_id", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].ExpectedInode = 999999 }},
 	}
-	for _, tc := range cases {
+	for _, tc := range incompCases {
 		b, a, p := baseBefore(), baseAfter(), basePlan()
 		tc.mutate(b, a, &p)
-		got, verr := VerifyPlan(b, a, p, "")
+		got, verr := VerifyPlanWithOptions(b, a, p, verifyOpts)
 		if verr != nil || len(got) != 1 || got[0].Status != VerifyIncomparable {
 			t.Fatalf("case %s: expected VerifyIncomparable, got err=%v res=%+v", tc.name, verr, got)
+		}
+	}
+
+	// 3. Missing collector coverage -> VerifyUnknownLostVisibility!
+	bNoCov, aNoCov := baseBefore(), baseAfter()
+	aNoCov.Coverage = nil
+	gotNoCov, _ := VerifyPlanWithOptions(bNoCov, aNoCov, basePlan(), verifyOpts)
+	if len(gotNoCov) != 1 || gotNoCov[0].Status != VerifyUnknownLostVisibility {
+		t.Fatalf("missing required collector coverage must yield VerifyUnknownLostVisibility, got %+v", gotNoCov)
+	}
+
+	// 4. Duplicate resource outcomes for target -> VerifyUnknownLostVisibility!
+	aDup := baseAfter()
+	aDup.ControlResults[0].ResourceOutcomes = append(aDup.ControlResults[0].ResourceOutcomes,
+		domain.ResourceOutcome{ResourceID: rid, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+	)
+	gotDup, _ := VerifyPlanWithOptions(baseBefore(), aDup, basePlan(), verifyOpts)
+	if len(gotDup) != 1 || gotDup[0].Status != VerifyUnknownLostVisibility || !strings.Contains(gotDup[0].Detail, "duplicate") {
+		t.Fatalf("duplicate resource_outcomes must yield VerifyUnknownLostVisibility, got %+v", gotDup)
+	}
+
+	// 5. Replaced resource (different ResourceID at same path) -> VerifyResourceReplaced!
+	aRep := baseAfter()
+	aRep.ControlResults[0].ResourceOutcomes = []domain.ResourceOutcome{
+		{ResourceID: domain.Hash(hostID, "file", "mnt:[10]", "7:9999", "/usr/local/bin"), ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+	}
+	gotRep, _ := VerifyPlanWithOptions(baseBefore(), aRep, basePlan(), verifyOpts)
+	if len(gotRep) != 1 || gotRep[0].Status != VerifyResourceReplaced {
+		t.Fatalf("replaced resource must yield VerifyResourceReplaced, got %+v", gotRep)
+	}
+
+	// 6. Legacy reports (missing PolicyFingerprint) -> ModeLegacyLimitedAssurance with explicit legacy_report_limitation!
+	bLeg, aLeg, pLeg := baseBefore(), baseAfter(), basePlan()
+	bLeg.Assessment.PolicyFingerprint = ""
+	aLeg.Assessment.PolicyFingerprint = ""
+	pLeg.PolicyFingerprint = ""
+	pLeg.PlanDigest, _ = pLeg.ComputeDigest()
+	gotLeg, _ := VerifyPlanWithOptions(bLeg, aLeg, pLeg, verifyOpts)
+	if len(gotLeg) != 1 || gotLeg[0].Status != VerifyFixed || gotLeg[0].VerificationMode != ModeLegacyLimitedAssurance || len(gotLeg[0].Limitations) == 0 {
+		t.Fatalf("legacy report missing policy_fingerprint must classify as ModeLegacyLimitedAssurance, got %+v", gotLeg)
+	}
+
+	// 7. Post-reboot reassessment (different after BootID + new namespaces) -> ModePostRebootReassessment!
+	aReboot := baseAfter()
+	aReboot.Host.BootID = "boot-2-after-reboot"
+	aReboot.Host.MountNamespace = "mnt:[500]"
+	aReboot.Host.UserNamespace = "user:[501]"
+	aReboot.Host.PIDNamespace = "pid:[502]"
+	gotReboot, _ := VerifyPlanWithOptions(baseBefore(), aReboot, basePlan(), verifyOpts)
+	if len(gotReboot) != 1 || gotReboot[0].Status != VerifyFixed || gotReboot[0].VerificationMode != ModePostRebootReassessment ||
+		!strings.Contains(gotReboot[0].Detail, "post-reboot") {
+		t.Fatalf("different after boot_id must classify as ModePostRebootReassessment, got %+v", gotReboot)
+	}
+
+	// 8. Execution-journal correlation tests (missing, mismatched, bad chronology, valid)!
+	tmpDir := t.TempDir()
+	// 8a. Missing execution journal -> VerifyIncomparable!
+	gotMissJ, _ := VerifyPlanWithOptions(baseBefore(), baseAfter(), basePlan(), VerifyOptions{
+		JournalPath: filepath.Join(tmpDir, "missing-journal.json"),
+		Now:         func() time.Time { return tNow },
+	})
+	if len(gotMissJ) != 1 || gotMissJ[0].Status != VerifyIncomparable {
+		t.Fatalf("missing execution journal must yield VerifyIncomparable, got %+v", gotMissJ)
+	}
+
+	writeJournal := func(name string, j ExecutionJournal) string {
+		raw, err := json.MarshalIndent(j, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		jp := filepath.Join(tmpDir, name)
+		if err := os.WriteFile(jp, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return jp
+	}
+	validP := basePlan()
+	validJ := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: validP.PlanDigest,
+		HostID: hostID, BootID: "boot-1", DryRun: false, StartedAt: tExec, UpdatedAt: tExec,
+		Records: []ExecutionRecord{{
+			ActionID: "REM-DIR-1", Operation: OpChmodDir, TargetResource: "/usr/local/bin",
+			DryRun: false, State: "mutation_verified", Status: "applied_verified",
+			BeforeMode: "0777", AfterMode: "0755", Timestamp: tExec,
+		}},
+	}
+	validJPath := writeJournal("valid-journal.json", validJ)
+
+	// 8b. Successful journal-correlated verification!
+	gotCorr, _ := VerifyPlanWithOptions(baseBefore(), baseAfter(), validP, VerifyOptions{
+		JournalPath: validJPath,
+		Now:         func() time.Time { return tNow },
+	})
+	if len(gotCorr) != 1 || gotCorr[0].Status != VerifyFixed ||
+		gotCorr[0].VerificationMode != ModeJournalCorrelated ||
+		gotCorr[0].ExecutionProvenance != ProvenanceLocalJournal ||
+		gotCorr[0].JournalState != "mutation_verified" {
+		t.Fatalf("expected successful ModeJournalCorrelated verification, got %+v", gotCorr)
+	}
+
+	// 8c. Mismatched execution journal (wrong digest, wrong mode, bad chronology, dry-run) -> VerifyIncomparable!
+	badDigestJ := validJ
+	badDigestJ.PlanDigest = "deadbeef"
+	badTimeJ := validJ
+	badTimeJ.Records = []ExecutionRecord{validJ.Records[0]}
+	badTimeJ.Records[0].Timestamp = tAfter.Add(1 * time.Minute) // execution after the after-snapshot!
+	dryRunJ := validJ
+	dryRunJ.DryRun = true
+	for name, j := range map[string]ExecutionJournal{
+		"wrong_digest":  badDigestJ,
+		"bad_timestamp": badTimeJ,
+		"dry_run":       dryRunJ,
+	} {
+		jp := writeJournal("bad-"+name+".json", j)
+		gotBadJ, _ := VerifyPlanWithOptions(baseBefore(), baseAfter(), validP, VerifyOptions{
+			JournalPath: jp,
+			Now:         func() time.Time { return tNow },
+		})
+		if len(gotBadJ) != 1 || gotBadJ[0].Status != VerifyIncomparable {
+			t.Fatalf("mismatched journal %s must yield VerifyIncomparable, got %+v", name, gotBadJ)
 		}
 	}
 }

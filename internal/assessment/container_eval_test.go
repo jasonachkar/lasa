@@ -456,3 +456,49 @@ func TestFileMetadataConsistencyAndLegacyReportLimitation(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalPolicyFingerprintDeterminismAndSensitivity(t *testing.T) {
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	snap := &domain.Snapshot{
+		Host:      domain.Host{ID: "h-fp", OS: "linux"},
+		Platform:  &domain.PlatformInfo{Environment: "native"},
+		Completed: now,
+	}
+
+	// 1. Same effective policy produces identical versioned fingerprint across runs.
+	_, a1, _ := Evaluate(snap, Options{Baseline: "server"})
+	_, a2, _ := Evaluate(snap, Options{Baseline: "server"})
+	if a1.PolicyFingerprint == "" || a1.PolicyFingerprintVersion != PolicyFingerprintVersion {
+		t.Fatalf("expected non-empty versioned policy fingerprint, got %+v", a1)
+	}
+	if a1.PolicyFingerprint != a2.PolicyFingerprint {
+		t.Fatalf("policy fingerprint must be deterministic: %s vs %s", a1.PolicyFingerprint, a2.PolicyFingerprint)
+	}
+
+	// 2. Identical baseline name ("server") with different custom Require/Optional/MinAssurance produces distinct fingerprint!
+	polA := &PolicyFile{APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server", Require: []string{"LASA-KRN-021"}}
+	polB := &PolicyFile{APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server", Require: []string{"LASA-KRN-022"}}
+	_, aPolA, _ := Evaluate(snap, Options{Baseline: "server", Policy: polA})
+	_, aPolB, _ := Evaluate(snap, Options{Baseline: "server", Policy: polB})
+	if aPolA.Baseline != "server" || aPolB.Baseline != "server" {
+		t.Fatalf("expected identical baseline name 'server', got %q and %q", aPolA.Baseline, aPolB.Baseline)
+	}
+	if aPolA.PolicyFingerprint == a1.PolicyFingerprint || aPolA.PolicyFingerprint == aPolB.PolicyFingerprint {
+		t.Fatalf("different custom policies sharing baseline name 'server' must yield distinct fingerprints: base=%s A=%s B=%s", a1.PolicyFingerprint, aPolA.PolicyFingerprint, aPolB.PolicyFingerprint)
+	}
+
+	// 3. Modified policy exceptions (Exclude) change fingerprint!
+	polEx1 := &PolicyFile{
+		APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server",
+		Exclude: []ExcludedEntry{{ID: "LASA-SSH-001", Reason: "bastion exception", Expires: "2027-01-01"}},
+	}
+	polEx2 := &PolicyFile{
+		APIVersion: "lasa.baseline/v1", Name: "server", Extends: "server",
+		Exclude: []ExcludedEntry{{ID: "LASA-SSH-002", Reason: "different exception", Expires: "2027-01-01"}},
+	}
+	_, aEx1, _ := Evaluate(snap, Options{Baseline: "server", Policy: polEx1})
+	_, aEx2, _ := Evaluate(snap, Options{Baseline: "server", Policy: polEx2})
+	if aEx1.PolicyFingerprint == a1.PolicyFingerprint || aEx1.PolicyFingerprint == aEx2.PolicyFingerprint {
+		t.Fatalf("modified policy exceptions must produce distinct policy fingerprints: base=%s ex1=%s ex2=%s", a1.PolicyFingerprint, aEx1.PolicyFingerprint, aEx2.PolicyFingerprint)
+	}
+}

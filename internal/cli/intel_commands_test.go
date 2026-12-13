@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/jasonachkar/lasa/internal/report"
@@ -90,11 +91,27 @@ func TestIntelCLICommandsRemediatePolicyAndCycloneDX(t *testing.T) {
 func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 	tmp := t.TempDir()
 	t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	tPlan := t1.Add(1 * time.Minute)
+	tExec := t1.Add(3 * time.Minute)
 	t2 := t1.Add(5 * time.Minute)
 	hostID := "host-verify-cli"
 	ridTarget := domain.Hash(hostID, "file", "mnt:[1]", "1:100", "/usr/local/bin")
 	ridReplaced := domain.Hash(hostID, "file", "mnt:[1]", "1:999", "/usr/local/bin")
 	ridOther := domain.Hash(hostID, "file", "mnt:[1]", "1:200", "/usr/bin")
+	policyFP := assessment.ComputePolicyFingerprint("server", "server", nil, nil, t1)
+
+	mkHost := func(bootID, mntNS string) domain.Host {
+		return domain.Host{
+			ID: hostID, BootID: bootID, OS: "linux", Scope: "Host Linux scan",
+			MountNamespace: mntNS, UserNamespace: "user:[2]", PIDNamespace: "pid:[3]",
+		}
+	}
+	mkAssess := func(fp string, verdict domain.Verdict) *domain.BaselineAssessment {
+		return &domain.BaselineAssessment{
+			Baseline: "server", Verdict: verdict, PolicyFingerprint: fp, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
+		}
+	}
+	baseCov := []domain.Coverage{{Collector: "filesystem", Complete: true}}
 
 	writeSnap := func(name string, s domain.Snapshot) string {
 		t.Helper()
@@ -111,7 +128,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 
 	beforePath := writeSnap("before.json", domain.Snapshot{
 		Schema: domain.SchemaVersion, ScanID: "scan-b", ScannerVersion: "0.7.0", Profile: "deep",
-		Started: t1, Completed: t1, Host: domain.Host{ID: hostID, OS: "linux"},
+		Started: t1, Completed: t1, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictFail),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlFail,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -122,7 +140,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 	})
 	afterFixedPath := writeSnap("after-fixed.json", domain.Snapshot{
 		Schema: domain.SchemaVersion, ScanID: "scan-a1", ScannerVersion: "0.7.0", Profile: "deep",
-		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -133,7 +152,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 	})
 	afterMissingPath := writeSnap("after-missing.json", domain.Snapshot{
 		Schema: domain.SchemaVersion, ScanID: "scan-a2", ScannerVersion: "0.7.0", Profile: "deep",
-		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -143,7 +163,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 	})
 	afterReplacedPath := writeSnap("after-replaced.json", domain.Snapshot{
 		Schema: domain.SchemaVersion, ScanID: "scan-a3", ScannerVersion: "0.7.0", Profile: "deep",
-		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -152,14 +173,47 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 			},
 		}},
 	})
+	afterRebootPath := writeSnap("after-reboot.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-a4", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t2, Completed: t2, Host: mkHost("boot-2-rebooted", "mnt:[99]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridTarget, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
+	afterDiffPolicyPath := writeSnap("after-diff-policy.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-a5", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess("different-policy-fingerprint-0000", domain.VerdictPass),
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridTarget, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
 
 	plan := remediation.Plan{
-		Schema: remediation.PlanSchemaVersion, HostID: hostID, Profile: "deep",
-		SnapshotScanID: "scan-b", SnapshotCompletedAt: t1, CreatedAt: t1, ExpiresAt: t1.Add(24 * time.Hour),
+		Schema: remediation.PlanSchemaVersion, HostID: hostID, BootID: "boot-1", Platform: "linux",
+		MountNamespace: "mnt:[1]", UserNamespace: "user:[2]", PIDNamespace: "pid:[3]",
+		Profile: "deep", CollectionScope: "Host Linux scan",
+		Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
+		SnapshotScanID: "scan-b", SnapshotCompletedAt: t1, CreatedAt: tPlan, ExpiresAt: tPlan.Add(24 * time.Hour),
 		Actions: []remediation.Action{{
 			ID: "REM-DIR-TARGET", ControlID: "LASA-FS-004", Domain: "filesystem",
-			TargetResource: "/usr/local/bin", TargetResourceID: ridTarget, ResourceType: "directory",
-			Operation: remediation.OpChmodDir, Platform: "linux", RiskTier: "low", Reversible: true,
+			TargetResource: "/usr/local/bin", TargetResourceID: ridTarget, TargetNamespace: "mnt:[1]",
+			ResourceType: "directory", Operation: remediation.OpChmodDir,
+			HasExpectedDevice: true, ExpectedDevice: 1,
+			HasExpectedInode: true, ExpectedInode: 100,
+			HasExpectedMountID: true, ExpectedMountID: 44,
+			HasExpectedMode: true, ExpectedBeforeMode: 0o777,
+			ProposedMode: 0o755,
+			Platform:     "linux", RiskTier: "low", Reversible: true,
 		}},
 	}
 	d, err := plan.ComputeDigest()
@@ -173,6 +227,21 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 	}
 	planPath := filepath.Join(tmp, "plan.json")
 	if err := os.WriteFile(planPath, planRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	journal := remediation.ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest,
+		HostID: hostID, BootID: "boot-1", DryRun: false, StartedAt: tExec, UpdatedAt: tExec,
+		Records: []remediation.ExecutionRecord{{
+			ActionID: "REM-DIR-TARGET", Operation: remediation.OpChmodDir, TargetResource: "/usr/local/bin",
+			DryRun: false, State: "mutation_verified", Status: "applied_verified",
+			BeforeMode: "0777", AfterMode: "0755", Timestamp: tExec,
+		}},
+	}
+	jRaw, _ := json.MarshalIndent(journal, "", "  ")
+	journalPath := filepath.Join(tmp, "journal.json")
+	if err := os.WriteFile(journalPath, jRaw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -191,20 +260,43 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		return res, nil
 	}
 
-	// 1. Exact resource FAIL -> PASS via --plan -> verified_fixed + verification_mode=planned_operation + unproven execution provenance
+	// 1. Exact resource FAIL -> PASS via --plan -> verified_fixed + planned_operation + unproven provenance
 	resFixed, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterFixedPath)
 	if err != nil || len(resFixed) != 1 || resFixed[0].Status != remediation.VerifyFixed ||
-		resFixed[0].VerificationMode != "planned_operation" ||
-		resFixed[0].ExecutionProvenance != "unproven_snapshot_comparison" ||
+		resFixed[0].VerificationMode != remediation.ModePlannedOperation ||
+		resFixed[0].ExecutionProvenance != remediation.ProvenanceUnprovenSnapshot ||
 		resFixed[0].PlanDigest != plan.PlanDigest ||
 		resFixed[0].TargetResourceID != ridTarget {
 		t.Fatalf("expected planned_operation verified_fixed with unproven provenance, got err=%v res=%+v", err, resFixed)
 	}
 
-	// 1b. Mismatched before snapshot ScanID against plan's SnapshotScanID -> MUST return incomparable_scope!
+	// 1a. CLI read-only journal-correlated verification (--plan + --journal) -> journal_correlated_verification!
+	resJournal, err := runVerify("--plan", planPath, "--journal", journalPath, "--before", beforePath, "--after", afterFixedPath)
+	if err != nil || len(resJournal) != 1 || resJournal[0].Status != remediation.VerifyFixed ||
+		resJournal[0].VerificationMode != remediation.ModeJournalCorrelated ||
+		resJournal[0].ExecutionProvenance != remediation.ProvenanceLocalJournal ||
+		resJournal[0].JournalState != "mutation_verified" {
+		t.Fatalf("expected journal_correlated_verification via CLI --journal, got err=%v res=%+v", err, resJournal)
+	}
+
+	// 1b. CLI post-reboot reassessment -> post_reboot_reassessment!
+	resReboot, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterRebootPath)
+	if err != nil || len(resReboot) != 1 || resReboot[0].Status != remediation.VerifyFixed ||
+		resReboot[0].VerificationMode != remediation.ModePostRebootReassessment {
+		t.Fatalf("expected post_reboot_reassessment via CLI after reboot, got err=%v res=%+v", err, resReboot)
+	}
+
+	// 1c. Same baseline name with different policy fingerprint -> incomparable_scope via CLI!
+	resDiffPol, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterDiffPolicyPath)
+	if err != nil || len(resDiffPol) != 1 || resDiffPol[0].Status != remediation.VerifyIncomparable {
+		t.Fatalf("expected incomparable_scope for mismatched policy_fingerprint via CLI, got err=%v res=%+v", err, resDiffPol)
+	}
+
+	// 1d. Mismatched before snapshot ScanID against plan's SnapshotScanID -> MUST return incomparable_scope!
 	wrongBeforePath := writeSnap("before-wrong-id.json", domain.Snapshot{
 		Schema: domain.SchemaVersion, ScanID: "scan-different-99", ScannerVersion: "0.7.0", Profile: "deep",
-		Started: t1, Completed: t1, Host: domain.Host{ID: hostID, OS: "linux"},
+		Started: t1, Completed: t1, Host: mkHost("boot-1", "mnt:[1]"),
+		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictFail),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlFail,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -231,13 +323,16 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 
 	// 4. Backward-compatible control-level verification (without --plan) explicitly reports historical_control_comparison!
 	resAgg, err := runVerify("--before", beforePath, "--after", afterMissingPath, "--control", "LASA-FS-004")
-	if err != nil || len(resAgg) != 1 || resAgg[0].VerificationMode != "historical_control_comparison" {
+	if err != nil || len(resAgg) != 1 || resAgg[0].VerificationMode != remediation.ModeHistoricalControlComparison {
 		t.Fatalf("expected historical_control_comparison verification mode without --plan, got err=%v res=%+v", err, resAgg)
 	}
 
-	// 5. Combining --plan and --control MUST be rejected to avoid conflating verification scopes!
+	// 5. Combining --plan and --control (or --journal without --plan) MUST be rejected!
 	if _, err := runVerify("--plan", planPath, "--control", "LASA-FS-004", "--before", beforePath, "--after", afterFixedPath); err == nil {
 		t.Fatal("expected combining --plan and --control to be rejected")
+	}
+	if _, err := runVerify("--journal", journalPath, "--before", beforePath, "--after", afterFixedPath); err == nil {
+		t.Fatal("expected --journal without --plan to be rejected")
 	}
 
 	// 6. Execution output-write errors on `lasa remediate apply` MUST NOT be silently ignored!
