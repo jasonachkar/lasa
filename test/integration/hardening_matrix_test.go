@@ -161,6 +161,9 @@ func hardenedLinuxKV() map[string]string {
 		"cred.world_readable_coredumps":              "0",
 		"tls.plaintext_sensitive_listeners":          "0",
 		"desktop.peripheral_daemons_count":           "0",
+		"desktop.remote_desktop_daemons_count":       "0",
+		"kernel.cpu_vulns_unmitigated_count":         "0",
+		"mac.yama_enabled":                           "1",
 		"anomaly.ld_so_preload_entries":              "0",
 		"anomaly.volatile_path_processes":            "0",
 	}

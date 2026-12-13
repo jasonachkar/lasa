@@ -1,6 +1,6 @@
 # Security Control Catalog
 
-LASA evaluates **187 original, evidence-backed Linux security controls** across **21 security domains**.
+LASA evaluates **252 original, evidence-backed Linux security controls** across **21 security domains**.
 This catalog is generated directly from `lasa controls list --format json` so documented controls always match the scanner binary.
 
 Each control evaluates to an explicit outcome (`PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`, or `NOT_ASSESSED`).
@@ -12,24 +12,24 @@ Missing or inaccessible evidence never produces `PASS`.
 | --- | ---: |
 | `auth` | 16 |
 | `boot` | 7 |
-| `cloud` | 1 |
+| `cloud` | 4 |
 | `container` | 4 |
 | `credentials` | 3 |
-| `desktop` | 2 |
+| `desktop` | 6 |
 | `filesystem` | 6 |
 | `integrity` | 10 |
-| `kernel` | 25 |
+| `kernel` | 33 |
 | `logging` | 10 |
-| `mac` | 6 |
+| `mac` | 9 |
 | `network` | 18 |
 | `packages` | 6 |
-| `persistence` | 5 |
-| `services` | 9 |
+| `persistence` | 7 |
+| `services` | 18 |
 | `ssh` | 21 |
 | `storage` | 8 |
 | `sudo` | 12 |
 | `tls` | 3 |
-| `workloads` | 8 |
+| `workloads` | 44 |
 | `wsl` | 7 |
 
 ## Domain: `auth`
@@ -70,6 +70,9 @@ Missing or inaccessible evidence never produces `PASS`.
 | ID | Severity | Mandatory baselines | Title | Expected secure state |
 | --- | --- | --- | --- | --- |
 | `LASA-CLD-001` | `high` | `server`, `hardened` | Cloud-init configuration does not enable password SSH login or root SSH access | `cloud.cloud_init_insecure_ssh = 0` |
+| `LASA-CLD-002` | `medium` | `hardened` | cloud-init provisioning does not grant unrestricted NOPASSWD:ALL sudo | `cloud.cloud_init_nopasswd_sudo = 0` |
+| `LASA-CLD-003` | `medium` | `hardened` | Azure Linux Agent (waagent) disables remote system user password reset | `cloud.waagent_allow_reset_sysuser = 0` |
+| `LASA-CLD-004` | `medium` | `hardened` | GCP Linux guest agent does not explicitly disable OS Login | `cloud.gcp_oslogin_disabled = 0` |
 
 ## Domain: `container`
 
@@ -94,6 +97,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | --- | --- | --- | --- | --- |
 | `LASA-DSK-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Display manager automatic login is disabled | `desktop.autologin_enabled = 0` |
 | `LASA-DSK-002` | `low` | `server`, `hardened` | Unnecessary workstation peripheral daemons (CUPS/Avahi/Bluetooth) disabled on servers | `desktop.peripheral_daemons_count = 0` |
+| `LASA-DSK-003` | `high` | `server`, `hardened` | No unapproved remote desktop or screen-sharing daemons running | `desktop.remote_desktop_daemons_count = 0` |
+| `LASA-DSK-004` | `medium` | `workstation` | GNOME workstation dconf policy enforces screen locking | `desktop.screen_lock_configured = 1` |
+| `LASA-DSK-005` | `medium` | `workstation` | GNOME workstation dconf policy disables automatic removable media mounting | `desktop.automount_disabled = 1` |
+| `LASA-DSK-006` | `low` | `hardened` | USBGuard device authorization policy is configured on physical workstations | `desktop.usbguard_configured = 1` |
 
 ## Domain: `filesystem`
 
@@ -150,6 +157,14 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-KRN-023` | `medium` | `hardened` | Kernel build enables KASLR and strong stack protector | `CONFIG_RANDOMIZE_BASE=y AND CONFIG_STACKPROTECTOR_STRONG=y` |
 | `LASA-KRN-024` | `low` | `hardened` | Kernel build enables hardened usercopy bounds checking | `CONFIG_HARDENED_USERCOPY=y` |
 | `LASA-KRN-025` | `low` | `hardened` | IOMMU DMA isolation active on physical host | `kernel.iommu_enabled = 1` |
+| `LASA-KRN-026` | `high` | `server`, `hardened` | Hardware CPU vulnerability mitigations are active (no unmitigated sysfs entries) | `kernel.cpu_vulns_unmitigated_count = 0` |
+| `LASA-KRN-027` | `low` | `hardened` | Kernel build initializes heap allocations to zero by default | `CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y` |
+| `LASA-KRN-028` | `low` | `hardened` | Kernel build zeroes freed memory pages by default | `CONFIG_INIT_ON_FREE_DEFAULT_ON=y` |
+| `LASA-KRN-029` | `low` | `hardened` | Kernel build hardens SLAB/SLUB allocator freelists | `CONFIG_SLAB_FREELIST_HARDENED=y` |
+| `LASA-KRN-030` | `low` | `hardened` | Kernel build enables Control-Flow Integrity (CFI / x86 IBT / ARM64 BTI) | `CONFIG_CFI_CLANG=y OR CONFIG_X86_KERNEL_IBT=y OR CONFIG_ARM64_BTI_KERNEL=y` |
+| `LASA-KRN-031` | `medium` | `hardened` | Kernel build enforces kernel page table isolation (PTI / KPTI) | `CONFIG_PAGE_TABLE_ISOLATION=y OR CONFIG_UNMAP_KERNEL_AT_EL0=y` |
+| `LASA-KRN-032` | `medium` | `hardened` | Kernel taint bitmask confirms no unsigned or out-of-tree module taint | `kernel.tainted_unsigned_module = 0 AND kernel.tainted_out_of_tree_module = 0` |
+| `LASA-KRN-033` | `low` | `hardened` | Kernel build enforces mandatory module signature verification | `CONFIG_MODULE_SIG_FORCE=y` |
 
 ## Domain: `logging`
 
@@ -176,6 +191,9 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MAC-004` | `medium` | `hardened` | Network-listening services are confined by MAC policies | `mac.unconfined_listeners = 0` |
 | `LASA-MAC-005` | `low` | `hardened` | Landlock LSM enabled in running kernel LSM stack | `mac.landlock_enabled = 1` |
 | `LASA-MAC-006` | `medium` | `hardened` | Kernel Lockdown LSM active (integrity or confidentiality mode) | `mac.lockdown_mode = integrity or confidentiality` |
+| `LASA-MAC-007` | `low` | `hardened` | Landlock unprivileged sandboxing LSM is enabled in the kernel | `mac.landlock_enabled = 1` |
+| `LASA-MAC-008` | `medium` | `server`, `hardened` | Yama ptrace-restriction LSM is stacked in the running kernel | `mac.yama_enabled = 1` |
+| `LASA-MAC-009` | `medium` | `hardened` | Kernel Lockdown LSM active in integrity or confidentiality mode | `mac.lockdown_mode in [integrity, confidentiality]` |
 
 ## Domain: `network`
 
@@ -220,6 +238,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-PER-003` | `low` | `hardened` | Legacy /etc/cron.deny removed in favor of allowlisting | `cron.deny_absent = 1` |
 | `LASA-PER-004` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No unexpected shared libraries configured in /etc/ld.so.preload | `persist.ld_so_preload_present = 0` |
 | `LASA-PER-005` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Startup, udev, and linker hooks have safe ownership and permissions | `persist.writable_hooks_count = 0` |
+| `LASA-PER-006` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Extended startup and dispatcher hooks are root-owned and non-writable | `persist.writable_extended_hooks = 0` |
+| `LASA-PER-007` | `low` | `hardened` | Systemd user lingering is restricted on hardened hosts | `persist.systemd_linger_users = 0` |
 
 ## Domain: `services`
 
@@ -234,6 +254,15 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SVC-007` | `low` | `hardened` | Enabled systemd services enforce PrivateTmp and PrivateDevices | `svc.missing_private_tmp_count = 0 AND svc.missing_private_devices_count = 0` |
 | `LASA-SVC-008` | `low` | `hardened` | Enabled systemd services apply SystemCallFilter and RestrictSUIDSGID | `svc.missing_syscall_filter_count = 0 AND svc.missing_restrict_suid_sgid_count = 0` |
 | `LASA-SVC-009` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Init scripts and extended persistence hooks are not group- or world-writable | `svc.writable_init_scripts = 0 AND persist.writable_extended_hooks = 0` |
+| `LASA-SVC-010` | `medium` | `hardened` | Enabled systemd services enforce NoNewPrivileges=yes | `svc.missing_no_new_privs_count = 0` |
+| `LASA-SVC-011` | `medium` | `hardened` | Enabled systemd services restrict host filesystem writes via ProtectSystem | `svc.missing_protect_system_count = 0` |
+| `LASA-SVC-012` | `low` | `hardened` | Enabled systemd services isolate temporary storage via PrivateTmp=yes | `svc.missing_private_tmp_count = 0` |
+| `LASA-SVC-013` | `medium` | `hardened` | Enabled systemd services isolate physical devices via PrivateDevices=yes | `svc.missing_private_devices_count = 0` |
+| `LASA-SVC-014` | `medium` | `hardened` | Enabled systemd services protect kernel tunables and modules | `svc.missing_protect_kernel_count = 0` |
+| `LASA-SVC-015` | `medium` | `hardened` | Enabled systemd services apply seccomp SystemCallFilter allowlists | `svc.missing_syscall_filter_count = 0` |
+| `LASA-SVC-016` | `low` | `hardened` | Enabled systemd services block SUID/SGID creation via RestrictSUIDSGID=yes | `svc.missing_restrict_suid_sgid_count = 0` |
+| `LASA-SVC-017` | `medium` | `hardened` | Enabled systemd services define explicit CapabilityBoundingSet limits | `svc.unbounded_cap_bounding_count = 0` |
+| `LASA-SVC-018` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Legacy /etc/init.d service scripts are not group- or world-writable | `svc.writable_init_scripts = 0` |
 
 ## Domain: `ssh`
 
@@ -311,6 +340,42 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WKL-006` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | DNS and Mail servers (BIND/Postfix/Dovecot) prohibit open recursion, open relay, and disabled TLS | `workload.dns_mail_issues_count = 0` |
 | `LASA-WKL-007` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Observability and CI/CD workloads (Grafana/Jenkins/GitLab Runner) enforce authentication and non-privileged execution | `workload.obs_cicd_issues_count = 0` |
 | `LASA-WKL-008` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Virtualization services (libvirt/QEMU) prohibit unauthenticated TCP and public VNC bindings | `workload.virtualization_issues_count = 0` |
+| `LASA-WKL-009` | `high` | `server`, `hardened` | Nginx disables deprecated TLSv1.0/TLSv1.1/SSLv3 protocols | `workload.nginx.legacy_tls = 0` |
+| `LASA-WKL-010` | `medium` | `server`, `hardened` | Nginx disables directory listing (autoindex) | `workload.nginx.autoindex_on = 0` |
+| `LASA-WKL-011` | `medium` | `server`, `hardened` | Apache HTTP Server disables the HTTP TRACE method | `workload.apache.trace_enabled = 0` |
+| `LASA-WKL-012` | `high` | `server`, `hardened` | Apache HTTP Server disables legacy SSLv3/TLSv1.0/TLSv1.1 protocols | `workload.apache.legacy_tls = 0` |
+| `LASA-WKL-013` | `medium` | `server`, `hardened` | Caddy preserves automatic HTTPS enforcement | `workload.caddy.auto_https_off = 0` |
+| `LASA-WKL-014` | `high` | `server`, `hardened` | HAProxy stats interface requires authentication | `workload.haproxy.unauth_stats = 0` |
+| `LASA-WKL-015` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Traefik disables insecure unauthenticated dashboard/API mode | `workload.traefik.api_insecure = 0` |
+| `LASA-WKL-016` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | PostgreSQL pg_hba.conf prohibits passwordless network 'trust' authentication | `workload.postgresql.host_trust_auth = 0` |
+| `LASA-WKL-017` | `high` | `server`, `hardened` | PostgreSQL enables TLS encryption (ssl != off) | `workload.postgresql.ssl_off = 0` |
+| `LASA-WKL-018` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | MySQL/MariaDB prohibits skip-grant-tables authentication bypass | `workload.mysql.skip_grant_tables = 0` |
+| `LASA-WKL-019` | `high` | `server`, `hardened` | MySQL/MariaDB does not bind indiscriminately to 0.0.0.0 | `workload.mysql.public_bind = 0` |
+| `LASA-WKL-020` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | MongoDB enforces role-based access control (security.authorization: enabled) | `workload.mongodb.auth_disabled = 0` |
+| `LASA-WKL-021` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis keeps protected-mode enabled | `workload.redis.protected_mode_off = 0` |
+| `LASA-WKL-022` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis prohibits unauthenticated non-loopback network listeners | `workload.redis.unauth_public_bind = 0` |
+| `LASA-WKL-023` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Memcached binds to loopback rather than 0.0.0.0 | `workload.memcached.public_bind = 0` |
+| `LASA-WKL-024` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Elasticsearch keeps xpack.security enabled | `workload.elasticsearch.security_disabled = 0` |
+| `LASA-WKL-025` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSearch keeps the security plugin enabled | `workload.opensearch.security_disabled = 0` |
+| `LASA-WKL-026` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | RabbitMQ restricts the default guest account to loopback | `workload.rabbitmq.remote_guest = 0` |
+| `LASA-WKL-027` | `high` | `server`, `hardened` | Kafka prohibits wildcard PLAINTEXT://0.0.0.0 listeners | `workload.kafka.plaintext_public = 0` |
+| `LASA-WKL-028` | `high` | `server`, `hardened` | Mosquitto MQTT broker disables anonymous client connections | `workload.mosquitto.anonymous_allowed = 0` |
+| `LASA-WKL-029` | `high` | `server`, `hardened` | Samba disables guest shares and legacy SMBv1/NT1 protocols | `workload.samba.guest_or_smb1 = 0` |
+| `LASA-WKL-030` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | NFS exports prohibit no_root_squash and wildcard read-write exports | `workload.nfs.insecure_export = 0` |
+| `LASA-WKL-031` | `high` | `server`, `hardened` | vsftpd disables anonymous login and enforces TLS | `workload.vsftpd.insecure = 0` |
+| `LASA-WKL-032` | `high` | `server`, `hardened` | BIND DNS restricts recursion and zone transfers from 'any' | `workload.bind.open_recursion_or_transfer = 0` |
+| `LASA-WKL-033` | `high` | `server`, `hardened` | Unbound DNS resolver does not allow recursion from 0.0.0.0/0 or ::0/0 | `workload.unbound.open_access = 0` |
+| `LASA-WKL-034` | `medium` | `server`, `hardened` | dnsmasq restricts wildcard DNS listening with bind-interfaces | `workload.dnsmasq.public_dns = 0` |
+| `LASA-WKL-035` | `high` | `server`, `hardened` | Postfix enables SMTP TLS and prohibits 0.0.0.0/0 open relay | `workload.postfix.tls_off_or_open_relay = 0` |
+| `LASA-WKL-036` | `high` | `server`, `hardened` | Dovecot enforces TLS and prohibits unencrypted plaintext authentication | `workload.dovecot.insecure_ssl_or_plaintext_auth = 0` |
+| `LASA-WKL-037` | `high` | `server`, `hardened` | Exim mail server prohibits wildcard open relay configuration | `workload.exim.open_relay = 0` |
+| `LASA-WKL-038` | `medium` | `server`, `hardened` | Grafana disables anonymous dashboard authentication | `workload.grafana.anonymous_auth = 0` |
+| `LASA-WKL-039` | `medium` | `server`, `hardened` | Prometheus server does not expose unauthenticated non-loopback listeners | `workload.prometheus.public_unauth = 0` |
+| `LASA-WKL-040` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Jenkins enforces authentication and does not execute as root | `workload.jenkins.security_disabled = 0` |
+| `LASA-WKL-041` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | GitLab Runner avoids privileged containers and host docker.sock mounts | `workload.gitlab_runner.privileged_or_sock = 0` |
+| `LASA-WKL-042` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | GitHub Actions self-hosted runner executes as a non-root user | `workload.github_runner.running_as_root = 0` |
+| `LASA-WKL-043` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Azure DevOps self-hosted agent executes as a non-root user | `workload.azdo_agent.running_as_root = 0` |
+| `LASA-WKL-044` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | libvirt/QEMU prohibits unauthenticated TCP management and unconfined root QEMU | `workload.libvirt.insecure_management = 0` |
 
 ## Domain: `wsl`
 
