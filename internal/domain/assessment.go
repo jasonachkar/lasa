@@ -51,27 +51,27 @@ type PlatformInfo struct {
 // ControlResult records one evaluated security control with explicit evidence,
 // expected vs actual condition, applicability, and limitations.
 type ControlResult struct {
-	ID           string        `json:"id"`
-	Version      string        `json:"version"`
-	Title        string        `json:"title"`
-	Domain       string        `json:"domain"`
+	ID           string         `json:"id"`
+	Version      string         `json:"version"`
+	Title        string         `json:"title"`
+	Domain       string         `json:"domain"`
 	Status       ControlStatus  `json:"status"`
 	Severity     string         `json:"severity"`
 	Confidence   string         `json:"confidence"`
 	Assurance    AssuranceLevel `json:"assurance,omitempty"`
 	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
 	Mandatory    bool           `json:"mandatory"`
-	Expected     string        `json:"expected"`
-	Actual       string        `json:"actual,omitempty"`
-	Reason       string        `json:"reason,omitempty"`
-	Affected     []string      `json:"affected,omitempty"`
-	Evidence     []string      `json:"evidence,omitempty"`
-	Explanation  string        `json:"explanation"`
-	Impact       string        `json:"impact"`
-	Remediation  string        `json:"remediation"`
-	Verification string        `json:"verification"`
-	References   []string      `json:"references,omitempty"`
-	Limitations  []string      `json:"limitations,omitempty"`
+	Expected     string         `json:"expected"`
+	Actual       string         `json:"actual,omitempty"`
+	Reason       string         `json:"reason,omitempty"`
+	Affected     []string       `json:"affected,omitempty"`
+	Evidence     []string       `json:"evidence,omitempty"`
+	Explanation  string         `json:"explanation"`
+	Impact       string         `json:"impact"`
+	Remediation  string         `json:"remediation"`
+	Verification string         `json:"verification"`
+	References   []string       `json:"references,omitempty"`
+	Limitations  []string       `json:"limitations,omitempty"`
 }
 
 // DomainSummary aggregates control outcomes for a single security domain.
@@ -89,20 +89,20 @@ type DomainSummary struct {
 // BaselineAssessment records the active security baseline, aggregate counts,
 // and strict security verdict.
 type BaselineAssessment struct {
-	Baseline          string          `json:"baseline"`
-	AutoDetected      bool            `json:"auto_detected"`
-	Verdict           Verdict         `json:"verdict"`
-	VerdictReason     string          `json:"verdict_reason"`
-	TotalControls     int             `json:"total_controls"`
-	MandatoryControls int             `json:"mandatory_controls"`
-	Passed            int             `json:"passed"`
-	Failed            int             `json:"failed"`
-	Unknown           int             `json:"unknown"`
-	NotApplicable     int             `json:"not_applicable"`
-	Errors            int             `json:"errors"`
-	NotAssessed       int             `json:"not_assessed"`
-	MandatoryFailed   int             `json:"mandatory_failed"`
-	MandatoryUnknown  int             `json:"mandatory_unknown"`
+	Baseline          string            `json:"baseline"`
+	AutoDetected      bool              `json:"auto_detected"`
+	Verdict           Verdict           `json:"verdict"`
+	VerdictReason     string            `json:"verdict_reason"`
+	TotalControls     int               `json:"total_controls"`
+	MandatoryControls int               `json:"mandatory_controls"`
+	Passed            int               `json:"passed"`
+	Failed            int               `json:"failed"`
+	Unknown           int               `json:"unknown"`
+	NotApplicable     int               `json:"not_applicable"`
+	Errors            int               `json:"errors"`
+	NotAssessed       int               `json:"not_assessed"`
+	MandatoryFailed   int               `json:"mandatory_failed"`
+	MandatoryUnknown  int               `json:"mandatory_unknown"`
 	MandatoryErrors   int               `json:"mandatory_errors"`
 	DomainSummary     []DomainSummary   `json:"domain_summary,omitempty"`
 	AssuranceMetrics  *AssuranceMetrics `json:"assurance_metrics,omitempty"`

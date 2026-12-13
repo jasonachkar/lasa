@@ -56,17 +56,17 @@ const (
 // LASA intentionally reports completeness, assurance distribution, and freshness
 // separately instead of collapsing them into a single misleading security score.
 type AssuranceMetrics struct {
-	TotalControls          int            `json:"total_controls"`
-	AssessedControls       int            `json:"assessed_controls"`
-	CompletenessPercent    float64        `json:"completeness_percent"`
-	AssuranceBreakdown     map[string]int `json:"assurance_breakdown,omitempty"`
-	ReasonCodeBreakdown    map[string]int `json:"reason_code_breakdown,omitempty"`
-	CollectorsTotal        int            `json:"collectors_total"`
-	CollectorsComplete     int            `json:"collectors_complete"`
-	PrivilegeScope         string         `json:"privilege_scope,omitempty"`
-	OfflineMode            bool           `json:"offline_mode"`
-	VulnDBFresh            bool           `json:"vulndb_fresh"`
-	UnassessedNamespaces   int            `json:"unassessed_namespaces,omitempty"`
+	TotalControls        int            `json:"total_controls"`
+	AssessedControls     int            `json:"assessed_controls"`
+	CompletenessPercent  float64        `json:"completeness_percent"`
+	AssuranceBreakdown   map[string]int `json:"assurance_breakdown,omitempty"`
+	ReasonCodeBreakdown  map[string]int `json:"reason_code_breakdown,omitempty"`
+	CollectorsTotal      int            `json:"collectors_total"`
+	CollectorsComplete   int            `json:"collectors_complete"`
+	PrivilegeScope       string         `json:"privilege_scope,omitempty"`
+	OfflineMode          bool           `json:"offline_mode"`
+	VulnDBFresh          bool           `json:"vulndb_fresh"`
+	UnassessedNamespaces int            `json:"unassessed_namespaces,omitempty"`
 }
 
 // ClassifyObservationAssurance derives a conservative LASA Assurance Level from

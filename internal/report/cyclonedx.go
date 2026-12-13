@@ -56,10 +56,10 @@ type CycloneDXProperty struct {
 }
 
 type CycloneDXVulnerability struct {
-	ID          string                    `json:"id"`
-	Description string                    `json:"description,omitempty"`
-	Ratings     []CycloneDXVulnRating     `json:"ratings,omitempty"`
-	Affects     []CycloneDXVulnAffectRef  `json:"affects,omitempty"`
+	ID          string                   `json:"id"`
+	Description string                   `json:"description,omitempty"`
+	Ratings     []CycloneDXVulnRating    `json:"ratings,omitempty"`
+	Affects     []CycloneDXVulnAffectRef `json:"affects,omitempty"`
 }
 
 type CycloneDXVulnRating struct {

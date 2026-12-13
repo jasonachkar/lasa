@@ -26,9 +26,9 @@ const (
 // TrustPath represents a bounded, deterministic, cycle-free chain of edges
 // backed by observation IDs.
 type TrustPath struct {
-	Nodes     []string      `json:"nodes"`
-	Edges     []domain.Edge `json:"edges"`
-	Evidence  []string      `json:"evidence"`
+	Nodes    []string      `json:"nodes"`
+	Edges    []domain.Edge `json:"edges"`
+	Evidence []string      `json:"evidence"`
 }
 
 // TracePaths enumerates cycle-free directed paths starting at from, strictly

@@ -15,11 +15,11 @@ import (
 
 // Plan summarizes prioritized, non-mutating remediation actions computed from a Snapshot.
 type Plan struct {
-	HostID          string   `json:"host_id"`
-	Baseline        string   `json:"baseline,omitempty"`
-	TotalFailures   int      `json:"total_failures"`
-	TotalFindings   int      `json:"total_findings"`
-	Actions         []Action `json:"actions"`
+	HostID        string   `json:"host_id"`
+	Baseline      string   `json:"baseline,omitempty"`
+	TotalFailures int      `json:"total_failures"`
+	TotalFindings int      `json:"total_findings"`
+	Actions       []Action `json:"actions"`
 }
 
 // Action describes one grouped remediation step with counterfactual impact estimation.
@@ -49,15 +49,15 @@ func Simulate(snap *domain.Snapshot) Plan {
 	}
 
 	type bucket struct {
-		domain      string
-		controls    []domain.ControlResult
-		findings    []domain.Finding
-		mandatory   int
-		score       int
-		restart     bool
-		blast       string
-		guidance    []string
-		verify      string
+		domain    string
+		controls  []domain.ControlResult
+		findings  []domain.Finding
+		mandatory int
+		score     int
+		restart   bool
+		blast     string
+		guidance  []string
+		verify    string
 	}
 
 	byDomain := map[string]*bucket{}

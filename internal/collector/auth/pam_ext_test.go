@@ -21,10 +21,10 @@ func (f fakeAuthFS) Names(string, int) ([]string, bool, error) {
 
 func TestRecursivePAMStackAndSSSDExtensions(t *testing.T) {
 	fs := fakeAuthFS{
-		"etc/pam.d/sshd":          []byte("@include common-auth\n"),
-		"etc/pam.d/common-auth":   []byte("auth required pam_unix.so nullok\nauth required pam_u2f.so\n"),
-		"etc/pam.d/su":            []byte("auth required pam_wheel.so use_uid\n"),
-		"etc/sssd/sssd.conf":      []byte("[domain/corp]\nldap_tls_reqcert = never\n"),
+		"etc/pam.d/sshd":        []byte("@include common-auth\n"),
+		"etc/pam.d/common-auth": []byte("auth required pam_unix.so nullok\nauth required pam_u2f.so\n"),
+		"etc/pam.d/su":          []byte("auth required pam_wheel.so use_uid\n"),
+		"etc/sssd/sssd.conf":    []byte("[domain/corp]\nldap_tls_reqcert = never\n"),
 	}
 	statFn := func(p string) (uint32, uint32, uint32, error) {
 		switch p {

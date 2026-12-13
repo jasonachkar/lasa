@@ -72,16 +72,16 @@ func TestWorkloadsAndTLSPostureCollection(t *testing.T) {
 	expiredCert := makeSelfSignedCertPEM(t, now.Add(-24*time.Hour))
 
 	fs := fakeFS{
-		"etc/nginx/ssl/site.crt":                      expiredCert,
-		"etc/nginx/nginx.conf":                        []byte("ssl_protocols TLSv1.1 TLSv1.2;\nautoindex on;\n"),
-		"etc/postgresql/16/main/pg_hba.conf":          []byte("host all all 0.0.0.0/0 trust\n"),
-		"etc/postgresql/16/main/postgresql.conf":      []byte("ssl = off\n"),
-		"etc/redis/redis.conf":                        []byte("protected-mode no\nbind 0.0.0.0\n"),
-		"etc/elasticsearch/elasticsearch.yml":         []byte("xpack.security.enabled: false\n"),
-		"etc/exports":                                 []byte("/srv/data *(rw,no_root_squash)\n"),
-		"etc/postfix/main.cf":                         []byte("smtpd_tls_security_level = none\n"),
-		"etc/gitlab-runner/config.toml":               []byte("privileged = true\n"),
-		"etc/libvirt/libvirtd.conf":                   []byte("listen_tcp = 1\n"),
+		"etc/nginx/ssl/site.crt":                 expiredCert,
+		"etc/nginx/nginx.conf":                   []byte("ssl_protocols TLSv1.1 TLSv1.2;\nautoindex on;\n"),
+		"etc/postgresql/16/main/pg_hba.conf":     []byte("host all all 0.0.0.0/0 trust\n"),
+		"etc/postgresql/16/main/postgresql.conf": []byte("ssl = off\n"),
+		"etc/redis/redis.conf":                   []byte("protected-mode no\nbind 0.0.0.0\n"),
+		"etc/elasticsearch/elasticsearch.yml":    []byte("xpack.security.enabled: false\n"),
+		"etc/exports":                            []byte("/srv/data *(rw,no_root_squash)\n"),
+		"etc/postfix/main.cf":                    []byte("smtpd_tls_security_level = none\n"),
+		"etc/gitlab-runner/config.toml":          []byte("privileged = true\n"),
+		"etc/libvirt/libvirtd.conf":              []byte("listen_tcp = 1\n"),
 	}
 
 	c := Collector{

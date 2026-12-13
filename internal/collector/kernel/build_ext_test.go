@@ -54,18 +54,18 @@ func TestKernelHardeningBuildConfigAndModules(t *testing.T) {
 		got[o.Key] = o.Value
 	}
 	checks := map[string]string{
-		"kernel.tainted_out_of_tree_module":     "1",
-		"kernel.tainted_unsigned_module":        "1",
-		"kernel.out_of_tree_modules_count":      "1",
-		"kernel.unsigned_modules_count":         "1",
-		"kernel.iommu_enabled":                  "1",
-		"kernel.livepatch_active":               "1",
-		"kernel.build_config_observed":          "1",
-		"kernel.build.kaslr":                    "1",
-		"kernel.build.strict_kernel_rwx":        "1",
-		"kernel.build.strict_module_rwx":        "1",
-		"kernel.build.stackprotector_strong":    "1",
-		"kernel.build.hardened_usercopy":        "1",
+		"kernel.tainted_out_of_tree_module":  "1",
+		"kernel.tainted_unsigned_module":     "1",
+		"kernel.out_of_tree_modules_count":   "1",
+		"kernel.unsigned_modules_count":      "1",
+		"kernel.iommu_enabled":               "1",
+		"kernel.livepatch_active":            "1",
+		"kernel.build_config_observed":       "1",
+		"kernel.build.kaslr":                 "1",
+		"kernel.build.strict_kernel_rwx":     "1",
+		"kernel.build.strict_module_rwx":     "1",
+		"kernel.build.stackprotector_strong": "1",
+		"kernel.build.hardened_usercopy":     "1",
 	}
 	for k, want := range checks {
 		if got[k] != want {

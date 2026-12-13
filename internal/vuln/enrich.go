@@ -18,14 +18,14 @@ type ThreatIntelCatalog struct {
 // PrioritizedVulnerability pairs a matched vulnerability with transparent,
 // evidence-backed local runtime exposure and threat intelligence factors.
 type PrioritizedVulnerability struct {
-	Vulnerability    domain.Vulnerability `json:"vulnerability"`
-	ContextScore     int                  `json:"context_score"` // 0..100
-	RunningProcess   bool                 `json:"running_process"`
-	NetworkListener  bool                 `json:"network_listener"`
-	PrivilegedProc   bool                 `json:"privileged_process"`
-	KnownExploited   bool                 `json:"known_exploited"`
-	EPSSScore        float64              `json:"epss_score,omitempty"`
-	ContextReasons   []string             `json:"context_reasons"`
+	Vulnerability   domain.Vulnerability `json:"vulnerability"`
+	ContextScore    int                  `json:"context_score"` // 0..100
+	RunningProcess  bool                 `json:"running_process"`
+	NetworkListener bool                 `json:"network_listener"`
+	PrivilegedProc  bool                 `json:"privileged_process"`
+	KnownExploited  bool                 `json:"known_exploited"`
+	EPSSScore       float64              `json:"epss_score,omitempty"`
+	ContextReasons  []string             `json:"context_reasons"`
 }
 
 // PrioritizeWithContext enriches matched distribution vulnerabilities with

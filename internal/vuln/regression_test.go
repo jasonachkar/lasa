@@ -98,16 +98,16 @@ func TestOSVRangeBoundariesVersionsDisjointAndUnsupportedGIT(t *testing.T) {
 		ver  string
 		want bool
 	}{
-		{"2.9.9-1", false},              // before introduced
-		{"3.0.13-0ubuntu3.3", true},     // inside [introduced, fixed)
-		{"3.0.13-0ubuntu3.4", false},    // exact fixed (exclusive!) -> patched backport
-		{"3.1.0-0ubuntu1", false},       // gap between disjoint ranges
-		{"3.2.1-0ubuntu1", true},        // exact last_affected (inclusive!)
-		{"3.2.1-0ubuntu2", false},       // after last_affected
-		{"3.3.1", true},                 // inside [introduced, limit)
-		{"3.3.2", false},                // exact limit (exclusive!)
-		{"3.4.0-0ubuntu1", true},        // explicit versions[] list match
-		{"3.4.0-0ubuntu2", false},       // not in versions[] list
+		{"2.9.9-1", false},           // before introduced
+		{"3.0.13-0ubuntu3.3", true},  // inside [introduced, fixed)
+		{"3.0.13-0ubuntu3.4", false}, // exact fixed (exclusive!) -> patched backport
+		{"3.1.0-0ubuntu1", false},    // gap between disjoint ranges
+		{"3.2.1-0ubuntu1", true},     // exact last_affected (inclusive!)
+		{"3.2.1-0ubuntu2", false},    // after last_affected
+		{"3.3.1", true},              // inside [introduced, limit)
+		{"3.3.2", false},             // exact limit (exclusive!)
+		{"3.4.0-0ubuntu1", true},     // explicit versions[] list match
+		{"3.4.0-0ubuntu2", false},    // not in versions[] list
 	}
 	for _, tc := range cases {
 		pkgs := []domain.Package{{Name: "libssl3t64", Source: "openssl", Version: tc.ver, SourceVersion: tc.ver, Manager: "apt"}}

@@ -14,8 +14,8 @@ func (f fakeFS) Read(p string) ([]byte, error) {
 	}
 	return nil, os.ErrNotExist
 }
-func (f fakeFS) Readlink(string) (string, error)               { return "", os.ErrNotExist }
-func (f fakeFS) Names(string, int) ([]string, bool, error)     { return nil, false, os.ErrNotExist }
+func (f fakeFS) Readlink(string) (string, error)           { return "", os.ErrNotExist }
+func (f fakeFS) Names(string, int) ([]string, bool, error) { return nil, false, os.ErrNotExist }
 
 func TestCloudLocalOnlyDetection(t *testing.T) {
 	c := Collector{
