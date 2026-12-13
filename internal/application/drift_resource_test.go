@@ -80,3 +80,40 @@ func TestTemporalResourceAndControlDrift(t *testing.T) {
 		t.Errorf("expected assurance downgrade and firewall transition, got %+v", rd)
 	}
 }
+
+func TestResourceDriftIncompleteCollectorNeverClaimsRemoval(t *testing.T) {
+	oldSnap := domain.Snapshot{
+		ScanID: "s1", Profile: "deep", Complete: true, Host: domain.Host{ID: "h1"},
+		Sockets:  []domain.Socket{{Protocol: "tcp", Address: "0.0.0.0", Port: 80, Namespace: "net:[1]"}},
+		Packages: []domain.Package{{Name: "openssl", Version: "3.0", Arch: "amd64", Manager: "apt"}},
+		Coverage: []domain.Coverage{{Collector: "network", Complete: true}, {Collector: "packages", Complete: true}},
+	}
+	// Current scan has failed/incomplete network and packages collectors -> MUST report VisibilityLost, NEVER Removed!
+	incompleteNow := domain.Snapshot{
+		ScanID: "s2", Profile: "deep", Complete: false, Host: domain.Host{ID: "h1"},
+		Coverage: []domain.Coverage{{Collector: "network", Complete: false}, {Collector: "packages", Complete: false}},
+	}
+	diff, err := Diff(oldSnap, incompleteNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := diff.ResourceDrift
+	if rd == nil || len(rd.RemovedListeners) != 0 || len(rd.RemovedPackages) != 0 {
+		t.Fatalf("incomplete collectors must NEVER report confirmed removals: %+v", rd)
+	}
+	if len(rd.VisibilityLostListeners) != 1 || len(rd.VisibilityLostPackages) != 1 {
+		t.Fatalf("expected 1 VisibilityLostListener and 1 VisibilityLostPackage, got %+v", rd)
+	}
+
+	// Profile change (deep -> standard) MUST report IncomparableScope!
+	profileChanged := domain.Snapshot{
+		ScanID: "s3", Profile: "standard", Complete: true, Host: domain.Host{ID: "h1"},
+	}
+	diff2, err := Diff(oldSnap, profileChanged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diff2.ResourceDrift == nil || !diff2.ResourceDrift.IncomparableScope {
+		t.Fatalf("profile change must report IncomparableScope, got %+v", diff2.ResourceDrift)
+	}
+}

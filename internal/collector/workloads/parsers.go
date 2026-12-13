@@ -1,0 +1,320 @@
+package workloads
+
+import (
+	"fmt"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	maxIncludeDepth = 5
+	maxIncludeFiles = 64
+	maxIncludeBytes = 2 << 20
+)
+
+// ParseCompleteness records include-resolution coverage so missing or
+// inaccessible includes never silently masquerade as a complete config audit.
+type ParseCompleteness struct {
+	Complete             bool
+	FilesRead            int
+	TotalBytes           int
+	MissingIncludes      []string
+	InaccessibleIncludes []string
+	CycleDetected        bool
+	BudgetExceeded       bool
+}
+
+// ConfigDocument holds the ordered lines resolved across a primary config file
+// and its genuine technology-specific include directives.
+type ConfigDocument struct {
+	PrimarySource string
+	Lines         []string
+	Completeness  ParseCompleteness
+}
+
+// ResolveIncludes parses actual include directives (nginx `include`, apache
+// `Include`/`IncludeOptional`, mysql `!includedir`/`!include`, redis/mosquitto
+// `include`, postgres `include`/`include_dir`) recursively with cycle, depth,
+// file-count, and aggregate-byte bounds.
+func ResolveIncludes(root linux.Reader, primaryRel string, style string) (ConfigDocument, bool) {
+	doc := ConfigDocument{Completeness: ParseCompleteness{Complete: true}}
+	if root == nil {
+		doc.Completeness.Complete = false
+		return doc, false
+	}
+	visited := map[string]bool{}
+
+	var walk func(rel string, depth int, optional bool) bool
+	walk = func(rel string, depth int, optional bool) bool {
+		clean := strings.TrimPrefix(path.Clean("/"+rel), "/")
+		if clean == "" || clean == "." {
+			return false
+		}
+		if depth > maxIncludeDepth {
+			doc.Completeness.Complete = false
+			doc.Completeness.BudgetExceeded = true
+			return false
+		}
+		if visited[clean] {
+			doc.Completeness.CycleDetected = true
+			return false
+		}
+		if doc.Completeness.FilesRead >= maxIncludeFiles || doc.Completeness.TotalBytes >= maxIncludeBytes {
+			doc.Completeness.Complete = false
+			doc.Completeness.BudgetExceeded = true
+			return false
+		}
+		raw, err := root.Read(clean)
+		if err != nil {
+			if depth == 0 {
+				return false
+			}
+			if !optional {
+				doc.Completeness.Complete = false
+				doc.Completeness.InaccessibleIncludes = append(doc.Completeness.InaccessibleIncludes, "/"+clean)
+			}
+			return false
+		}
+		visited[clean] = true
+		doc.Completeness.FilesRead++
+		doc.Completeness.TotalBytes += len(raw)
+		if doc.PrimarySource == "" {
+			doc.PrimarySource = "/" + clean
+		}
+
+		parentDir := path.Dir(clean)
+		for _, line := range strings.Split(string(raw), "\n") {
+			doc.Lines = append(doc.Lines, line)
+			incTargets, isDir, opt := extractIncludeDirective(line, style, parentDir)
+			for _, tgt := range incTargets {
+				if isDir {
+					names, _, derr := root.Names(tgt, 64)
+					if derr != nil {
+						if !opt {
+							doc.Completeness.Complete = false
+							doc.Completeness.InaccessibleIncludes = append(doc.Completeness.InaccessibleIncludes, "/"+tgt)
+						}
+						continue
+					}
+					sort.Strings(names)
+					for _, n := range names {
+						walk(path.Join(tgt, n), depth+1, opt)
+					}
+				} else if strings.ContainsAny(tgt, "*?[") {
+					dir := path.Dir(tgt)
+					pat := path.Base(tgt)
+					names, _, derr := root.Names(dir, 128)
+					if derr != nil {
+						if !opt {
+							doc.Completeness.Complete = false
+							doc.Completeness.MissingIncludes = append(doc.Completeness.MissingIncludes, "/"+tgt)
+						}
+						continue
+					}
+					sort.Strings(names)
+					for _, n := range names {
+						if ok, _ := filepath.Match(pat, n); ok {
+							walk(path.Join(dir, n), depth+1, opt)
+						}
+					}
+				} else {
+					walk(tgt, depth+1, opt)
+				}
+			}
+		}
+		return true
+	}
+
+	ok := walk(primaryRel, 0, false)
+	return doc, ok
+}
+
+func extractIncludeDirective(line, style, parentDir string) (targets []string, isDir bool, optional bool) {
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+		return nil, false, false
+	}
+	resolveRel := func(arg string) string {
+		arg = strings.Trim(arg, `"' ;`)
+		if arg == "" {
+			return ""
+		}
+		if strings.HasPrefix(arg, "/") {
+			return strings.TrimPrefix(path.Clean(arg), "/")
+		}
+		return strings.TrimPrefix(path.Clean("/"+path.Join(parentDir, arg)), "/")
+	}
+	fields := strings.Fields(s)
+	if len(fields) < 2 {
+		return nil, false, false
+	}
+	kw := strings.ToLower(fields[0])
+	switch style {
+	case "nginx":
+		// Handle inline `http { include /etc/nginx/conf.d/*.conf; }` as well as standalone lines.
+		for i := 0; i < len(fields)-1; i++ {
+			if strings.ToLower(fields[i]) == "include" {
+				if r := resolveRel(fields[i+1]); r != "" {
+					targets = append(targets, r)
+				}
+			}
+		}
+		return targets, false, true
+	case "apache":
+		if kw == "include" || kw == "includeoptional" {
+			return []string{resolveRel(fields[1])}, false, kw == "includeoptional"
+		}
+	case "mysql":
+		if kw == "!includedir" {
+			return []string{resolveRel(fields[1])}, true, true
+		}
+		if kw == "!include" {
+			return []string{resolveRel(fields[1])}, false, false
+		}
+	case "redis", "mosquitto":
+		if kw == "include" {
+			return []string{resolveRel(fields[1])}, false, false
+		}
+		if kw == "include_dir" {
+			return []string{resolveRel(fields[1])}, true, false
+		}
+	case "postgres":
+		if kw == "include_dir" || kw == "include" || kw == "include_if_exists" {
+			arg := strings.TrimSpace(strings.TrimPrefix(s, fields[0]))
+			arg = strings.TrimLeft(arg, " =")
+			return []string{resolveRel(arg)}, kw == "include_dir", kw == "include_if_exists"
+		}
+	}
+	return nil, false, false
+}
+
+// ParseINISections parses INI configuration files into section -> key -> lastValue
+// (preserving section boundaries and last-assignment precedence, ignoring comments).
+func ParseINISections(lines []string, commentChars string) map[string]map[string]string {
+	out := map[string]map[string]string{"": {}}
+	section := ""
+	for _, raw := range lines {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		if strings.ContainsRune(commentChars, rune(s[0])) {
+			continue
+		}
+		if strings.HasPrefix(s, "[") && strings.Contains(s, "]") {
+			end := strings.IndexByte(s, ']')
+			section = strings.ToLower(strings.TrimSpace(s[1:end]))
+			if out[section] == nil {
+				out[section] = map[string]string{}
+			}
+			continue
+		}
+		if k, v, ok := strings.Cut(s, "="); ok {
+			key := strings.ToLower(strings.TrimSpace(k))
+			val := strings.Trim(strings.TrimSpace(v), `"'`)
+			out[section][key] = val
+		} else {
+			// Bare boolean INI flag (e.g., skip-grant-tables in MySQL [mysqld])
+			key := strings.ToLower(strings.Fields(s)[0])
+			out[section][key] = "true"
+		}
+	}
+	return out
+}
+
+// ParseNginxDirectives extracts directive -> all token lists across nginx config
+// lines (ignoring comments and honoring block-embedded directives).
+func ParseNginxDirectives(lines []string) map[string][][]string {
+	out := map[string][][]string{}
+	var cleanBuf strings.Builder
+	for _, raw := range lines {
+		line := raw
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		cleanBuf.WriteString(line)
+		cleanBuf.WriteByte(' ')
+	}
+	// Replace braces with statement separators so `server { autoindex on; }` parses cleanly.
+	flat := strings.NewReplacer("{", ";", "}", ";").Replace(cleanBuf.String())
+	for _, stmt := range strings.Split(flat, ";") {
+		fields := strings.Fields(stmt)
+		if len(fields) < 2 {
+			continue
+		}
+		kw := strings.ToLower(fields[0])
+		args := make([]string, len(fields)-1)
+		for i, a := range fields[1:] {
+			args[i] = strings.ToLower(strings.Trim(a, `"'`))
+		}
+		out[kw] = append(out[kw], args)
+	}
+	return out
+}
+
+// ParseRedisDirectives parses Redis config lines preserving last-directive
+// precedence without retaining secret values (requirepass stored only as presence bool).
+func ParseRedisDirectives(lines []string) (directives map[string][]string, hasRequirePass bool) {
+	directives = map[string][]string{}
+	for _, raw := range lines {
+		s := strings.TrimSpace(raw)
+		if s == "" || strings.HasPrefix(s, "#") {
+			continue
+		}
+		fields := strings.Fields(s)
+		if len(fields) < 2 {
+			continue
+		}
+		kw := strings.ToLower(fields[0])
+		if kw == "requirepass" {
+			hasRequirePass = strings.Trim(fields[1], `"'`) != ""
+			continue // Never retain password value in memory map!
+		}
+		args := make([]string, len(fields)-1)
+		for i, a := range fields[1:] {
+			args[i] = strings.ToLower(strings.Trim(a, `"'`))
+		}
+		directives[kw] = args
+	}
+	return directives, hasRequirePass
+}
+
+// ParseBoundedYAML strictly parses a YAML configuration document up to 1 MiB.
+func ParseBoundedYAML(raw []byte) (map[string]any, error) {
+	if len(raw) > 1<<20 {
+		return nil, fmt.Errorf("YAML config exceeds 1 MiB cap")
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, err
+	}
+	if doc == nil {
+		doc = map[string]any{}
+	}
+	return doc, nil
+}
+
+// yamlGet navigates nested YAML maps safely by dotted path (e.g. "security.authorization").
+func yamlGet(doc map[string]any, dotted string) (any, bool) {
+	if v, ok := doc[dotted]; ok {
+		return v, true
+	}
+	cur := any(doc)
+	for _, seg := range strings.Split(dotted, ".") {
+		m, ok := cur.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		nxt, ok := m[seg]
+		if !ok {
+			return nil, false
+		}
+		cur = nxt
+	}
+	return cur, true
+}

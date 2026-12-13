@@ -74,3 +74,49 @@ func TestDeepWorkloadAdaptersIncludesAndRuntimeAttribution(t *testing.T) {
 		t.Fatalf("expected >= 25 registered workload adapters, got %d", len(AdapterRegistry()))
 	}
 }
+
+func TestStructuredWorkloadParsersSectionIsolationMalformedYAMLAndCycleSafety(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(rel, content string) {
+		full := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Grafana: `enabled = true` in [metrics] while [auth.anonymous] has `enabled = false` -> MUST be 0!
+	write("etc/grafana/grafana.ini", "[auth.anonymous]\nenabled = false\n[metrics]\nenabled = true\n")
+	// 2. MongoDB: malformed YAML -> MUST yield Unknown (NEVER PASS / "0")!
+	write("etc/mongod.conf", "security:\n  authorization: [broken_yaml\n")
+	// 3. Redis: last-directive-wins (protected-mode no overridden by protected-mode yes + include)!
+	write("etc/redis/redis.conf", "protected-mode no\ninclude /etc/redis/override.conf\n")
+	write("etc/redis/override.conf", "protected-mode yes\n")
+	// 4. Nginx: cyclic includes must terminate cleanly without infinite recursion!
+	write("etc/nginx/nginx.conf", "include /etc/nginx/a.conf;\n")
+	write("etc/nginx/a.conf", "include /etc/nginx/nginx.conf;\nserver { autoindex off; }\n")
+
+	c := Collector{
+		Root:   linux.FS{Root: tmp, Limit: 1 << 20},
+		HostID: "h-struct",
+	}
+	batch := c.Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range batch.Observations {
+		obs[o.Key] = o
+	}
+	if obs["workload.grafana.anonymous_auth"].Value != "0" {
+		t.Fatalf("Grafana [metrics] enabled=true leaked into [auth.anonymous]: %+v", obs["workload.grafana.anonymous_auth"])
+	}
+	if obs["workload.mongodb.auth_disabled"].State != domain.Unknown {
+		t.Fatalf("malformed MongoDB YAML must produce Unknown, got %+v", obs["workload.mongodb.auth_disabled"])
+	}
+	if obs["workload.redis.protected_mode_off"].Value != "0" {
+		t.Fatalf("Redis include override protected-mode yes must win, got %+v", obs["workload.redis.protected_mode_off"])
+	}
+	if obs["workload.nginx.autoindex_on"].Value != "0" {
+		t.Fatalf("cyclic Nginx include failed to parse cleanly: %+v", obs["workload.nginx.autoindex_on"])
+	}
+}

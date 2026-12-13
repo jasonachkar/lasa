@@ -27,19 +27,26 @@ type Drift struct {
 	ResourceDrift *ResourceDriftSummary `json:"resource_drift,omitempty"`
 }
 
-// ResourceDriftSummary records discrete infrastructure/security posture shifts
-// between two snapshots of the same host.
+// ResourceDriftSummary records coverage-aware infrastructure and security
+// posture shifts between two snapshots of the same host. Missing resources are
+// reported as Removed ONLY when the supplying collector completed in the
+// current snapshot under a compatible profile; otherwise they are recorded as
+// VisibilityLost so incomplete scans never look like removals.
 type ResourceDriftSummary struct {
-	NewListeners        []string `json:"new_listeners,omitempty"`
-	RemovedListeners    []string `json:"removed_listeners,omitempty"`
-	AddedPackages       []string `json:"added_packages,omitempty"`
-	RemovedPackages     []string `json:"removed_packages,omitempty"`
-	ChangedPackages     []string `json:"changed_packages,omitempty"`
-	NewPrivilegedProcs  []string `json:"new_privileged_procs,omitempty"`
-	BaselineChangedFrom string   `json:"baseline_changed_from,omitempty"`
-	BaselineChangedTo   string   `json:"baseline_changed_to,omitempty"`
-	AssuranceDowngraded []string `json:"assurance_downgraded,omitempty"`
-	FirewallChanged     string   `json:"firewall_changed,omitempty"`
+	IncomparableScope       bool     `json:"incomparable_scope,omitempty"`
+	IncomparableReason      string   `json:"incomparable_reason,omitempty"`
+	NewListeners            []string `json:"new_listeners,omitempty"`
+	RemovedListeners        []string `json:"removed_listeners,omitempty"`
+	VisibilityLostListeners []string `json:"visibility_lost_listeners,omitempty"`
+	AddedPackages           []string `json:"added_packages,omitempty"`
+	RemovedPackages         []string `json:"removed_packages,omitempty"`
+	VisibilityLostPackages  []string `json:"visibility_lost_packages,omitempty"`
+	ChangedPackages         []string `json:"changed_packages,omitempty"`
+	NewPrivilegedProcs      []string `json:"new_privileged_procs,omitempty"`
+	BaselineChangedFrom     string   `json:"baseline_changed_from,omitempty"`
+	BaselineChangedTo       string   `json:"baseline_changed_to,omitempty"`
+	AssuranceDowngraded     []string `json:"assurance_downgraded,omitempty"`
+	FirewallChanged         string   `json:"firewall_changed,omitempty"`
 }
 
 // ControlChange records one control transition between two snapshots.
@@ -123,14 +130,48 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 
 func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 	rd := &ResourceDriftSummary{}
-	// 1. Listeners
+	if old.Profile != "" && now.Profile != "" && old.Profile != now.Profile {
+		rd.IncomparableScope = true
+		rd.IncomparableReason = fmt.Sprintf("scan profile changed (%s -> %s); removals cannot be established across incompatible visibility scopes", old.Profile, now.Profile)
+		return rd
+	}
+
+	// Determine per-collector completeness in the current snapshot so incomplete
+	// or failed collectors NEVER produce false removals.
+	collectorComplete := func(name string) bool {
+		seen := false
+		for _, c := range now.Coverage {
+			if c.Collector == name {
+				seen = true
+				if !c.Complete {
+					return false
+				}
+			}
+		}
+		if seen {
+			return true
+		}
+		// If Coverage list was omitted (e.g. minimal fixture), fall back to now.Complete.
+		return now.Complete
+	}
+	netComplete := collectorComplete("network")
+	pkgComplete := collectorComplete("packages")
+
+	// 1. Listeners keyed by (network_namespace, protocol, address, port)
+	listenerKey := func(s domain.Socket) string {
+		ep := fmt.Sprintf("%s://%s:%d", s.Protocol, s.Address, s.Port)
+		if s.Namespace != "" {
+			return s.Namespace + "|" + ep
+		}
+		return ep
+	}
 	oldL := map[string]bool{}
 	for _, s := range old.Sockets {
-		oldL[fmt.Sprintf("%s://%s:%d", s.Protocol, s.Address, s.Port)] = true
+		oldL[listenerKey(s)] = true
 	}
 	nowL := map[string]bool{}
 	for _, s := range now.Sockets {
-		ep := fmt.Sprintf("%s://%s:%d", s.Protocol, s.Address, s.Port)
+		ep := listenerKey(s)
 		nowL[ep] = true
 		if !oldL[ep] {
 			rd.NewListeners = append(rd.NewListeners, ep)
@@ -138,17 +179,28 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 	}
 	for ep := range oldL {
 		if !nowL[ep] {
-			rd.RemovedListeners = append(rd.RemovedListeners, ep)
+			if netComplete {
+				rd.RemovedListeners = append(rd.RemovedListeners, ep)
+			} else {
+				rd.VisibilityLostListeners = append(rd.VisibilityLostListeners, ep)
+			}
 		}
 	}
-	// 2. Packages
+
+	// 2. Packages keyed by (manager, arch, name)
+	pkgKey := func(p domain.Package) string {
+		if p.Arch != "" {
+			return p.Manager + ":" + p.Arch + ":" + p.Name
+		}
+		return p.Manager + ":" + p.Name
+	}
 	oldP := map[string]string{}
 	for _, p := range old.Packages {
-		oldP[p.Manager+":"+p.Name] = p.Version
+		oldP[pkgKey(p)] = p.Version
 	}
 	nowP := map[string]string{}
 	for _, p := range now.Packages {
-		k := p.Manager + ":" + p.Name
+		k := pkgKey(p)
 		nowP[k] = p.Version
 		if ov, ok := oldP[k]; !ok {
 			rd.AddedPackages = append(rd.AddedPackages, k+"@"+p.Version)
@@ -158,20 +210,32 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 	}
 	for k, ov := range oldP {
 		if _, ok := nowP[k]; !ok {
-			rd.RemovedPackages = append(rd.RemovedPackages, k+"@"+ov)
+			if pkgComplete {
+				rd.RemovedPackages = append(rd.RemovedPackages, k+"@"+ov)
+			} else {
+				rd.VisibilityLostPackages = append(rd.VisibilityLostPackages, k+"@"+ov)
+			}
 		}
 	}
-	// 3. New privileged processes (euid 0 or non-zero effective caps)
+
+	// 3. New privileged processes scoped by (pid_namespace, executable)
+	procKey := func(p domain.Process) string {
+		if ns := p.Namespaces["pid"]; ns != "" {
+			return ns + "|" + p.Executable
+		}
+		return p.Executable
+	}
 	oldPriv := map[string]bool{}
 	for _, p := range old.Processes {
 		if p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0 {
-			oldPriv[p.Executable] = true
+			oldPriv[procKey(p)] = true
 		}
 	}
 	for _, p := range now.Processes {
-		if (p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0) && p.Executable != "" && !oldPriv[p.Executable] {
-			rd.NewPrivilegedProcs = append(rd.NewPrivilegedProcs, p.Executable)
-			oldPriv[p.Executable] = true
+		k := procKey(p)
+		if (p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0) && p.Executable != "" && !oldPriv[k] {
+			rd.NewPrivilegedProcs = append(rd.NewPrivilegedProcs, k)
+			oldPriv[k] = true
 		}
 	}
 	// 4. Baseline and assurance drift
@@ -204,12 +268,14 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 
 	sort.Strings(rd.NewListeners)
 	sort.Strings(rd.RemovedListeners)
+	sort.Strings(rd.VisibilityLostListeners)
 	sort.Strings(rd.AddedPackages)
 	sort.Strings(rd.RemovedPackages)
+	sort.Strings(rd.VisibilityLostPackages)
 	sort.Strings(rd.ChangedPackages)
 	sort.Strings(rd.NewPrivilegedProcs)
 	sort.Strings(rd.AssuranceDowngraded)
-	if len(rd.NewListeners)+len(rd.RemovedListeners)+len(rd.AddedPackages)+len(rd.RemovedPackages)+len(rd.ChangedPackages)+len(rd.NewPrivilegedProcs)+len(rd.AssuranceDowngraded) == 0 && rd.BaselineChangedFrom == "" && rd.FirewallChanged == "" {
+	if len(rd.NewListeners)+len(rd.RemovedListeners)+len(rd.VisibilityLostListeners)+len(rd.AddedPackages)+len(rd.RemovedPackages)+len(rd.VisibilityLostPackages)+len(rd.ChangedPackages)+len(rd.NewPrivilegedProcs)+len(rd.AssuranceDowngraded) == 0 && rd.BaselineChangedFrom == "" && rd.FirewallChanged == "" {
 		return nil
 	}
 	return rd

@@ -1,6 +1,7 @@
 package workloads
 
 import (
+	"fmt"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -168,35 +169,135 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		return "0"
 	}
 
-	// Nginx (including conf.d and sites-enabled)
-	if txt, src, ok := readWithIncludes([]string{"etc/nginx/nginx.conf"}, []string{"etc/nginx/conf.d", "etc/nginx/sites-enabled"}); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.nginx.present", "1", src)
-		fact("workload.nginx.running", b01(isRunning("nginx")), src)
-		fact("workload.nginx.legacy_tls", b01(strings.Contains(low, "tlsv1 ") || strings.Contains(low, "tlsv1.1") || strings.Contains(low, "sslv3")), src)
-		fact("workload.nginx.autoindex_on", b01(strings.Contains(low, "autoindex on")), src)
-		fact("workload.nginx.server_tokens_on", b01(strings.Contains(low, "server_tokens on")), src)
+	factState := func(key, val, src string, st domain.State) {
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, val, src, "workloads", st, at))
 	}
 
-	// Apache / httpd (including conf-enabled, sites-enabled, conf.d)
-	if txt, src, ok := readWithIncludes([]string{"etc/apache2/apache2.conf", "etc/httpd/conf/httpd.conf"}, []string{"etc/apache2/conf-enabled", "etc/apache2/sites-enabled", "etc/httpd/conf.d"}); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.apache.present", "1", src)
-		fact("workload.apache.running", b01(isRunning("apache2", "httpd")), src)
-		fact("workload.apache.trace_enabled", b01(strings.Contains(low, "traceenable on")), src)
-		fact("workload.apache.legacy_tls", b01(strings.Contains(low, "sslprotocol") && (strings.Contains(low, "+tlsv1 ") || strings.Contains(low, "+tlsv1.1") || strings.Contains(low, "+sslv3"))), src)
+	// Nginx: genuine `include` directive resolution + structured directive token parser.
+	if doc, ok := ResolveIncludes(c.Root, "etc/nginx/nginx.conf", "nginx"); ok {
+		dirs := ParseNginxDirectives(doc.Lines)
+		legacyTLS := false
+		for _, args := range dirs["ssl_protocols"] {
+			for _, tok := range args {
+				if tok == "sslv2" || tok == "sslv3" || tok == "tlsv1" || tok == "tlsv1.0" || tok == "tlsv1.1" {
+					legacyTLS = true
+				}
+			}
+		}
+		autoindexOn := false
+		for _, args := range dirs["autoindex"] {
+			if len(args) > 0 && args[0] == "on" {
+				autoindexOn = true
+			}
+		}
+		serverTokensOn := false
+		for _, args := range dirs["server_tokens"] {
+			if len(args) > 0 && args[0] == "on" {
+				serverTokensOn = true
+			}
+		}
+		fact("workload.nginx.present", "1", doc.PrimarySource)
+		fact("workload.nginx.running", b01(isRunning("nginx")), doc.PrimarySource)
+		st := domain.Observed
+		if !doc.Completeness.Complete {
+			st = domain.Unknown
+		}
+		if legacyTLS {
+			fact("workload.nginx.legacy_tls", "1", doc.PrimarySource)
+		} else {
+			factState("workload.nginx.legacy_tls", "0", doc.PrimarySource, st)
+		}
+		if autoindexOn {
+			fact("workload.nginx.autoindex_on", "1", doc.PrimarySource)
+		} else {
+			factState("workload.nginx.autoindex_on", "0", doc.PrimarySource, st)
+		}
+		if serverTokensOn {
+			fact("workload.nginx.server_tokens_on", "1", doc.PrimarySource)
+		} else {
+			factState("workload.nginx.server_tokens_on", "0", doc.PrimarySource, st)
+		}
+	} else if isRunning("nginx") {
+		fact("workload.nginx.present", "1", "process")
+		factState("workload.nginx.legacy_tls", "", "process", domain.Unknown)
+		factState("workload.nginx.autoindex_on", "", "process", domain.Unknown)
 	}
 
-	// HAProxy & Traefik & Caddy
+	// Apache / httpd: genuine Include/IncludeOptional resolution + directive parser.
+	apacheFound := false
+	for _, ap := range []string{"etc/apache2/apache2.conf", "etc/httpd/conf/httpd.conf"} {
+		if doc, ok := ResolveIncludes(c.Root, ap, "apache"); ok {
+			apacheFound = true
+			traceOn := false
+			legacyTLS := false
+			for _, raw := range doc.Lines {
+				s := strings.TrimSpace(raw)
+				if s == "" || strings.HasPrefix(s, "#") {
+					continue
+				}
+				fields := strings.Fields(s)
+				if len(fields) < 2 {
+					continue
+				}
+				switch strings.ToLower(fields[0]) {
+				case "traceenable":
+					traceOn = strings.EqualFold(fields[1], "on")
+				case "sslprotocol":
+					for _, tok := range fields[1:] {
+						lt := strings.ToLower(tok)
+						if lt == "+tlsv1" || lt == "tlsv1" || lt == "+tlsv1.1" || lt == "tlsv1.1" || lt == "+sslv3" || lt == "sslv3" {
+							legacyTLS = true
+						}
+					}
+				}
+			}
+			st := domain.Observed
+			if !doc.Completeness.Complete {
+				st = domain.Unknown
+			}
+			fact("workload.apache.present", "1", doc.PrimarySource)
+			fact("workload.apache.running", b01(isRunning("apache2", "httpd")), doc.PrimarySource)
+			if traceOn {
+				fact("workload.apache.trace_enabled", "1", doc.PrimarySource)
+			} else {
+				factState("workload.apache.trace_enabled", "0", doc.PrimarySource, st)
+			}
+			if legacyTLS {
+				fact("workload.apache.legacy_tls", "1", doc.PrimarySource)
+			} else {
+				factState("workload.apache.legacy_tls", "0", doc.PrimarySource, st)
+			}
+			break
+		}
+	}
+	if !apacheFound && isRunning("apache2", "httpd") {
+		fact("workload.apache.present", "1", "process")
+		factState("workload.apache.trace_enabled", "", "process", domain.Unknown)
+		factState("workload.apache.legacy_tls", "", "process", domain.Unknown)
+	}
+
+	// HAProxy & Traefik (structured YAML) & Caddy
 	if txt, src, ok := readWithIncludes([]string{"etc/haproxy/haproxy.cfg"}, []string{"etc/haproxy/conf.d"}); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.haproxy.present", "1", src)
 		fact("workload.haproxy.unauth_stats", b01(strings.Contains(low, "stats enable") && !strings.Contains(low, "stats auth")), src)
 	}
-	if txt, src, ok := readWithIncludes([]string{"etc/traefik/traefik.yml", "etc/traefik/traefik.yaml"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.traefik.present", "1", src)
-		fact("workload.traefik.api_insecure", b01(strings.Contains(low, "insecure: true")), src)
+	for _, tp := range []string{"etc/traefik/traefik.yml", "etc/traefik/traefik.yaml"} {
+		if raw, err := c.Root.Read(tp); err == nil {
+			fact("workload.traefik.present", "1", "/"+tp)
+			if ydoc, yerr := ParseBoundedYAML(raw); yerr != nil {
+				factState("workload.traefik.api_insecure", "", "/"+tp, domain.Unknown)
+			} else {
+				insec := false
+				if v, exists := yamlGet(ydoc, "api.insecure"); exists {
+					if bv, ok := v.(bool); ok && bv {
+						insec = true
+					}
+				}
+				fact("workload.traefik.api_insecure", b01(insec), "/"+tp)
+			}
+			break
+		}
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/caddy/Caddyfile"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -204,13 +305,15 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		fact("workload.caddy.auto_https_off", b01(strings.Contains(low, "auto_https off")), src)
 	}
 
-	// PostgreSQL
+	// PostgreSQL: per-cluster pg_hba.conf ordered rule parsing + postgresql.conf include resolution & last-value precedence.
 	if vers, _, err := c.Root.Names("etc/postgresql", 16); err == nil && len(vers) > 0 {
 		pgHostTrust, pgSSLOff := false, false
 		pgSrc := "/etc/postgresql"
+		pgComplete := true
 		for _, v := range vers {
 			clusters, _, cerr := c.Root.Names("etc/postgresql/"+v, 16)
 			if cerr != nil {
+				pgComplete = false
 				continue
 			}
 			for _, cl := range clusters {
@@ -223,41 +326,116 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 						}
 					}
 				}
-				if raw, rerr := c.Root.Read("etc/postgresql/" + v + "/" + cl + "/postgresql.conf"); rerr == nil {
-					low := strings.ToLower(stripComments(string(raw), "#"))
-					if strings.Contains(low, "ssl = off") || strings.Contains(low, "ssl=off") {
+				if pgDoc, ok := ResolveIncludes(c.Root, "etc/postgresql/"+v+"/"+cl+"/postgresql.conf", "postgres"); ok {
+					if !pgDoc.Completeness.Complete {
+						pgComplete = false
+					}
+					sslVal := ""
+					for _, line := range pgDoc.Lines {
+						s := strings.TrimSpace(stripComments(line, "#"))
+						if k, val, hasEq := strings.Cut(s, "="); hasEq && strings.EqualFold(strings.TrimSpace(k), "ssl") {
+							sslVal = strings.ToLower(strings.Trim(strings.TrimSpace(val), `"'`))
+						}
+					}
+					if sslVal == "off" || sslVal == "false" || sslVal == "0" {
 						pgSSLOff = true
 					}
 				}
 			}
 		}
 		fact("workload.postgresql.present", "1", pgSrc)
-		fact("workload.postgresql.host_trust_auth", b01(pgHostTrust), pgSrc)
-		fact("workload.postgresql.ssl_off", b01(pgSSLOff), pgSrc)
+		st := domain.Observed
+		if !pgComplete {
+			st = domain.Unknown
+		}
+		if pgHostTrust {
+			fact("workload.postgresql.host_trust_auth", "1", pgSrc)
+		} else {
+			factState("workload.postgresql.host_trust_auth", "0", pgSrc, st)
+		}
+		if pgSSLOff {
+			fact("workload.postgresql.ssl_off", "1", pgSrc)
+		} else {
+			factState("workload.postgresql.ssl_off", "0", pgSrc, st)
+		}
 	}
 
-	// MySQL / MariaDB (with includedir)
-	if txt, src, ok := readWithIncludes([]string{"etc/mysql/mariadb.conf.d/50-server.cnf", "etc/mysql/mysql.conf.d/mysqld.cnf", "etc/mysql/my.cnf", "etc/my.cnf"}, []string{"etc/mysql/conf.d", "etc/mysql/mariadb.conf.d"}); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.mysql.present", "1", src)
-		fact("workload.mysql.skip_grant_tables", b01(strings.Contains(low, "skip-grant-tables")), src)
-		fact("workload.mysql.public_bind", b01(strings.Contains(low, "bind-address") && strings.Contains(low, "0.0.0.0")), src)
+	// MySQL / MariaDB: genuine !includedir/!include resolution + INI [mysqld]/[mariadb] section parser with last-value precedence!
+	for _, myPath := range []string{"etc/mysql/mariadb.conf.d/50-server.cnf", "etc/mysql/mysql.conf.d/mysqld.cnf", "etc/mysql/my.cnf", "etc/my.cnf"} {
+		if doc, ok := ResolveIncludes(c.Root, myPath, "mysql"); ok {
+			secs := ParseINISections(doc.Lines, "#;")
+			skipGrant := false
+			pubBind := false
+			for _, secName := range []string{"mysqld", "mariadb", "server", ""} {
+				sec := secs[secName]
+				if sec == nil {
+					continue
+				}
+				if sec["skip-grant-tables"] != "" && sec["skip-grant-tables"] != "false" && sec["skip-grant-tables"] != "0" {
+					skipGrant = true
+				}
+				if ba := strings.TrimSpace(sec["bind-address"]); ba == "0.0.0.0" || ba == "*" || ba == "::" {
+					pubBind = true
+				}
+			}
+			fact("workload.mysql.present", "1", doc.PrimarySource)
+			fact("workload.mysql.skip_grant_tables", b01(skipGrant), doc.PrimarySource)
+			fact("workload.mysql.public_bind", b01(pubBind), doc.PrimarySource)
+			break
+		}
 	}
 
-	// MongoDB
-	if txt, src, ok := readWithIncludes([]string{"etc/mongod.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.mongodb.present", "1", src)
-		fact("workload.mongodb.auth_disabled", b01(strings.Contains(low, "authorization: disabled") || (strings.Contains(low, "bindip: 0.0.0.0") && !strings.Contains(low, "authorization: enabled"))), src)
+	// MongoDB: genuine bounded YAML parser (malformed YAML yields Unknown, never PASS!)
+	if raw, err := c.Root.Read("etc/mongod.conf"); err == nil {
+		fact("workload.mongodb.present", "1", "/etc/mongod.conf")
+		if ydoc, yerr := ParseBoundedYAML(raw); yerr != nil {
+			factState("workload.mongodb.auth_disabled", "", "/etc/mongod.conf", domain.Unknown)
+		} else {
+			authStr := ""
+			if v, ok := yamlGet(ydoc, "security.authorization"); ok {
+				authStr = strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+			}
+			bindStr := ""
+			if v, ok := yamlGet(ydoc, "net.bindIp"); ok {
+				bindStr = strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+			}
+			authDisabled := authStr == "disabled" || (strings.Contains(bindStr, "0.0.0.0") && authStr != "enabled")
+			fact("workload.mongodb.auth_disabled", b01(authDisabled), "/etc/mongod.conf")
+		}
+	} else if isRunning("mongod") {
+		fact("workload.mongodb.present", "1", "process")
+		factState("workload.mongodb.auth_disabled", "", "process", domain.Unknown)
 	}
 
-	// Redis & Memcached
-	if txt, src, ok := readWithIncludes([]string{"etc/redis/redis.conf", "etc/redis.conf"}, []string{"etc/redis/redis.conf.d"}); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		hasAuth := strings.Contains(low, "requirepass ") || strings.Contains(low, "aclfile ")
-		fact("workload.redis.present", "1", src)
-		fact("workload.redis.protected_mode_off", b01(strings.Contains(low, "protected-mode no")), src)
-		fact("workload.redis.unauth_public_bind", b01((strings.Contains(low, "bind 0.0.0.0") || hasPublicListener("redis-server")) && !hasAuth), src)
+	// Redis: genuine `include` resolution + last-directive-wins parser (never stores requirepass value!)
+	redisFound := false
+	for _, rc := range []string{"etc/redis/redis.conf", "etc/redis.conf"} {
+		if doc, ok := ResolveIncludes(c.Root, rc, "redis"); ok {
+			redisFound = true
+			dirs, hasReqPass := ParseRedisDirectives(doc.Lines)
+			protOff := false
+			if args, ok := dirs["protected-mode"]; ok && len(args) > 0 && args[0] == "no" {
+				protOff = true
+			}
+			hasACL := len(dirs["aclfile"]) > 0
+			pubBind := hasPublicListener("redis-server")
+			if args, ok := dirs["bind"]; ok {
+				for _, a := range args {
+					if a == "0.0.0.0" || a == "::" || a == "*" {
+						pubBind = true
+					}
+				}
+			}
+			fact("workload.redis.present", "1", doc.PrimarySource)
+			fact("workload.redis.protected_mode_off", b01(protOff), doc.PrimarySource)
+			fact("workload.redis.unauth_public_bind", b01(pubBind && !hasReqPass && !hasACL), doc.PrimarySource)
+			break
+		}
+	}
+	if !redisFound && isRunning("redis-server") {
+		fact("workload.redis.present", "1", "process")
+		factState("workload.redis.protected_mode_off", "", "process", domain.Unknown)
+		factState("workload.redis.unauth_public_bind", "", "process", domain.Unknown)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/memcached.conf", "etc/sysconfig/memcached"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -265,16 +443,34 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		fact("workload.memcached.public_bind", b01(strings.Contains(low, "-l 0.0.0.0") || hasPublicListener("memcached")), src)
 	}
 
-	// Elasticsearch / OpenSearch / RabbitMQ / Kafka / Mosquitto
-	if txt, src, ok := readWithIncludes([]string{"etc/elasticsearch/elasticsearch.yml"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.elasticsearch.present", "1", src)
-		fact("workload.elasticsearch.security_disabled", b01(strings.Contains(low, "xpack.security.enabled: false")), src)
+	// Elasticsearch / OpenSearch (structured YAML) / RabbitMQ / Kafka / Mosquitto
+	if raw, err := c.Root.Read("etc/elasticsearch/elasticsearch.yml"); err == nil {
+		fact("workload.elasticsearch.present", "1", "/etc/elasticsearch/elasticsearch.yml")
+		if ydoc, yerr := ParseBoundedYAML(raw); yerr != nil {
+			factState("workload.elasticsearch.security_disabled", "", "/etc/elasticsearch/elasticsearch.yml", domain.Unknown)
+		} else {
+			secDis := false
+			if v, ok := yamlGet(ydoc, "xpack.security.enabled"); ok {
+				if bv, bok := v.(bool); bok && !bv {
+					secDis = true
+				}
+			}
+			fact("workload.elasticsearch.security_disabled", b01(secDis), "/etc/elasticsearch/elasticsearch.yml")
+		}
 	}
-	if txt, src, ok := readWithIncludes([]string{"etc/opensearch/opensearch.yml"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
-		fact("workload.opensearch.present", "1", src)
-		fact("workload.opensearch.security_disabled", b01(strings.Contains(low, "plugins.security.disabled: true")), src)
+	if raw, err := c.Root.Read("etc/opensearch/opensearch.yml"); err == nil {
+		fact("workload.opensearch.present", "1", "/etc/opensearch/opensearch.yml")
+		if ydoc, yerr := ParseBoundedYAML(raw); yerr != nil {
+			factState("workload.opensearch.security_disabled", "", "/etc/opensearch/opensearch.yml", domain.Unknown)
+		} else {
+			secDis := false
+			if v, ok := yamlGet(ydoc, "plugins.security.disabled"); ok {
+				if bv, bok := v.(bool); bok && bv {
+					secDis = true
+				}
+			}
+			fact("workload.opensearch.security_disabled", b01(secDis), "/etc/opensearch/opensearch.yml")
+		}
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/rabbitmq/rabbitmq.conf"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -343,11 +539,13 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		fact("workload.exim.open_relay", b01(strings.Contains(low, "dc_relay_nets='*'") || strings.Contains(low, "relay_from_hosts = *")), src)
 	}
 
-	// Observability: Grafana, Prometheus
-	if txt, src, ok := readWithIncludes([]string{"etc/grafana/grafana.ini"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, ";"))
-		fact("workload.grafana.present", "1", src)
-		fact("workload.grafana.anonymous_auth", b01(strings.Contains(low, "[auth.anonymous]") && strings.Contains(low, "enabled = true")), src)
+	// Observability: Grafana (INI section-scoped), Prometheus
+	if raw, err := c.Root.Read("etc/grafana/grafana.ini"); err == nil {
+		secs := ParseINISections(strings.Split(string(raw), "\n"), ";#")
+		anon := secs["auth.anonymous"]
+		anonOn := anon != nil && strings.EqualFold(anon["enabled"], "true")
+		fact("workload.grafana.present", "1", "/etc/grafana/grafana.ini")
+		fact("workload.grafana.anonymous_auth", b01(anonOn), "/etc/grafana/grafana.ini")
 	}
 	if _, src, ok := readWithIncludes([]string{"etc/prometheus/prometheus.yml"}, nil); ok {
 		fact("workload.prometheus.present", "1", src)
