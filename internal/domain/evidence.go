@@ -71,12 +71,13 @@ type AssuranceMetrics struct {
 
 // ClassifyObservationAssurance derives a conservative LASA Assurance Level from
 // an observation's source, collector, and state when not explicitly tagged.
+// Simulated or unobserved evidence NEVER receives runtime/kernel assurance.
 func ClassifyObservationAssurance(o Observation) AssuranceLevel {
+	if o.State != Observed || o.Source == "counterfactual-sim" {
+		return AssuranceNone
+	}
 	if o.Assurance > 0 {
 		return o.Assurance
-	}
-	if o.State != Observed {
-		return AssuranceNone
 	}
 	switch {
 	case o.Collector == "firewall" && (hasPrefixAny(o.Source, "kernel:", "netlink:")):

@@ -62,6 +62,18 @@ type ResourceOutcome struct {
 	Evidence     []string      `json:"evidence,omitempty"`
 }
 
+// ResourceCoverage explicitly reports resource discovery, applicability,
+// evaluation, and truncation counts so bounded lists never imply omitted
+// resources passed.
+type ResourceCoverage struct {
+	Discovered       int    `json:"discovered"`
+	Applicable       int    `json:"applicable"`
+	Evaluated        int    `json:"evaluated"`
+	Omitted          int    `json:"omitted,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+	TruncationReason string `json:"truncation_reason,omitempty"`
+}
+
 // ControlResult records one evaluated security control with explicit evidence,
 // expected vs actual condition, applicability, resource-level outcomes, and limitations.
 type ControlResult struct {
@@ -81,6 +93,7 @@ type ControlResult struct {
 	Reason            string            `json:"reason,omitempty"`
 	Affected          []string          `json:"affected,omitempty"`
 	ResourceOutcomes  []ResourceOutcome `json:"resource_outcomes,omitempty"`
+	ResourceCoverage  *ResourceCoverage `json:"resource_coverage,omitempty"`
 	Evidence          []string          `json:"evidence,omitempty"`
 	Explanation       string            `json:"explanation"`
 	Impact            string            `json:"impact"`

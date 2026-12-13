@@ -155,7 +155,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.Reason = fmt.Sprintf("observed assurance (%s) is below required assurance (%s): %s", res.Assurance.String(), reqAssurance.String(), res.Reason)
 		}
 		res.ReasonCode = deriveControlReasonCode(res)
-		synthesizeResourceOutcomes(spec, &res, snap)
+		evaluateResourceOutcomes(spec, &res, snap)
 		results = append(results, res)
 
 		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
@@ -191,32 +191,36 @@ func obsByID(list []domain.Observation) map[string]domain.Observation {
 	return out
 }
 
+// deriveControlAssurance computes conservative, claim-specific assurance from
+// the actual supporting observations ONLY. Never invents assurance from the
+// control's domain name, and for conjunctive multi-observation claims uses the
+// weakest (minimum) supporting observation assurance so one strong observation
+// cannot inflate weak or simulated essential evidence.
 func deriveControlAssurance(r domain.ControlResult, byID map[string]domain.Observation) domain.AssuranceLevel {
 	if r.Status == domain.ControlUnknown || r.Status == domain.ControlError || r.Status == domain.ControlNotAssessed || r.Status == domain.ControlNotApplicable {
 		return domain.AssuranceNone
 	}
-	var best domain.AssuranceLevel
+	if len(r.Evidence) == 0 {
+		return domain.AssuranceNone
+	}
+	var weakest domain.AssuranceLevel
+	found := false
 	for _, eid := range r.Evidence {
-		if o, ok := byID[eid]; ok {
-			lvl := domain.ClassifyObservationAssurance(o)
-			if lvl > best {
-				best = lvl
-			}
+		o, ok := byID[eid]
+		if !ok {
+			// Unresolved evidence reference constrains assurance to None.
+			return domain.AssuranceNone
+		}
+		lvl := domain.ClassifyObservationAssurance(o)
+		if !found || lvl < weakest {
+			weakest = lvl
+			found = true
 		}
 	}
-	if best > 0 {
-		return best
+	if !found {
+		return domain.AssuranceNone
 	}
-	switch r.Domain {
-	case "kernel", "firewall", "mac":
-		return domain.AssuranceKernelEnforced
-	case "integrity", "wsl":
-		return domain.AssuranceCrossValidated
-	case "network", "services", "logging", "storage", "container":
-		return domain.AssuranceRuntimeObserved
-	default:
-		return domain.AssuranceDeclaredConfig
-	}
+	return weakest
 }
 
 func deriveControlReasonCode(r domain.ControlResult) domain.ReasonCode {

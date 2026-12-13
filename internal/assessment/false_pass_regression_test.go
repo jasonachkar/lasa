@@ -173,3 +173,89 @@ func TestResourceSpecificOutcomesNeverHideInsecurePeer(t *testing.T) {
 		t.Fatalf("expected 1 PASS + 1 FAIL resource outcome, got pass=%d fail=%d (%+v)", passCount, failCount, fs004.ResourceOutcomes)
 	}
 }
+
+func TestNoDomainAssuranceInflationAndConjunctiveWeakestAssurance(t *testing.T) {
+	now := time.Now().UTC()
+	// 1. Kernel control without observation IDs MUST get AssuranceNone (never domain-based AssuranceKernelEnforced!)
+	rNoEv := domain.ControlResult{ID: "LASA-KRN-001", Domain: "kernel", Status: domain.ControlPass}
+	if got := deriveControlAssurance(rNoEv, map[string]domain.Observation{}); got != domain.AssuranceNone {
+		t.Fatalf("expected AssuranceNone when no supporting evidence IDs exist, got %s", got)
+	}
+
+	// 2. Conjunctive evidence: strong kernel observation + weak declared-config observation -> weakest (DeclaredConfig)!
+	strongObs := domain.Fact("h", "kernel.kptr_restrict", "2", "/proc/sys/kernel/kptr_restrict", "kernel", domain.Observed, now)
+	weakObs := domain.Fact("h", "ssh.permit_root_login", "no", "/etc/ssh/sshd_config", "ssh", domain.Observed, now)
+	byID := map[string]domain.Observation{strongObs.ID: strongObs, weakObs.ID: weakObs}
+	rMixed := domain.ControlResult{
+		ID: "LASA-MIX-001", Domain: "kernel", Status: domain.ControlPass,
+		Evidence: []string{strongObs.ID, weakObs.ID},
+	}
+	if got := deriveControlAssurance(rMixed, byID); got != domain.AssuranceDeclaredConfig {
+		t.Fatalf("expected weakest conjunctive assurance (declared_config), got %s", got)
+	}
+
+	// 3. Simulated evidence NEVER receives runtime/kernel assurance
+	simObs := domain.Fact("h", "kernel.randomize_va_space", "2", "counterfactual-sim", "remediation", domain.Observed, now)
+	if got := domain.ClassifyObservationAssurance(simObs); got != domain.AssuranceNone {
+		t.Fatalf("simulated observation must yield AssuranceNone, got %s", got)
+	}
+}
+
+func TestResourceEvaluationNamespaceDistinctIDsUnknownACLAndTruncation(t *testing.T) {
+	now := time.Now().UTC()
+	// Identical path /usr/bin in two different mount namespaces + one with uncollected ACL -> distinct IDs + UNKNOWN!
+	snap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-ns"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Files: []domain.File{
+			{ID: "f1", Path: "/usr/bin", Device: 1, Inode: 100, Mode: 0o040755, UID: 0, GID: 0, MountNamespace: "mnt:[1]", ACL: domain.NotObserved},
+			{ID: "f2", Path: "/usr/bin", Device: 2, Inode: 200, Mode: 0o040755, UID: 0, GID: 0, MountNamespace: "mnt:[2]", ACL: domain.Observed}, // uncollected ACL -> UNKNOWN!
+		},
+		Sockets: []domain.Socket{
+			{ID: "s1", Protocol: "tcp", Address: "0.0.0.0", Port: 80, State: "LISTEN", Namespace: "net:[1]"},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h-ns", "firewall.active", "true", "netlink:nftables", "firewall", domain.Observed, now),
+		},
+	}
+	results, _, _ := Evaluate(snap, Options{Baseline: "server"})
+	byID := map[string]domain.ControlResult{}
+	for _, r := range results {
+		byID[r.ID] = r
+	}
+	fs004 := byID["LASA-FS-004"]
+	if len(fs004.ResourceOutcomes) != 2 {
+		t.Fatalf("expected 2 resource outcomes for /usr/bin in 2 mount namespaces, got %+v", fs004.ResourceOutcomes)
+	}
+	if fs004.ResourceOutcomes[0].ResourceID == fs004.ResourceOutcomes[1].ResourceID {
+		t.Fatal("identical paths in different mount namespaces must have distinct ResourceIDs")
+	}
+	if fs004.ResourceOutcomes[0].Status != domain.ControlPass || fs004.ResourceOutcomes[1].Status != domain.ControlUnknown {
+		t.Fatalf("expected mnt:[1]=PASS and mnt:[2](uncollected ACL)=UNKNOWN, got %+v", fs004.ResourceOutcomes)
+	}
+	// Aggregate control LASA-NET-001 must NOT fabricate per-socket PASS outcomes!
+	if len(byID["LASA-NET-001"].ResourceOutcomes) != 0 {
+		t.Fatalf("aggregate control LASA-NET-001 must not fabricate resource outcomes, got %+v", byID["LASA-NET-001"].ResourceOutcomes)
+	}
+
+	// Truncation accounting when >64 container processes exist
+	bigCtr := &domain.Snapshot{
+		Host:     domain.Host{ID: "c-big"},
+		Platform: &domain.PlatformInfo{Environment: "container"},
+	}
+	for i := 0; i < 80; i++ {
+		bigCtr.Processes = append(bigCtr.Processes, domain.Process{
+			ID: "p", PID: i + 1, StartTime: uint64(i + 10), Name: "worker",
+			Identity:   domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
+			Namespaces: map[string]string{"pid": "pid:[1]"},
+		})
+	}
+	ctrRes, _, _ := Evaluate(bigCtr, Options{Baseline: "container"})
+	for _, r := range ctrRes {
+		if r.ID == "LASA-CTR-001" {
+			if r.ResourceCoverage == nil || !r.ResourceCoverage.Truncated || r.ResourceCoverage.Omitted != 16 || r.ResourceCoverage.Evaluated != 64 {
+				t.Fatalf("expected explicit truncation metadata (evaluated=64 omitted=16), got %+v", r.ResourceCoverage)
+			}
+		}
+	}
+}
