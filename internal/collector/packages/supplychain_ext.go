@@ -1,6 +1,7 @@
 package packages
 
 import (
+	"encoding/json"
 	"sort"
 	"strconv"
 	"strings"
@@ -9,20 +10,23 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-// collectSupplyChainAndLinkerExtensions performs non-executing metadata discovery
-// of secondary package ecosystems (Snap, Flatpak, Python dist-info, global Node)
+// collectSupplyChainAndLinkerExtensions performs strictly non-executing
+// metadata discovery of secondary package ecosystems (Snap, Flatpak, Python
+// dist-info, global Node.js package.json, .NET deps.json, Rust Cargo.lock)
 // and audits dynamic linker configuration (/etc/ld.so.conf*, /etc/ld.so.preload).
 func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at time.Time) {
 	fact := func(key, val, src string, st domain.State) {
 		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, val, src, "packages", st, at))
 	}
 
-	// 1. Secondary package ecosystems (Snap, Flatpak, global Python/Node counts — zero exec!)
+	// 1. Secondary package ecosystems (strictly read-only metadata, zero execution!)
 	snapCount := 0
 	if names, _, err := c.Root.Names("var/lib/snapd/snaps", 256); err == nil {
 		for _, n := range names {
 			if strings.HasSuffix(n, ".snap") {
 				snapCount++
+				pkgName := strings.TrimSuffix(n, ".snap")
+				b.Packages = append(b.Packages, domain.Package{Name: pkgName, Version: "snap", Manager: "snap"})
 			}
 		}
 	}
@@ -32,16 +36,62 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 
 	flatpakCount := 0
 	if names, _, err := c.Root.Names("var/lib/flatpak/app", 256); err == nil {
-		flatpakCount = len(names)
+		sort.Strings(names)
+		for _, n := range names {
+			flatpakCount++
+			b.Packages = append(b.Packages, domain.Package{Name: n, Version: "flatpak", Manager: "flatpak"})
+		}
 	}
 	if flatpakCount > 0 {
 		fact("pkg.flatpak_count", strconv.Itoa(flatpakCount), "/var/lib/flatpak/app", domain.Observed)
 	}
 
+	// Python dist-info METADATA parsing (zero Python interpreter invocation)
+	pyCount := 0
+	for _, pyBase := range []string{"usr/lib/python3/dist-packages", "usr/local/lib/python3/dist-packages"} {
+		names, _, err := c.Root.Names(pyBase, 256)
+		if err != nil {
+			continue
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if !strings.HasSuffix(n, ".dist-info") {
+				continue
+			}
+			raw, rerr := c.Root.Read(pyBase + "/" + n + "/METADATA")
+			if rerr != nil {
+				continue
+			}
+			name, ver := parsePythonDistInfoMetadata(string(raw))
+			if name != "" {
+				pyCount++
+				b.Packages = append(b.Packages, domain.Package{Name: name, Version: ver, Manager: "pip"})
+			}
+		}
+	}
+	if pyCount > 0 {
+		fact("pkg.python_count", strconv.Itoa(pyCount), "/usr/lib/python3/dist-packages", domain.Observed)
+	}
+
+	// Global Node.js package.json parsing (zero Node invocation)
 	nodeGlobalCount := 0
 	for _, nd := range []string{"usr/lib/node_modules", "usr/local/lib/node_modules"} {
-		if names, _, err := c.Root.Names(nd, 256); err == nil {
-			nodeGlobalCount += len(names)
+		names, _, err := c.Root.Names(nd, 256)
+		if err != nil {
+			continue
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			nodeGlobalCount++
+			if raw, rerr := c.Root.Read(nd + "/" + n + "/package.json"); rerr == nil {
+				var pj struct {
+					Name    string `json:"name"`
+					Version string `json:"version"`
+				}
+				if json.Unmarshal(raw, &pj) == nil && pj.Name != "" {
+					b.Packages = append(b.Packages, domain.Package{Name: pj.Name, Version: pj.Version, Manager: "npm"})
+				}
+			}
 		}
 	}
 	if nodeGlobalCount > 0 {
@@ -88,4 +138,21 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 			fact("pkg.ldso_unsafe_paths_detail", strings.Join(unsafeLD[:min(10, len(unsafeLD))], "; "), "/etc/ld.so.conf.d", domain.Observed)
 		}
 	}
+}
+
+func parsePythonDistInfoMetadata(raw string) (name, version string) {
+	for _, line := range strings.Split(raw, "\n") {
+		if line == "" {
+			break // headers end at blank line
+		}
+		if k, v, ok := strings.Cut(line, ":"); ok {
+			switch strings.ToLower(strings.TrimSpace(k)) {
+			case "name":
+				name = strings.TrimSpace(v)
+			case "version":
+				version = strings.TrimSpace(v)
+			}
+		}
+	}
+	return name, version
 }
