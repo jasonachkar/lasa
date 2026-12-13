@@ -279,13 +279,14 @@ func monitorCommand() *cobra.Command {
 		Short: "Opt-in bounded runtime monitoring (never enabled during ordinary scans)",
 	}
 	var paths []string
-	var duration time.Duration
-	var maxEvents int
-	var output string
+	var duration, coalesce time.Duration
+	var maxEvents, maxWatches int
+	var recursive, sameDevice bool
+	var checkpointPath, output string
 	fimCmd := &cobra.Command{
 		Use:     "fim",
 		Short:   "Opt-in bounded Linux inotify file integrity monitoring",
-		Example: "  lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --duration 30s --output fim.json",
+		Example: "  lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --recursive --duration 30s --checkpoint /var/lib/lasa/fim.cp --output fim.json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if len(paths) == 0 {
@@ -295,9 +296,14 @@ func monitorCommand() *cobra.Command {
 				return failure("CONFIG_INVALID", "validate", "--duration", fmt.Errorf("--duration must be between 1ms and 24h"))
 			}
 			sum, err := fim.Watch(c.Context(), fim.Options{
-				Paths:     paths,
-				Duration:  duration,
-				MaxEvents: maxEvents,
+				Paths:          paths,
+				Duration:       duration,
+				MaxWatches:     maxWatches,
+				MaxEvents:      maxEvents,
+				Recursive:      recursive,
+				SameDeviceOnly: sameDevice,
+				CoalesceWindow: coalesce,
+				CheckpointPath: checkpointPath,
 			})
 			if err != nil {
 				return failure("MONITOR_FAILED", "watch", strings.Join(paths, ","), err)
@@ -311,7 +317,12 @@ func monitorCommand() *cobra.Command {
 	}
 	fimCmd.Flags().StringSliceVar(&paths, "paths", nil, "comma-separated directories or files to monitor via inotify")
 	fimCmd.Flags().DurationVar(&duration, "duration", 10*time.Second, "bounded monitoring duration (e.g., 10s, 5m)")
-	fimCmd.Flags().IntVar(&maxEvents, "max-events", fim.DefaultMaxEvents, "maximum recorded inotify events before flagging gap")
+	fimCmd.Flags().BoolVar(&recursive, "recursive", true, "recursively watch subdirectories and dynamically watch newly created or moved-in directories")
+	fimCmd.Flags().BoolVar(&sameDevice, "same-device", true, "do not cross mount boundaries when recursing")
+	fimCmd.Flags().IntVar(&maxWatches, "max-watches", fim.DefaultMaxWatches, "maximum inotify watch descriptors before reporting coverage gap")
+	fimCmd.Flags().IntVar(&maxEvents, "max-events", fim.DefaultMaxEvents, "maximum recorded inotify events before flagging backpressure gap")
+	fimCmd.Flags().DurationVar(&coalesce, "coalesce", 0, "optional debounce window to coalesce burst writes to the same path")
+	fimCmd.Flags().StringVar(&checkpointPath, "checkpoint", "", "optional persistent private checkpoint path for restart recovery")
 	fimCmd.Flags().StringVar(&output, "output", "", "private atomic JSON destination")
 	root.AddCommand(fimCmd)
 	return root

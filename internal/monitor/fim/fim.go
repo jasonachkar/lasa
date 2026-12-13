@@ -56,20 +56,24 @@ type Event struct {
 }
 
 // HealthReport exposes honest monitoring health; a running process with gaps,
-// watch limits hit, or lost events is NEVER reported as healthy.
+// watch invalidations, watch limits hit, or lost events is NEVER reported as healthy.
 type HealthReport struct {
-	Healthy            bool      `json:"healthy"`
-	UptimeSeconds      float64   `json:"uptime_seconds"`
-	WatchedCount       int       `json:"watched_count"`
-	ExpectedWatchCount int       `json:"expected_watch_count"`
-	ActiveSensors      []string  `json:"active_sensors"`
-	UnsupportedSensors []string  `json:"unsupported_sensors,omitempty"`
-	EventCount         int       `json:"event_count"`
-	LostEvents         int       `json:"lost_events"`
-	QueueOverflow      bool      `json:"queue_overflow"`
-	Backpressure       bool      `json:"backpressure"`
-	LastReconciliation time.Time `json:"last_reconciliation,omitempty"`
-	Limitations        []string  `json:"limitations,omitempty"`
+	Healthy              bool      `json:"healthy"`
+	UptimeSeconds        float64   `json:"uptime_seconds"`
+	WatchedCount         int       `json:"watched_count"`
+	ExpectedWatchCount   int       `json:"expected_watch_count"`
+	ActiveSensors        []string  `json:"active_sensors"`
+	UnsupportedSensors   []string  `json:"unsupported_sensors,omitempty"`
+	EventCount           int       `json:"event_count"`
+	KnownDroppedEvents   int       `json:"known_dropped_events"`
+	KernelOverflowLost   bool      `json:"kernel_overflow_lost_unknown_count,omitempty"`
+	QueueOverflow        bool      `json:"queue_overflow"`
+	Backpressure         bool      `json:"backpressure"`
+	InvalidatedWatches   int       `json:"invalidated_watches,omitempty"`
+	CheckpointError      string    `json:"checkpoint_error,omitempty"`
+	LastReconciliation   time.Time `json:"last_reconciliation,omitempty"`
+	PriorCheckpointFound bool      `json:"prior_checkpoint_found,omitempty"`
+	Limitations          []string  `json:"limitations,omitempty"`
 }
 
 // Summary captures the bounded monitoring window, events, health, and explicit gap/overflow state.

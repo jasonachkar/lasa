@@ -113,4 +113,38 @@ func TestRecursiveDynamicDirsRenameCorrelationAndReconciliation(t *testing.T) {
 	if len(doms) == 0 || doms[0] != "ssh" || len(ctrls) == 0 {
 		t.Fatalf("unexpected control mapping for /etc/ssh/sshd_config: %v %v", doms, ctrls)
 	}
+
+	// Verify incomplete budget reconciliation reports enumeration_incomplete_unknown (never confirmed_removed!)
+	budgetDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(budgetDir, "a.conf"), []byte("1"), 0o600)
+	_ = os.WriteFile(filepath.Join(budgetDir, "b.conf"), []byte("2"), 0o600)
+	fullBase, err := CaptureBaseline([]string{budgetDir}, TrustUserApproved, 10)
+	if err != nil || !fullBase.Complete || len(fullBase.Entries) != 2 {
+		t.Fatalf("expected complete 2-file baseline, got %+v err=%v", fullBase, err)
+	}
+	truncRep, err := Reconcile(fullBase, 1) // budget=1 forces truncation while b.conf still exists!
+	if err != nil || truncRep.Complete {
+		t.Fatalf("expected incomplete reconciliation report on budget=1, got %+v err=%v", truncRep, err)
+	}
+	for _, dr := range truncRep.Drifts {
+		if dr.Kind == "confirmed_removed" {
+			t.Fatalf("FALSE REMOVAL: existing file omitted by budget=1 must NEVER be marked confirmed_removed: %+v", dr)
+		}
+	}
+
+	// Verify ScheduleReassessment coalesces events and invokes callback within budget.
+	called := false
+	reRes, err := ScheduleReassessment(context.Background(), []Event{
+		{Path: "/etc/ssh/sshd_config"},
+		{Path: "/etc/sudoers.d/admin"},
+	}, 2*time.Second, func(_ context.Context, domains, controls []string) (string, error) {
+		called = true
+		if len(domains) < 2 || len(controls) < 3 {
+			t.Errorf("expected coalesced ssh+sudo domains/controls, got %v %v", domains, controls)
+		}
+		return "reassessed", nil
+	})
+	if err != nil || !called || reRes.Detail != "reassessed" {
+		t.Fatalf("ScheduleReassessment failed: err=%v called=%v res=%+v", err, called, reRes)
+	}
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -17,11 +18,22 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+const (
+	maxPendingMoves   = 256
+	moveCookieTimeout = 5 * time.Second
+)
+
+type pendingMove struct {
+	path  string
+	isDir bool
+	at    time.Time
+}
+
 // Watch monitors opts.Paths via native Linux inotify with recursive directory
-// coverage, dynamic subdirectory discovery, rename cookie correlation,
-// mount-boundary awareness, watch invalidation/root replacement detection,
-// event coalescing, persistent checkpoints, and explicit QueueOverflow/GapDetected
-// reporting.
+// coverage, dynamic subtree discovery on create or moved-in populated
+// directories, watch-path updates on moves, bounded rename-cookie correlation,
+// mount-boundary checks, startup checkpoint restoration, atomic checkpoint
+// persistence, and honest health/loss reporting.
 func Watch(ctx context.Context, opts Options) (Summary, error) {
 	sum := Summary{
 		Started: time.Now().UTC(),
@@ -44,6 +56,17 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 		defer cancel()
 	}
 
+	priorCheckpointFound := false
+	if opts.CheckpointPath != "" {
+		if prevCP, err := LoadCheckpoint(opts.CheckpointPath); err == nil {
+			priorCheckpointFound = true
+			if prevCP.GapDetected {
+				sum.GapDetected = true
+				sum.GapReason = "prior monitoring checkpoint recorded coverage gap: " + prevCP.GapReason
+			}
+		}
+	}
+
 	fd, err := unix.InotifyInit1(unix.IN_CLOEXEC | unix.IN_NONBLOCK)
 	if err != nil {
 		return sum, fmt.Errorf("inotify_init1: %w", err)
@@ -57,6 +80,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 	wdToPath := map[int32]string{}
 	pathToWD := map[string]int32{}
 	rootSet := map[string]bool{}
+	rootDevs := map[string]uint64{}
 	expectedWatches := 0
 
 	addWatch := func(p string) bool {
@@ -81,21 +105,33 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 		return true
 	}
 
-	addRecursive := func(rootPath string) {
-		cleanRoot := filepath.Clean(rootPath)
-		rootSet[cleanRoot] = true
+	// addSubtree recursively registers watches on dirPath and all non-symlink
+	// descendants (used both on startup and when populated directories move into scope).
+	addSubtree := func(dirPath string, anchorDev uint64, dynamic bool) int {
+		cleanRoot := filepath.Clean(dirPath)
 		var rootSt unix.Stat_t
 		if err := unix.Lstat(cleanRoot, &rootSt); err != nil {
 			sum.WatchErrors = append(sum.WatchErrors, fmt.Sprintf("%s: %v", cleanRoot, err))
-			return
+			return 0
 		}
-		if !addWatch(cleanRoot) {
-			return
+		if opts.SameDeviceOnly && anchorDev != 0 && uint64(rootSt.Dev) != anchorDev {
+			return 0
+		}
+		added := 0
+		if addWatch(cleanRoot) {
+			if dynamic {
+				added++
+			}
+		} else {
+			return 0
 		}
 		if !opts.Recursive || (rootSt.Mode&unix.S_IFMT != unix.S_IFDIR) {
-			return
+			return added
 		}
-		// Bounded BFS directory traversal without following symlinks and honoring mount boundaries.
+		dev := anchorDev
+		if dev == 0 {
+			dev = uint64(rootSt.Dev)
+		}
 		queue := []string{cleanRoot}
 		for len(queue) > 0 {
 			cur := queue[0]
@@ -106,10 +142,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				continue
 			}
 			for _, ent := range entries {
-				if ent.Type()&os.ModeSymlink != 0 {
-					continue
-				}
-				if !ent.IsDir() {
+				if ent.Type()&os.ModeSymlink != 0 || !ent.IsDir() {
 					continue
 				}
 				child := filepath.Join(cur, ent.Name())
@@ -117,32 +150,47 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				if err := unix.Lstat(child, &cst); err != nil {
 					continue
 				}
-				if opts.SameDeviceOnly && cst.Dev != rootSt.Dev {
+				if opts.SameDeviceOnly && uint64(cst.Dev) != dev {
 					continue
 				}
 				if addWatch(child) {
+					if dynamic {
+						added++
+					}
 					queue = append(queue, child)
 				}
 			}
 		}
+		return added
+	}
+
+	rootDevFor := func(p string) uint64 {
+		for r, d := range rootDevs {
+			if p == r || strings.HasPrefix(p, r+string(os.PathSeparator)) {
+				return d
+			}
+		}
+		return 0
 	}
 
 	for _, raw := range opts.Paths {
-		addRecursive(raw)
+		clean := filepath.Clean(raw)
+		rootSet[clean] = true
+		var st unix.Stat_t
+		if err := unix.Lstat(clean, &st); err == nil {
+			rootDevs[clean] = uint64(st.Dev)
+		}
+		addSubtree(clean, rootDevs[clean], false)
 	}
-	for p := range pathToWD {
-		sum.WatchedPaths = append(sum.WatchedPaths, p)
-	}
-	sort.Strings(sum.WatchedPaths)
 	if len(wdToPath) == 0 {
 		sum.Completed = time.Now().UTC()
 		return sum, fmt.Errorf("no paths could be watched (%v)", sum.WatchErrors)
 	}
 
-	pendingMoves := map[uint32]string{} // cookie -> source path
+	pendingMoves := map[uint32]pendingMove{}
 	buf := make([]byte, 32768)
 	pollFds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}} // #nosec G115 -- valid open fd
-	lostCount := 0
+	knownDropped := 0
 
 	for {
 		if ctx.Err() != nil {
@@ -170,6 +218,15 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 			break
 		}
 		now := time.Now().UTC()
+		// Expire stale unmatched move cookies to keep pendingMoves strictly bounded.
+		if len(pendingMoves) > 0 {
+			for ck, pm := range pendingMoves {
+				if now.Sub(pm.at) > moveCookieTimeout {
+					delete(pendingMoves, ck)
+				}
+			}
+		}
+
 		off := 0
 		for off+unix.SizeofInotifyEvent <= n {
 			ev := (*unix.InotifyEvent)(unsafe.Pointer(&buf[off]))
@@ -184,8 +241,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 			if ev.Mask&unix.IN_Q_OVERFLOW != 0 {
 				sum.QueueOverflow = true
 				sum.GapDetected = true
-				lostCount++
-				sum.GapReason = "kernel inotify event queue overflowed (IN_Q_OVERFLOW); some filesystem events were lost; full baseline reconciliation required"
+				sum.GapReason = "kernel inotify event queue overflowed (IN_Q_OVERFLOW); exact number of lost events is unknown; reconciliation required"
 				continue
 			}
 			base := wdToPath[ev.Wd]
@@ -193,10 +249,12 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				sum.InvalidatedWDs++
 				delete(wdToPath, ev.Wd)
 				delete(pathToWD, base)
+				sum.GapDetected = true
 				if rootSet[base] {
 					sum.RootReplaced = true
-					sum.GapDetected = true
 					sum.GapReason = fmt.Sprintf("monitored root %s watch was invalidated/removed", base)
+				} else if sum.GapReason == "" {
+					sum.GapReason = fmt.Sprintf("watch invalidated on %s; reconciliation recommended", base)
 				}
 				continue
 			}
@@ -205,46 +263,58 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				full = filepath.Join(base, string(nameBytes))
 			}
 
-			// Detect root move/delete replacement.
 			if (ev.Mask&(unix.IN_DELETE_SELF|unix.IN_MOVE_SELF) != 0) && rootSet[base] {
 				sum.RootReplaced = true
 				sum.GapDetected = true
 				sum.GapReason = fmt.Sprintf("monitored root %s was deleted or moved; coverage interrupted", base)
 			}
 
-			// Dynamic subdirectory discovery when recursive watching is enabled.
-			if opts.Recursive && (ev.Mask&unix.IN_ISDIR != 0) && (ev.Mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0) {
-				if addWatch(full) {
-					sum.DynamicDirsAdded++
-					sum.WatchedPaths = append(sum.WatchedPaths, full)
-				}
-			}
-
-			// Rename correlation via inotify cookie.
+			// Rename correlation via inotify cookie + directory watch path remapping!
 			renamedFrom := ""
 			if ev.Cookie != 0 {
 				if ev.Mask&unix.IN_MOVED_FROM != 0 {
-					pendingMoves[ev.Cookie] = full
+					if len(pendingMoves) < maxPendingMoves {
+						pendingMoves[ev.Cookie] = pendingMove{path: full, isDir: ev.Mask&unix.IN_ISDIR != 0, at: now}
+					}
 				} else if ev.Mask&unix.IN_MOVED_TO != 0 {
-					if src, ok := pendingMoves[ev.Cookie]; ok {
-						renamedFrom = src
+					if pm, ok := pendingMoves[ev.Cookie]; ok {
+						renamedFrom = pm.path
 						delete(pendingMoves, ev.Cookie)
+						if pm.isDir {
+							// Remap existing watched paths from old prefix -> new prefix!
+							oldPrefix := pm.path + string(os.PathSeparator)
+							for wd, wp := range wdToPath {
+								if wp == pm.path {
+									delete(pathToWD, wp)
+									wdToPath[wd] = full
+									pathToWD[full] = wd
+								} else if strings.HasPrefix(wp, oldPrefix) {
+									newPath := filepath.Join(full, strings.TrimPrefix(wp, oldPrefix))
+									delete(pathToWD, wp)
+									wdToPath[wd] = newPath
+									pathToWD[newPath] = wd
+								}
+							}
+						}
 					}
 				}
 			}
 
-			// Bounded event queue + backpressure accounting.
+			// Dynamic recursive subtree discovery for newly created OR populated moved-in directories.
+			if opts.Recursive && (ev.Mask&unix.IN_ISDIR != 0) && (ev.Mask&(unix.IN_CREATE|unix.IN_MOVED_TO) != 0) {
+				sum.DynamicDirsAdded += addSubtree(full, rootDevFor(full), true)
+			}
+
 			if len(sum.Events) >= maxEvents {
 				sum.EventCapHit = true
 				sum.GapDetected = true
-				lostCount++
+				knownDropped++
 				if sum.GapReason == "" {
 					sum.GapReason = fmt.Sprintf("bounded event cap (%d) reached; backpressure dropped events", maxEvents)
 				}
 				continue
 			}
 
-			// Optional event coalescing within opts.CoalesceWindow.
 			if opts.CoalesceWindow > 0 && len(sum.Events) > 0 {
 				last := &sum.Events[len(sum.Events)-1]
 				if last.Path == full && now.Sub(last.Timestamp) <= opts.CoalesceWindow && renamedFrom == "" {
@@ -271,33 +341,50 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 		}
 	}
 
-	sort.Strings(sum.WatchedPaths)
+	// Report currently active watches (NOT a stale historical append-only list!).
+	activePaths := make([]string, 0, len(wdToPath))
+	for _, p := range wdToPath {
+		activePaths = append(activePaths, p)
+	}
+	sort.Strings(activePaths)
+	sum.WatchedPaths = activePaths
 	sum.Completed = time.Now().UTC()
-	sum.Health = buildHealthReport(&sum, expectedWatches, lostCount)
 
+	cpErrStr := ""
 	if opts.CheckpointPath != "" {
-		_ = SaveCheckpoint(opts.CheckpointPath, Checkpoint{
+		if cerr := SaveCheckpoint(opts.CheckpointPath, Checkpoint{
 			Schema:       "lasa.fim-checkpoint/v1",
 			Timestamp:    sum.Completed,
 			WatchedPaths: sum.WatchedPaths,
 			EventCount:   len(sum.Events),
 			GapDetected:  sum.GapDetected,
 			GapReason:    sum.GapReason,
-		})
+		}); cerr != nil {
+			cpErrStr = cerr.Error()
+			sum.GapDetected = true
+			if sum.GapReason == "" {
+				sum.GapReason = "checkpoint persistence failed: " + cpErrStr
+			}
+		}
 	}
+	sum.Health = buildHealthReport(&sum, expectedWatches, knownDropped, priorCheckpointFound, cpErrStr)
 	return sum, nil
 }
 
-func buildHealthReport(sum *Summary, expectedWatches, lostCount int) *HealthReport {
+func buildHealthReport(sum *Summary, expectedWatches, knownDropped int, priorCP bool, cpErr string) *HealthReport {
 	h := &HealthReport{
-		UptimeSeconds:      sum.Completed.Sub(sum.Started).Seconds(),
-		WatchedCount:       len(sum.WatchedPaths),
-		ExpectedWatchCount: expectedWatches,
-		ActiveSensors:      []string{"linux-inotify"},
-		EventCount:         len(sum.Events),
-		LostEvents:         lostCount,
-		QueueOverflow:      sum.QueueOverflow,
-		Backpressure:       sum.EventCapHit,
+		UptimeSeconds:        sum.Completed.Sub(sum.Started).Seconds(),
+		WatchedCount:         len(sum.WatchedPaths),
+		ExpectedWatchCount:   expectedWatches,
+		ActiveSensors:        []string{"linux-inotify"},
+		EventCount:           len(sum.Events),
+		KnownDroppedEvents:   knownDropped,
+		KernelOverflowLost:   sum.QueueOverflow,
+		QueueOverflow:        sum.QueueOverflow,
+		Backpressure:         sum.EventCapHit,
+		InvalidatedWatches:   sum.InvalidatedWDs,
+		CheckpointError:      cpErr,
+		PriorCheckpointFound: priorCP,
 	}
 	if sum.GapDetected {
 		h.Limitations = append(h.Limitations, sum.GapReason)
@@ -305,8 +392,10 @@ func buildHealthReport(sum *Summary, expectedWatches, lostCount int) *HealthRepo
 	if len(sum.WatchErrors) > 0 {
 		h.Limitations = append(h.Limitations, fmt.Sprintf("%d watch registration error(s)", len(sum.WatchErrors)))
 	}
-	// Never report healthy if any gap, overflow, backpressure, root replacement, or watch shortfall occurred!
-	h.Healthy = !sum.GapDetected && !sum.QueueOverflow && !sum.EventCapHit && !sum.RootReplaced && len(sum.WatchErrors) == 0 && h.WatchedCount >= h.ExpectedWatchCount
+	// Never report healthy if ANY gap, watch invalidation, overflow, backpressure,
+	// root replacement, checkpoint failure, or watch shortfall occurred!
+	h.Healthy = !sum.GapDetected && !sum.QueueOverflow && !sum.EventCapHit && !sum.RootReplaced &&
+		sum.InvalidatedWDs == 0 && len(sum.WatchErrors) == 0 && cpErr == "" && h.WatchedCount >= h.ExpectedWatchCount
 	return h
 }
 
