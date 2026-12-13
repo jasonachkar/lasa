@@ -109,8 +109,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 
 	t.Run("valid_matching_journal", func(t *testing.T) {
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest,
-			SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
 		})
 		res, err := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -122,7 +121,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec := baseRec
 		rec.BeforeMode = ""
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{rec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -132,7 +131,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 	})
 	t.Run("incorrect_plan_digest", func(t *testing.T) {
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: "deadbeef", HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: "deadbeef", SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -146,7 +145,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec.MutationAttemptedAt = rec.Timestamp
 		rec.MutationVerifiedAt = rec.Timestamp
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: rec.Timestamp, UpdatedAt: rec.Timestamp, Records: []ExecutionRecord{rec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -156,7 +155,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 	})
 	t.Run("dry_run_journal_rejected", func(t *testing.T) {
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: true, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -169,7 +168,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec.State = "mutation_attempted"
 		rec.Status = "pending"
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{rec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -182,7 +181,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec.State = "rollback_verified"
 		rec.Status = "rolled_back"
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{rec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -195,7 +194,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec2.AttemptID = "attempt-2"
 		rec2.ExecutionID = "attempt-2"
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec, rec2},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -208,7 +207,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec2.AttemptID = "attempt-2"
 		rec2.ExecutionID = "attempt-2"
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec, rec2},
 		})
 		res, err := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, AttemptID: "attempt-2", Now: opts.Now})
@@ -221,7 +220,7 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		rec.RollbackBundle = "/tmp/bundle.json"
 		rec.BundleDigest = ""
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{rec},
 		})
 		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
@@ -253,20 +252,111 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 			JournalPath: path, RequireAuthenticated: true, TrustedKeyPath: pubPath, Now: opts.Now,
 		})
 		if err != nil || len(res) != 1 || res[0].VerificationMode != ModeAuthenticatedProvenance ||
-			res[0].ExecutionProvenance != ProvenanceAuthenticated || res[0].Status != VerifyAuthenticated {
+			res[0].ExecutionProvenance != ProvenanceAuthenticated || res[0].Status != VerifyAuthenticated ||
+			res[0].Decision.SignatureTrusted != DimVerified {
 			t.Fatalf("expected authenticated provenance, got err=%v res=%+v", err, res)
+		}
+	})
+	t.Run("outer_journal_tamper_rejected", func(t *testing.T) {
+		kp, err := evidence.GenerateKeyPair("jnl-tamper", tNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := ExecutionJournal{
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest,
+			SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
+			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
+		}
+		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, j, hostID, tExec, 1, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.EvidenceEnvelope = &env
+		pubPath := filepath.Join(t.TempDir(), "pub.json")
+		if err := evidence.ExportPublicKey(kp, pubPath); err != nil {
+			t.Fatal(err)
+		}
+		tampers := []struct {
+			name string
+			mut  func(*ExecutionJournal)
+		}{
+			{"plan_digest", func(x *ExecutionJournal) { x.PlanDigest = "deadbeef" + x.PlanDigest }},
+			{"snapshot_digest", func(x *ExecutionJournal) { x.SnapshotEvidenceDigest = "00" + x.SnapshotEvidenceDigest }},
+			{"host_id", func(x *ExecutionJournal) { x.HostID = "evil-host" }},
+			{"boot_id", func(x *ExecutionJournal) { x.BootID = "evil-boot" }},
+			{"dry_run", func(x *ExecutionJournal) { x.DryRun = true }},
+			{"after_mode", func(x *ExecutionJournal) { x.Records[0].AfterMode = "0700" }},
+			{"device", func(x *ExecutionJournal) { x.Records[0].Device = 999 }},
+			{"inode", func(x *ExecutionJournal) { x.Records[0].Inode = 999 }},
+			{"state", func(x *ExecutionJournal) { x.Records[0].State = "mutation_attempted" }},
+			{"attempt_id", func(x *ExecutionJournal) { x.Records[0].AttemptID = "evil-attempt" }},
+		}
+		for _, tc := range tampers {
+			t.Run(tc.name, func(t *testing.T) {
+				evil := j
+				evil.Records = append([]ExecutionRecord(nil), j.Records...)
+				tc.mut(&evil)
+				evil.EvidenceEnvelope = &env // keep original valid envelope
+				path := writeJournal(t, evil)
+				res, err := VerifyPlanWithOptions(before, after, plan, VerifyOptions{
+					JournalPath: path, RequireAuthenticated: true, TrustedKeyPath: pubPath, Now: opts.Now,
+				})
+				if err != nil {
+					t.Fatalf("unexpected options error: %v", err)
+				}
+				if len(res) != 1 || res[0].Status == VerifyAuthenticated || res[0].Decision.SignatureTrusted == DimVerified {
+					t.Fatalf("tampered outer journal must fail authentication, got %+v", res)
+				}
+			})
+		}
+	})
+	t.Run("auth_success_does_not_override_resource_failure", func(t *testing.T) {
+		kp, err := evidence.GenerateKeyPair("jnl-override", tNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		j := ExecutionJournal{
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest,
+			SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
+			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
+		}
+		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, j, hostID, tExec, 1, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		j.EvidenceEnvelope = &env
+		path := writeJournal(t, j)
+		pubPath := filepath.Join(t.TempDir(), "pub.json")
+		_ = evidence.ExportPublicKey(kp, pubPath)
+		// After snapshot still FAIL / wrong mode — signature must not promote success.
+		badAfter := *after
+		badAfter.Files = append([]domain.File(nil), after.Files...)
+		badAfter.Files[0].Mode = 0o040777
+		badAfter.Observations = append([]domain.Observation(nil), after.Observations...)
+		badAfter.Observations[0] = domain.Fact(fileID, "file.metadata", meta(0o777), "/tmp/lasa-jnl-dir", "filesystem", domain.Observed, tAfter)
+		badAfter.ControlResults[0].Status = domain.ControlFail
+		badAfter.ControlResults[0].ResourceOutcomes[0].Status = domain.ControlFail
+		res, err := VerifyPlanWithOptions(before, &badAfter, plan, VerifyOptions{
+			JournalPath: path, RequireAuthenticated: true, TrustedKeyPath: pubPath, Now: opts.Now,
+		})
+		if err != nil || len(res) != 1 {
+			t.Fatalf("unexpected: %v %+v", err, res)
+		}
+		if res[0].Status == VerifyAuthenticated || res[0].ExactPostconditionMatch {
+			t.Fatalf("trusted signature must not override failed postcondition, got %+v", res)
 		}
 	})
 	t.Run("require_authenticated_unsigned_fails", func(t *testing.T) {
 		path := writeJournal(t, ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
 		})
-		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{
-			JournalPath: path, RequireAuthenticated: true, TrustedKeyPath: filepath.Join(t.TempDir(), "missing.json"), Now: opts.Now,
+		// Missing trust config must fail option validation.
+		_, err := VerifyPlanWithOptions(before, after, plan, VerifyOptions{
+			JournalPath: path, RequireAuthenticated: true, Now: opts.Now,
 		})
-		if len(res) != 1 || res[0].Status != VerifyIncomparable {
-			t.Fatalf("expected auth failure, got %+v", res)
+		if err == nil {
+			t.Fatal("expected require-authenticated without trust config to fail")
 		}
 	})
 }

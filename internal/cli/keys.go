@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/evidence"
+	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/spf13/cobra"
 )
 
@@ -179,20 +180,9 @@ func evidenceCommand() *cobra.Command {
 		Short: "Verify a signed evidence envelope JSON file",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			raw, err := os.ReadFile(inputPath) // #nosec G304 -- operator-supplied evidence path
+			raw, err := remediation.ReadBoundedFile(inputPath, remediation.MaxPlanBytes)
 			if err != nil {
 				return failure("EVIDENCE_VERIFY_FAILED", "read", inputPath, err)
-			}
-			var env evidence.Envelope
-			if err := json.Unmarshal(raw, &env); err != nil {
-				// Allow verifying a journal that embeds evidence_envelope.
-				var wrap struct {
-					EvidenceEnvelope *evidence.Envelope `json:"evidence_envelope"`
-				}
-				if jerr := json.Unmarshal(raw, &wrap); jerr != nil || wrap.EvidenceEnvelope == nil {
-					return failure("EVIDENCE_VERIFY_FAILED", "decode", inputPath, err)
-				}
-				env = *wrap.EvidenceEnvelope
 			}
 			ts := evidence.TrustStore{Schema: "lasa.evidence-trust-store/v1"}
 			if strings.TrimSpace(trustStore) != "" {
@@ -216,7 +206,38 @@ func evidenceCommand() *cobra.Command {
 			if len(ts.Keys) == 0 {
 				return failure("CONFIG_INVALID", "validate", "--trusted-key", fmt.Errorf("provide --trusted-key or --trust-store-dir"))
 			}
-			res := evidence.VerifyEnvelope(env, expectedType, ts)
+			schema, serr := peekJSONSchema(raw)
+			if serr != nil {
+				return failure("EVIDENCE_VERIFY_FAILED", "decode", inputPath, serr)
+			}
+			var res evidence.VerifyResult
+			switch schema {
+			case evidence.EnvelopeSchemaV1:
+				var env evidence.Envelope
+				if err := remediation.StrictDecodeJSON(raw, &env); err != nil {
+					return failure("EVIDENCE_VERIFY_FAILED", "decode_envelope", inputPath, err)
+				}
+				wantType := expectedType
+				if wantType == "" {
+					wantType = env.PayloadType
+				}
+				if strings.TrimSpace(wantType) == "" {
+					return failure("EVIDENCE_VERIFY_FAILED", "payload_type", inputPath, fmt.Errorf("payload_type is required"))
+				}
+				res = evidence.VerifyEnvelope(env, wantType, ts)
+			case "lasa.remediation-journal/v1":
+				var journal remediation.ExecutionJournal
+				if err := remediation.StrictDecodeJSON(raw, &journal); err != nil {
+					return failure("EVIDENCE_VERIFY_FAILED", "decode_journal", inputPath, err)
+				}
+				_, vr, aerr := remediation.AuthenticateJournal(journal, ts)
+				res = vr
+				if aerr != nil && res.Detail == "" {
+					res.Detail = aerr.Error()
+				}
+			default:
+				return failure("EVIDENCE_VERIFY_FAILED", "schema", inputPath, fmt.Errorf("unsupported artifact schema %q", schema))
+			}
 			out, merr := json.MarshalIndent(res, "", "  ")
 			if merr != nil {
 				return merr
@@ -257,4 +278,17 @@ func absKeyDir(dir string) (string, error) {
 		return "", err
 	}
 	return abs, nil
+}
+
+func peekJSONSchema(raw []byte) (string, error) {
+	var head struct {
+		Schema string `json:"schema"`
+	}
+	if err := json.Unmarshal(raw, &head); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(head.Schema) == "" {
+		return "", fmt.Errorf("artifact schema field is missing")
+	}
+	return head.Schema, nil
 }

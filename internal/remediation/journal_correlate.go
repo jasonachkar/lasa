@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
-	"github.com/jasonachkar/lasa/internal/evidence"
 )
 
 func loadExecutionJournalReadOnly(path string) (ExecutionJournal, error) {
@@ -40,7 +39,19 @@ func correlateExecutionJournalStrict(j ExecutionJournal, plan Plan, act Action, 
 	if j.BootID == "" || j.BootID != plan.BootID {
 		return ExecutionRecord{}, fmt.Errorf("journal boot_id %q does not match plan boot_id %q", j.BootID, plan.BootID)
 	}
-	if plan.SnapshotEvidenceDigest != "" && j.SnapshotEvidenceDigest != "" && !strings.EqualFold(j.SnapshotEvidenceDigest, plan.SnapshotEvidenceDigest) {
+	if strings.TrimSpace(plan.PlanDigest) == "" {
+		return ExecutionRecord{}, fmt.Errorf("plan digest is required for journal correlation")
+	}
+	if strings.TrimSpace(j.PlanDigest) == "" {
+		return ExecutionRecord{}, fmt.Errorf("journal plan_digest is required")
+	}
+	if strings.TrimSpace(plan.SnapshotEvidenceDigest) == "" {
+		return ExecutionRecord{}, fmt.Errorf("plan snapshot_evidence_digest is required for strict journal correlation")
+	}
+	if strings.TrimSpace(j.SnapshotEvidenceDigest) == "" {
+		return ExecutionRecord{}, fmt.Errorf("journal snapshot_evidence_digest is required for strict journal correlation")
+	}
+	if !strings.EqualFold(j.SnapshotEvidenceDigest, plan.SnapshotEvidenceDigest) {
 		return ExecutionRecord{}, fmt.Errorf("journal snapshot_evidence_digest does not match plan")
 	}
 
@@ -188,11 +199,25 @@ func correlateExecutionJournalStrict(j ExecutionJournal, plan Plan, act Action, 
 		if act.HasExpectedGID && r.GID != act.ExpectedGID {
 			return ExecutionRecord{}, fmt.Errorf("journal gid %d does not match action expected_gid %d", r.GID, act.ExpectedGID)
 		}
-		if stateCheck.ActualAfterState != "" && stateCheck.AfterResolution.File != nil {
-			af := stateCheck.AfterResolution.File
-			if (af.Mode & 0o7777) != act.ProposedMode {
-				return ExecutionRecord{}, fmt.Errorf("after snapshot mode %04o does not confirm journal after_mode %s", af.Mode&0o7777, r.AfterMode)
-			}
+		if !r.HasFSMagic {
+			return ExecutionRecord{}, fmt.Errorf("journal record for %s missing mandatory filesystem type (fs_magic)", act.ID)
+		}
+		if act.HasExpectedFSType && r.FSMagic != act.ExpectedFSType {
+			return ExecutionRecord{}, fmt.Errorf("journal fs_magic 0x%x does not match action expected_fs_type 0x%x", r.FSMagic, act.ExpectedFSType)
+		}
+		if strings.TrimSpace(r.AttemptID) == "" && strings.TrimSpace(r.ExecutionID) == "" {
+			return ExecutionRecord{}, fmt.Errorf("journal record for %s missing mandatory attempt_id/execution_id", act.ID)
+		}
+		if r.MutationAttemptedAt.IsZero() || r.MutationVerifiedAt.IsZero() {
+			return ExecutionRecord{}, fmt.Errorf("journal record for %s missing mandatory mutation_attempted_at/mutation_verified_at", act.ID)
+		}
+		// Exact current postcondition is required for strict operation success.
+		if !stateCheck.ExactPostconditionMatch || stateCheck.AfterResolution.File == nil {
+			return ExecutionRecord{}, fmt.Errorf("journal correlation cannot establish exact current postcondition: %s", stateCheck.Detail)
+		}
+		af := stateCheck.AfterResolution.File
+		if (af.Mode & 0o7777) != (act.ProposedMode & 0o7777) {
+			return ExecutionRecord{}, fmt.Errorf("after snapshot mode %04o does not confirm journal after_mode %s", af.Mode&0o7777, r.AfterMode)
 		}
 	}
 
@@ -223,43 +248,4 @@ func correlateExecutionJournalStrict(j ExecutionJournal, plan Plan, act Action, 
 		return ExecutionRecord{}, fmt.Errorf("journal record for %s references rollback bundle without bundle_digest binding", act.ID)
 	}
 	return r, nil
-}
-
-func verifyAuthenticatedJournal(opts VerifyOptions, loaded *ExecutionJournal, loadErr error, plan Plan) (status, keyID, detail string, err error) {
-	if loadErr != nil {
-		return evidence.SigUnsigned, "", fmt.Sprintf("cannot authenticate journal: %v", loadErr), loadErr
-	}
-	if loaded == nil {
-		return evidence.SigUnsigned, "", "execution journal required for authenticated verification", fmt.Errorf("journal required")
-	}
-	if loaded.EvidenceEnvelope == nil {
-		return evidence.SigUnsigned, "", "execution journal has no evidence envelope signature", fmt.Errorf("unsigned journal")
-	}
-	ts := evidence.TrustStore{Schema: "lasa.evidence-trust-store/v1"}
-	if strings.TrimSpace(opts.TrustStoreDir) != "" {
-		store, serr := evidence.LoadTrustStore(opts.TrustStoreDir)
-		if serr != nil {
-			return evidence.SigMalformed, "", serr.Error(), serr
-		}
-		ts = store
-	}
-	if strings.TrimSpace(opts.TrustedKeyPath) != "" {
-		rec, rerr := evidence.LoadPublicKeyRecord(opts.TrustedKeyPath)
-		if rerr != nil {
-			return evidence.SigMalformed, "", rerr.Error(), rerr
-		}
-		ts.Keys = append(ts.Keys, rec)
-	}
-	if len(ts.Keys) == 0 {
-		return evidence.SigUnknownKey, loaded.EvidenceEnvelope.KeyID, "no trusted public keys configured for authenticated verification", fmt.Errorf("no trusted keys")
-	}
-	vr := evidence.VerifyEnvelope(*loaded.EvidenceEnvelope, evidence.PayloadJournal, ts)
-	if !vr.Trusted {
-		return vr.Status, vr.KeyID, vr.Detail, fmt.Errorf("%s", vr.Detail)
-	}
-	// Envelope payload must bind the same plan digest.
-	if loaded.EvidenceEnvelope.HostID != "" && loaded.EvidenceEnvelope.HostID != plan.HostID {
-		return evidence.SigInvalid, vr.KeyID, "signed envelope host_id does not match plan", fmt.Errorf("host mismatch")
-	}
-	return vr.Status, vr.KeyID, vr.Detail, nil
 }

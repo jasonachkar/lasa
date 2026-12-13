@@ -178,14 +178,54 @@ func ResolveTargetResource(snap *domain.Snapshot, act Action, requireCompleteIde
 				continue
 			}
 		}
-		isDir := f.Kind == "directory" || (f.Mode&0o170000 == 0o040000)
-		if wantType == "directory" && !isDir {
+		ft := f.Mode & posixFileTypeMask
+		if wantType == "directory" {
+			if ft != posixFileTypeDir {
+				continue
+			}
+		} else { // file
+			if ft != posixFileTypeReg {
+				continue
+			}
+		}
+		// Semantic Kind must not override contradictory kernel file-type bits.
+		if wantType == "directory" && f.Kind != "" && f.Kind != "directory" {
 			continue
 		}
-		if wantType == "file" && isDir {
+		if wantType == "file" && f.Kind == "directory" {
 			continue
 		}
 		matched = append(matched, i)
+	}
+
+	// Detect contradictory records at the same path/namespace before accepting a match.
+	if pathHits > 1 && len(matched) <= 1 {
+		var sameScope []domain.File
+		for i := range snap.Files {
+			f := snap.Files[i]
+			if filepath.Clean(f.Path) != act.TargetResource {
+				continue
+			}
+			if act.TargetNamespace != "" && f.MountNamespace != "" && f.MountNamespace != act.TargetNamespace {
+				continue
+			}
+			sameScope = append(sameScope, f)
+		}
+		if len(sameScope) > 1 {
+			first := sameScope[0]
+			for _, oth := range sameScope[1:] {
+				if oth.Device != first.Device || oth.Inode != first.Inode || oth.MountID != first.MountID || (oth.Mode&0o7777) != (first.Mode&0o7777) {
+					res.Status = ResourceMetadataContradictory
+					res.Detail = fmt.Sprintf("contradictory filesystem records for %s in the same namespace scope", act.TargetResource)
+					return res
+				}
+			}
+			if len(matched) == 0 {
+				res.Status = ResourceAmbiguous
+				res.Detail = fmt.Sprintf("duplicate filesystem records for %s without unique identity match", act.TargetResource)
+				return res
+			}
+		}
 	}
 
 	if len(matched) > 1 {
@@ -309,33 +349,26 @@ func identityFromFile(snap *domain.Snapshot, f *domain.File, resourceType string
 	return id
 }
 
+// POSIX file-type bits (platform-independent constants matching Linux/unix.S_IF*).
+const (
+	posixFileTypeMask = 0o170000
+	posixFileTypeReg  = 0o100000
+	posixFileTypeDir  = 0o040000
+	posixFileTypeLnk  = 0o120000
+	posixFileTypeFifo = 0o010000
+	posixFileTypeSock = 0o140000
+	posixFileTypeBlk  = 0o060000
+	posixFileTypeChr  = 0o020000
+)
+
 func lookupFileMetadata(snap *domain.Snapshot, f *domain.File) (obs *domain.Observation, ok bool, conflict bool, legacy bool, reason string) {
-	if snap == nil || f == nil {
-		return nil, false, false, false, "snapshot or file unavailable"
-	}
-	var matches []domain.Observation
-	for i := range snap.Observations {
-		o := &snap.Observations[i]
-		if o.Key != "file.metadata" || o.State != domain.Observed {
-			continue
+	chosen, err := requireObservedFilesystemFact(snap, f, "file.metadata")
+	if err != nil {
+		if strings.Contains(err.Error(), "conflicting") {
+			return nil, false, true, false, err.Error()
 		}
-		if o.Subject == f.ID || (o.ResourceID != "" && o.ResourceID == f.ID) {
-			matches = append(matches, *o)
-		}
+		return nil, false, false, false, err.Error()
 	}
-	if len(matches) == 0 {
-		return nil, false, false, false, "positive file.metadata observation is missing for resolved resource"
-	}
-	if len(matches) > 1 {
-		// Conflicting observed values for the same subject+key.
-		first := matches[0].Value
-		for _, m := range matches[1:] {
-			if m.Value != first {
-				return nil, false, true, false, "conflicting file.metadata observation values"
-			}
-		}
-	}
-	chosen := matches[0]
 	valid, isLegacy, why := assessment.ValidateFileMetadataObservation(chosen, *f)
 	if isLegacy {
 		return &chosen, false, false, true, why
@@ -343,10 +376,54 @@ func lookupFileMetadata(snap *domain.Snapshot, f *domain.File) (obs *domain.Obse
 	if !valid {
 		return &chosen, false, false, false, why
 	}
-	if chosen.Collector != "" && chosen.Collector != "filesystem" && chosen.Collector != "counterfactual-sim" {
-		return &chosen, false, false, false, fmt.Sprintf("file.metadata observation collector %q is not the filesystem collector", chosen.Collector)
-	}
 	return &chosen, true, false, false, ""
+}
+
+// requireObservedFilesystemFact locates the unique positively observed filesystem
+// collector fact for the exact resource and key. Empty collectors, simulation
+// collectors, duplicates, and contradictions never establish strict verification.
+func requireObservedFilesystemFact(snap *domain.Snapshot, f *domain.File, key string) (domain.Observation, error) {
+	if snap == nil || f == nil {
+		return domain.Observation{}, fmt.Errorf("snapshot or file unavailable")
+	}
+	var matches []domain.Observation
+	for i := range snap.Observations {
+		o := snap.Observations[i]
+		if o.Key != key {
+			continue
+		}
+		if o.Subject != f.ID && !(o.ResourceID != "" && o.ResourceID == f.ID) {
+			continue
+		}
+		matches = append(matches, o)
+	}
+	if len(matches) == 0 {
+		return domain.Observation{}, fmt.Errorf("positive %s observation is missing for resolved resource", key)
+	}
+	// Detect conflicts before filtering; do not drop inconvenient unknowns first.
+	first := matches[0]
+	for _, m := range matches[1:] {
+		if m.Value != first.Value || m.State != first.State || m.Collector != first.Collector {
+			return domain.Observation{}, fmt.Errorf("conflicting %s observations for resolved resource", key)
+		}
+	}
+	if len(matches) > 1 {
+		return domain.Observation{}, fmt.Errorf("duplicate %s observations for resolved resource", key)
+	}
+	chosen := matches[0]
+	if chosen.State != domain.Observed && chosen.State != domain.NotApplicable {
+		return domain.Observation{}, fmt.Errorf("%s observation state %q is not positively observed", key, chosen.State)
+	}
+	if strings.TrimSpace(chosen.Collector) == "" {
+		return domain.Observation{}, fmt.Errorf("%s observation collector identity is empty", key)
+	}
+	if chosen.Collector == "counterfactual-sim" {
+		return domain.Observation{}, fmt.Errorf("%s observation collector %q cannot establish actual observed verification", key, chosen.Collector)
+	}
+	if chosen.Collector != "filesystem" {
+		return domain.Observation{}, fmt.Errorf("%s observation collector %q is not the filesystem collector", key, chosen.Collector)
+	}
+	return chosen, nil
 }
 
 // VerifyPlannedResourceState resolves and validates the actual before and after
@@ -449,7 +526,16 @@ func VerifyPlannedResourceState(before, after *domain.Snapshot, act Action) Reso
 		return check
 	}
 
+	added := afterMode &^ beforeMode
+	removed := beforeMode &^ afterMode
+	intendedRemoval := beforeMode &^ proposed
+	unexpectedRemoval := removed &^ intendedRemoval
+	remainingIntended := intendedRemoval & afterMode
+
 	switch {
+	case added != 0:
+		check.PostconditionStatus = PostconditionRegressed
+		check.Detail = fmt.Sprintf("permission bits were added (%04o -> %04o); proposed was %04o", beforeMode, afterMode, proposed)
 	case afterMode == proposed:
 		check.ExactPostconditionMatch = true
 		check.PostconditionStatus = PostconditionExactMatch
@@ -458,26 +544,16 @@ func VerifyPlannedResourceState(before, after *domain.Snapshot, act Action) Reso
 	case afterMode == beforeMode:
 		check.PostconditionStatus = PostconditionUnchanged
 		check.Detail = fmt.Sprintf("resource mode unchanged at %04o (proposed %04o)", afterMode, proposed)
-	case afterMode&0o7777 > proposed && (afterMode&^beforeMode) != 0:
-		check.PostconditionStatus = PostconditionRegressed
-		check.Detail = fmt.Sprintf("permission bits were added (%04o -> %04o); proposed was %04o", beforeMode, afterMode, proposed)
-	case isStrictlyMoreRestrictive(beforeMode, afterMode) && afterMode != proposed:
-		// e.g. expected 0755, observed 0700 — improved but not the approved operation.
-		check.SecurityPostureImproved = true
-		check.PostconditionStatus = PostconditionImprovedDifferent
-		check.Detail = fmt.Sprintf("security posture improved to %04o but exact proposed postcondition %04o was not achieved (removing additional permissions can introduce operational regressions)", afterMode, proposed)
-	case bitsOnlyRemovedWrite(beforeMode, afterMode) && afterMode != proposed:
-		check.SecurityPostureImproved = true
+	case remainingIntended != 0 && unexpectedRemoval == 0:
 		check.PostconditionStatus = PostconditionPartial
-		check.Detail = fmt.Sprintf("partial permission transition (%04o -> %04o); proposed was %04o", beforeMode, afterMode, proposed)
+		check.Detail = fmt.Sprintf("partial intended permission removal (%04o -> %04o); proposed was %04o", beforeMode, afterMode, proposed)
+	case unexpectedRemoval != 0:
+		// Additional unapproved removal (e.g. 0777→0700 when 0755 proposed).
+		check.PostconditionStatus = PostconditionImprovedDifferent
+		check.Detail = fmt.Sprintf("after mode %04o removes additional unapproved permission bits beyond proposed %04o (can introduce operational regressions)", afterMode, proposed)
 	default:
-		if afterMode&0o022 != 0 && proposed&0o022 == 0 {
-			check.PostconditionStatus = PostconditionRegressed
-			check.Detail = fmt.Sprintf("after mode %04o still has group/world write; proposed was %04o", afterMode, proposed)
-		} else {
-			check.PostconditionStatus = PostconditionIncomparable
-			check.Detail = fmt.Sprintf("after mode %04o does not match proposed %04o (before %04o)", afterMode, proposed, beforeMode)
-		}
+		check.PostconditionStatus = PostconditionIncomparable
+		check.Detail = fmt.Sprintf("after mode %04o does not match proposed %04o (before %04o)", afterMode, proposed, beforeMode)
 	}
 	return check
 }
@@ -514,11 +590,32 @@ func validateBeforeState(act Action, f *domain.File) string {
 	if act.HasExpectedGID && f.GID != act.ExpectedGID {
 		return fmt.Sprintf("gid mismatch (plan=%d record=%d)", act.ExpectedGID, f.GID)
 	}
-	if act.HasExpectedMode && (f.Mode&0o7777) != (act.ExpectedBeforeMode&0o7777) {
+	if !act.HasExpectedMode {
+		return "action missing HasExpectedMode for before-state verification"
+	}
+	if (f.Mode & 0o7777) != (act.ExpectedBeforeMode & 0o7777) {
 		return fmt.Sprintf("mode mismatch (plan=%04o record=%04o)", act.ExpectedBeforeMode&0o7777, f.Mode&0o7777)
 	}
-	if f.ACL == domain.Observed {
+	ft := f.Mode & posixFileTypeMask
+	switch act.ResourceType {
+	case "directory":
+		if ft != posixFileTypeDir {
+			return fmt.Sprintf("kernel file type is not directory (mode_type=%04o)", ft)
+		}
+	case "file":
+		if ft != posixFileTypeReg {
+			return fmt.Sprintf("kernel file type is not regular file (mode_type=%04o)", ft)
+		}
+	}
+	// Positive ACL prerequisite: unknown/inaccessible is not confirmed absence.
+	if f.ACL == domain.Unknown || f.ACL == "" {
+		return "before ACL state is unknown; cannot establish chmod prerequisite"
+	}
+	if f.ACL == domain.Observed || len(f.ACLEntries) > 0 {
 		return "before resource carries observed extended ACL state; planned chmod before-state is not established for automated permission remediation"
+	}
+	if f.ACL != domain.NotObserved {
+		return fmt.Sprintf("before ACL state %q is unsupported for automated chmod verification", f.ACL)
 	}
 	if strings.TrimSpace(f.Capabilities) != "" {
 		return "before resource carries file capabilities; planned chmod before-state is not established for automated permission remediation"

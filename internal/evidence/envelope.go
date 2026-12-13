@@ -12,9 +12,15 @@ import (
 
 // Signature verification / trust classifications.
 const (
-	SigUnsigned          = "unsigned"
-	SigInvalid           = "invalid_signature"
-	SigUnknownKey        = "valid_signature_unknown_key"
+	SigUnsigned = "unsigned"
+	SigInvalid  = "invalid_signature"
+	// SigUnknownKey means the key_id is not in the trust store; mathematical
+	// verification was NOT performed because no independently trusted public key
+	// was available. Do not interpret this as a verified signature.
+	SigUnknownKey = "unknown_key_signature_unverified"
+	// SigUntrustedValid means the signature verified mathematically against an
+	// explicitly configured but untrusted/non-accepted key record.
+	SigUntrustedValid    = "valid_signature_untrusted_key"
 	SigTrusted           = "valid_signature_trusted_key"
 	SigRevokedKey        = "valid_signature_revoked_key"
 	SigUnsupportedSchema = "unsupported_signature_schema"
@@ -173,10 +179,10 @@ func VerifyEnvelope(env Envelope, expectedType string, ts TrustStore) VerifyResu
 			return res
 		}
 	default:
-		// Unknown key: still verify signature math if a public key is somehow embedded —
-		// but we do NOT accept self-declared keys from the envelope alone.
+		// Unknown key: do NOT claim mathematical validity without an independently
+		// trusted public key. Self-declared keys in the artifact never establish trust.
 		res.Status = SigUnknownKey
-		res.Detail = fmt.Sprintf("signature key_id %q is not in the independently configured trust store", env.KeyID)
+		res.Detail = fmt.Sprintf("signature key_id %q is not in the independently configured trust store; signature math was not verified", env.KeyID)
 		return res
 	}
 	body := envelopeSignBody{

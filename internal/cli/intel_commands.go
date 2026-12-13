@@ -172,6 +172,12 @@ func remediateCommand() *cobra.Command {
 			if verifyRequireAuth && verifyJournalPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --journal"))
 			}
+			if verifyRequireAuth && verifyTrustedKey == "" && verifyTrustStore == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --trusted-key or --trust-store-dir"))
+			}
+			if verifyAttemptID != "" && verifyJournalPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--attempt", fmt.Errorf("--attempt requires --journal"))
+			}
 			if (verifyTrustedKey != "" || verifyTrustStore != "") && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--trusted-key", fmt.Errorf("trusted key options require --plan"))
 			}
@@ -219,7 +225,22 @@ func remediateCommand() *cobra.Command {
 			if merr != nil {
 				return merr
 			}
-			return write(c, append(raw, '\n'), verifyOut)
+			if werr := write(c, append(raw, '\n'), verifyOut); werr != nil {
+				return werr
+			}
+			// Strict workflows return nonzero when requested assurance is not met,
+			// while still emitting complete JSON results above.
+			if verifyPlanPath != "" && (verifyRequireAuth || verifyMinAssurance != "") {
+				for _, r := range results {
+					if verifyRequireAuth && r.Status != remediation.VerifyAuthenticated {
+						return failure("VERIFICATION_FAILED", "require_authenticated", r.ActionID, fmt.Errorf("status=%s mode=%s signature=%s: %s", r.Status, r.VerificationMode, r.SignatureStatus, r.Detail))
+					}
+					if verifyMinAssurance != "" && r.Status == remediation.VerifyIncomparable {
+						return failure("VERIFICATION_FAILED", "min_assurance", r.ActionID, fmt.Errorf("min-assurance %q not satisfied: %s", verifyMinAssurance, r.Detail))
+					}
+				}
+			}
+			return nil
 		},
 	}
 	verifyCmd.Flags().StringVar(&verifyPlanPath, "plan", "", "approved lasa.remediation-plan/v1 JSON plan for strict resource-specific verification")

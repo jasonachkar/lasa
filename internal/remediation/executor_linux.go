@@ -260,10 +260,19 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		}
 		journal.UpdatedAt = nowFn().UTC()
 		if signingKP != nil {
-			// Sign journal body excluding any prior envelope (immutable re-sign of current records).
+			// Sign the canonical journal body (envelope excluded). Sequence is a
+			// persistence counter, not yet a full lifecycle event chain.
 			unsigned := journal
 			unsigned.EvidenceEnvelope = nil
-			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, unsigned, opts.LocalHost.HostID, journal.UpdatedAt, uint64(len(journal.Records)), "")
+			body, berr := CanonicalJournalBody(unsigned)
+			if berr != nil {
+				return "", fmt.Errorf("canonical journal body failed: %w", berr)
+			}
+			var bodyObj any
+			if err := json.Unmarshal(body, &bodyObj); err != nil {
+				return "", fmt.Errorf("canonical journal reparse failed: %w", err)
+			}
+			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, bodyObj, opts.LocalHost.HostID, journal.UpdatedAt, uint64(len(journal.Records)), "")
 			if serr != nil {
 				return "", fmt.Errorf("authenticated journal signing failed (refusing to persist unsigned authenticated journal): %w", serr)
 			}

@@ -1,50 +1,50 @@
 # Verification ledger — resource-state verification & authenticated provenance
 
 Branch: `features/linux-production-readiness` ([PR #63](https://github.com/jasonachkar/lasa/pull/63))  
-Independently reviewed baseline: `29d671894d27d226641541e78b13984b0286718f`  
-Implementation commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
-This ledger covers the follow-on implementation that closes Gap A (status-only `VerifyFixed` without filesystem records) and Gap B (permissive journal correlation / unauthenticated journals).
+Independently reviewed baseline: `6014ab8975d0762c3ec33743961dd4affc7d10c5`  
+Prior implementation commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
 
-Trust-model boundary (applies to all authenticated rows below): Ed25519 local evidence establishes signer identity against an independently configured trust store within a documented local trust boundary. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay of historical artifacts without independent freshness/state.
+Trust-model boundary: Ed25519 local evidence establishes signer identity against an independently configured trust store. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay without independent freshness/state.
+
+## Critical defect corrections (this change set)
+
+| Defect | Correction | Location | Regression |
+| --- | --- | --- | --- |
+| Signed envelope verified while correlation used outer unsigned journal | `AuthenticateJournal` verifies envelope, decodes signed payload, requires canonical outer/signed body equality; correlation uses authenticated body only | `journal_auth.go`, `VerifyPlanWithOptions` | `outer_journal_tamper_rejected` |
+| Trusted signature overwrote failed security outcomes to `VerifyAuthenticated` | Independent `VerificationDecision` dimensions + `finalizeVerification`; auth never erases prior failures | `verification_decision.go` | `auth_success_does_not_override_resource_failure` |
+| Optional snapshot digest binding | Modern strict path requires nonempty plan+journal snapshot digests | `remediation.go`, `journal_correlate.go` | journal matrix |
+| Status-only / Kind-only resource typing | POSIX `S_IFMT` type bits; Kind cannot override kernel type | `resource_identity.go` | resource matrix |
+| Empty/`counterfactual-sim` collectors accepted | `requireObservedFilesystemFact` requires nonempty `filesystem` collector | `resource_identity.go` | metadata tests |
+| Unknown ACL treated as acceptable | Unknown ACL rejected; Observed ACL blocks chmod verification | `validateBeforeState` | before-state paths |
+| `SigUnknownKey` implied mathematical validity | Renamed semantics to `unknown_key_signature_unverified` (math not run) | `evidence/envelope.go` | evidence unit tests |
+| Generic evidence CLI unmarshaled journals into empty Envelope | Schema dispatch + `AuthenticateJournal` for journals; bounded reads | `cli/keys.go` | CLI path |
+| Strict CLI always exited 0 after writing JSON | Nonzero exit on `--require-authenticated` / failed `--min-assurance` after writing results | `intel_commands.go` | CLI verify |
 
 ## Requirement → implementation → verification
 
-| Requirement | Implementation | Production call path | Regression test | Classification |
+| Requirement | Implementation | Call path | Test | Classification |
 | --- | --- | --- | --- | --- |
-| Exact resource-state verification (before/after FS records, identity, postcondition) | `internal/remediation/resource_identity.go` (`ResolveTargetResource`, `VerifyPlannedResourceState`) | `VerifyPlanWithOptions` → mandatory FS resolve before success | `TestResourceStateVerificationMatrix`, `TestVerifyPlanIdentityChronologyScopeAndProvenance` | Implemented and fixture-verified |
-| Exact planned postcondition vs improved-different posture | Postcondition status enums + `VerifyExactPostcondition` / `VerifyPostureImproved` | Same | expected `0755` observed `0700` cases | Implemented and fixture-verified |
-| Snapshot evidence digest binding | `internal/remediation/snapshot_digest.go` | Plan generation + `VerifyPlanWithOptions` digest check | `TestVerifyPlanIdentityChronologyScopeAndProvenance` | Implemented and fixture-verified |
-| Strict journal correlation (mandatory fields, attempt selection, duplicates) | `internal/remediation/journal_correlate.go` | `VerifyPlanWithOptions` + `--journal` | `TestJournalCorrelationMatrix` | Implemented and fixture-verified |
-| Authenticated local provenance (Ed25519 envelopes, trust store) | `internal/evidence/` (`canonical.go`, `envelope.go`, `keys_linux.go`) | Apply `--signing-key-dir`, verify `--require-authenticated` / `--trusted-key`, `lasa keys`, `lasa evidence verify` | `TestSignAndVerifyTrustedUnknownRevoked`, `TestKeyLifecyclePermissionsAndOverwrite`, authenticated journal subtest | Implemented and fixture-verified |
-| Compact JSON persistence for signed journals | `executor_linux.go` `flushJournal` / rollback persist | Apply/rollback durable journal writes | `TestEnvelopeJSONRoundTripPreservesPayload` | Implemented and fixture-verified |
-| CLI assurance flags | `internal/cli/intel_commands.go`, `keys.go` | `lasa remediate verify`, `lasa keys *`, `lasa evidence verify` | `TestRemediateVerifyPlanCLIAndApplyOutputErrors` | Implemented and fixture-verified |
-| Legacy / post-reboot distinct modes | `VerifyPlanWithOptions` mode assignment | Verify path | legacy + reboot cases in `TestVerifyPlanIdentity…` | Implemented and fixture-verified |
-| Ordinary scan remains unsigned/read-only | No auto key init in collectors | `lasa scan` | existing scan-boundary suite (unchanged contract) | Intentionally unsupported outside opt-in signing |
-| Post-reboot continuity proof | Explicit limitation; reassessment mode only | Verify path | reboot subtests | Intentionally unsupported outside the defined trust model |
+| Authoritative journal authentication | `AuthenticateJournal`, `CanonicalJournalBody` | verify `--journal` / `--require-authenticated` | `TestJournalCorrelationMatrix` | Implemented and fixture-verified |
+| Independent verification dimensions | `VerificationDecision`, `finalizeVerification` | `VerifyPlanWithOptions` | override + auth tests | Implemented and fixture-verified |
+| Exact resource postcondition | `VerifyPlannedResourceState` | plan verify | `TestResourceStateVerificationMatrix` | Implemented and fixture-verified |
+| Mandatory journal digests / FSMagic / attempt / mutation times | `correlateExecutionJournalStrict` | journal verify | journal matrix | Implemented and fixture-verified |
+| CLI assurance exit status | verify command post-write checks | `lasa remediate verify` | option validation + failure exit | Implemented and fixture-verified |
 
-## Executed verification commands (this change set)
+## Remaining / partial (honest)
 
-Commands run in `golang:1.27-bookworm` with `/tmp` tmpfs:
+| Area | Status |
+| --- | --- |
+| Full authenticated lifecycle event chain (`PreviousDigest` per transition) | Partial — journals still re-sign mutable summaries; sequence is persistence counter |
+| Descriptor-pinned private-key I/O via `storage.State` | Not yet migrated from pathname Lstat/ReadFile |
+| Native collector-driven e2e harness (no fixture observations) | Not yet executed in this change set |
+| Positive `file.acl_present` / `file.capability` observation binding in every path | Partial — ACL Unknown rejected; explicit observation require helpers exist for metadata |
+| Signed snapshot manifests | Opt-in design preserved; not fully wired into scan orchestration |
+| Full-repo gosec in constrained container | May OOM on install; staticcheck scoped runs used |
+
+## Executed verification
 
 ```text
-go test -count=1 -race ./internal/evidence/ ./internal/remediation/ ./internal/cli/
-go test -count=1 ./internal/evidence/ -fuzz=FuzzCanonicalJSON -fuzztime=5s
-go test -count=1 ./internal/evidence/ -fuzz=FuzzVerifyEnvelopeMalformed -fuzztime=5s
-go test -count=1 -coverprofile=cov.out ./internal/evidence/ ./internal/remediation/
+go test -count=1 -race ./internal/evidence/ ./internal/remediation/ ./internal/cli/ ./internal/assessment/
 ```
 
-Results captured during implementation:
-
-- `./internal/evidence/` race + unit: **PASS** (statement coverage ≈ **74.9%** package-level on the focused run)
-- `./internal/remediation/` race + unit: **PASS** (statement coverage ≈ **65.1%** package-level on the focused run; includes large pre-existing executor surface)
-- `./internal/cli/` race + unit: **PASS**
-- Fuzz targets: **PASS** (no crashers in 5s windows)
-- `make coverage` (full repo, `golang:1.27-bookworm`): **PASS** — **74.8%** overall (minimum 73%)
-- `staticcheck` on `./internal/evidence/ ./internal/remediation/ ./internal/cli/`: **PASS**
-
-## Remaining limitations
-
-- Authenticated evidence does not prove OS integrity.
-- Device/inode equality after reboot does not prove uninterrupted resource lifetime; post-reboot mode is reassessment-only.
-- Privileged mutation remains **experimental**.
-- Full repository `make coverage` / `make race` / staticcheck / gosec / reproducible / scan-boundaries should be re-run on the final commit SHA before merge consideration (this assignment does not merge PR #63).
+Results: **PASS** (all four packages) on `golang:1.27-bookworm`.

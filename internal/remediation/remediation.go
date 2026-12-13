@@ -21,6 +21,7 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/graph"
 )
 
@@ -667,6 +668,10 @@ type VerificationResult struct {
 	Evidence                []string             `json:"evidence,omitempty"`
 	Limitations             []string             `json:"limitations,omitempty"`
 	Detail                  string               `json:"detail"`
+	// Decision holds independent verification dimensions. Cryptographic
+	// authentication updates SignatureTrusted / ExecutionProvenance without
+	// erasing failures from other dimensions.
+	Decision VerificationDecision `json:"decision,omitempty"`
 }
 
 // VerifyPlan verifies actions from an original remediation Plan (or one
@@ -686,21 +691,77 @@ func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) 
 // NOTE: Expired execution plans (plan.ExpiresAt in the past) remain valid for
 // historical post-remediation verification.
 func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts VerifyOptions) ([]VerificationResult, error) {
+	if err := validateVerifyOptions(opts); err != nil {
+		return nil, err
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	now := nowFn().UTC()
 
+	wantAuth := opts.RequireAuthenticated || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != ""
 	var loadedJournal *ExecutionJournal
 	var journalLoadErr error
+	var authVR evidence.VerifyResult
 	if strings.TrimSpace(opts.JournalPath) != "" {
 		j, jerr := loadExecutionJournalReadOnly(opts.JournalPath)
 		if jerr != nil {
 			journalLoadErr = jerr
+		} else if wantAuth {
+			ts, terr := buildTrustStore(opts)
+			if terr != nil {
+				journalLoadErr = terr
+			} else if len(ts.Keys) == 0 {
+				journalLoadErr = fmt.Errorf("no trusted public keys configured for authenticated verification")
+				authVR.Status = evidence.SigUnknownKey
+			} else {
+				authJ, vr, aerr := AuthenticateJournal(j, ts)
+				authVR = vr
+				if aerr != nil {
+					journalLoadErr = aerr
+				} else {
+					loadedJournal = &authJ
+				}
+			}
 		} else {
-			loadedJournal = &j
+			// Explicitly unauthenticated workflow: if an envelope is present but
+			// invalid, do not silently treat unsigned outer records as verified
+			// against a claimed signature — require either valid auth or no envelope.
+			if j.EvidenceEnvelope != nil {
+				ts, _ := buildTrustStore(opts)
+				if len(ts.Keys) > 0 {
+					authJ, vr, aerr := AuthenticateJournal(j, ts)
+					authVR = vr
+					if aerr != nil {
+						journalLoadErr = fmt.Errorf("journal carries an evidence envelope that failed authentication (refusing silent unauthenticated fallback): %w", aerr)
+					} else {
+						loadedJournal = &authJ
+						wantAuth = true // envelope authenticated; treat as authenticated provenance path
+					}
+				} else {
+					// Envelope present without trust config: correlate unsigned body but label unauthenticated.
+					loadedJournal = &j
+					authVR.Status = evidence.SigUnsigned
+					authVR.Detail = "journal envelope present but no trusted keys configured; correlating as unauthenticated"
+				}
+			} else {
+				loadedJournal = &j
+			}
 		}
+	}
+
+	reqs := VerificationRequirements{
+		RequireExactPostcondition: true,
+		RequireJournalCorrelation: strings.TrimSpace(opts.JournalPath) != "",
+		RequireAuthenticated:      opts.RequireAuthenticated || wantAuth && opts.RequireAuthenticated,
+		AllowLegacyLimited:        false,
+		AllowPostReboot:           false,
+		MinAssurance:              opts.MinAssurance,
+	}
+	if opts.RequireAuthenticated {
+		reqs.RequireAuthenticated = true
+		reqs.RequireJournalCorrelation = true
 	}
 
 	var results []VerificationResult
@@ -717,6 +778,7 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 		res.SnapshotEvidenceDigest = plan.SnapshotEvidenceDigest
 		res.ExecutionProvenance = ProvenanceUnprovenSnapshot
 		res.ChronologyStatus = "pending"
+		res.Decision = emptyDecision()
 
 		statusOverride, errMsg, postReboot, legacyPolicy, lims := validatePlanVerifyScope(before, after, plan, act, now)
 		res.Limitations = append(res.Limitations, lims...)
@@ -724,25 +786,49 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.Status = statusOverride
 			res.Detail = errMsg
 			res.ChronologyStatus = "rejected"
+			res.Decision.ScopeComparable = DimFailed
+			res.Decision.ChronologyVerified = DimFailed
 			if postReboot {
 				res.VerificationMode = ModePostRebootReassessment
+				res.Decision.ScopeComparable = DimLimited
 			} else if legacyPolicy {
 				res.VerificationMode = ModeLegacyLimitedAssurance
+				res.Decision.PolicyComparable = DimLimited
 			}
-			results = append(results, res)
+			results = append(results, finalizeVerification(res, reqs))
 			continue
 		}
 		res.ChronologyStatus = "ok"
+		res.Decision.ChronologyVerified = DimVerified
+		res.Decision.ScopeComparable = DimVerified
+		if legacyPolicy {
+			res.Decision.PolicyComparable = DimLimited
+		} else {
+			res.Decision.PolicyComparable = DimVerified
+		}
 
-		// Bind originating before snapshot evidence digest when present on the plan.
-		if plan.SnapshotEvidenceDigest != "" {
+		// Modern strict verification requires a nonempty snapshot evidence digest.
+		if plan.SnapshotEvidenceDigest == "" {
+			if legacyPolicy {
+				res.Decision.SnapshotBindingVerified = DimLimited
+				res.Limitations = appendUnique(res.Limitations, "legacy_report_limitation: mandatory snapshot_evidence_digest missing")
+			} else {
+				res.Status = VerifyIncomparable
+				res.Detail = "mandatory snapshot evidence digest missing from plan"
+				res.Decision.SnapshotBindingVerified = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
+				continue
+			}
+		} else {
 			gotDigest, derr := ComputeSnapshotEvidenceDigest(before)
 			if derr != nil || !strings.EqualFold(gotDigest, plan.SnapshotEvidenceDigest) {
 				res.Status = VerifyIncomparable
 				res.Detail = fmt.Sprintf("before snapshot evidence digest mismatch against plan binding (plan=%s computed=%s err=%v)", shortFP(plan.SnapshotEvidenceDigest), shortFP(gotDigest), derr)
-				results = append(results, res)
+				res.Decision.SnapshotBindingVerified = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
 			}
+			res.Decision.SnapshotBindingVerified = DimVerified
 		}
 
 		// Actual resource-state verification is MANDATORY for filesystem-targeted actions.
@@ -762,52 +848,75 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.UnintendedChanges = stateCheck.UnintendedChanges
 			res.Limitations = append(res.Limitations, stateCheck.Limitations...)
 
+			if stateCheck.BeforeStateOK {
+				res.Decision.BeforeStateVerified = DimVerified
+			} else {
+				res.Decision.BeforeStateVerified = DimFailed
+			}
+			if stateCheck.BeforeResolution.Status == ResourceFound && stateCheck.AfterResolution.Status == ResourceFound {
+				res.Decision.ResourceIdentityVerified = DimVerified
+			} else if stateCheck.AfterResolution.Status == ResourceReplaced || stateCheck.BeforeResolution.Status == ResourceReplaced {
+				res.Decision.ResourceIdentityVerified = DimFailed
+			} else {
+				res.Decision.ResourceIdentityVerified = DimFailed
+			}
+			if stateCheck.ExactPostconditionMatch {
+				res.Decision.ExactPostconditionVerified = DimVerified
+				res.Decision.CurrentStateEstablished = DimVerified
+			} else {
+				res.Decision.ExactPostconditionVerified = DimFailed
+			}
+
 			switch stateCheck.PostconditionStatus {
 			case PostconditionExactMatch:
-				// Exact planned postcondition established — refine control outcome status.
 				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed {
 					res.Status = VerifyExactPostcondition
 					res.VerificationMode = ModeExactPlannedPostcondition
 					res.Detail = stateCheck.Detail + "; " + res.Detail
+					res.Decision.SecurityAssessmentPassed = DimVerified
 				} else if res.Status == VerifyStillFailing {
-					// Exact chmod succeeded on target but aggregate control still fails peers.
 					res.Status = VerifyPartiallyFixed
 					res.VerificationMode = ModeExactPlannedPostcondition
 					res.Detail = stateCheck.Detail + "; control still fails on peer resources"
+					res.Decision.SecurityAssessmentPassed = DimFailed
 				} else if res.Status == VerifyAlreadyPassing {
-					// Keep already_passing — exact state may match but was already compliant.
 					res.Detail = stateCheck.Detail + "; " + res.Detail
+					res.Decision.SecurityAssessmentPassed = DimVerified
+				} else if res.Status == VerifyNewIssueIntroduced {
+					res.Decision.SecurityAssessmentPassed = DimFailed
 				}
 			case PostconditionImprovedDifferent, PostconditionPartial:
 				res.Status = VerifyPostureImproved
 				res.VerificationMode = ModePlannedOperation
 				res.Detail = stateCheck.Detail + " (control compliance and exact operation correctness are distinct)"
+				res.Decision.ExactPostconditionVerified = DimFailed
 			case PostconditionResourceReplaced:
 				res.Status = VerifyResourceReplaced
 				res.Detail = stateCheck.Detail
-				results = append(results, res)
+				res.Decision.ResourceIdentityVerified = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
 			case PostconditionResourceMissing:
 				res.Status = VerifyUnknownLostVisibility
 				res.Detail = stateCheck.Detail
-				results = append(results, res)
+				res.Decision.CurrentStateEstablished = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
 			case PostconditionUnchanged:
 				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed {
-					// Aggregate outcome claimed PASS without actual mode change — refuse.
 					res.Status = VerifyIncomparable
 					res.Detail = "control outcome claimed PASS but actual resource mode is unchanged from before-state: " + stateCheck.Detail
-					results = append(results, res)
+					results = append(results, finalizeVerification(res, reqs))
 					continue
 				}
 				res.Detail = stateCheck.Detail
 			case PostconditionRegressed:
 				res.Status = VerifyRegressed
 				res.Detail = stateCheck.Detail
-				results = append(results, res)
+				res.Decision.SecurityAssessmentPassed = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
 			default:
-				// Missing/contradictory/incomplete resource evidence cannot establish strict success.
 				if res.Status == VerifyFixed || res.Status == VerifyPartiallyFixed || res.Status == VerifyExactPostcondition {
 					res.Status = VerifyUnknownLostVisibility
 				}
@@ -816,8 +925,16 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 				}
 				res.Detail = stateCheck.Detail
 				if !stateCheck.BeforeStateOK {
-					results = append(results, res)
+					results = append(results, finalizeVerification(res, reqs))
 					continue
+				}
+			}
+			if res.Decision.SecurityAssessmentPassed == DimUnknown {
+				switch res.Status {
+				case VerifyExactPostcondition, VerifyFixed, VerifyAlreadyPassing:
+					res.Decision.SecurityAssessmentPassed = DimVerified
+				case VerifyNewIssueIntroduced, VerifyRegressed, VerifyStillFailing, VerifyUnknownLostVisibility:
+					res.Decision.SecurityAssessmentPassed = DimFailed
 				}
 			}
 		}
@@ -826,26 +943,50 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.VerificationMode = ModePostRebootReassessment
 			res.Detail += " (post-reboot posture reassessment; does not prove original same-boot execution context or uninterrupted resource lifetime)"
 			res.Limitations = append(res.Limitations, "post_reboot: device/inode equality after reboot does not prove continuity with the pre-reboot resource")
+			res.Decision.CurrentStateEstablished = DimLimited
 		} else if legacyPolicy {
-			// Missing canonical policy identity never advertises modern strict assurance,
-			// even when the observed resource mode matches the proposed postcondition.
 			res.VerificationMode = ModeLegacyLimitedAssurance
 			res.Detail += " (legacy limited-assurance comparison: canonical policy fingerprint unavailable)"
 		}
 
-		// Optional read-only execution-journal correlation (strict mandatory fields).
+		// Journal correlation uses the authoritative body (authenticated when required).
 		if strings.TrimSpace(opts.JournalPath) != "" {
 			if journalLoadErr != nil {
 				res.Status = VerifyIncomparable
 				res.Detail = fmt.Sprintf("execution journal correlation failed: %v", journalLoadErr)
-				results = append(results, res)
+				res.SignatureStatus = authVR.Status
+				res.TrustedKeyID = authVR.KeyID
+				if wantAuth || opts.RequireAuthenticated {
+					res.Decision.SignatureTrusted = DimFailed
+				}
+				res.Decision.ExecutionCorrelated = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
+			}
+			if loadedJournal == nil {
+				res.Status = VerifyIncomparable
+				res.Detail = "execution journal unavailable"
+				res.Decision.ExecutionCorrelated = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
+				continue
+			}
+			if authVR.Status != "" {
+				res.SignatureStatus = authVR.Status
+				res.TrustedKeyID = authVR.KeyID
+				if authVR.Trusted {
+					res.Decision.SignatureTrusted = DimVerified
+				} else if loadedJournal.EvidenceEnvelope == nil {
+					res.Decision.SignatureTrusted = DimUnauthenticated
+				} else {
+					res.Decision.SignatureTrusted = DimFailed
+				}
 			}
 			jRec, jErr := correlateExecutionJournalStrict(*loadedJournal, plan, act, before, after, stateCheck, opts.AttemptID)
 			if jErr != nil {
 				res.Status = VerifyIncomparable
 				res.Detail = fmt.Sprintf("execution journal correlation mismatch: %v", jErr)
-				results = append(results, res)
+				res.Decision.ExecutionCorrelated = DimFailed
+				results = append(results, finalizeVerification(res, reqs))
 				continue
 			}
 			res.JournalPath = opts.JournalPath
@@ -855,52 +996,55 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			if res.ExecutionAttemptID == "" {
 				res.ExecutionAttemptID = jRec.ExecutionID
 			}
-			res.ExecutionProvenance = ProvenanceLocalJournal
-			res.Limitations = append(res.Limitations, "trust_boundary: local execution journal correlation relies on an unkeyed SHA-256 plan digest inside local storage and is not independent cryptographic authentication unless RequireAuthenticated is set")
-			if !postReboot && !legacyPolicy {
-				res.VerificationMode = ModeJournalCorrelated
-				if res.ExactPostconditionMatch {
-					res.Detail = fmt.Sprintf("exact planned postcondition on %s correlated with local execution journal %s (attempt=%s state=%s at %s; local integrity correlation, not independent cryptographic authentication)", act.TargetResourceID, filepath.Base(opts.JournalPath), res.ExecutionAttemptID, jRec.State, jRec.Timestamp.UTC().Format(time.RFC3339))
+			res.Decision.ExecutionCorrelated = DimVerified
+			res.Decision.LifecycleVerified = DimVerified
+			if strings.TrimSpace(jRec.BundleDigest) != "" {
+				res.Decision.RecoveryBindingVerified = DimVerified
+			} else {
+				res.Decision.RecoveryBindingVerified = DimNotApplicable
+			}
+			if res.Decision.SignatureTrusted != DimVerified {
+				res.ExecutionProvenance = ProvenanceLocalJournal
+				res.Limitations = appendUnique(res.Limitations, "trust_boundary: local execution journal correlation relies on an unkeyed SHA-256 plan digest inside local storage and is not independent cryptographic authentication unless RequireAuthenticated is set")
+				if !postReboot && !legacyPolicy {
+					res.VerificationMode = ModeJournalCorrelated
+					if res.ExactPostconditionMatch {
+						res.Detail = fmt.Sprintf("exact planned postcondition on %s correlated with local execution journal %s (attempt=%s state=%s at %s; local integrity correlation, not independent cryptographic authentication)", act.TargetResourceID, filepath.Base(opts.JournalPath), res.ExecutionAttemptID, jRec.State, jRec.Timestamp.UTC().Format(time.RFC3339))
+					}
 				}
 			}
 		}
 
-		// Optional authenticated provenance (Ed25519 against independently trusted keys).
-		if opts.RequireAuthenticated || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != "" {
-			sigStatus, keyID, sigDetail, sigErr := verifyAuthenticatedJournal(opts, loadedJournal, journalLoadErr, plan)
-			res.SignatureStatus = sigStatus
-			res.TrustedKeyID = keyID
-			if sigErr != nil {
-				res.Status = VerifyIncomparable
-				res.Detail = sigDetail
-				results = append(results, res)
-				continue
-			}
-			if opts.RequireAuthenticated && sigStatus != "valid_signature_trusted_key" {
-				res.Status = VerifyIncomparable
-				res.Detail = "authenticated verification required but signature was not trusted: " + sigDetail
-				results = append(results, res)
-				continue
-			}
-			if sigStatus == "valid_signature_trusted_key" && res.ExactPostconditionMatch {
-				res.ExecutionProvenance = ProvenanceAuthenticated
-				res.VerificationMode = ModeAuthenticatedProvenance
-				res.Status = VerifyAuthenticated
-				res.Detail = sigDetail + "; " + res.Detail
-				res.Limitations = append(res.Limitations, "trust_boundary: authenticated local evidence proves signer identity within the configured trust store; it does not prove the host kernel was uncompromised")
-			}
+		if opts.RequireAuthenticated && res.Decision.SignatureTrusted != DimVerified {
+			res.Status = VerifyIncomparable
+			res.Detail = prependDetail("authenticated verification required but signature was not trusted", res.Detail)
 		}
 
-		if err := enforceMinAssurance(res, opts.MinAssurance); err != nil {
-			res.Status = VerifyIncomparable
-			res.Detail = err.Error()
-		}
-		results = append(results, res)
+		results = append(results, finalizeVerification(res, reqs))
 	}
 	if opts.ActionFilter != "" && matched == 0 {
 		return nil, fmt.Errorf("action %q not found in remediation plan", opts.ActionFilter)
 	}
 	return results, nil
+}
+
+func validateVerifyOptions(opts VerifyOptions) error {
+	if opts.AttemptID != "" && strings.TrimSpace(opts.JournalPath) == "" {
+		return fmt.Errorf("--attempt requires --journal")
+	}
+	if opts.RequireAuthenticated && strings.TrimSpace(opts.JournalPath) == "" {
+		return fmt.Errorf("--require-authenticated requires --journal")
+	}
+	if opts.RequireAuthenticated && strings.TrimSpace(opts.TrustedKeyPath) == "" && strings.TrimSpace(opts.TrustStoreDir) == "" {
+		return fmt.Errorf("--require-authenticated requires --trusted-key or --trust-store-dir")
+	}
+	min := strings.TrimSpace(strings.ToLower(opts.MinAssurance))
+	switch min {
+	case "", "planned_operation", "exact_postcondition", "exact_planned_postcondition", "journal_correlated", "authenticated":
+	default:
+		return fmt.Errorf("unsupported min-assurance value %q", opts.MinAssurance)
+	}
+	return nil
 }
 
 func enforceMinAssurance(res VerificationResult, min string) error {

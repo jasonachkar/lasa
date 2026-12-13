@@ -1,23 +1,25 @@
 # LASA — Final Independent Linux Security Audit & Readiness Review
 
-Verified code commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
-Prior reconciled commit: `2169296cc996e677a5547b518e58d9e967dfb424`  
-Independently reviewed baseline for Gap A/B close-out: `29d671894d27d226641541e78b13984b0286718f`  
+Verified code commit: _(pending push of authenticated-payload-binding fix; see §0)_  
+Prior resource-state commit: `c714af4d1280f6b2b24b625aadc04b64605b1a7f`  
+Independently reviewed baseline for this pass: `6014ab8975d0762c3ec33743961dd4affc7d10c5`  
 Stabilization range (post-`2770610`): `277061005a2b94692c369a212428908ce644f3ef..2169296cc996e677a5547b518e58d9e967dfb424` (`bc1273c`, `ca22615`, `dc66d86`, `5cd1c50`, `4e0cb1a`, `f2b3b4e`, `5f760cd`, `7007f30`, `f959e5c`, `2169296`) plus follow-on resource-state/provenance work  
 Base commit: `4ba58b1b082c1b825a2471c0f2225fb0a636ca1c` (`v0.7.0`)
 Branch: `features/linux-production-readiness` ([PR #63](https://github.com/jasonachkar/lasa/pull/63))
 Review & verification date: `2026-12-13`
 
-## 0. Resource-state verification & authenticated provenance (post-`29d6718`)
+## 0. Resource-state verification & authenticated provenance
 
 Supporting ledger: [`verification-resource-state-and-provenance.md`](verification-resource-state-and-provenance.md)
 
-| Gap | Resolution | Primary files | Regression evidence | Tier |
+| Gap / Defect | Resolution | Primary files | Regression evidence | Tier |
 | --- | --- | --- | --- | --- |
-| **Gap A — status-only VerifyFixed** | Strict plan verification now resolves actual before/after filesystem records + `file.metadata`, verifies exact planned postconditions, detects replacement/unintended changes, and distinguishes exact success from improved-different posture | `resource_identity.go`, `snapshot_digest.go`, `remediation.go` | `TestResourceStateVerificationMatrix`, updated `TestVerifyPlanIdentityChronologyScopeAndProvenance`, CLI exact-postcondition assertions | `Verified through fixtures` + CLI production path |
-| **Gap B — permissive journal / no crypto** | Mandatory journal fields, attempt selection, duplicate rejection, recovery digest binding; Ed25519 evidence envelopes + trust store; compact JSON persistence; CLI `--require-authenticated` / `lasa keys` / `lasa evidence verify` | `journal_correlate.go`, `internal/evidence/*`, `executor_linux.go`, `cli/keys.go`, `intel_commands.go` | `TestJournalCorrelationMatrix`, evidence sign/verify/key lifecycle/fuzz tests | `Verified through fixtures` |
+| **Gap A — status-only VerifyFixed** | Resolve actual before/after FS records + metadata; exact vs improved-different | `resource_identity.go`, `snapshot_digest.go` | `TestResourceStateVerificationMatrix` | `Verified through fixtures` |
+| **Gap B — permissive journal / no crypto** | Mandatory journal fields; Ed25519 envelopes; CLI auth flags | `journal_correlate.go`, `internal/evidence/*` | `TestJournalCorrelationMatrix` | `Verified through fixtures` |
+| **Detached signed payload** | `AuthenticateJournal` requires canonical outer/signed body equality; correlation uses authenticated body | `journal_auth.go` | `outer_journal_tamper_rejected` | `Verified through fixtures` |
+| **Auth success override** | `VerificationDecision` + `finalizeVerification`; trusted signature never erases security failures | `verification_decision.go` | `auth_success_does_not_override_resource_failure` | `Verified through fixtures` |
 
-Honest residual limitations: authenticated local evidence ≠ kernel trustworthiness; post-reboot continuity is reassessment-only; privileged mutation remains experimental.
+Honest residual limitations: authenticated local evidence ≠ kernel trustworthiness; full lifecycle event chains and descriptor-pinned key I/O remain partial; post-reboot continuity is reassessment-only; privileged mutation remains experimental.
 
 Verification tiers used in this ledger:
 - `Implemented` — Code is present in tree, without standalone runtime/fixture proof for that specific claim.
