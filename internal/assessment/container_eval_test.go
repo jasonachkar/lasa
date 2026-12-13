@@ -153,4 +153,91 @@ func TestContainerControlSemanticsAndAggregateResourceConsistency(t *testing.T) 
 			t.Fatalf("LASA-FS-004 without file.metadata observation must yield UNKNOWN, got %+v", r)
 		}
 	}
+
+	// 9. UID map observation mismatching struct UIDMap MUST yield UNKNOWN (never PASS!)
+	pRootlessMismatch := domain.Process{
+		ID: "p-rm", PID: 1, Name: "app",
+		Identity: domain.Credentials{
+			UID:    [4]uint32{0, 0, 0, 0},
+			UIDMap: "0 100000 65536",
+		},
+		Capabilities: map[string]uint64{"CapEff": 0},
+	}
+	sMapMismatch := baseSnap([]domain.Process{pRootlessMismatch}, "rootless-container", true, true)
+	sMapMismatch.Observations = append(sMapMismatch.Observations,
+		domain.Fact("p-rm", "identity.uid_map", "0 0 4294967295", "/proc/1/uid_map", "process", domain.Observed, now),
+	)
+	if r := evalContainerControl(sMapMismatch, "LASA-CTR-003"); r.Status != domain.ControlUnknown {
+		t.Fatalf("uid_map observation conflicting with process UIDMap must yield UNKNOWN, got %+v", r)
+	}
+
+	// 10. Zero-valued ACL ("") on FS-004 MUST yield UNKNOWN, and permissive non-root ACL MUST yield FAIL!
+	sFSZeroACL := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-acl"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Files:    []domain.File{{ID: "f-z", Path: "/usr/bin", Mode: 0o040755, UID: 0, GID: 0, ACL: ""}},
+		Observations: []domain.Observation{
+			domain.Fact("f-z", "file.metadata", "0755", "/usr/bin", "filesystem", domain.Observed, now),
+		},
+	}
+	resZ, _, _ := Evaluate(sFSZeroACL, Options{Baseline: "server"})
+	for _, r := range resZ {
+		if r.ID == "LASA-FS-004" && r.Status != domain.ControlUnknown {
+			t.Fatalf("LASA-FS-004 with zero-valued ACL must yield UNKNOWN, got %+v", r)
+		}
+	}
+
+	sFSPermACL := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-acl-fail"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Files: []domain.File{{
+			ID: "f-acl", Path: "/usr/bin", Mode: 0o040755, UID: 0, GID: 0, ACL: domain.Observed,
+			ACLEntries: []domain.ACLEntry{
+				{Tag: "user", ID: 1000, Perms: 0o7},
+				{Tag: "mask", Perms: 0o7},
+			},
+		}},
+		Observations: []domain.Observation{
+			domain.Fact("f-acl", "file.metadata", "0755", "/usr/bin", "filesystem", domain.Observed, now),
+		},
+	}
+	resACL, _, _ := Evaluate(sFSPermACL, Options{Baseline: "server"})
+	for _, r := range resACL {
+		if r.ID == "LASA-FS-004" && r.Status != domain.ControlFail {
+			t.Fatalf("LASA-FS-004 with permissive non-root write ACL must yield FAIL, got %+v", r)
+		}
+	}
+
+	// 11. Truncation beyond 64 retained resource outcomes MUST NOT hide a failing resource #65!
+	var truncFiles []domain.File
+	var truncObs []domain.Observation
+	for i := 0; i < 64; i++ {
+		fid := fmt.Sprintf("f-ok-%d", i)
+		truncFiles = append(truncFiles, domain.File{
+			ID: fid, Path: fmt.Sprintf("/usr/bin/tool-%d", i), Capabilities: "cap_net_bind_service=ep",
+		})
+		truncObs = append(truncObs, domain.Fact(fid, "file.capability", "cap_net_bind_service=ep", "/usr/bin", "filesystem", domain.Observed, now))
+	}
+	truncFiles = append(truncFiles, domain.File{
+		ID: "f-fail-65", Path: "/usr/bin/escalate", Capabilities: "cap_sys_admin=ep",
+	})
+	truncObs = append(truncObs, domain.Fact("f-fail-65", "file.capability", "cap_sys_admin=ep", "/usr/bin/escalate", "filesystem", domain.Observed, now))
+	sTrunc := &domain.Snapshot{
+		Host:         domain.Host{ID: "h-trunc"},
+		Platform:     &domain.PlatformInfo{Environment: "native"},
+		Files:        truncFiles,
+		Observations: truncObs,
+		Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+	}
+	resTrunc, _, _ := Evaluate(sTrunc, Options{Baseline: "server"})
+	for _, r := range resTrunc {
+		if r.ID == "LASA-FS-005" {
+			if r.Status != domain.ControlFail {
+				t.Fatalf("resource #65 failing beyond 64-item display cap MUST fail aggregate LASA-FS-005, got %+v", r)
+			}
+			if r.ResourceCoverage == nil || !r.ResourceCoverage.Truncated || r.ResourceCoverage.Omitted != 1 {
+				t.Fatalf("expected truncated ResourceCoverage with Omitted=1, got %+v", r.ResourceCoverage)
+			}
+		}
+	}
 }

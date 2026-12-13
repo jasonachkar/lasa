@@ -344,7 +344,11 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				var curSt unix.Stat_t
 				if lerr := unix.Lstat(base, &curSt); lerr != nil || uint64(curSt.Dev) != meta.dev || curSt.Ino != meta.ino {
 					// Directory is no longer at its recorded path with original identity:
-					// stop emitting under stale path immediately!
+					// stop emitting under stale path immediately and mark coverage gap!
+					sum.GapDetected = true
+					if sum.GapReason == "" {
+						sum.GapReason = fmt.Sprintf("watched directory %s moved or replaced (identity mismatch); watch pruned", base)
+					}
 					dropWatchSubtree(base)
 					continue
 				}

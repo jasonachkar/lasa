@@ -97,8 +97,8 @@ func procCapEffective(p domain.Process) (uint64, bool) {
 }
 
 func procUserNSPrivilegeScope(p domain.Process) string {
-	uidMap := authz.ParseIDMap(p.Identity.UIDMap)
-	if len(uidMap) == 0 {
+	uidMap, err := authz.ParseIDMapStrict(p.Identity.UIDMap)
+	if err != nil || len(uidMap) == 0 {
 		return "unverified_userns"
 	}
 	hostZero, ok := authz.TranslateID(0, uidMap)
@@ -158,6 +158,11 @@ func evalCTR001Capabilities(ctx *EvalContext) evalOutcome {
 		var st domain.ControlStatus
 		var actual, reason string
 		switch {
+		case p.ID == "" || p.PID <= 0:
+			st = domain.ControlUnknown
+			unkCount++
+			actual = "invalid process identity"
+			reason = "process lacks valid subject ID or PID; cannot verify capability evidence"
 		case capConflict || capMismatch:
 			st = domain.ControlUnknown
 			unkCount++
@@ -299,6 +304,11 @@ func evalCTR002NoNewPrivsSeccomp(ctx *EvalContext) evalOutcome {
 		var st domain.ControlStatus
 		var actual, reason string
 		switch {
+		case p.ID == "" || p.PID <= 0:
+			st = domain.ControlUnknown
+			unkCount++
+			actual = "invalid process identity"
+			reason = "process lacks valid subject ID or PID; cannot verify isolation evidence"
 		case secConflict || nnpConflict || !secConsistent || !nnpConsistent:
 			st = domain.ControlUnknown
 			unkCount++
@@ -434,9 +444,16 @@ func evalCTR003NonRoot(ctx *EvalContext) evalOutcome {
 			}
 		}
 
-		uidMap := authz.ParseIDMap(p.Identity.UIDMap)
+		uidMap, uidMapParseErr := authz.ParseIDMapStrict(p.Identity.UIDMap)
+		uidMapConsistent := true
+		if uidMapOK && strings.TrimSpace(p.Identity.UIDMap) != "" && strings.TrimSpace(uidMapObs.Value) != strings.TrimSpace(p.Identity.UIDMap) {
+			uidMapConsistent = false
+		}
+		if uidMapOK && strings.TrimSpace(p.Identity.UIDMap) == "" {
+			uidMap, uidMapParseErr = authz.ParseIDMapStrict(uidMapObs.Value)
+		}
 		remappedRootless := false
-		if uidMapOK && len(uidMap) > 0 {
+		if uidMapOK && uidMapConsistent && uidMapParseErr == nil && len(uidMap) > 0 {
 			if hostZero, mapped := authz.TranslateID(0, uidMap); mapped && hostZero != 0 {
 				remappedRootless = true
 			}
@@ -445,11 +462,16 @@ func evalCTR003NonRoot(ctx *EvalContext) evalOutcome {
 		var st domain.ControlStatus
 		var actual, reason string
 		switch {
-		case euidConflict || uidMapConflict || !euidConsistent:
+		case p.ID == "" || p.PID <= 0:
 			st = domain.ControlUnknown
 			unkCount++
-			actual = "conflicting identity observations"
-			reason = "identity.euid or identity.uid_map observation conflicts with normalized process identity"
+			actual = "invalid process identity"
+			reason = "process lacks valid subject ID or PID; cannot verify execution UID"
+		case euidConflict || uidMapConflict || !euidConsistent || !uidMapConsistent || (uidMapOK && uidMapParseErr != nil):
+			st = domain.ControlUnknown
+			unkCount++
+			actual = "conflicting or malformed identity observations"
+			reason = "identity.euid or identity.uid_map observation is malformed or conflicts with normalized process identity"
 		case euid == 0 && !remappedRootless:
 			if !euidOK && len(p.Identity.UIDMap) == 0 && len(snap.Observations) > 0 && p.Capabilities == nil {
 				st = domain.ControlUnknown

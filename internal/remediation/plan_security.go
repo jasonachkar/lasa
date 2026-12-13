@@ -67,13 +67,13 @@ type ExecutionJournal struct {
 // RollbackBundle preserves verified, tamper-evident private recovery metadata
 // for reversible operations inside a trusted 0700 recovery directory.
 type RollbackBundle struct {
-	Schema         string    `json:"schema"` // lasa.remediation-rollback/v1
-	BundleDigest   string    `json:"bundle_digest,omitempty"`
-	JournalFile    string    `json:"journal_file,omitempty"` // basename of trusted ExecutionJournal in RecoveryDir
-	PlanDigest     string    `json:"plan_digest"`
-	HostID         string    `json:"host_id"`
-	BootID         string    `json:"boot_id"`
-	MountNamespace string    `json:"mount_namespace"`
+	Schema           string    `json:"schema"` // lasa.remediation-rollback/v1
+	BundleDigest     string    `json:"bundle_digest,omitempty"`
+	JournalFile      string    `json:"journal_file,omitempty"` // basename of trusted ExecutionJournal in RecoveryDir
+	PlanDigest       string    `json:"plan_digest"`
+	HostID           string    `json:"host_id"`
+	BootID           string    `json:"boot_id"`
+	MountNamespace   string    `json:"mount_namespace"`
 	ActionID         string    `json:"action_id"`
 	ControlID        string    `json:"control_id,omitempty"`
 	ResourceCategory string    `json:"resource_category,omitempty"`
@@ -84,13 +84,13 @@ type RollbackBundle struct {
 	FSMagic          int64     `json:"fs_magic,omitempty"`
 	UID              uint32    `json:"uid"`
 	GID              uint32    `json:"gid"`
-	OriginalMode   uint32    `json:"original_mode"`
-	AppliedMode    uint32    `json:"applied_mode"`
-	HasExtendedACL bool      `json:"has_extended_acl"`
-	HasFileCaps    bool      `json:"has_file_caps"`
-	State          string    `json:"state"` // active, rolled_back, rollback_failed
-	CreatedAt      time.Time `json:"created_at"`
-	RolledBackAt   time.Time `json:"rolled_back_at,omitempty"`
+	OriginalMode     uint32    `json:"original_mode"`
+	AppliedMode      uint32    `json:"applied_mode"`
+	HasExtendedACL   bool      `json:"has_extended_acl"`
+	HasFileCaps      bool      `json:"has_file_caps"`
+	State            string    `json:"state"` // active, rolled_back, rollback_failed
+	CreatedAt        time.Time `json:"created_at"`
+	RolledBackAt     time.Time `json:"rolled_back_at,omitempty"`
 }
 
 // ReadBoundedFile reads up to limit bytes before refusing oversized inputs.

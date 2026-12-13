@@ -479,7 +479,7 @@ func verifyJournalProvenanceState(st *storage.State, bundleBase string, b Rollba
 			return ExecutionJournal{}, -1, "", fmt.Errorf("recovery_artifact_invalid: execution journal bundle_digest mismatch for %q", bundleBase)
 		}
 		switch r.State {
-		case "mutation_verified", "mutation_intent", "recovery_required":
+		case "mutation_verified", "mutation_intent", "recovery_required", "rollback_attempted", "rollback_failed":
 			return j, i, r.State, nil
 		}
 	}
@@ -601,7 +601,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		ProposedMode:       b.AppliedMode,
 	}
 	wantMode := b.AppliedMode
-	if opts.Force || jState == "mutation_intent" || jState == "recovery_required" {
+	if opts.Force || jState == "mutation_intent" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed" {
 		wantMode = 0
 	}
 	vt, err := validatePrivilegedTarget(opts.Policy, forwardAction, wantMode, b.FSMagic)
@@ -617,24 +617,33 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	}
 	now := nowFn().UTC()
 
-	if jState == "mutation_intent" || jState == "recovery_required" {
+	if jState == "mutation_intent" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed" {
 		if curMode == b.OriginalMode {
-			b.State = "closed_not_mutated"
+			finalBundleState := "closed_not_mutated"
+			finalJournalState := "mutation_never_occurred"
+			finalStatus := "mutation_never_occurred"
+			detail := fmt.Sprintf("interrupted %s reconciled: %s still at original mode %04o; no mutation needed", jState, b.TargetPath, curMode)
+			if jState == "rollback_attempted" || jState == "rollback_failed" {
+				finalBundleState = "rolled_back"
+				finalJournalState = "rollback_verified"
+				finalStatus = "rolled_back"
+				detail = fmt.Sprintf("interrupted %s reconciled: %s already restored to original mode %04o", jState, b.TargetPath, curMode)
+			}
+			b.State = finalBundleState
 			b.RolledBackAt = now
 			updated, err := json.MarshalIndent(b, "", "  ")
 			if err != nil {
 				return ExecutionRecord{}, err
 			}
 			if err := stDir.AtomicFile(bundleBase, updated); err != nil {
-				return ExecutionRecord{}, fmt.Errorf("persist closed_not_mutated state: %w", err)
+				return ExecutionRecord{}, fmt.Errorf("persist %s state: %w", finalBundleState, err)
 			}
-			detail := fmt.Sprintf("interrupted %s reconciled: %s still at original mode %04o; no mutation needed", jState, b.TargetPath, curMode)
-			if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, "mutation_never_occurred", "mutation_never_occurred", detail, now); jerr != nil {
-				return ExecutionRecord{}, fmt.Errorf("persist journal mutation_never_occurred state: %w", jerr)
+			if jerr := persistJournalRollbackState(stDir, b.JournalFile, &journal, jIdx, finalJournalState, finalStatus, detail, now); jerr != nil {
+				return ExecutionRecord{}, fmt.Errorf("persist journal %s state: %w", finalJournalState, jerr)
 			}
 			return ExecutionRecord{
 				ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
-				State: "mutation_never_occurred", Status: "mutation_never_occurred",
+				State: finalJournalState, Status: finalStatus,
 				BeforeMode: fmt.Sprintf("%04o", curMode), AfterMode: fmt.Sprintf("%04o", curMode),
 				RollbackBundle: absBundle, BundleDigest: b.BundleDigest, Timestamp: now,
 				Detail: detail,

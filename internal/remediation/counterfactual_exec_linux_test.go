@@ -642,4 +642,40 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	if err := StrictDecodeJSON(jCheckRaw, &jCheck); err != nil || len(jCheck.Records) != 1 || jCheck.Records[0].State != "rollback_verified" {
 		t.Fatalf("expected durable journal updated to rollback_verified, got err=%v journal=%+v", err, jCheck)
 	}
+
+	// 22. Crash during rollback itself (`rollback_attempted` with disk already restored to 0666)
+	// MUST reconcile cleanly to `rollback_verified` + `rolled_back` without failing as fabricated!
+	stRbCrash, _ := storage.OpenState(recoveryDir)
+	rbCrashTarget := filepath.Join(sandbox, "rb-crash.conf")
+	_ = os.WriteFile(rbCrashTarget, []byte("r"), 0o666)
+	_ = unix.Chmod(rbCrashTarget, 0o666)
+	var rbcSt unix.Stat_t
+	_ = unix.Lstat(rbCrashTarget, &rbcSt)
+	rbCrashJournalName := "journal-rb-crash.json"
+	rbCrashBundle := RollbackBundle{
+		Schema: "lasa.remediation-rollback/v1", JournalFile: rbCrashJournalName,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		ActionID: "CRASH-RB", ControlID: "LASA-FS-002", ResourceCategory: "sensitive_file", Operation: OpChmodFile, TargetPath: rbCrashTarget,
+		Inode: rbcSt.Ino, Device: uint64(rbcSt.Dev), UID: rbcSt.Uid, GID: rbcSt.Gid,
+		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
+	}
+	rbCrashBundle.BundleDigest, _ = rbCrashBundle.ComputeBundleDigest()
+	rbCrashBase, _ := saveSecureRollbackBundleState(stRbCrash, rbCrashBundle)
+	rbCrashJournal := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		StartedAt: now, UpdatedAt: now,
+		Records: []ExecutionRecord{{
+			ActionID: "CRASH-RB", Operation: OpChmodFile, TargetResource: rbCrashTarget, State: "rollback_attempted",
+			RollbackBundle: filepath.Join(recoveryDir, rbCrashBase), BundleDigest: rbCrashBundle.BundleDigest,
+		}},
+	}
+	rbcRaw, _ := json.Marshal(rbCrashJournal)
+	_ = stRbCrash.AtomicFile(rbCrashJournalName, rbcRaw)
+	_ = stRbCrash.Close()
+	recRB, err := RollbackWithOptions(filepath.Join(recoveryDir, rbCrashBase), RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || recRB.State != "rollback_verified" || recRB.Status != "rolled_back" {
+		t.Fatalf("expected crash during rollback_attempted to reconcile cleanly to rollback_verified, got err=%v rec=%+v", err, recRB)
+	}
 }

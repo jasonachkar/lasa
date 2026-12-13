@@ -99,6 +99,7 @@ func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB,
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
+	path = filepath.Clean(path)
 	f, err := os.Open(path) // #nosec G304 -- user-configured or standard local cache path
 	if err != nil {
 		return nil, err
@@ -160,6 +161,7 @@ func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
+	path = filepath.Clean(path)
 	if db.SchemaVersion == "" {
 		db.SchemaVersion = DBSchemaVersion
 	}
@@ -235,9 +237,29 @@ func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 		return err
 	}
 
-	// Preserve last-known-good copy before replacing the active database file.
-	if prevBytes, perr := os.ReadFile(path); perr == nil && len(prevBytes) > 0 { // #nosec G304 -- local cache path
-		_ = os.WriteFile(path+".lkg", prevBytes, 0o600)
+	// Preserve last-known-good copy atomically before replacing the active database file.
+	if st, serr := os.Lstat(path); serr == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= maxDBBytes {
+		if prevBytes, perr := os.ReadFile(path); perr == nil && len(prevBytes) > 0 { // #nosec G304 -- local cache path verified regular file
+			if lkgTmp, lerr := os.CreateTemp(filepath.Dir(path), ".vulndb-lkg-*.tmp"); lerr == nil {
+				lkgTmpPath := lkgTmp.Name()
+				lkgOK := false
+				if cerr := lkgTmp.Chmod(0o600); cerr == nil {
+					if _, werr := lkgTmp.Write(prevBytes); werr == nil {
+						if syerr := lkgTmp.Sync(); syerr == nil {
+							if clerr := lkgTmp.Close(); clerr == nil {
+								if rerr := os.Rename(lkgTmpPath, path+".lkg"); rerr == nil {
+									lkgOK = true
+								}
+							}
+						}
+					}
+				}
+				if !lkgOK {
+					_ = lkgTmp.Close()
+					_ = os.Remove(lkgTmpPath)
+				}
+			}
+		}
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err

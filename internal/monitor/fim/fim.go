@@ -80,15 +80,15 @@ type HealthReport struct {
 
 // Summary captures the bounded monitoring window, events, health, and explicit gap/overflow state.
 type Summary struct {
-	Started          time.Time           `json:"started"`
-	Completed        time.Time           `json:"completed"`
-	WatchedPaths     []string            `json:"watched_paths"`
-	WatchErrors      []string            `json:"watch_errors,omitempty"`
-	Events           []Event             `json:"events"`
-	EventCapHit      bool                `json:"event_cap_hit"`
-	QueueOverflow    bool                `json:"queue_overflow"`
-	GapDetected      bool                `json:"gap_detected"`
-	GapReason        string              `json:"gap_reason,omitempty"`
+	Started               time.Time           `json:"started"`
+	Completed             time.Time           `json:"completed"`
+	WatchedPaths          []string            `json:"watched_paths"`
+	WatchErrors           []string            `json:"watch_errors,omitempty"`
+	Events                []Event             `json:"events"`
+	EventCapHit           bool                `json:"event_cap_hit"`
+	QueueOverflow         bool                `json:"queue_overflow"`
+	GapDetected           bool                `json:"gap_detected"`
+	GapReason             string              `json:"gap_reason,omitempty"`
 	DynamicDirsAdded      int                 `json:"dynamic_dirs_added,omitempty"`
 	OutOfScopePruned      int                 `json:"out_of_scope_pruned,omitempty"`
 	InvalidatedWDs        int                 `json:"invalidated_wds,omitempty"`
