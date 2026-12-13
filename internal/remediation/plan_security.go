@@ -44,6 +44,7 @@ type ExecutionRecord struct {
 	BeforeMode     string    `json:"before_mode,omitempty"`
 	AfterMode      string    `json:"after_mode,omitempty"`
 	RollbackBundle string    `json:"rollback_bundle,omitempty"`
+	BundleDigest   string    `json:"bundle_digest,omitempty"`
 	JournalPath    string    `json:"journal_path,omitempty"`
 	Timestamp      time.Time `json:"timestamp"`
 	Detail         string    `json:"detail"`
@@ -73,14 +74,16 @@ type RollbackBundle struct {
 	HostID         string    `json:"host_id"`
 	BootID         string    `json:"boot_id"`
 	MountNamespace string    `json:"mount_namespace"`
-	ActionID       string    `json:"action_id"`
-	ControlID      string    `json:"control_id,omitempty"`
-	Operation      string    `json:"operation"`
-	TargetPath     string    `json:"target_path"`
-	Inode          uint64    `json:"inode"`
-	Device         uint64    `json:"device"`
-	UID            uint32    `json:"uid"`
-	GID            uint32    `json:"gid"`
+	ActionID         string    `json:"action_id"`
+	ControlID        string    `json:"control_id,omitempty"`
+	ResourceCategory string    `json:"resource_category,omitempty"`
+	Operation        string    `json:"operation"`
+	TargetPath       string    `json:"target_path"`
+	Inode            uint64    `json:"inode"`
+	Device           uint64    `json:"device"`
+	FSMagic          int64     `json:"fs_magic,omitempty"`
+	UID              uint32    `json:"uid"`
+	GID              uint32    `json:"gid"`
 	OriginalMode   uint32    `json:"original_mode"`
 	AppliedMode    uint32    `json:"applied_mode"`
 	HasExtendedACL bool      `json:"has_extended_acl"`
@@ -285,8 +288,14 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			default:
 				return fmt.Errorf("action %s uses non-allowlisted executable operation %q (arbitrary commands forbidden)", a.ID, a.Operation)
 			}
-			if a.ExpectedInode == 0 {
-				return fmt.Errorf("action %s missing expected_inode identity binding", a.ID)
+			if a.ExpectedInode == 0 || a.ExpectedDevice == 0 {
+				return fmt.Errorf("action %s missing mandatory expected_inode (%d) or expected_device (%d) identity binding", a.ID, a.ExpectedInode, a.ExpectedDevice)
+			}
+			if !a.HasExpectedOwner {
+				return fmt.Errorf("action %s missing mandatory ownership binding (has_expected_owner must be true)", a.ID)
+			}
+			if a.ResourceCategory != "search_dir" && a.ResourceCategory != "sensitive_file" {
+				return fmt.Errorf("action %s has unsupported resource_category %q (expected search_dir or sensitive_file)", a.ID, a.ResourceCategory)
 			}
 			if strings.TrimSpace(a.ControlID) == "" {
 				return fmt.Errorf("action %s missing control_id finding binding", a.ID)

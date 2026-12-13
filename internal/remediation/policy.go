@@ -36,20 +36,26 @@ var HighRiskDeniedPrefixes = []string{
 	"/etc/systemd",
 }
 
-// AllowedProductionPrefixes defines the narrow reviewed prefixes eligible for
-// experimental low-risk permission tightening on a Linux host.
-var AllowedProductionPrefixes = []string{
+// AllowedSearchDirPaths defines the exact reviewed system search directories
+// eligible for low-risk group/world-write bit removal.
+var AllowedSearchDirPaths = []string{
 	"/usr/bin",
 	"/usr/sbin",
 	"/usr/local/bin",
 	"/usr/local/sbin",
-	"/var/log",
-	"/var/crash",
+}
+
+// AllowedProductionPrefixes defines the narrow reviewed prefixes eligible for
+// experimental low-risk permission tightening of non-auth files on a Linux host.
+// Broad daemon-shared directories such as /var/log and /var/crash are excluded.
+var AllowedProductionPrefixes = []string{
+	"/usr/local/bin",
+	"/usr/local/sbin",
 	"/opt",
 }
 
-// ValidateTargetPathPolicy independently enforces target path scope and
-// permission transition safety before any filesystem operation.
+// ValidateTargetPathPolicy independently enforces target path scope, resource
+// category consistency, and permission transition safety before any filesystem operation.
 func ValidateTargetPathPolicy(pol TrustedOperationPolicy, a Action) error {
 	clean := filepath.Clean(a.TargetResource)
 	if !filepath.IsAbs(clean) || clean == "/" || clean != a.TargetResource || strings.ContainsRune(a.TargetResource, 0) {
@@ -59,6 +65,19 @@ func ValidateTargetPathPolicy(pol TrustedOperationPolicy, a Action) error {
 		if clean == denied || strings.HasPrefix(clean, denied+"/") {
 			return fmt.Errorf("action %s targets protected high-risk path %q; automated mutation prohibited (recommendation-only)", a.ID, clean)
 		}
+	}
+
+	switch a.ResourceCategory {
+	case "search_dir":
+		if a.Operation != OpChmodDir || a.ResourceType != "directory" {
+			return fmt.Errorf("action %s category search_dir requires chmod_dir on directory (got op=%q type=%q)", a.ID, a.Operation, a.ResourceType)
+		}
+	case "sensitive_file":
+		if a.Operation != OpChmodFile || a.ResourceType != "file" {
+			return fmt.Errorf("action %s category sensitive_file requires chmod_file on file (got op=%q type=%q)", a.ID, a.Operation, a.ResourceType)
+		}
+	default:
+		return fmt.Errorf("action %s has unsupported resource_category %q (expected search_dir or sensitive_file)", a.ID, a.ResourceCategory)
 	}
 
 	root := pol.AllowedRoot
@@ -75,14 +94,23 @@ func ValidateTargetPathPolicy(pol TrustedOperationPolicy, a Action) error {
 		}
 	} else if !pol.AllowTestSandbox {
 		allowed := false
-		for _, pref := range AllowedProductionPrefixes {
-			if clean == pref || strings.HasPrefix(clean, pref+"/") {
-				allowed = true
-				break
+		if a.ResourceCategory == "search_dir" {
+			for _, exact := range AllowedSearchDirPaths {
+				if clean == exact {
+					allowed = true
+					break
+				}
+			}
+		} else {
+			for _, pref := range AllowedProductionPrefixes {
+				if strings.HasPrefix(clean, pref+"/") {
+					allowed = true
+					break
+				}
 			}
 		}
 		if !allowed {
-			return fmt.Errorf("action %s target %q is outside independently allowed low-risk remediation prefixes", a.ID, clean)
+			return fmt.Errorf("action %s target %q (category=%s) is outside independently allowed low-risk remediation scope", a.ID, clean, a.ResourceCategory)
 		}
 	}
 

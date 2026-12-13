@@ -52,6 +52,7 @@ const (
 	VerifyNewIssueIntroduced    = "new_issue_introduced"
 	VerifyAlreadyPassing        = "already_passing"
 	VerifyIncomparable          = "incomparable_scope"
+	VerifyResourceReplaced      = "resource_replaced"
 )
 
 // Plan summarizes prioritized, resource-specific remediation actions and
@@ -120,6 +121,10 @@ type Action struct {
 	ProposedState        string                `json:"proposed_state,omitempty"`
 	ExpectedInode        uint64                `json:"expected_inode,omitempty"`
 	ExpectedDevice       uint64                `json:"expected_device,omitempty"`
+	HasExpectedOwner     bool                  `json:"has_expected_owner,omitempty"`
+	ExpectedUID          uint32                `json:"expected_uid,omitempty"`
+	ExpectedGID          uint32                `json:"expected_gid,omitempty"`
+	ResourceCategory     string                `json:"resource_category,omitempty"` // search_dir, sensitive_file
 	ExpectedBeforeMode   uint32                `json:"expected_before_mode,omitempty"`
 	ProposedMode         uint32                `json:"proposed_mode,omitempty"`
 	TargetObsKey         string                `json:"target_obs_key,omitempty"`
@@ -237,6 +242,10 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
 				ExpectedInode:        f.Inode,
 				ExpectedDevice:       f.Device,
+				HasExpectedOwner:     true,
+				ExpectedUID:          f.UID,
+				ExpectedGID:          f.GID,
+				ResourceCategory:     "search_dir",
 				ExpectedBeforeMode:   mode,
 				ProposedMode:         proposed,
 				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs", "current mode matches snapshot"},
@@ -248,8 +257,8 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				RemediationGuidance:  fmt.Sprintf("chmod %04o %s", proposed, f.Path),
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
-			// Independently verify whether our trusted policy permits execution.
-			if f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 {
+			// Require complete host/boot/ns + device+inode+owner binding before marking executable.
+			if snap.Host.ID != "" && snap.Host.BootID != "" && p.MountNamespace != "" && f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 && f.Device != 0 {
 				act.Executable = true
 				act.RecommendationOnly = false
 			} else {
@@ -282,6 +291,10 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
 				ExpectedInode:        f.Inode,
 				ExpectedDevice:       f.Device,
+				HasExpectedOwner:     true,
+				ExpectedUID:          f.UID,
+				ExpectedGID:          f.GID,
+				ResourceCategory:     "sensitive_file",
 				ExpectedBeforeMode:   mode,
 				ProposedMode:         proposed,
 				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs or file caps"},
@@ -294,7 +307,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
 			// Sensitive system auth/sudo/ssh/pam files are ALWAYS denied by TrustedOperationPolicy -> recommendation_only!
-			if f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 {
+			if snap.Host.ID != "" && snap.Host.BootID != "" && p.MountNamespace != "" && f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 && f.Device != 0 {
 				act.Executable = true
 				act.RecommendationOnly = false
 			} else {
@@ -548,6 +561,11 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 		res.Detail = fmt.Sprintf("scan profile changed (%s -> %s); snapshots are not scope-equivalent", before.Profile, after.Profile)
 		return res
 	}
+	if before.Host.Scope != "" && after.Host.Scope != "" && before.Host.Scope != after.Host.Scope {
+		res.Status = VerifyIncomparable
+		res.Detail = fmt.Sprintf("host scan scope changed (%s -> %s); snapshots are not scope-equivalent", before.Host.Scope, after.Host.Scope)
+		return res
+	}
 	if !before.Completed.IsZero() && !after.Completed.IsZero() && after.Completed.Before(before.Completed) {
 		res.Status = VerifyIncomparable
 		res.Detail = "after snapshot timestamp precedes before snapshot timestamp"
@@ -596,6 +614,72 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 			res.Detail = fmt.Sprintf("control %s is %s in post-remediation scan; lost visibility never verifies a fix", action.ControlID, ac.Status)
 			return res
 		}
+		// Resource-targeted file/directory actions MUST specify an exact scoped TargetResourceID.
+		if (action.ResourceType == "file" || action.ResourceType == "directory") && action.TargetResourceID == "" {
+			res.Status = VerifyUnknownLostVisibility
+			res.Detail = fmt.Sprintf("resource-targeted action %s on %s lacks exact scoped target_resource_id; refusing aggregate verification", action.ID, action.TargetResource)
+			return res
+		}
+		// When action targets a specific scoped ResourceID, NEVER return VerifyFixed
+		// solely from an aggregate transition without verifying the exact target resource!
+		if action.TargetResourceID != "" {
+			bRO, hasBRO := findResourceOutcome(bc.ResourceOutcomes, action.TargetResourceID)
+			aRO, hasARO := findResourceOutcome(ac.ResourceOutcomes, action.TargetResourceID)
+			if !hasBRO {
+				res.Status = VerifyUnknownLostVisibility
+				res.Detail = fmt.Sprintf("target resource %s was absent in before snapshot; cannot establish prior failure", action.TargetResourceID)
+				return res
+			}
+			if !hasARO {
+				// Distinguish a replacement resource at the same path from simple lost visibility!
+				if action.TargetResource != "" {
+					for _, ro := range ac.ResourceOutcomes {
+						if ro.ResourceName == action.TargetResource && ro.ResourceID != action.TargetResourceID {
+							res.Status = VerifyResourceReplaced
+							res.Detail = fmt.Sprintf("target resource %s at %s was replaced by %s; replacement resources are tracked separately and never verify an in-place fix", action.TargetResourceID, action.TargetResource, ro.ResourceID)
+							return res
+						}
+					}
+				}
+				res.Status = VerifyUnknownLostVisibility
+				res.Detail = fmt.Sprintf("target resource %s lacks verified post-remediation outcome", action.TargetResourceID)
+				return res
+			}
+			if aRO.Status == domain.ControlUnknown || aRO.Status == domain.ControlError || aRO.Status == domain.ControlNotAssessed {
+				res.Status = VerifyUnknownLostVisibility
+				res.Detail = fmt.Sprintf("target resource %s lacks verified post-remediation outcome (%s)", action.TargetResourceID, aRO.Status)
+				return res
+			}
+			if bRO.Status == domain.ControlPass && aRO.Status == domain.ControlPass {
+				res.Status = VerifyAlreadyPassing
+				res.Detail = fmt.Sprintf("target resource %s was already PASS before remediation", action.TargetResourceID)
+				return res
+			}
+			if bRO.Status == domain.ControlPass && aRO.Status == domain.ControlFail {
+				res.Status = VerifyRegressed
+				res.Detail = fmt.Sprintf("target resource %s regressed PASS -> FAIL", action.TargetResourceID)
+				return res
+			}
+			if bRO.Status == domain.ControlFail && aRO.Status == domain.ControlPass {
+				if len(res.NewFailures) > 0 {
+					res.Status = VerifyNewIssueIntroduced
+					res.Detail = fmt.Sprintf("target resource %s passed, but %d new failure(s) appeared", action.TargetResourceID, len(res.NewFailures))
+					return res
+				}
+				if ac.Status == domain.ControlPass {
+					res.Status = VerifyFixed
+					res.Detail = fmt.Sprintf("target resource %s and control %s verified transition FAIL -> PASS", action.TargetResourceID, action.ControlID)
+					return res
+				}
+				res.Status = VerifyPartiallyFixed
+				res.Detail = fmt.Sprintf("target resource %s verified fixed, while control %s still fails on other resources", action.TargetResourceID, action.ControlID)
+				return res
+			}
+			res.Status = VerifyStillFailing
+			res.Detail = fmt.Sprintf("target resource %s remains FAIL (%s)", action.TargetResourceID, aRO.Reason)
+			return res
+		}
+
 		if bc.Status == domain.ControlPass && ac.Status == domain.ControlPass {
 			res.Status = VerifyAlreadyPassing
 			res.Detail = fmt.Sprintf("control %s was already PASS before remediation; cannot claim newly fixed", action.ControlID)
@@ -616,14 +700,6 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 			res.Detail = fmt.Sprintf("control %s verified transition FAIL -> PASS on host %s", action.ControlID, after.Host.ID)
 			return res
 		}
-		// Check whether the exact scoped target resource transitioned FAIL -> PASS!
-		if bc.Status == domain.ControlFail && ac.Status == domain.ControlFail && action.TargetResourceID != "" {
-			if resourceTransitionedPass(bc.ResourceOutcomes, ac.ResourceOutcomes, action.TargetResourceID) {
-				res.Status = VerifyPartiallyFixed
-				res.Detail = fmt.Sprintf("target resource %s (%s) verified fixed, while control %s still fails on other resources", action.TargetResource, action.TargetResourceID, action.ControlID)
-				return res
-			}
-		}
 		res.Status = VerifyStillFailing
 		res.Detail = fmt.Sprintf("control %s remains FAIL (%s)", action.ControlID, ac.Reason)
 		return res
@@ -634,56 +710,63 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 	return res
 }
 
-// resourceTransitionedPass requires an EXACT scoped ResourceID match (never
-// loose textual ResourceName matching across namespaces/devices).
-func resourceTransitionedPass(before, after []domain.ResourceOutcome, targetResourceID string) bool {
-	if targetResourceID == "" {
-		return false
-	}
-	wasFail := false
-	for _, ro := range before {
-		if ro.ResourceID == targetResourceID && ro.Status == domain.ControlFail {
-			wasFail = true
-			break
+func findResourceOutcome(list []domain.ResourceOutcome, targetResourceID string) (domain.ResourceOutcome, bool) {
+	for _, ro := range list {
+		if ro.ResourceID == targetResourceID {
+			return ro, true
 		}
 	}
-	if !wasFail {
-		return false
+	return domain.ResourceOutcome{}, false
+}
+
+func filesystemCollectorIncomplete(snap *domain.Snapshot) bool {
+	if snap == nil {
+		return true
 	}
-	for _, ro := range after {
-		if ro.ResourceID == targetResourceID && ro.Status == domain.ControlPass {
+	for _, c := range snap.Coverage {
+		if c.Collector == "filesystem" && !c.Complete {
 			return true
 		}
 	}
 	return false
 }
 
-// applyResourceTransition mutates ONLY the exact scoped target resource in the
-// cloned snapshot (matching Path, MountNamespace, Device, and Inode when set)
-// and genuinely recomputes derived observations from remaining resources.
+// applyResourceTransition mutates ONLY a uniquely matched scoped target
+// resource in the cloned snapshot (requiring explicit device+inode identity
+// and rejecting ambiguous or unscoped namespace matches) and refuses to
+// recompute aggregate counts from incomplete filesystem inventories.
 func applyResourceTransition(snap *domain.Snapshot, act Action) (applied bool, remainingInsecure int) {
 	if act.Operation == OpChmodFile || act.Operation == OpChmodDir || (act.ResourceType == "file" || act.ResourceType == "directory") && act.ProposedMode != 0 {
+		// Require concrete device+inode identity for resource-specific file/dir transitions.
+		if act.ExpectedInode == 0 || act.ExpectedDevice == 0 {
+			return false, 0
+		}
+		var matched []int
 		for i := range snap.Files {
 			f := &snap.Files[i]
 			if f.Path != act.TargetResource {
 				continue
 			}
-			if act.TargetNamespace != "" && f.MountNamespace != act.TargetNamespace {
+			if f.Inode != act.ExpectedInode || f.Device != act.ExpectedDevice {
 				continue
 			}
-			if act.ExpectedInode != 0 && f.Inode != act.ExpectedInode {
+			// If either the action or the snapshot file carries a MountNamespace, require exact equality!
+			if (act.TargetNamespace != "" || f.MountNamespace != "") && f.MountNamespace != act.TargetNamespace {
 				continue
 			}
-			if act.ExpectedDevice != 0 && f.Device != act.ExpectedDevice {
-				continue
-			}
-			f.Mode = (f.Mode &^ 0o7777) | (act.ProposedMode & 0o7777)
-			applied = true
+			matched = append(matched, i)
 		}
-		if !applied {
+		// Require EXACTLY ONE matching resource (reject 0 or ambiguous multi-matches!).
+		if len(matched) != 1 {
 			return false, 0
 		}
-		// Genuinely recompute remaining writable sensitive files across ALL snap.Files!
+		snap.Files[matched[0]].Mode = (snap.Files[matched[0]].Mode &^ 0o7777) | (act.ProposedMode & 0o7777)
+		applied = true
+
+		// Do not recompute aggregate counts from an incomplete filesystem inventory!
+		if filesystemCollectorIncomplete(snap) {
+			return true, 0
+		}
 		remSensitive := 0
 		remSearchDirs := 0
 		for _, f := range snap.Files {
@@ -700,7 +783,7 @@ func applyResourceTransition(snap *domain.Snapshot, act Action) (applied bool, r
 				}
 			}
 		}
-		if act.ControlID == "LASA-FS-003" {
+		if act.ControlID == "LASA-FS-002" || act.ControlID == "LASA-FS-003" {
 			updateObs(snap, "fs.writable_sensitive_count", strconv.Itoa(remSensitive))
 			return true, remSensitive
 		}

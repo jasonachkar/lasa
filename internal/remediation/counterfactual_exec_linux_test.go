@@ -3,6 +3,7 @@
 package remediation
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/storage"
 	"golang.org/x/sys/unix"
 )
 
@@ -63,6 +65,7 @@ func TestCounterfactualTenInsecureFilesFixOneLeavesNine(t *testing.T) {
 		ResourceType:       "file",
 		Operation:          OpChmodFile,
 		ExpectedInode:      2000,
+		ExpectedDevice:     1,
 		ExpectedBeforeMode: 0o666,
 		ProposedMode:       0o644,
 		Platform:           "linux",
@@ -187,10 +190,11 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 
 	validAct := Action{
 		ID:                 "REM-APP-1",
-		ControlID:          "LASA-FS-003",
+		ControlID:          "LASA-FS-002",
 		Domain:             "filesystem",
 		TargetResource:     target,
 		ResourceType:       "file",
+		ResourceCategory:   "sensitive_file",
 		Operation:          OpChmodFile,
 		Executable:         true,
 		RecommendationOnly: false,
@@ -199,6 +203,9 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		Reversible:         true,
 		ExpectedInode:      st.Ino,
 		ExpectedDevice:     uint64(st.Dev),
+		HasExpectedOwner:   true,
+		ExpectedUID:        st.Uid,
+		ExpectedGID:        st.Gid,
 		ExpectedBeforeMode: 0o666,
 		ProposedMode:       0o644,
 	}
@@ -374,14 +381,106 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
 	}
 	fakeBundle.BundleDigest, _ = fakeBundle.ComputeBundleDigest()
-	fakePath, err := saveSecureRollbackBundle(recoveryDir, fakeBundle)
+	stRec, err := storage.OpenState(recoveryDir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	fakeBase, err := saveSecureRollbackBundleState(stRec, fakeBundle)
+	_ = stRec.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fakePath := filepath.Join(recoveryDir, fakeBase)
 	if _, err := RollbackWithOptions(fakePath, RollbackOptions{
 		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
 	}); err == nil {
 		t.Fatal("CRITICAL: fabricated unjournaled rollback bundle was NOT rejected!")
+	}
+
+	// 14b. Interrupted crash recovery: journal stopped at `mutation_intent`!
+	// Case A: crash AFTER fchmod (disk at 0644) -> RollbackWithOptions recovers and restores 0666!
+	crashTarget := filepath.Join(sandbox, "crash.conf")
+	_ = os.WriteFile(crashTarget, []byte("c"), 0o644)
+	_ = unix.Chmod(crashTarget, 0o644)
+	var cst unix.Stat_t
+	_ = unix.Lstat(crashTarget, &cst)
+	stCrash, err := storage.OpenState(recoveryDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashJournalName := "journal-crash-after.json"
+	crashBundle := RollbackBundle{
+		Schema: "lasa.remediation-rollback/v1", JournalFile: crashJournalName,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		ActionID: "CRASH-1", ControlID: "LASA-FS-002", Operation: OpChmodFile, TargetPath: crashTarget,
+		Inode: cst.Ino, Device: uint64(cst.Dev), UID: cst.Uid, GID: cst.Gid,
+		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
+	}
+	crashBundle.BundleDigest, _ = crashBundle.ComputeBundleDigest()
+	crashBase, err := saveSecureRollbackBundleState(stCrash, crashBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	crashJournal := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		StartedAt: now, UpdatedAt: now,
+		Records: []ExecutionRecord{{
+			ActionID: "CRASH-1", TargetResource: crashTarget, State: "mutation_intent",
+			RollbackBundle: filepath.Join(recoveryDir, crashBase), BundleDigest: crashBundle.BundleDigest,
+		}},
+	}
+	cjRaw, _ := json.Marshal(crashJournal)
+	if err := stCrash.AtomicFile(crashJournalName, cjRaw); err != nil {
+		t.Fatal(err)
+	}
+	_ = stCrash.Close()
+	recCrash, err := RollbackWithOptions(filepath.Join(recoveryDir, crashBase), RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || recCrash.State != "rollback_verified" {
+		t.Fatalf("interrupted crash-after-fchmod recovery failed: err=%v rec=%+v", err, recCrash)
+	}
+	_ = unix.Lstat(crashTarget, &cst)
+	if cst.Mode&0o7777 != 0o666 {
+		t.Fatalf("expected crash recovery to restore 0666, got %04o", cst.Mode&0o7777)
+	}
+
+	// Case B: crash BEFORE fchmod (disk still at original 0666) -> reports mutation_never_occurred!
+	stCrashB, _ := storage.OpenState(recoveryDir)
+	crashJournalBName := "journal-crash-before.json"
+	crashBundleB := crashBundle
+	crashBundleB.JournalFile = crashJournalBName
+	crashBundleB.ActionID = "CRASH-2"
+	crashBundleB.BundleDigest, _ = crashBundleB.ComputeBundleDigest()
+	crashBaseB, _ := saveSecureRollbackBundleState(stCrashB, crashBundleB)
+	crashJournalB := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		StartedAt: now, UpdatedAt: now,
+		Records: []ExecutionRecord{{
+			ActionID: "CRASH-2", TargetResource: crashTarget, State: "mutation_intent",
+			RollbackBundle: filepath.Join(recoveryDir, crashBaseB), BundleDigest: crashBundleB.BundleDigest,
+		}},
+	}
+	cjRawB, _ := json.Marshal(crashJournalB)
+	_ = stCrashB.AtomicFile(crashJournalBName, cjRawB)
+	_ = stCrashB.Close()
+	recCrashB, err := RollbackWithOptions(filepath.Join(recoveryDir, crashBaseB), RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || recCrashB.State != "mutation_never_occurred" {
+		t.Fatalf("expected crash-before-fchmod to report mutation_never_occurred, got err=%v rec=%+v", err, recCrashB)
+	}
+
+	// 14c. Missing Device or missing HasExpectedOwner MUST be rejected by ValidatePlan!
+	noDevAct := validAct
+	noDevAct.ExpectedDevice = 0
+	if err := ValidatePlan(makePlan([]Action{noDevAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("missing expected_device must be rejected")
+	}
+	noOwnerAct := validAct
+	noOwnerAct.HasExpectedOwner = false
+	if err := ValidatePlan(makePlan([]Action{noOwnerAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("missing has_expected_owner must be rejected")
 	}
 
 	// 15. Executable plan missing BootID or MountNamespace MUST be rejected!
@@ -427,5 +526,120 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	vr := Verify(bSnap, aSnap, Action{ID: "A1", ControlID: "LASA-FS-004", TargetResource: "/opt/app.conf", TargetResourceID: rid1})
 	if vr.Status != VerifyStillFailing {
 		t.Fatalf("unrelated peer with same textual path in another namespace must NOT mark rid1 partially fixed, got %+v", vr)
+	}
+
+	// 18. Aggregate PASS while target resource is MISSING in after.ResourceOutcomes -> MUST return VerifyUnknownLostVisibility (NEVER VerifyFixed)!
+	aggPassMissingTarget := &domain.Snapshot{
+		ScanID: "s3", Profile: "deep", Completed: now, Host: domain.Host{ID: "h-scope"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: rid2, ResourceName: "/opt/other.conf", Status: domain.ControlPass}, // rid1 missing!
+			},
+		}},
+	}
+	vrMissing := Verify(bSnap, aggPassMissingTarget, Action{ID: "A1", ControlID: "LASA-FS-004", ResourceType: "file", TargetResource: "/opt/app.conf", TargetResourceID: rid1})
+	if vrMissing.Status != VerifyUnknownLostVisibility {
+		t.Fatalf("aggregate PASS with missing target rid1 MUST return VerifyUnknownLostVisibility, got %+v", vrMissing)
+	}
+
+	// 18b. Replaced resource at the same path (different ResourceID) -> MUST return VerifyResourceReplaced (NEVER VerifyFixed)!
+	ridReplaced := domain.Hash("h-scope", "file", "mnt:[1]", "1:9999", "/opt/app.conf")
+	aggPassReplaced := &domain.Snapshot{
+		ScanID: "s3b", Profile: "deep", Completed: now, Host: domain.Host{ID: "h-scope"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridReplaced, ResourceName: "/opt/app.conf", Status: domain.ControlPass},
+			},
+		}},
+	}
+	vrReplaced := Verify(bSnap, aggPassReplaced, Action{ID: "A1", ControlID: "LASA-FS-004", ResourceType: "file", TargetResource: "/opt/app.conf", TargetResourceID: rid1})
+	if vrReplaced.Status != VerifyResourceReplaced {
+		t.Fatalf("replaced file at same path MUST return VerifyResourceReplaced, got %+v", vrReplaced)
+	}
+
+	// 18c. File/dir action missing TargetResourceID MUST return VerifyUnknownLostVisibility even when aggregate turns PASS!
+	vrNoID := Verify(bSnap, aggPassReplaced, Action{ID: "A1", ControlID: "LASA-FS-004", ResourceType: "file", TargetResource: "/opt/app.conf"})
+	if vrNoID.Status != VerifyUnknownLostVisibility {
+		t.Fatalf("file action missing TargetResourceID must return VerifyUnknownLostVisibility, got %+v", vrNoID)
+	}
+
+	// 19. Ambiguous multi-match / missing identity in applyResourceTransition -> MUST return OutcomeUnknownImpact!
+	ambigSnap := &domain.Snapshot{
+		Host: domain.Host{ID: "h-ambig"}, Completed: now,
+		Files: []domain.File{
+			{ID: "fa", Path: "/opt/dup.conf", MountNamespace: "mnt:[1]", Inode: 10, Device: 1, Mode: 0o100666, Kind: "service_config"},
+			{ID: "fb", Path: "/opt/dup.conf", MountNamespace: "mnt:[2]", Inode: 20, Device: 2, Mode: 0o100666, Kind: "service_config"},
+		},
+	}
+	ambigCF := SimulateCounterfactual(ambigSnap, Action{
+		ID: "AMB", ControlID: "LASA-FS-002", Domain: "filesystem", TargetResource: "/opt/dup.conf",
+		ResourceType: "file", Operation: OpChmodFile, ProposedMode: 0o644,
+	})
+	if ambigCF.Outcome != OutcomeUnknownImpact {
+		t.Fatalf("ambiguous multi-namespace target match must yield OutcomeUnknownImpact, got %+v", ambigCF)
+	}
+
+	// 20. Narrow production path allowlist rejects /var/log and unsupported resource_category!
+	varLogAct := validAct
+	varLogAct.TargetResource = "/var/log/app.log"
+	if err := ValidateTargetPathPolicy(TrustedOperationPolicy{AllowedRoot: "/"}, varLogAct); err == nil {
+		t.Fatal("production policy must reject /var/log shared daemon paths")
+	}
+	badCatAct := validAct
+	badCatAct.ResourceCategory = "arbitrary_file"
+	if err := ValidateTargetPathPolicy(pol, badCatAct); err == nil {
+		t.Fatal("policy must reject unsupported resource_category")
+	}
+
+	// 21. Interrupted mutation_intent with intervening admin change (0600) MUST refuse without overwriting!
+	stCrashC, _ := storage.OpenState(recoveryDir)
+	crashTargetC := filepath.Join(sandbox, "crash-admin.conf")
+	_ = os.WriteFile(crashTargetC, []byte("c"), 0o600)
+	_ = unix.Chmod(crashTargetC, 0o600)
+	var cstC unix.Stat_t
+	_ = unix.Lstat(crashTargetC, &cstC)
+	crashJournalCName := "journal-crash-admin.json"
+	crashBundleC := RollbackBundle{
+		Schema: "lasa.remediation-rollback/v1", JournalFile: crashJournalCName,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		ActionID: "CRASH-ADMIN", ControlID: "LASA-FS-002", ResourceCategory: "sensitive_file", Operation: OpChmodFile, TargetPath: crashTargetC,
+		Inode: cstC.Ino, Device: uint64(cstC.Dev), UID: cstC.Uid, GID: cstC.Gid,
+		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
+	}
+	crashBundleC.BundleDigest, _ = crashBundleC.ComputeBundleDigest()
+	crashBaseC, _ := saveSecureRollbackBundleState(stCrashC, crashBundleC)
+	crashJournalC := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		StartedAt: now, UpdatedAt: now,
+		Records: []ExecutionRecord{{
+			ActionID: "CRASH-ADMIN", Operation: OpChmodFile, TargetResource: crashTargetC, State: "mutation_intent",
+			RollbackBundle: filepath.Join(recoveryDir, crashBaseC), BundleDigest: crashBundleC.BundleDigest,
+		}},
+	}
+	cjRawC, _ := json.Marshal(crashJournalC)
+	_ = stCrashC.AtomicFile(crashJournalCName, cjRawC)
+	_ = stCrashC.Close()
+	if _, err := RollbackWithOptions(filepath.Join(recoveryDir, crashBaseC), RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	}); err == nil || !strings.Contains(err.Error(), "intervening_admin_change") {
+		t.Fatalf("expected intervening_admin_change refusal on admin-edited file, got %v", err)
+	}
+	_ = unix.Lstat(crashTargetC, &cstC)
+	if cstC.Mode&0o7777 != 0o600 {
+		t.Fatalf("admin-edited mode 0600 was overwritten: %04o", cstC.Mode&0o7777)
+	}
+
+	// Verify durable journal for CRASH-1 was updated to rollback_verified via pinned descriptor!
+	stCheck, _ := storage.OpenState(recoveryDir)
+	jCheckRaw, err := stCheck.ReadFile(crashJournalName, 1<<20)
+	_ = stCheck.Close()
+	if err != nil {
+		t.Fatalf("failed reading crash journal after rollback: %v", err)
+	}
+	var jCheck ExecutionJournal
+	if err := StrictDecodeJSON(jCheckRaw, &jCheck); err != nil || len(jCheck.Records) != 1 || jCheck.Records[0].State != "rollback_verified" {
+		t.Fatalf("expected durable journal updated to rollback_verified, got err=%v journal=%+v", err, jCheck)
 	}
 }
