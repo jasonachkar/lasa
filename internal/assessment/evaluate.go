@@ -139,7 +139,30 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 		res.Affected = out.Affected
 		res.ResourceOutcomes = out.ResourceOutcomes
+		res.ResourceCoverage = out.ResourceCoverage
 		res.Evidence = out.Evidence
+		evaluateResourceOutcomes(spec, &res, snap)
+		// Enforce aggregate <-> resource consistency invariant:
+		//   - Any FAIL resource prevents aggregate PASS.
+		//   - Any UNKNOWN/ERROR resource (when no resource failed) prevents aggregate PASS.
+		if len(res.ResourceOutcomes) > 0 {
+			hasResFail, hasResUnk := false, false
+			for _, ro := range res.ResourceOutcomes {
+				if ro.Status == domain.ControlFail {
+					hasResFail = true
+				} else if ro.Status == domain.ControlUnknown || ro.Status == domain.ControlError {
+					hasResUnk = true
+				}
+			}
+			if hasResFail && res.Status != domain.ControlFail {
+				res.Status = domain.ControlFail
+				res.Reason = "one or more applicable resources failed control evaluation"
+			} else if !hasResFail && hasResUnk && res.Status == domain.ControlPass {
+				res.Status = domain.ControlUnknown
+				res.ReasonCode = domain.ReasonIncomplete
+				res.Reason = "one or more applicable resources lack complete evidence; aggregate cannot pass"
+			}
+		}
 		res.Assurance = deriveControlAssurance(res, obsByID(snap.Observations))
 		// Enforce optional minimum required assurance from policy or control spec.
 		reqAssurance := spec.RequiredAssurance
@@ -155,7 +178,6 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.Reason = fmt.Sprintf("observed assurance (%s) is below required assurance (%s): %s", res.Assurance.String(), reqAssurance.String(), res.Reason)
 		}
 		res.ReasonCode = deriveControlReasonCode(res)
-		evaluateResourceOutcomes(spec, &res, snap)
 		results = append(results, res)
 
 		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
