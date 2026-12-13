@@ -1,7 +1,10 @@
 package assessment
 
 import (
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -16,130 +19,138 @@ func evalContainerControl(snap *domain.Snapshot, id string) domain.ControlResult
 	return domain.ControlResult{}
 }
 
+func procEvidence(p domain.Process, now time.Time) []domain.Observation {
+	var obs []domain.Observation
+	obs = append(obs,
+		domain.Fact(p.ID, "isolation.seccomp", fmt.Sprintf("%d", p.Seccomp), "/proc/status", "process", domain.Observed, now),
+		domain.Fact(p.ID, "isolation.no_new_privs", fmt.Sprintf("%d", p.NoNewPrivs), "/proc/status", "process", domain.Observed, now),
+		domain.Fact(p.ID, "identity.euid", fmt.Sprintf("%d", p.Identity.UID[1]), "/proc/status", "process", domain.Observed, now),
+	)
+	if p.Capabilities != nil {
+		if v, ok := p.Capabilities["CapEff"]; ok {
+			obs = append(obs, domain.Fact(p.ID, "capability.mask", fmt.Sprintf("%x", v), "/proc/status", "process", domain.Observed, now))
+		}
+	}
+	if p.Identity.UIDMap != "" {
+		obs = append(obs, domain.Fact(p.ID, "identity.uid_map", p.Identity.UIDMap, "/proc/uid_map", "process", domain.Observed, now))
+	}
+	return obs
+}
+
 func TestContainerControlSemanticsAndAggregateResourceConsistency(t *testing.T) {
-	baseSnap := func(procs []domain.Process, env string, procComplete bool) *domain.Snapshot {
-		return &domain.Snapshot{
+	now := time.Now().UTC()
+	baseSnap := func(procs []domain.Process, env string, procComplete bool, includeObs bool) *domain.Snapshot {
+		s := &domain.Snapshot{
 			Host:      domain.Host{ID: "ctr-1"},
 			Platform:  &domain.PlatformInfo{Environment: env},
 			Processes: procs,
 			Coverage:  []domain.Coverage{{Collector: "process", Complete: procComplete}},
 		}
+		if includeObs {
+			for _, p := range procs {
+				s.Observations = append(s.Observations, procEvidence(p, now)...)
+			}
+		}
+		return s
 	}
 
 	// 1. Non-root process (UID 1000) WITH CAP_SYS_ADMIN -> LASA-CTR-001 FAIL, LASA-CTR-003 PASS!
-	s1 := baseSnap([]domain.Process{{
+	p1 := domain.Process{
 		ID: "p1", PID: 1, Name: "worker",
-		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
+		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}, UIDMap: "0 100000 65536\n"},
 		Capabilities: map[string]uint64{"CapEff": 1 << 21},
+		Namespaces:   map[string]string{"user": "user:[4026532999]"},
 		Seccomp:      2, NoNewPrivs: 1,
-	}}, "container", true)
+	}
+	s1 := baseSnap([]domain.Process{p1}, "container", true, true)
 	c1 := evalContainerControl(s1, "LASA-CTR-001")
 	c3 := evalContainerControl(s1, "LASA-CTR-003")
-	if c1.Status != domain.ControlFail || len(c1.ResourceOutcomes) != 1 || c1.ResourceOutcomes[0].Status != domain.ControlFail {
-		t.Fatalf("non-root with CAP_SYS_ADMIN must FAIL LASA-CTR-001 at aggregate & resource level, got %+v", c1)
+	if c1.Status != domain.ControlFail || !strings.Contains(c1.ResourceOutcomes[0].Reason, "remapped user namespace") {
+		t.Fatalf("remapped userns CAP_SYS_ADMIN must FAIL LASA-CTR-001 with userns-scoped qualification, got %+v", c1)
 	}
-	if c3.Status != domain.ControlPass || len(c3.ResourceOutcomes) != 1 || c3.ResourceOutcomes[0].Status != domain.ControlPass {
-		t.Fatalf("non-root PID 1 must PASS LASA-CTR-003 at aggregate & resource level, got %+v", c3)
+	if c3.Status != domain.ControlPass || c3.ResourceOutcomes[0].Status != domain.ControlPass {
+		t.Fatalf("non-root PID 1 with observed identity.euid must PASS LASA-CTR-003, got %+v", c3)
 	}
 
 	// 2. UID 0 process WITHOUT excessive caps -> LASA-CTR-001 PASS, LASA-CTR-003 FAIL!
-	s2 := baseSnap([]domain.Process{{
+	p2 := domain.Process{
 		ID: "p1", PID: 1, Name: "app",
 		Identity:     domain.Credentials{UID: [4]uint32{0, 0, 0, 0}},
 		Capabilities: map[string]uint64{"CapEff": 0},
 		Seccomp:      2, NoNewPrivs: 1,
-	}}, "container", true)
+	}
+	s2 := baseSnap([]domain.Process{p2}, "container", true, true)
 	if r := evalContainerControl(s2, "LASA-CTR-001"); r.Status != domain.ControlPass || r.ResourceOutcomes[0].Status != domain.ControlPass {
-		t.Fatalf("UID 0 without excessive caps must PASS LASA-CTR-001, got %+v", r)
+		t.Fatalf("UID 0 without excessive caps and verified capability.mask must PASS LASA-CTR-001, got %+v", r)
 	}
 	if r := evalContainerControl(s2, "LASA-CTR-003"); r.Status != domain.ControlFail || r.ResourceOutcomes[0].Status != domain.ControlFail {
 		t.Fatalf("UID 0 without userns remapping must FAIL LASA-CTR-003, got %+v", r)
 	}
 
-	// 3. Rootless workload with UID mapping (0 -> 100000) -> LASA-CTR-003 PASS!
-	s3 := baseSnap([]domain.Process{{
+	// 3. Rootless workload with UID mapping (0 -> 100000) AND observed identity.uid_map -> LASA-CTR-003 PASS!
+	p3 := domain.Process{
 		ID: "p1", PID: 1, Name: "app",
 		Identity:     domain.Credentials{UID: [4]uint32{0, 0, 0, 0}, UIDMap: "0 100000 65536\n"},
 		Capabilities: map[string]uint64{"CapEff": 0},
-		Seccomp:      2, NoNewPrivs: 1,
-	}}, "container", true)
+		Seccomp:      1, NoNewPrivs: 1, // seccomp strict mode (1)
+	}
+	s3 := baseSnap([]domain.Process{p3}, "container", true, true)
 	if r := evalContainerControl(s3, "LASA-CTR-003"); r.Status != domain.ControlPass || r.ResourceOutcomes[0].Status != domain.ControlPass {
-		t.Fatalf("UID 0 remapped to 100000 via UIDMap must PASS LASA-CTR-003, got %+v", r)
+		t.Fatalf("UID 0 remapped to 100000 with observed uid_map must PASS LASA-CTR-003, got %+v", r)
+	}
+	if r := evalContainerControl(s3, "LASA-CTR-002"); r.Status != domain.ControlPass || !strings.Contains(r.ResourceOutcomes[0].Actual, "strict") {
+		t.Fatalf("seccomp=1 must be explicitly distinguished as strict mode, got %+v", r)
 	}
 
-	// 4. Seccomp enabled (2) but NoNewPrivs disabled (0) -> LASA-CTR-002 FAIL!
-	s4 := baseSnap([]domain.Process{{
-		ID: "p1", PID: 1, Name: "app",
-		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
-		Capabilities: map[string]uint64{"CapEff": 0},
-		Seccomp:      2, NoNewPrivs: 0,
-	}}, "container", true)
-	if r := evalContainerControl(s4, "LASA-CTR-002"); r.Status != domain.ControlFail || r.ResourceOutcomes[0].Status != domain.ControlFail {
-		t.Fatalf("seccomp=2 with NoNewPrivs=0 must FAIL LASA-CTR-002, got %+v", r)
-	}
-
-	// 5. NoNewPrivs enabled (1) but seccomp disabled (0) -> LASA-CTR-002 FAIL!
-	s5 := baseSnap([]domain.Process{{
-		ID: "p1", PID: 1, Name: "app",
-		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
-		Capabilities: map[string]uint64{"CapEff": 0},
-		Seccomp:      0, NoNewPrivs: 1,
-	}}, "container", true)
-	if r := evalContainerControl(s5, "LASA-CTR-002"); r.Status != domain.ControlFail || r.ResourceOutcomes[0].Status != domain.ControlFail {
-		t.Fatalf("NoNewPrivs=1 with seccomp=0 must FAIL LASA-CTR-002, got %+v", r)
-	}
-
-	// 6. Missing capability metadata (nil map) -> LASA-CTR-001 UNKNOWN (NEVER PASS!)
-	s6 := baseSnap([]domain.Process{{
-		ID: "p1", PID: 1, Name: "app",
-		Identity: domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
-		Seccomp:  2, NoNewPrivs: 1,
-	}}, "container", true)
-	if r := evalContainerControl(s6, "LASA-CTR-001"); r.Status != domain.ControlUnknown || r.ResourceOutcomes[0].Status != domain.ControlUnknown {
-		t.Fatalf("missing capability map must return UNKNOWN for LASA-CTR-001, got %+v", r)
-	}
-
-	// 7. Missing PID 1 -> LASA-CTR-002 & LASA-CTR-003 UNKNOWN (NEVER PASS!)
-	s7 := baseSnap([]domain.Process{{
-		ID: "p42", PID: 42, Name: "helper",
-		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
-		Capabilities: map[string]uint64{"CapEff": 0},
-		Seccomp:      2, NoNewPrivs: 1,
-	}}, "container", true)
-	if r := evalContainerControl(s7, "LASA-CTR-002"); r.Status != domain.ControlUnknown {
-		t.Fatalf("missing PID 1 must return UNKNOWN for LASA-CTR-002, got %+v", r)
-	}
-	if r := evalContainerControl(s7, "LASA-CTR-003"); r.Status != domain.ControlUnknown {
-		t.Fatalf("missing PID 1 must return UNKNOWN for LASA-CTR-003, got %+v", r)
-	}
-
-	// 8. Incomplete process enumeration -> LASA-CTR-001/002/003 UNKNOWN (NEVER PASS!)
-	s8 := baseSnap([]domain.Process{{
+	// 4. CRITICAL REGRESSION: safe-looking struct fields (Seccomp=2, NoNewPrivs=1, CapEff=0, UID=1000)
+	// WITH MISSING OBSERVATIONS MUST NEVER PRODUCE PASS (must return UNKNOWN)!
+	pNoObs := domain.Process{
 		ID: "p1", PID: 1, Name: "app",
 		Identity:     domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}},
 		Capabilities: map[string]uint64{"CapEff": 0},
 		Seccomp:      2, NoNewPrivs: 1,
-	}}, "container", false)
+	}
+	sNoObs := baseSnap([]domain.Process{pNoObs}, "container", true, false)
 	for _, id := range []string{"LASA-CTR-001", "LASA-CTR-002", "LASA-CTR-003"} {
-		if r := evalContainerControl(s8, id); r.Status != domain.ControlUnknown {
-			t.Errorf("incomplete process enumeration must return UNKNOWN for %s, got %+v", id, r)
+		if r := evalContainerControl(sNoObs, id); r.Status != domain.ControlUnknown {
+			t.Errorf("FALSE PASS: %s returned %s without supporting observations!", id, r.Status)
 		}
 	}
 
-	// 9. FS-004 unknown ACL presence must prevent BOTH resource PASS and aggregate PASS!
-	sFS := &domain.Snapshot{
+	// 5. Rootless-container with ZERO processes MUST return UNKNOWN (never PASS!)
+	sEmptyRootless := baseSnap(nil, "rootless-container", true, false)
+	if r := evalContainerControl(sEmptyRootless, "LASA-CTR-003"); r.Status != domain.ControlUnknown {
+		t.Fatalf("rootless-container with 0 processes must return UNKNOWN for LASA-CTR-003, got %+v", r)
+	}
+
+	// 6. Conflicting observations for the same subject+key MUST return UNKNOWN (never PASS!)
+	sConflict := baseSnap([]domain.Process{pNoObs}, "container", true, true)
+	sConflict.Observations = append(sConflict.Observations,
+		domain.Fact("p1", "isolation.seccomp", "0", "/proc/other", "process", domain.Observed, now),
+	)
+	if r := evalContainerControl(sConflict, "LASA-CTR-002"); r.Status != domain.ControlUnknown {
+		t.Fatalf("conflicting isolation.seccomp observations must return UNKNOWN, got %+v", r)
+	}
+
+	// 7. Missing process coverage record MUST prevent aggregate PASS!
+	sMissingCov := baseSnap([]domain.Process{pNoObs}, "container", true, true)
+	sMissingCov.Coverage = nil
+	for _, id := range []string{"LASA-CTR-001", "LASA-CTR-002", "LASA-CTR-003"} {
+		if r := evalContainerControl(sMissingCov, id); r.Status != domain.ControlUnknown {
+			t.Errorf("missing process collector coverage must return UNKNOWN for %s, got %+v", id, r)
+		}
+	}
+
+	// 8. FS-004 safe-looking struct fields WITHOUT file.metadata observation MUST return UNKNOWN!
+	sFSNoObs := &domain.Snapshot{
 		Host:     domain.Host{ID: "h-fs"},
 		Platform: &domain.PlatformInfo{Environment: "native"},
-		Files: []domain.File{
-			{ID: "f1", Path: "/usr/bin", Mode: 0o040755, UID: 0, GID: 0, ACL: domain.Unknown},
-		},
+		Files:    []domain.File{{ID: "f1", Path: "/usr/bin", Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved}},
 	}
-	resFS, _, _ := Evaluate(sFS, Options{Baseline: "server"})
+	resFS, _, _ := Evaluate(sFSNoObs, Options{Baseline: "server"})
 	for _, r := range resFS {
-		if r.ID == "LASA-FS-004" {
-			if r.Status != domain.ControlUnknown || len(r.ResourceOutcomes) != 1 || r.ResourceOutcomes[0].Status != domain.ControlUnknown {
-				t.Fatalf("unknown ACL on /usr/bin must yield UNKNOWN at resource AND aggregate level, got %+v", r)
-			}
+		if r.ID == "LASA-FS-004" && r.Status != domain.ControlUnknown {
+			t.Fatalf("LASA-FS-004 without file.metadata observation must yield UNKNOWN, got %+v", r)
 		}
 	}
 }

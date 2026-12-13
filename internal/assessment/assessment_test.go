@@ -131,6 +131,10 @@ func TestContainerAndHardenedControlBranches(t *testing.T) {
 		VulnDB: &domain.VulnDBStatus{Available: true, DistroCovered: true, AdvisoryCount: 100, AgeHours: 1},
 		Observations: []domain.Observation{
 			domain.Fact("c1", "pkg.count", "10", "apk", "packages", domain.Observed, now),
+			domain.Fact("p1", "isolation.seccomp", "0", "/proc/1/status", "process", domain.Observed, now),
+			domain.Fact("p1", "isolation.no_new_privs", "0", "/proc/1/status", "process", domain.Observed, now),
+			domain.Fact("p1", "identity.euid", "0", "/proc/1/status", "process", domain.Observed, now),
+			domain.Fact("p1", "capability.mask", "200000", "/proc/1/status", "process", domain.Observed, now),
 		},
 	}
 	ctrRes, ctrAssess, ctrFindings := Evaluate(ctrSnap, Options{Baseline: "container", EmitFindings: true})
