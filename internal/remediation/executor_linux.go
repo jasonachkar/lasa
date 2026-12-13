@@ -76,10 +76,10 @@ func (v *validatedTarget) Close() {
 
 // validatePrivilegedTarget is the SINGLE shared security boundary enforced for
 // BOTH apply and rollback operations:
-//   1. Independently trusted target path & write-bit-only transition policy
-//   2. Full-path openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)
-//   3. File type, fstatfs (non-RO + allowed FS magic), inode, device, UID, mode checks
-//   4. POSIX access ACL & security.capability absence checks (never silently clobbers ACL_MASK)
+//  1. Independently trusted target path & write-bit-only transition policy
+//  2. Full-path openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)
+//  3. File type, fstatfs (non-RO + allowed FS magic), inode, device, UID, mode checks
+//  4. POSIX access ACL & security.capability absence checks (never silently clobbers ACL_MASK)
 func validatePrivilegedTarget(pol TrustedOperationPolicy, policyAction Action, expectedMode uint32, checkUID bool, expectedUID uint32) (*validatedTarget, error) {
 	if err := ValidateTargetPathPolicy(pol, policyAction); err != nil {
 		return nil, err

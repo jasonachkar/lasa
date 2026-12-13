@@ -257,14 +257,14 @@ func shortDigest(s string) string {
 // ReassessmentResult summarizes one bounded event-driven security reassessment
 // triggered by coalesced FIM events (strictly read-only; never auto-remediates).
 type ReassessmentResult struct {
-	TriggeredAt   time.Time           `json:"triggered_at"`
-	EventCount    int                 `json:"event_count"`
-	Domains       []string            `json:"domains"`
-	Controls      []string            `json:"controls"`
-	EvaluatedIDs  []string            `json:"evaluated_control_ids,omitempty"`
-	FailedIDs     []string            `json:"failed_control_ids,omitempty"`
-	UnknownIDs    []string            `json:"unknown_control_ids,omitempty"`
-	Detail        string              `json:"detail,omitempty"`
+	TriggeredAt  time.Time `json:"triggered_at"`
+	EventCount   int       `json:"event_count"`
+	Domains      []string  `json:"domains"`
+	Controls     []string  `json:"controls"`
+	EvaluatedIDs []string  `json:"evaluated_control_ids,omitempty"`
+	FailedIDs    []string  `json:"failed_control_ids,omitempty"`
+	UnknownIDs   []string  `json:"unknown_control_ids,omitempty"`
+	Detail       string    `json:"detail,omitempty"`
 }
 
 // ReassessFunc is invoked with coalesced affected domains and controls under a
