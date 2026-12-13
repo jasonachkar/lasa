@@ -139,13 +139,16 @@ func TestResourceSpecificOutcomesNeverHideInsecurePeer(t *testing.T) {
 		Host:     domain.Host{ID: "h-res"},
 		Platform: &domain.PlatformInfo{Environment: "native"},
 		Files: []domain.File{
-			{ID: "f-ok", Path: "/usr/bin", Mode: 0o0755, UID: 0, GID: 0, ACL: domain.NotObserved},
-			{ID: "f-bad", Path: "/usr/local/bin", Mode: 0o0777, UID: 1000, GID: 1000, ACL: domain.NotObserved},
+			{ID: "f-ok", Path: "/usr/bin", Device: 1, Inode: 100, Mode: 0o0755, UID: 0, GID: 0, ACL: domain.NotObserved},
+			{ID: "f-bad", Path: "/usr/local/bin", Device: 1, Inode: 101, Mode: 0o0777, UID: 1000, GID: 1000, ACL: domain.NotObserved},
 		},
 		Observations: []domain.Observation{
-			domain.Fact("f-ok", "file.metadata", "mode=0755 uid=0 gid=0", "/usr/bin", "filesystem", domain.Observed, now),
-			domain.Fact("f-bad", "file.metadata", "mode=0777 uid=1000 gid=1000", "/usr/local/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f-ok", "file.metadata", "mode=0755 uid=0 gid=0 inode=100 device=1", "/usr/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f-bad", "file.metadata", "mode=0777 uid=1000 gid=1000 inode=101 device=1", "/usr/local/bin", "filesystem", domain.Observed, now),
 			domain.Fact("h-res", "fs.tmp_missing_sticky", "0", "/tmp", "filesystem", domain.Observed, now),
+		},
+		Coverage: []domain.Coverage{
+			{Collector: "filesystem", Complete: true},
 		},
 	}
 	results, _, _ := Evaluate(snap, Options{Baseline: "server"})
@@ -217,9 +220,12 @@ func TestResourceEvaluationNamespaceDistinctIDsUnknownACLAndTruncation(t *testin
 			{ID: "s1", Protocol: "tcp", Address: "0.0.0.0", Port: 80, State: "LISTEN", Namespace: "net:[1]"},
 		},
 		Observations: []domain.Observation{
-			domain.Fact("f1", "file.metadata", "mode=0755 uid=0 gid=0", "/usr/bin", "filesystem", domain.Observed, now),
-			domain.Fact("f2", "file.metadata", "mode=0755 uid=0 gid=0", "/usr/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f1", "file.metadata", "mode=0755 uid=0 gid=0 inode=100 device=1", "/usr/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f2", "file.metadata", "mode=0755 uid=0 gid=0 inode=200 device=2", "/usr/bin", "filesystem", domain.Observed, now),
 			domain.Fact("h-ns", "firewall.active", "true", "netlink:nftables", "firewall", domain.Observed, now),
+		},
+		Coverage: []domain.Coverage{
+			{Collector: "filesystem", Complete: true},
 		},
 	}
 	results, _, _ := Evaluate(snap, Options{Baseline: "server"})

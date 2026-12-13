@@ -74,6 +74,8 @@ type RollbackBundle struct {
 	HostID           string    `json:"host_id"`
 	BootID           string    `json:"boot_id"`
 	MountNamespace   string    `json:"mount_namespace"`
+	UserNamespace    string    `json:"user_namespace"`
+	PIDNamespace     string    `json:"pid_namespace"`
 	ActionID         string    `json:"action_id"`
 	ControlID        string    `json:"control_id,omitempty"`
 	ResourceCategory string    `json:"resource_category,omitempty"`
@@ -81,7 +83,8 @@ type RollbackBundle struct {
 	TargetPath       string    `json:"target_path"`
 	Inode            uint64    `json:"inode"`
 	Device           uint64    `json:"device"`
-	FSMagic          int64     `json:"fs_magic,omitempty"`
+	FSMagic          int64     `json:"fs_magic"`
+	MountID          uint64    `json:"mount_id"`
 	UID              uint32    `json:"uid"`
 	GID              uint32    `json:"gid"`
 	OriginalMode     uint32    `json:"original_mode"`
@@ -133,6 +136,31 @@ func StrictDecodeJSON(raw []byte, dst any) error {
 	return nil
 }
 
+// LoadPlanForVerify decodes a remediation plan JSON file strictly and verifies
+// its schema and SHA-256 PlanDigest for offline, read-only before/after
+// verification without requiring live local host execution privileges.
+func LoadPlanForVerify(path string) (Plan, error) {
+	raw, err := ReadBoundedFile(path, MaxPlanBytes)
+	if err != nil {
+		return Plan{}, err
+	}
+	var p Plan
+	if err := StrictDecodeJSON(raw, &p); err != nil {
+		return Plan{}, fmt.Errorf("decode remediation plan: %w", err)
+	}
+	if p.Schema != PlanSchemaVersion {
+		return Plan{}, fmt.Errorf("unsupported remediation plan schema %q (expected %s)", p.Schema, PlanSchemaVersion)
+	}
+	computed, err := p.ComputeDigest()
+	if err != nil {
+		return Plan{}, fmt.Errorf("compute plan digest: %w", err)
+	}
+	if p.PlanDigest == "" || !strings.EqualFold(p.PlanDigest, computed) {
+		return Plan{}, fmt.Errorf("remediation plan digest mismatch (plan tampered or unsigned)")
+	}
+	return p, nil
+}
+
 // LoadAndValidatePlan parses an untrusted remediation plan JSON file with
 // bounded reads, strict JSON decoding, mandatory local host binding, and
 // independently trusted target policy validation.
@@ -176,7 +204,7 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			break
 		}
 	}
-	// BootID and MountNamespace are MANDATORY (cannot be omitted) whenever any executable action is present!
+	// BootID and mount/user/PID namespaces are MANDATORY (cannot be omitted) whenever any executable action is present!
 	if hasExecutable {
 		if strings.TrimSpace(p.BootID) == "" || strings.TrimSpace(opts.LocalHost.BootID) == "" {
 			return fmt.Errorf("executable remediation plan requires non-empty boot_id binding on both plan and local host")
@@ -184,12 +212,24 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 		if strings.TrimSpace(p.MountNamespace) == "" || strings.TrimSpace(opts.LocalHost.MountNamespace) == "" {
 			return fmt.Errorf("executable remediation plan requires non-empty mount_namespace binding on both plan and local host")
 		}
+		if strings.TrimSpace(p.UserNamespace) == "" || strings.TrimSpace(opts.LocalHost.UserNamespace) == "" {
+			return fmt.Errorf("executable remediation plan requires non-empty user_namespace binding on both plan and local host")
+		}
+		if strings.TrimSpace(p.PIDNamespace) == "" || strings.TrimSpace(opts.LocalHost.PIDNamespace) == "" {
+			return fmt.Errorf("executable remediation plan requires non-empty pid_namespace binding on both plan and local host")
+		}
 	}
 	if p.BootID != "" && opts.LocalHost.BootID != "" && p.BootID != opts.LocalHost.BootID {
 		return fmt.Errorf("remediation plan boot_id mismatch: plan=%s local_boot=%s (host rebooted since scan)", p.BootID, opts.LocalHost.BootID)
 	}
 	if p.MountNamespace != "" && opts.LocalHost.MountNamespace != "" && p.MountNamespace != opts.LocalHost.MountNamespace {
 		return fmt.Errorf("remediation plan mount namespace mismatch: plan=%s local=%s", p.MountNamespace, opts.LocalHost.MountNamespace)
+	}
+	if p.UserNamespace != "" && opts.LocalHost.UserNamespace != "" && p.UserNamespace != opts.LocalHost.UserNamespace {
+		return fmt.Errorf("remediation plan user namespace mismatch: plan=%s local=%s", p.UserNamespace, opts.LocalHost.UserNamespace)
+	}
+	if p.PIDNamespace != "" && opts.LocalHost.PIDNamespace != "" && p.PIDNamespace != opts.LocalHost.PIDNamespace {
+		return fmt.Errorf("remediation plan pid namespace mismatch: plan=%s local=%s", p.PIDNamespace, opts.LocalHost.PIDNamespace)
 	}
 	if strings.TrimSpace(p.SnapshotScanID) == "" {
 		return fmt.Errorf("remediation plan missing snapshot_scan_id")
@@ -288,11 +328,23 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			default:
 				return fmt.Errorf("action %s uses non-allowlisted executable operation %q (arbitrary commands forbidden)", a.ID, a.Operation)
 			}
-			if a.ExpectedInode == 0 || a.ExpectedDevice == 0 {
-				return fmt.Errorf("action %s missing mandatory expected_inode (%d) or expected_device (%d) identity binding", a.ID, a.ExpectedInode, a.ExpectedDevice)
+			if !a.HasExpectedInode || a.ExpectedInode == 0 || !a.HasExpectedDevice || a.ExpectedDevice == 0 {
+				return fmt.Errorf("action %s missing mandatory explicit expected_inode (%t/%d) or expected_device (%t/%d) identity binding", a.ID, a.HasExpectedInode, a.ExpectedInode, a.HasExpectedDevice, a.ExpectedDevice)
 			}
-			if !a.HasExpectedOwner {
-				return fmt.Errorf("action %s missing mandatory ownership binding (has_expected_owner must be true)", a.ID)
+			if !a.HasExpectedUID || !a.HasExpectedGID {
+				return fmt.Errorf("action %s missing mandatory explicit ownership binding (has_expected_uid=%t has_expected_gid=%t)", a.ID, a.HasExpectedUID, a.HasExpectedGID)
+			}
+			if !a.HasExpectedMode || a.ExpectedBeforeMode == 0 {
+				return fmt.Errorf("action %s missing mandatory explicit expected_before_mode binding (has_expected_mode=%t mode=%04o)", a.ID, a.HasExpectedMode, a.ExpectedBeforeMode)
+			}
+			if !a.HasExpectedFSType || a.ExpectedFSType == 0 {
+				return fmt.Errorf("action %s missing mandatory explicit expected_fs_type binding (has_expected_fs_type=%t fs_type=0x%x)", a.ID, a.HasExpectedFSType, a.ExpectedFSType)
+			}
+			if !a.HasExpectedMountID || a.ExpectedMountID == 0 {
+				return fmt.Errorf("action %s missing mandatory explicit expected_mount_id binding (has_expected_mount_id=%t mount_id=%d)", a.ID, a.HasExpectedMountID, a.ExpectedMountID)
+			}
+			if a.TargetNamespace != "" && a.TargetNamespace != p.MountNamespace {
+				return fmt.Errorf("action %s target_namespace %q does not match plan mount_namespace %q", a.ID, a.TargetNamespace, p.MountNamespace)
 			}
 			if a.ResourceCategory != "search_dir" && a.ResourceCategory != "sensitive_file" {
 				return fmt.Errorf("action %s has unsupported resource_category %q (expected search_dir or sensitive_file)", a.ID, a.ResourceCategory)

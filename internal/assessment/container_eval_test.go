@@ -214,12 +214,12 @@ func TestContainerControlSemanticsAndAggregateResourceConsistency(t *testing.T) 
 	for i := 0; i < 64; i++ {
 		fid := fmt.Sprintf("f-ok-%d", i)
 		truncFiles = append(truncFiles, domain.File{
-			ID: fid, Path: fmt.Sprintf("/usr/bin/tool-%d", i), Capabilities: "cap_net_bind_service=ep",
+			ID: fid, Path: fmt.Sprintf("/usr/bin/tool-%d", i), Device: 1, Inode: uint64(500 + i), Capabilities: "cap_net_bind_service=ep",
 		})
 		truncObs = append(truncObs, domain.Fact(fid, "file.capability", "cap_net_bind_service=ep", "/usr/bin", "filesystem", domain.Observed, now))
 	}
 	truncFiles = append(truncFiles, domain.File{
-		ID: "f-fail-65", Path: "/usr/bin/escalate", Capabilities: "cap_sys_admin=ep",
+		ID: "f-fail-65", Path: "/usr/bin/escalate", Device: 1, Inode: 999, Capabilities: "cap_sys_admin=ep",
 	})
 	truncObs = append(truncObs, domain.Fact("f-fail-65", "file.capability", "cap_sys_admin=ep", "/usr/bin/escalate", "filesystem", domain.Observed, now))
 	sTrunc := &domain.Snapshot{
@@ -238,6 +238,110 @@ func TestContainerControlSemanticsAndAggregateResourceConsistency(t *testing.T) 
 			if r.ResourceCoverage == nil || !r.ResourceCoverage.Truncated || r.ResourceCoverage.Omitted != 1 {
 				t.Fatalf("expected truncated ResourceCoverage with Omitted=1, got %+v", r.ResourceCoverage)
 			}
+		}
+	}
+
+	// 12. Missing filesystem collector coverage record MUST yield UNKNOWN (never PASS)!
+	sNoFSCov := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-no-fscov"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Files: []domain.File{
+			{ID: "f1", Path: "/usr/bin", Device: 1, Inode: 10, Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("f1", "file.metadata", "mode=040755 uid=0 gid=0 inode=10 device=1", "/usr/bin", "filesystem", domain.Observed, now),
+		},
+		// Coverage intentionally omits "filesystem"!
+	}
+	for _, r := range func() []domain.ControlResult { rs, _, _ := Evaluate(sNoFSCov, Options{Baseline: "server"}); return rs }() {
+		if (r.ID == "LASA-FS-004" || r.ID == "LASA-FS-005" || r.ID == "LASA-FS-006") && r.Status == domain.ControlPass {
+			t.Fatalf("%s MUST NOT PASS when filesystem collector coverage record is missing: %+v", r.ID, r)
+		}
+	}
+
+	// 13. Invalid file identity (zero inode/device), conflicting file.metadata, conflicting file.acl_present,
+	// unsupported ACL entry tag, and extended ACL missing mask MUST ALL yield UNKNOWN (never PASS)!
+	fsNegCases := []struct {
+		name string
+		file domain.File
+		obs  []domain.Observation
+	}{
+		{
+			name: "zero_inode_device",
+			file: domain.File{ID: "f-noid", Path: "/usr/bin", Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved},
+			obs:  []domain.Observation{domain.Fact("f-noid", "file.metadata", "mode=040755 uid=0 gid=0", "/usr/bin", "filesystem", domain.Observed, now)},
+		},
+		{
+			name: "conflicting_metadata_mode",
+			file: domain.File{ID: "f-cm", Path: "/usr/bin", Device: 1, Inode: 11, Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved},
+			obs:  []domain.Observation{domain.Fact("f-cm", "file.metadata", "mode=040777 uid=0 gid=0 inode=11 device=1", "/usr/bin", "filesystem", domain.Observed, now)},
+		},
+		{
+			name: "conflicting_acl_present_obs",
+			file: domain.File{ID: "f-ca", Path: "/usr/bin", Device: 1, Inode: 12, Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved},
+			obs: []domain.Observation{
+				domain.Fact("f-ca", "file.metadata", "mode=040755 uid=0 gid=0 inode=12 device=1", "/usr/bin", "filesystem", domain.Observed, now),
+				domain.Fact("f-ca", "file.acl_present", "true", "/usr/bin", "filesystem", domain.Observed, now),
+			},
+		},
+		{
+			name: "unsupported_acl_tag",
+			file: domain.File{
+				ID: "f-utag", Path: "/usr/bin", Device: 1, Inode: 13, Mode: 0o040755, UID: 0, GID: 0, ACL: domain.Observed,
+				ACLEntries: []domain.ACLEntry{{Tag: "nfs4_allow", ID: 1000, Perms: 0o5}},
+			},
+			obs: []domain.Observation{domain.Fact("f-utag", "file.metadata", "mode=040755 uid=0 gid=0 inode=13 device=1", "/usr/bin", "filesystem", domain.Observed, now)},
+		},
+		{
+			name: "extended_acl_missing_mask",
+			file: domain.File{
+				ID: "f-nomask", Path: "/usr/bin", Device: 1, Inode: 14, Mode: 0o040755, UID: 0, GID: 0, ACL: domain.Observed,
+				ACLEntries: []domain.ACLEntry{{Tag: "user", ID: 1000, Perms: 0o5}},
+			},
+			obs: []domain.Observation{domain.Fact("f-nomask", "file.metadata", "mode=040755 uid=0 gid=0 inode=14 device=1", "/usr/bin", "filesystem", domain.Observed, now)},
+		},
+	}
+	for _, tc := range fsNegCases {
+		s := &domain.Snapshot{
+			Host:         domain.Host{ID: "h-fsneg"},
+			Platform:     &domain.PlatformInfo{Environment: "native"},
+			Files:        []domain.File{tc.file},
+			Observations: tc.obs,
+			Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+		}
+		res, _, _ := Evaluate(s, Options{Baseline: "server"})
+		for _, r := range res {
+			if r.ID == "LASA-FS-004" && r.Status != domain.ControlUnknown {
+				t.Fatalf("case %s: LASA-FS-004 MUST return UNKNOWN (never PASS), got %+v", tc.name, r)
+			}
+		}
+	}
+
+	// 14. Truncation beyond 64 items MUST NOT hide an UNKNOWN resource #65 from aggregate LASA-FS-005!
+	var unkTruncFiles []domain.File
+	var unkTruncObs []domain.Observation
+	for i := 0; i < 64; i++ {
+		fid := fmt.Sprintf("f-uok-%d", i)
+		unkTruncFiles = append(unkTruncFiles, domain.File{
+			ID: fid, Path: fmt.Sprintf("/usr/bin/ok-%d", i), Device: 1, Inode: uint64(700 + i), Capabilities: "cap_net_bind_service=ep",
+		})
+		unkTruncObs = append(unkTruncObs, domain.Fact(fid, "file.capability", "cap_net_bind_service=ep", "/usr/bin", "filesystem", domain.Observed, now))
+	}
+	unkTruncFiles = append(unkTruncFiles, domain.File{
+		ID: "f-unk-65", Path: "/usr/bin/unobserved", Device: 1, Inode: 888, Capabilities: "cap_net_bind_service=ep",
+	})
+	// Missing file.capability observation for #65 -> resource #65 is UNKNOWN!
+	sUnkTrunc := &domain.Snapshot{
+		Host:         domain.Host{ID: "h-utrunc"},
+		Platform:     &domain.PlatformInfo{Environment: "native"},
+		Files:        unkTruncFiles,
+		Observations: unkTruncObs,
+		Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+	}
+	resUnkTrunc, _, _ := Evaluate(sUnkTrunc, Options{Baseline: "server"})
+	for _, r := range resUnkTrunc {
+		if r.ID == "LASA-FS-005" && r.Status != domain.ControlUnknown {
+			t.Fatalf("resource #65 UNKNOWN beyond 64-item display cap MUST make aggregate LASA-FS-005 UNKNOWN, got %+v", r)
 		}
 	}
 }

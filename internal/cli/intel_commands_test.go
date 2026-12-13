@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/jasonachkar/lasa/internal/report"
 )
 
@@ -82,5 +84,198 @@ func TestIntelCLICommandsRemediatePolicyAndCycloneDX(t *testing.T) {
 	err = cmd.Execute()
 	if ExitCode(err) != 4 {
 		t.Fatalf("expected exit code 4 on failed policy gate, got err=%v code=%d out=%s", err, ExitCode(err), out.String())
+	}
+}
+
+func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
+	tmp := t.TempDir()
+	t1 := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	t2 := t1.Add(5 * time.Minute)
+	hostID := "host-verify-cli"
+	ridTarget := domain.Hash(hostID, "file", "mnt:[1]", "1:100", "/usr/local/bin")
+	ridReplaced := domain.Hash(hostID, "file", "mnt:[1]", "1:999", "/usr/local/bin")
+	ridOther := domain.Hash(hostID, "file", "mnt:[1]", "1:200", "/usr/bin")
+
+	writeSnap := func(name string, s domain.Snapshot) string {
+		t.Helper()
+		raw, err := report.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := filepath.Join(tmp, name)
+		if err := os.WriteFile(p, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	beforePath := writeSnap("before.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-b", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t1, Completed: t1, Host: domain.Host{ID: hostID, OS: "linux"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlFail,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridTarget, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlFail},
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
+	afterFixedPath := writeSnap("after-fixed.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-a1", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridTarget, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
+	afterMissingPath := writeSnap("after-missing.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-a2", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
+	afterReplacedPath := writeSnap("after-replaced.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-a3", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t2, Completed: t2, Host: domain.Host{ID: hostID, OS: "linux"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridReplaced, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+				{ResourceID: ridOther, ResourceType: "directory", ResourceName: "/usr/bin", Status: domain.ControlPass},
+			},
+		}},
+	})
+
+	plan := remediation.Plan{
+		Schema: remediation.PlanSchemaVersion, HostID: hostID, Profile: "deep",
+		SnapshotScanID: "scan-b", SnapshotCompletedAt: t1, CreatedAt: t1, ExpiresAt: t1.Add(24 * time.Hour),
+		Actions: []remediation.Action{{
+			ID: "REM-DIR-TARGET", ControlID: "LASA-FS-004", Domain: "filesystem",
+			TargetResource: "/usr/local/bin", TargetResourceID: ridTarget, ResourceType: "directory",
+			Operation: remediation.OpChmodDir, Platform: "linux", RiskTier: "low", Reversible: true,
+		}},
+	}
+	d, err := plan.ComputeDigest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.PlanDigest = d
+	planRaw, err := json.MarshalIndent(plan, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	planPath := filepath.Join(tmp, "plan.json")
+	if err := os.WriteFile(planPath, planRaw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	runVerify := func(args ...string) ([]remediation.VerificationResult, error) {
+		var out, errOut bytes.Buffer
+		cmd := New(&out, &errOut)
+		cmd.SetArgs(append([]string{"remediate", "verify"}, args...))
+		err := cmd.Execute()
+		if err != nil {
+			return nil, err
+		}
+		var res []remediation.VerificationResult
+		if uerr := json.Unmarshal(out.Bytes(), &res); uerr != nil {
+			t.Fatalf("unmarshal verify output failed: %v (raw=%s)", uerr, out.String())
+		}
+		return res, nil
+	}
+
+	// 1. Exact resource FAIL -> PASS via --plan -> verified_fixed + verification_mode=resource_action
+	resFixed, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterFixedPath)
+	if err != nil || len(resFixed) != 1 || resFixed[0].Status != remediation.VerifyFixed || resFixed[0].VerificationMode != "resource_action" || resFixed[0].TargetResourceID != ridTarget {
+		t.Fatalf("expected resource_action verified_fixed, got err=%v res=%+v", err, resFixed)
+	}
+
+	// 2. Unrelated aggregate PASS while target resource is missing -> MUST return unknown_lost_visibility (NEVER verified_fixed)!
+	resMissing, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterMissingPath)
+	if err != nil || len(resMissing) != 1 || resMissing[0].Status != remediation.VerifyUnknownLostVisibility {
+		t.Fatalf("expected unknown_lost_visibility for missing target despite aggregate PASS, got err=%v res=%+v", err, resMissing)
+	}
+
+	// 3. Replaced resource at same path (different ResourceID) -> MUST return resource_replaced!
+	resReplaced, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterReplacedPath)
+	if err != nil || len(resReplaced) != 1 || resReplaced[0].Status != remediation.VerifyResourceReplaced {
+		t.Fatalf("expected resource_replaced for replaced directory at same path, got err=%v res=%+v", err, resReplaced)
+	}
+
+	// 4. Backward-compatible control-level verification (without --plan) explicitly reports control_aggregate!
+	resAgg, err := runVerify("--before", beforePath, "--after", afterMissingPath, "--control", "LASA-FS-004")
+	if err != nil || len(resAgg) != 1 || resAgg[0].VerificationMode != "control_aggregate" {
+		t.Fatalf("expected control_aggregate verification mode without --plan, got err=%v res=%+v", err, resAgg)
+	}
+
+	// 5. Combining --plan and --control MUST be rejected to avoid conflating verification scopes!
+	if _, err := runVerify("--plan", planPath, "--control", "LASA-FS-004", "--before", beforePath, "--after", afterFixedPath); err == nil {
+		t.Fatal("expected combining --plan and --control to be rejected")
+	}
+
+	// 6. Execution output-write errors on `lasa remediate apply` MUST NOT be silently ignored!
+	if localHost, herr := remediation.ResolveLocalHostIdentity(); herr == nil {
+		now := time.Now().UTC()
+		recOnlyPlan := remediation.Plan{
+			Schema: remediation.PlanSchemaVersion, HostID: localHost.HostID, BootID: localHost.BootID,
+			MountNamespace: localHost.MountNamespace, UserNamespace: localHost.UserNamespace, PIDNamespace: localHost.PIDNamespace,
+			Profile: "deep", SnapshotScanID: "scan-apply-out", SnapshotCompletedAt: now.Add(-time.Minute),
+			CreatedAt: now, ExpiresAt: now.Add(time.Hour),
+			Actions: []remediation.Action{{
+				ID: "REM-REC-ONLY", ControlID: "LASA-SSH-001", Domain: "ssh",
+				TargetResource: "/etc/ssh/sshd_config", ResourceType: "ssh",
+				Operation: remediation.OpRecommendationOnly, Executable: false, RecommendationOnly: true,
+				RiskTier: "high", Platform: "linux",
+			}},
+		}
+		recOnlyPlan.PlanDigest, _ = recOnlyPlan.ComputeDigest()
+		rpRaw, _ := json.MarshalIndent(recOnlyPlan, "", "  ")
+		rpPath := filepath.Join(tmp, "rec-only-plan.json")
+		_ = os.WriteFile(rpPath, rpRaw, 0o600)
+
+		// Point --output at an existing directory so write() MUST fail!
+		badOutDir := filepath.Join(tmp, "not-a-file-dir")
+		_ = os.MkdirAll(badOutDir, 0o700)
+		var out, errOut bytes.Buffer
+		cmd := New(&out, &errOut)
+		cmd.SetArgs([]string{"remediate", "apply", "--plan", rpPath, "--dry-run=true", "--output", badOutDir})
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "REMEDIATION_OUTPUT_FAILED") {
+			t.Fatalf("expected REMEDIATION_OUTPUT_FAILED when apply --output fails, got err=%v", err)
+		}
+	}
+
+	// 7. Mutated-on-disk + output-write failure MUST clearly report mutation SUCCEEDED and point to durable recovery records!
+	mutRecs := []remediation.ExecutionRecord{{
+		ActionID: "REM-1", Operation: remediation.OpChmodFile, TargetResource: "/opt/app.conf",
+		DryRun: false, State: "mutation_verified", Status: "applied_verified",
+		RollbackBundle: "/var/lib/lasa/recovery/rollback-abc.json",
+		JournalPath:    "/var/lib/lasa/recovery/journal-def.json",
+	}}
+	errOutAfterMut := reportApplyOutcome(
+		func([]byte) error { return errors.New("disk full") },
+		mutRecs, nil, "plan.json", "/tmp/out.json", "/var/lib/lasa/recovery",
+	)
+	if errOutAfterMut == nil || !strings.Contains(errOutAfterMut.Error(), "REMEDIATION_OUTPUT_FAILED") ||
+		!strings.Contains(errOutAfterMut.Error(), "SUCCEEDED on disk") ||
+		!strings.Contains(errOutAfterMut.Error(), "journal-def.json") ||
+		!strings.Contains(errOutAfterMut.Error(), "rollback-abc.json") {
+		t.Fatalf("expected explicit mutation-succeeded + recovery paths error, got %v", errOutAfterMut)
+	}
+	// Partial failure + output write failure MUST preserve BOTH apply error and output error + recovery paths!
+	errPartialAndOut := reportApplyOutcome(
+		func([]byte) error { return errors.New("permission denied") },
+		mutRecs, errors.New("action 2 failed"), "plan.json", "/tmp/out.json", "/var/lib/lasa/recovery",
+	)
+	if errPartialAndOut == nil || !strings.Contains(errPartialAndOut.Error(), "action 2 failed") ||
+		!strings.Contains(errPartialAndOut.Error(), "permission denied") ||
+		!strings.Contains(errPartialAndOut.Error(), "journal-def.json") {
+		t.Fatalf("expected partial apply error + output error + recovery path, got %v", errPartialAndOut)
 	}
 }

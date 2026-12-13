@@ -62,6 +62,8 @@ type Plan struct {
 	HostID              string    `json:"host_id"`
 	BootID              string    `json:"boot_id,omitempty"`
 	MountNamespace      string    `json:"mount_namespace,omitempty"`
+	UserNamespace       string    `json:"user_namespace,omitempty"`
+	PIDNamespace        string    `json:"pid_namespace,omitempty"`
 	Profile             string    `json:"profile,omitempty"`
 	OfflineRoot         string    `json:"offline_root,omitempty"`
 	Baseline            string    `json:"baseline,omitempty"`
@@ -119,13 +121,21 @@ type Action struct {
 	RiskTier             string                `json:"risk_tier"` // low, medium, high
 	CurrentState         string                `json:"current_state,omitempty"`
 	ProposedState        string                `json:"proposed_state,omitempty"`
+	HasExpectedInode     bool                  `json:"has_expected_inode,omitempty"`
 	ExpectedInode        uint64                `json:"expected_inode,omitempty"`
+	HasExpectedDevice    bool                  `json:"has_expected_device,omitempty"`
 	ExpectedDevice       uint64                `json:"expected_device,omitempty"`
-	HasExpectedOwner     bool                  `json:"has_expected_owner,omitempty"`
+	HasExpectedUID       bool                  `json:"has_expected_uid,omitempty"`
 	ExpectedUID          uint32                `json:"expected_uid,omitempty"`
+	HasExpectedGID       bool                  `json:"has_expected_gid,omitempty"`
 	ExpectedGID          uint32                `json:"expected_gid,omitempty"`
-	ResourceCategory     string                `json:"resource_category,omitempty"` // search_dir, sensitive_file
+	HasExpectedMode      bool                  `json:"has_expected_mode,omitempty"`
 	ExpectedBeforeMode   uint32                `json:"expected_before_mode,omitempty"`
+	HasExpectedFSType    bool                  `json:"has_expected_fs_type,omitempty"`
+	ExpectedFSType       int64                 `json:"expected_fs_type,omitempty"`
+	HasExpectedMountID   bool                  `json:"has_expected_mount_id,omitempty"`
+	ExpectedMountID      uint64                `json:"expected_mount_id,omitempty"`
+	ResourceCategory     string                `json:"resource_category,omitempty"` // search_dir, sensitive_file
 	ProposedMode         uint32                `json:"proposed_mode,omitempty"`
 	TargetObsKey         string                `json:"target_obs_key,omitempty"`
 	ProposedObsValue     string                `json:"proposed_obs_value,omitempty"`
@@ -184,6 +194,9 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 	}
 	p.HostID = snap.Host.ID
 	p.BootID = snap.Host.BootID
+	p.MountNamespace = snap.Host.MountNamespace
+	p.UserNamespace = snap.Host.UserNamespace
+	p.PIDNamespace = snap.Host.PIDNamespace
 	p.Profile = snap.Profile
 	p.SnapshotScanID = snap.ScanID
 	p.SnapshotCompletedAt = snap.Completed
@@ -196,11 +209,29 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 			p.PolicyEquivalent = true
 		}
 	}
-	// Capture host mount namespace if uniformly observed on processes.
-	for _, pr := range snap.Processes {
-		if mns := pr.Namespaces["mnt"]; mns != "" {
-			p.MountNamespace = mns
-			break
+	// If host mount namespace was not recorded directly on Host, only adopt it
+	// when observed processes report a single uniform non-empty mount namespace.
+	if p.MountNamespace == "" {
+		uniformMnt := ""
+		conflict := false
+		for _, pr := range snap.Processes {
+			if mns := pr.Namespaces["mnt"]; mns != "" {
+				if uniformMnt == "" {
+					uniformMnt = mns
+				} else if uniformMnt != mns {
+					conflict = true
+					break
+				}
+			}
+		}
+		if !conflict {
+			p.MountNamespace = uniformMnt
+		}
+	}
+	metaObserved := map[string]bool{}
+	for _, o := range snap.Observations {
+		if o.Key == "file.metadata" && o.State == domain.Observed && o.Subject != "" {
+			metaObserved[o.Subject] = true
 		}
 	}
 
@@ -227,6 +258,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 		isSearchDir := f.Path == "/usr/bin" || f.Path == "/usr/sbin" || f.Path == "/usr/local/bin" || f.Path == "/usr/local/sbin"
 		if isDir && isSearchDir && (mode&0o022 != 0) {
 			proposed := mode &^ 0o022
+			hasMeta := metaObserved[f.ID]
 			act := Action{
 				ID:                   "REM-DIR-" + domain.Hash(f.Path, f.MountNamespace)[:8],
 				ControlID:            "LASA-FS-004",
@@ -240,15 +272,23 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				RiskTier:             "low",
 				CurrentState:         fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
+				HasExpectedInode:     f.Inode != 0,
 				ExpectedInode:        f.Inode,
+				HasExpectedDevice:    f.Device != 0,
 				ExpectedDevice:       f.Device,
-				HasExpectedOwner:     true,
+				HasExpectedUID:       hasMeta,
 				ExpectedUID:          f.UID,
+				HasExpectedGID:       hasMeta,
 				ExpectedGID:          f.GID,
-				ResourceCategory:     "search_dir",
+				HasExpectedMode:      hasMeta && mode != 0,
 				ExpectedBeforeMode:   mode,
+				HasExpectedFSType:    f.FSType != 0,
+				ExpectedFSType:       f.FSType,
+				HasExpectedMountID:   f.MountID != 0,
+				ExpectedMountID:      f.MountID,
+				ResourceCategory:     "search_dir",
 				ProposedMode:         proposed,
-				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs", "current mode matches snapshot"},
+				Preconditions:        []string{"inode, device, mount_id, and fs_type match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs or file caps", "current mode and owner match snapshot"},
 				RequiredPrivilege:    "root or directory owner",
 				Platform:             "linux",
 				Reversible:           true,
@@ -257,8 +297,12 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				RemediationGuidance:  fmt.Sprintf("chmod %04o %s", proposed, f.Path),
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
-			// Require complete host/boot/ns + device+inode+owner binding before marking executable.
-			if snap.Host.ID != "" && snap.Host.BootID != "" && p.MountNamespace != "" && f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 && f.Device != 0 {
+			// Require complete host/boot/mnt/user/pid namespace + device/inode/owner/mode/fs_type/mount_id binding before marking executable.
+			if p.HostID != "" && p.BootID != "" && p.MountNamespace != "" && p.UserNamespace != "" && p.PIDNamespace != "" &&
+				f.MountNamespace != "" && f.MountNamespace == p.MountNamespace &&
+				act.HasExpectedInode && act.HasExpectedDevice && act.HasExpectedUID && act.HasExpectedGID &&
+				act.HasExpectedMode && act.HasExpectedFSType && act.HasExpectedMountID &&
+				f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil {
 				act.Executable = true
 				act.RecommendationOnly = false
 			} else {
@@ -276,6 +320,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 		} else if !isDir && isSensitive && (mode&0o022 != 0) {
 			// Only remove excessive group/other write bits without stripping group read bits.
 			proposed := mode &^ 0o022
+			hasMeta := metaObserved[f.ID]
 			act := Action{
 				ID:                   "REM-FILE-" + domain.Hash(f.Path, f.MountNamespace)[:8],
 				ControlID:            "LASA-FS-003",
@@ -289,15 +334,23 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				RiskTier:             "low",
 				CurrentState:         fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
+				HasExpectedInode:     f.Inode != 0,
 				ExpectedInode:        f.Inode,
+				HasExpectedDevice:    f.Device != 0,
 				ExpectedDevice:       f.Device,
-				HasExpectedOwner:     true,
+				HasExpectedUID:       hasMeta,
 				ExpectedUID:          f.UID,
+				HasExpectedGID:       hasMeta,
 				ExpectedGID:          f.GID,
-				ResourceCategory:     "sensitive_file",
+				HasExpectedMode:      hasMeta && mode != 0,
 				ExpectedBeforeMode:   mode,
+				HasExpectedFSType:    f.FSType != 0,
+				ExpectedFSType:       f.FSType,
+				HasExpectedMountID:   f.MountID != 0,
+				ExpectedMountID:      f.MountID,
+				ResourceCategory:     "sensitive_file",
 				ProposedMode:         proposed,
-				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs or file caps"},
+				Preconditions:        []string{"inode, device, mount_id, and fs_type match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs or file caps", "current mode and owner match snapshot"},
 				RequiredPrivilege:    "root or file owner",
 				Platform:             "linux",
 				Reversible:           true,
@@ -307,7 +360,11 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
 			// Sensitive system auth/sudo/ssh/pam files are ALWAYS denied by TrustedOperationPolicy -> recommendation_only!
-			if snap.Host.ID != "" && snap.Host.BootID != "" && p.MountNamespace != "" && f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 && f.Device != 0 {
+			if p.HostID != "" && p.BootID != "" && p.MountNamespace != "" && p.UserNamespace != "" && p.PIDNamespace != "" &&
+				f.MountNamespace != "" && f.MountNamespace == p.MountNamespace &&
+				act.HasExpectedInode && act.HasExpectedDevice && act.HasExpectedUID && act.HasExpectedGID &&
+				act.HasExpectedMode && act.HasExpectedFSType && act.HasExpectedMountID &&
+				f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil {
 				act.Executable = true
 				act.RecommendationOnly = false
 			} else {
@@ -515,20 +572,46 @@ func SimulateCounterfactualWithOptions(snap *domain.Snapshot, action Action, opt
 // VerificationResult reports host-bound, chronologically validated,
 // resource-specific post-remediation verification between two snapshots.
 type VerificationResult struct {
-	ActionID       string               `json:"action_id"`
-	ControlID      string               `json:"control_id,omitempty"`
-	TargetResource string               `json:"target_resource"`
-	HostID         string               `json:"host_id,omitempty"`
-	Status         string               `json:"status"`
-	BeforeStatus   domain.ControlStatus `json:"before_status,omitempty"`
-	AfterStatus    domain.ControlStatus `json:"after_status,omitempty"`
-	VerifiedAt     time.Time            `json:"verified_at"`
-	BeforeScanID   string               `json:"before_scan_id,omitempty"`
-	AfterScanID    string               `json:"after_scan_id,omitempty"`
-	NewFailures    []string             `json:"new_failures,omitempty"`
-	LostAssurance  []string             `json:"lost_assurance,omitempty"`
-	Evidence       []string             `json:"evidence,omitempty"`
-	Detail         string               `json:"detail"`
+	ActionID         string               `json:"action_id"`
+	VerificationMode string               `json:"verification_mode,omitempty"` // resource_action or control_aggregate
+	ControlID        string               `json:"control_id,omitempty"`
+	TargetResource   string               `json:"target_resource"`
+	TargetResourceID string               `json:"target_resource_id,omitempty"`
+	HostID           string               `json:"host_id,omitempty"`
+	Status           string               `json:"status"`
+	BeforeStatus     domain.ControlStatus `json:"before_status,omitempty"`
+	AfterStatus      domain.ControlStatus `json:"after_status,omitempty"`
+	VerifiedAt       time.Time            `json:"verified_at"`
+	BeforeScanID     string               `json:"before_scan_id,omitempty"`
+	AfterScanID      string               `json:"after_scan_id,omitempty"`
+	NewFailures      []string             `json:"new_failures,omitempty"`
+	LostAssurance    []string             `json:"lost_assurance,omitempty"`
+	Evidence         []string             `json:"evidence,omitempty"`
+	Detail           string               `json:"detail"`
+}
+
+// VerifyPlan verifies each action in an approved Plan (or one matching
+// actionFilter when non-empty) against before and after snapshots using each
+// action's exact scoped TargetResourceID, enforcing plan-to-snapshot host match.
+func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) ([]VerificationResult, error) {
+	var results []VerificationResult
+	matched := 0
+	for _, act := range plan.Actions {
+		if actionFilter != "" && act.ID != actionFilter {
+			continue
+		}
+		matched++
+		res := Verify(before, after, act)
+		if plan.HostID != "" && before != nil && after != nil && (before.Host.ID != plan.HostID || after.Host.ID != plan.HostID) {
+			res.Status = VerifyIncomparable
+			res.Detail = fmt.Sprintf("plan host_id %q does not match before (%q) and after (%q) snapshots", plan.HostID, before.Host.ID, after.Host.ID)
+		}
+		results = append(results, res)
+	}
+	if actionFilter != "" && matched == 0 {
+		return nil, fmt.Errorf("action %q not found in remediation plan", actionFilter)
+	}
+	return results, nil
 }
 
 // Verify compares before and after snapshots for a specific remediation action,
@@ -536,11 +619,17 @@ type VerificationResult struct {
 // and refusing to report VerifyFixed when evidence was lost or target was
 // already passing before remediation.
 func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
+	mode := "control_aggregate"
+	if action.TargetResourceID != "" || action.ResourceType == "file" || action.ResourceType == "directory" {
+		mode = "resource_action"
+	}
 	res := VerificationResult{
-		ActionID:       action.ID,
-		ControlID:      action.ControlID,
-		TargetResource: action.TargetResource,
-		VerifiedAt:     time.Now().UTC(),
+		ActionID:         action.ID,
+		VerificationMode: mode,
+		ControlID:        action.ControlID,
+		TargetResource:   action.TargetResource,
+		TargetResourceID: action.TargetResourceID,
+		VerifiedAt:       time.Now().UTC(),
 	}
 	if before == nil || after == nil {
 		res.Status = VerifyUnknownLostVisibility
@@ -723,12 +812,16 @@ func filesystemCollectorIncomplete(snap *domain.Snapshot) bool {
 	if snap == nil {
 		return true
 	}
+	found := false
 	for _, c := range snap.Coverage {
-		if c.Collector == "filesystem" && !c.Complete {
-			return true
+		if c.Collector == "filesystem" {
+			found = true
+			if !c.Complete {
+				return true
+			}
 		}
 	}
-	return false
+	return !found
 }
 
 // applyResourceTransition mutates ONLY a uniquely matched scoped target

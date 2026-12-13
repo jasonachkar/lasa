@@ -46,6 +46,9 @@ func TestCounterfactualTenInsecureFilesFixOneLeavesNine(t *testing.T) {
 			domain.Fact("f-opt", "file.metadata", "mode=0755", "/opt", "filesystem", domain.Observed, now),
 			domain.Fact(hostID, "fs.writable_sensitive_count", "10", "scoped roots", "filesystem", domain.Observed, now),
 		},
+		Coverage: []domain.Coverage{
+			{Collector: "filesystem", Complete: true},
+		},
 	}
 	for i := 0; i < 10; i++ {
 		p := fmt.Sprintf("/opt/service-%d.conf", i)
@@ -158,10 +161,28 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	if err := unix.Chmod(target, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	var st unix.Stat_t
-	if err := unix.Lstat(target, &st); err != nil {
-		t.Fatal(err)
+	statBinding := func(p string) (unix.Stat_t, int64, uint64) {
+		t.Helper()
+		fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if err != nil {
+			t.Fatalf("open %s: %v", p, err)
+		}
+		defer func() { _ = unix.Close(fd) }()
+		var s unix.Stat_t
+		if err := unix.Fstat(fd, &s); err != nil {
+			t.Fatalf("fstat %s: %v", p, err)
+		}
+		var sfs unix.Statfs_t
+		if err := unix.Fstatfs(fd, &sfs); err != nil {
+			t.Fatalf("fstatfs %s: %v", p, err)
+		}
+		mid, err := readFDInfoMountID(fd)
+		if err != nil {
+			t.Fatalf("readFDInfoMountID %s: %v", p, err)
+		}
+		return s, int64(sfs.Type), mid
 	}
+	st, targetFSMagic, targetMountID := statBinding(target)
 
 	host := testHostBinding()
 	now := time.Now().UTC()
@@ -173,6 +194,8 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 			HostID:              host.HostID,
 			BootID:              host.BootID,
 			MountNamespace:      host.MountNamespace,
+			UserNamespace:       host.UserNamespace,
+			PIDNamespace:        host.PIDNamespace,
 			Profile:             "deep",
 			SnapshotScanID:      "scan-1",
 			SnapshotCompletedAt: now.Add(-1 * time.Minute),
@@ -193,6 +216,7 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		ControlID:          "LASA-FS-002",
 		Domain:             "filesystem",
 		TargetResource:     target,
+		TargetNamespace:    host.MountNamespace,
 		ResourceType:       "file",
 		ResourceCategory:   "sensitive_file",
 		Operation:          OpChmodFile,
@@ -201,12 +225,20 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		RiskTier:           "low",
 		Platform:           "linux",
 		Reversible:         true,
+		HasExpectedInode:   true,
 		ExpectedInode:      st.Ino,
+		HasExpectedDevice:  true,
 		ExpectedDevice:     uint64(st.Dev),
-		HasExpectedOwner:   true,
+		HasExpectedUID:     true,
 		ExpectedUID:        st.Uid,
+		HasExpectedGID:     true,
 		ExpectedGID:        st.Gid,
+		HasExpectedMode:    true,
 		ExpectedBeforeMode: 0o666,
+		HasExpectedFSType:  true,
+		ExpectedFSType:     targetFSMagic,
+		HasExpectedMountID: true,
+		ExpectedMountID:    targetMountID,
 		ProposedMode:       0o644,
 	}
 	plan := makePlan([]Action{validAct})
@@ -301,13 +333,14 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		{Tag: authz.ACLOther, Perms: 6},
 	})
 	if unix.Setxattr(aclFile, "system.posix_acl_access", aclBytes, 0) == nil {
-		var aclSt unix.Stat_t
-		_ = unix.Lstat(aclFile, &aclSt)
+		aclSt, aclFS, aclMid := statBinding(aclFile)
 		aclAct := validAct
 		aclAct.ID = "REM-ACL-1"
 		aclAct.TargetResource = aclFile
 		aclAct.ExpectedInode = aclSt.Ino
 		aclAct.ExpectedDevice = uint64(aclSt.Dev)
+		aclAct.ExpectedFSType = aclFS
+		aclAct.ExpectedMountID = aclMid
 		aclAct.ExpectedBeforeMode = aclSt.Mode & 0o7777
 		aclPlan := makePlan([]Action{aclAct})
 		if _, err := ApplyPlan(aclPlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
@@ -375,9 +408,10 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	// 14. Fabricated rollback bundle with self-consistent SHA-256 but NO matching ExecutionJournal entry MUST be rejected!
 	fakeBundle := RollbackBundle{
 		Schema: "lasa.remediation-rollback/v1", JournalFile: "nonexistent-journal.json",
-		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		MountNamespace: host.MountNamespace, UserNamespace: host.UserNamespace, PIDNamespace: host.PIDNamespace,
 		ActionID: "FAKE-1", ControlID: "LASA-FS-003", Operation: OpChmodFile, TargetPath: target,
-		Inode: st.Ino, Device: uint64(st.Dev), UID: st.Uid, GID: st.Gid,
+		Inode: st.Ino, Device: uint64(st.Dev), FSMagic: targetFSMagic, MountID: targetMountID, UID: st.Uid, GID: st.Gid,
 		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
 	}
 	fakeBundle.BundleDigest, _ = fakeBundle.ComputeBundleDigest()
@@ -402,8 +436,7 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	crashTarget := filepath.Join(sandbox, "crash.conf")
 	_ = os.WriteFile(crashTarget, []byte("c"), 0o644)
 	_ = unix.Chmod(crashTarget, 0o644)
-	var cst unix.Stat_t
-	_ = unix.Lstat(crashTarget, &cst)
+	cst, cFS, cMid := statBinding(crashTarget)
 	stCrash, err := storage.OpenState(recoveryDir)
 	if err != nil {
 		t.Fatal(err)
@@ -411,9 +444,10 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	crashJournalName := "journal-crash-after.json"
 	crashBundle := RollbackBundle{
 		Schema: "lasa.remediation-rollback/v1", JournalFile: crashJournalName,
-		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		MountNamespace: host.MountNamespace, UserNamespace: host.UserNamespace, PIDNamespace: host.PIDNamespace,
 		ActionID: "CRASH-1", ControlID: "LASA-FS-002", Operation: OpChmodFile, TargetPath: crashTarget,
-		Inode: cst.Ino, Device: uint64(cst.Dev), UID: cst.Uid, GID: cst.Gid,
+		Inode: cst.Ino, Device: uint64(cst.Dev), FSMagic: cFS, MountID: cMid, UID: cst.Uid, GID: cst.Gid,
 		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
 	}
 	crashBundle.BundleDigest, _ = crashBundle.ComputeBundleDigest()
@@ -471,24 +505,75 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		t.Fatalf("expected crash-before-fchmod to report mutation_never_occurred, got err=%v rec=%+v", err, recCrashB)
 	}
 
-	// 14c. Missing Device or missing HasExpectedOwner MUST be rejected by ValidatePlan!
-	noDevAct := validAct
-	noDevAct.ExpectedDevice = 0
-	if err := ValidatePlan(makePlan([]Action{noDevAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
-		t.Fatal("missing expected_device must be rejected")
+	// 14c. Missing any explicit availability binding MUST be rejected by ValidatePlan!
+	for name, mutate := range map[string]func(*Action){
+		"missing_device":   func(a *Action) { a.HasExpectedDevice = false },
+		"zero_device":      func(a *Action) { a.ExpectedDevice = 0 },
+		"missing_inode":    func(a *Action) { a.HasExpectedInode = false },
+		"missing_uid":      func(a *Action) { a.HasExpectedUID = false },
+		"missing_gid":      func(a *Action) { a.HasExpectedGID = false },
+		"missing_mode":     func(a *Action) { a.HasExpectedMode = false },
+		"missing_fs_type":  func(a *Action) { a.HasExpectedFSType = false },
+		"missing_mount_id": func(a *Action) { a.HasExpectedMountID = false },
+		"wrong_target_ns":  func(a *Action) { a.TargetNamespace = "mnt:[999999]" },
+	} {
+		actCopy := validAct
+		mutate(&actCopy)
+		if err := ValidatePlan(makePlan([]Action{actCopy}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+			t.Fatalf("expected ValidatePlan to reject %s", name)
+		}
 	}
-	noOwnerAct := validAct
-	noOwnerAct.HasExpectedOwner = false
-	if err := ValidatePlan(makePlan([]Action{noOwnerAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
-		t.Fatal("missing has_expected_owner must be rejected")
+	// Wrong FSType or MountID MUST be rejected on live descriptor verification!
+	wrongFSAct := validAct
+	wrongFSAct.ExpectedFSType = 0x58465342 // XFS mismatch unless sandbox is XFS
+	if wrongFSAct.ExpectedFSType == targetFSMagic {
+		wrongFSAct.ExpectedFSType = 0xef53
+	}
+	if _, err := ApplyPlan(makePlan([]Action{wrongFSAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("mismatched ExpectedFSType must be rejected")
+	}
+	wrongMountAct := validAct
+	wrongMountAct.ExpectedMountID = targetMountID + 9999
+	if _, err := ApplyPlan(makePlan([]Action{wrongMountAct}), ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("mismatched ExpectedMountID must be rejected")
 	}
 
-	// 15. Executable plan missing BootID or MountNamespace MUST be rejected!
-	noBootPlan := plan
-	noBootPlan.BootID = ""
-	noBootPlan.PlanDigest, _ = noBootPlan.ComputeDigest()
-	if err := ValidatePlan(noBootPlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
-		t.Fatal("executable plan missing boot_id must be rejected")
+	// 15. Executable plan missing BootID, MountNamespace, UserNamespace, or PIDNamespace MUST be rejected!
+	for name, mutate := range map[string]func(*Plan){
+		"missing_boot_id": func(p *Plan) { p.BootID = "" },
+		"missing_mnt_ns":  func(p *Plan) { p.MountNamespace = "" },
+		"missing_user_ns": func(p *Plan) { p.UserNamespace = "" },
+		"missing_pid_ns":  func(p *Plan) { p.PIDNamespace = "" },
+		"wrong_user_ns":   func(p *Plan) { p.UserNamespace = "user:[111]" },
+		"wrong_pid_ns":    func(p *Plan) { p.PIDNamespace = "pid:[222]" },
+	} {
+		pCopy := plan
+		mutate(&pCopy)
+		pCopy.PlanDigest, _ = pCopy.ComputeDigest()
+		if err := ValidatePlan(pCopy, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+			t.Fatalf("executable plan %s must be rejected", name)
+		}
+	}
+
+	// 15b. Simulate() MUST keep action recommendation_only when collector lacks FSType/MountID/namespaces (never fabricate)!
+	incompleteSnap := &domain.Snapshot{
+		Host: domain.Host{ID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace}, // missing UserNamespace/PIDNamespace
+		Files: []domain.File{{
+			ID: "f-inc", Path: "/usr/local/bin", Kind: "directory",
+			Inode: 10, Device: 1, Mode: 0o040777, UID: 0, GID: 0,
+			MountNamespace: host.MountNamespace, ACL: domain.NotObserved,
+			// FSType and MountID omitted!
+		}},
+		Observations: []domain.Observation{
+			domain.Fact("f-inc", "file.metadata", "mode=040777 uid=0 gid=0 inode=10 device=1", "/usr/local/bin", "filesystem", domain.Observed, now),
+		},
+		Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
+	}
+	incPlan := Simulate(incompleteSnap)
+	for _, a := range incPlan.Actions {
+		if a.Executable {
+			t.Fatalf("Simulate must NEVER fabricate missing namespace/fs_type/mount_id binding to mark action executable: %+v", a)
+		}
 	}
 
 	// 16. Narrow write-bit-only transition: removing read or execute bit (0755 -> 0750) MUST be rejected!
@@ -598,14 +683,14 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	crashTargetC := filepath.Join(sandbox, "crash-admin.conf")
 	_ = os.WriteFile(crashTargetC, []byte("c"), 0o600)
 	_ = unix.Chmod(crashTargetC, 0o600)
-	var cstC unix.Stat_t
-	_ = unix.Lstat(crashTargetC, &cstC)
+	cstC, cFSC, cMidC := statBinding(crashTargetC)
 	crashJournalCName := "journal-crash-admin.json"
 	crashBundleC := RollbackBundle{
 		Schema: "lasa.remediation-rollback/v1", JournalFile: crashJournalCName,
-		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		MountNamespace: host.MountNamespace, UserNamespace: host.UserNamespace, PIDNamespace: host.PIDNamespace,
 		ActionID: "CRASH-ADMIN", ControlID: "LASA-FS-002", ResourceCategory: "sensitive_file", Operation: OpChmodFile, TargetPath: crashTargetC,
-		Inode: cstC.Ino, Device: uint64(cstC.Dev), UID: cstC.Uid, GID: cstC.Gid,
+		Inode: cstC.Ino, Device: uint64(cstC.Dev), FSMagic: cFSC, MountID: cMidC, UID: cstC.Uid, GID: cstC.Gid,
 		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
 	}
 	crashBundleC.BundleDigest, _ = crashBundleC.ComputeBundleDigest()
@@ -649,14 +734,14 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	rbCrashTarget := filepath.Join(sandbox, "rb-crash.conf")
 	_ = os.WriteFile(rbCrashTarget, []byte("r"), 0o666)
 	_ = unix.Chmod(rbCrashTarget, 0o666)
-	var rbcSt unix.Stat_t
-	_ = unix.Lstat(rbCrashTarget, &rbcSt)
+	rbcSt, rbcFS, rbcMid := statBinding(rbCrashTarget)
 	rbCrashJournalName := "journal-rb-crash.json"
 	rbCrashBundle := RollbackBundle{
 		Schema: "lasa.remediation-rollback/v1", JournalFile: rbCrashJournalName,
-		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID,
+		MountNamespace: host.MountNamespace, UserNamespace: host.UserNamespace, PIDNamespace: host.PIDNamespace,
 		ActionID: "CRASH-RB", ControlID: "LASA-FS-002", ResourceCategory: "sensitive_file", Operation: OpChmodFile, TargetPath: rbCrashTarget,
-		Inode: rbcSt.Ino, Device: uint64(rbcSt.Dev), UID: rbcSt.Uid, GID: rbcSt.Gid,
+		Inode: rbcSt.Ino, Device: uint64(rbcSt.Dev), FSMagic: rbcFS, MountID: rbcMid, UID: rbcSt.Uid, GID: rbcSt.Gid,
 		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
 	}
 	rbCrashBundle.BundleDigest, _ = rbCrashBundle.ComputeBundleDigest()
@@ -677,5 +762,120 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 	})
 	if err != nil || recRB.State != "rollback_verified" || recRB.Status != "rolled_back" {
 		t.Fatalf("expected crash during rollback_attempted to reconcile cleanly to rollback_verified, got err=%v rec=%+v", err, recRB)
+	}
+
+	// 23. Deterministic failure-injection tests for interruptions between EVERY rollback finalization write!
+	// 23a. Interrupt AFTER fchmod restored 0666, BEFORE bundle persistence write -> retry reconciles & blocks replay.
+	fiTargetA := filepath.Join(sandbox, "fi-a.conf")
+	_ = os.WriteFile(fiTargetA, []byte("a"), 0o666)
+	_ = unix.Chmod(fiTargetA, 0o666)
+	fiStA, fiFSA, fiMidA := statBinding(fiTargetA)
+	fiActA := validAct
+	fiActA.ID = "REM-FI-A"
+	fiActA.TargetResource = fiTargetA
+	fiActA.ExpectedInode = fiStA.Ino
+	fiActA.ExpectedDevice = uint64(fiStA.Dev)
+	fiActA.ExpectedFSType = fiFSA
+	fiActA.ExpectedMountID = fiMidA
+	fiPlanA := makePlan([]Action{fiActA})
+	fiRecsA, err := ApplyPlan(fiPlanA, ApplyOptions{
+		LocalHost: host, ApprovedDigest: fiPlanA.PlanDigest, DryRun: false, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || len(fiRecsA) != 1 {
+		t.Fatalf("apply fi-a failed: %v %+v", err, fiRecsA)
+	}
+	testHookBeforePersistBundle = func() error { return fmt.Errorf("injected crash before bundle persist") }
+	_, err = RollbackWithOptions(fiRecsA[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol})
+	testHookBeforePersistBundle = nil
+	if err == nil || !strings.Contains(err.Error(), "injected crash before bundle persist") {
+		t.Fatalf("expected injected bundle persist failure, got %v", err)
+	}
+	// Retry reconciles cleanly without failing!
+	recFIA, err := RollbackWithOptions(fiRecsA[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol})
+	if err != nil || recFIA.State != "rollback_verified" || recFIA.Status != "rolled_back" {
+		t.Fatalf("expected retry after pre-bundle crash to reconcile cleanly, got err=%v rec=%+v", err, recFIA)
+	}
+	// Replay MUST now be strictly rejected!
+	if _, err := RollbackWithOptions(fiRecsA[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol}); err == nil || !strings.Contains(err.Error(), "replay rejected") {
+		t.Fatalf("expected replay rejection after reconciled fi-a rollback, got %v", err)
+	}
+
+	// 23b. Interrupt AFTER bundle persisted as `rolled_back`, BEFORE final journal persistence (`rollback_verified`)!
+	fiTargetB := filepath.Join(sandbox, "fi-b.conf")
+	_ = os.WriteFile(fiTargetB, []byte("b"), 0o666)
+	_ = unix.Chmod(fiTargetB, 0o666)
+	fiStB, fiFSB, fiMidB := statBinding(fiTargetB)
+	fiActB := validAct
+	fiActB.ID = "REM-FI-B"
+	fiActB.TargetResource = fiTargetB
+	fiActB.ExpectedInode = fiStB.Ino
+	fiActB.ExpectedDevice = uint64(fiStB.Dev)
+	fiActB.ExpectedFSType = fiFSB
+	fiActB.ExpectedMountID = fiMidB
+	fiPlanB := makePlan([]Action{fiActB})
+	fiRecsB, err := ApplyPlan(fiPlanB, ApplyOptions{
+		LocalHost: host, ApprovedDigest: fiPlanB.PlanDigest, DryRun: false, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || len(fiRecsB) != 1 {
+		t.Fatalf("apply fi-b failed: %v %+v", err, fiRecsB)
+	}
+	testHookBeforePersistJournalFinal = func() error { return fmt.Errorf("injected crash before journal final persist") }
+	_, err = RollbackWithOptions(fiRecsB[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol})
+	testHookBeforePersistJournalFinal = nil
+	if err == nil || !strings.Contains(err.Error(), "injected crash before journal final persist") {
+		t.Fatalf("expected injected journal final persist failure, got %v", err)
+	}
+	// At this point bundle is ALREADY `rolled_back` on disk while journal is STILL `rollback_attempted`!
+	// Retry MUST reconcile idempotently without falsely rejecting as replay and without repeating mutation!
+	recFIB, err := RollbackWithOptions(fiRecsB[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol})
+	if err != nil || recFIB.State != "rollback_verified" || recFIB.Status != "rolled_back" {
+		t.Fatalf("expected retry after bundle-before-journal crash to reconcile journal cleanly, got err=%v rec=%+v", err, recFIB)
+	}
+	// Subsequent replay MUST now be strictly rejected!
+	if _, err := RollbackWithOptions(fiRecsB[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol}); err == nil || !strings.Contains(err.Error(), "replay rejected") {
+		t.Fatalf("expected replay rejection after reconciled fi-b rollback, got %v", err)
+	}
+
+	// 23c. Same interrupted finalization (bundle=rolled_back, journal=rollback_attempted), EXCEPT admin changed mode to 0600 -> MUST refuse without touching disk!
+	fiTargetC := filepath.Join(sandbox, "fi-c.conf")
+	_ = os.WriteFile(fiTargetC, []byte("c"), 0o666)
+	_ = unix.Chmod(fiTargetC, 0o666)
+	fiStC, fiFSC, fiMidC := statBinding(fiTargetC)
+	fiActC := validAct
+	fiActC.ID = "REM-FI-C"
+	fiActC.TargetResource = fiTargetC
+	fiActC.ExpectedInode = fiStC.Ino
+	fiActC.ExpectedDevice = uint64(fiStC.Dev)
+	fiActC.ExpectedFSType = fiFSC
+	fiActC.ExpectedMountID = fiMidC
+	fiPlanC := makePlan([]Action{fiActC})
+	fiRecsC, err := ApplyPlan(fiPlanC, ApplyOptions{
+		LocalHost: host, ApprovedDigest: fiPlanC.PlanDigest, DryRun: false, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil {
+		t.Fatalf("apply fi-c failed: %v", err)
+	}
+	testHookBeforePersistJournalFinal = func() error { return fmt.Errorf("injected crash before journal final persist") }
+	_, _ = RollbackWithOptions(fiRecsC[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol})
+	testHookBeforePersistJournalFinal = nil
+	_ = unix.Chmod(fiTargetC, 0o600)
+	if _, err := RollbackWithOptions(fiRecsC[0].RollbackBundle, RollbackOptions{LocalHost: host, RecoveryDir: recoveryDir, Policy: pol}); err == nil || !strings.Contains(err.Error(), "intervening_admin_change") {
+		t.Fatalf("expected intervening_admin_change refusal during interrupted finalization, got %v", err)
+	}
+	_ = unix.Lstat(fiTargetC, &fiStC)
+	if fiStC.Mode&0o7777 != 0o600 {
+		t.Fatalf("intervening admin mode 0600 was overwritten during interrupted finalization: %04o", fiStC.Mode&0o7777)
+	}
+
+	// 23d. Rollback bundle with wrong UserNamespace or PIDNamespace MUST be rejected!
+	badNS := *host
+	badNS.UserNamespace = "user:[99999]"
+	if _, err := RollbackWithOptions(fiRecsC[0].RollbackBundle, RollbackOptions{LocalHost: &badNS, RecoveryDir: recoveryDir, Policy: pol}); err == nil || !strings.Contains(err.Error(), "user namespace") {
+		t.Fatalf("expected rollback to reject user namespace mismatch, got %v", err)
+	}
+	badPID := *host
+	badPID.PIDNamespace = "pid:[99999]"
+	if _, err := RollbackWithOptions(fiRecsC[0].RollbackBundle, RollbackOptions{LocalHost: &badPID, RecoveryDir: recoveryDir, Policy: pol}); err == nil || !strings.Contains(err.Error(), "pid namespace") {
+		t.Fatalf("expected rollback to reject pid namespace mismatch, got %v", err)
 	}
 }

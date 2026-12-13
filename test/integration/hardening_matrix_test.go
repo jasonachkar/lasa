@@ -181,12 +181,12 @@ func cloneKV(in map[string]string) map[string]string {
 // incomplete-evidence scenarios end-to-end.
 func TestHardeningMatrixEightScenarios(t *testing.T) {
 	freshDB := &domain.VulnDBStatus{Available: true, Stale: false, DistroCovered: true, AdvisoryCount: 5000, AgeHours: 2, Source: "OSV"}
-	baseFiles := []domain.File{{ID: "f1", Path: "/usr/bin", Mode: 0o755, UID: 0, GID: 0, ACL: domain.NotObserved}}
+	baseFiles := []domain.File{{ID: "f1", Path: "/usr/bin", Device: 1, Inode: 100, Mode: 0o755, UID: 0, GID: 0, ACL: domain.NotObserved}}
 	obsTime := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
 
 	evalScenario := func(name, baseline, env string, kv map[string]string, states map[string]domain.State, errs map[string]string, db *domain.VulnDBStatus, vulns []domain.Vulnerability) (domain.BaselineAssessment, []domain.Finding) {
 		obs := append(makeHostObs("host1", kv, states, errs),
-			domain.Fact("f1", "file.metadata", "mode=0755 uid=0 gid=0", "/usr/bin", "filesystem", domain.Observed, obsTime),
+			domain.Fact("f1", "file.metadata", "mode=0755 uid=0 gid=0 inode=100 device=1", "/usr/bin", "filesystem", domain.Observed, obsTime),
 		)
 		snap := &domain.Snapshot{
 			Host:            domain.Host{ID: "host1", OS: "linux", Architecture: "amd64"},
@@ -196,6 +196,7 @@ func TestHardeningMatrixEightScenarios(t *testing.T) {
 			VulnDB:          db,
 			Vulnerabilities: vulns,
 			Observations:    obs,
+			Coverage:        []domain.Coverage{{Collector: "filesystem", Complete: true}},
 			Processes:       []domain.Process{{ID: "p1", PID: 100, Name: "sshd"}},
 			Sockets:         []domain.Socket{{ID: "s1", State: "LISTEN", Address: "0.0.0.0", Port: 22, Owners: []string{"p1"}}},
 		}

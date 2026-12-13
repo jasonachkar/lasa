@@ -65,7 +65,7 @@ func remediateCommand() *cobra.Command {
 		Use:     "remediate",
 		Short:   "Simulate counterfactual remediation impact or run explicitly authorized low-risk remediation",
 		Long:    "Analyze a saved LASA JSON report offline to generate typed counterfactual remediation plans, verify post-remediation snapshots, or apply/rollback explicitly approved low-risk reversible operations. Ordinary scanning remains strictly read-only.",
-		Example: "  lasa remediate --input scan.json\n  lasa remediate plan --input scan.json --output plan.json\n  lasa remediate apply --plan plan.json --dry-run\n  lasa remediate verify --before old.json --after new.json",
+		Example: "  lasa remediate --input scan.json\n  lasa remediate plan --input scan.json --output plan.json\n  lasa remediate apply --plan plan.json --dry-run\n  lasa remediate verify --plan plan.json --before old.json --after new.json\n  lasa remediate verify --before old.json --after new.json --control LASA-FS-004",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if strings.TrimSpace(input) == "" {
@@ -130,20 +130,8 @@ func remediateCommand() *cobra.Command {
 			if err != nil {
 				return failure("REMEDIATION_REJECTED", "validate_plan", applyPlanPath, err)
 			}
-			recs, err := remediation.ApplyPlan(plan, opts)
-			// Always preserve partial execution records even when a later action fails!
-			if len(recs) > 0 {
-				if raw, merr := json.MarshalIndent(recs, "", "  "); merr == nil {
-					_ = write(c, raw, applyOut)
-				}
-			}
-			if err != nil {
-				return failure("REMEDIATION_FAILED", "apply", applyPlanPath, err)
-			}
-			if len(recs) == 0 {
-				return write(c, []byte("[]\n"), applyOut)
-			}
-			return nil
+			recs, applyErr := remediation.ApplyPlan(plan, opts)
+			return reportApplyOutcome(func(data []byte) error { return write(c, data, applyOut) }, recs, applyErr, applyPlanPath, applyOut, recoveryDir)
 		},
 	}
 	applyCmd.Flags().StringVar(&applyPlanPath, "plan", "", "path to lasa.remediation-plan/v1 JSON plan")
@@ -154,12 +142,22 @@ func remediateCommand() *cobra.Command {
 	_ = applyCmd.MarkFlagRequired("plan")
 
 	// Subcommand: lasa remediate verify
-	var beforePath, afterPath, controlID, verifyOut string
+	var beforePath, afterPath, verifyPlanPath, verifyActionID, controlID, verifyOut string
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Verify remediation outcomes between before and after snapshots (read-only)",
-		Args:  cobra.NoArgs,
+		Short: "Verify exact plan actions or aggregate controls between before and after snapshots (read-only)",
+		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to verify each approved action's exact scoped target_resource_id (resource-specific verification), or omit --plan to run aggregate control-level verification.",
+		Example: "  lasa remediate verify --plan plan.json --before before.json --after after.json\n" +
+			"  lasa remediate verify --plan plan.json --action REM-DIR-1234abcd --before before.json --after after.json\n" +
+			"  lasa remediate verify --before before.json --after after.json --control LASA-FS-004",
+		Args: cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if verifyPlanPath != "" && controlID != "" {
+				return failure("CONFIG_INVALID", "validate", "--control", fmt.Errorf("--plan (exact resource-action verification) and --control (aggregate control verification) cannot be combined; use --action with --plan"))
+			}
+			if verifyActionID != "" && verifyPlanPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--action", fmt.Errorf("--action requires --plan"))
+			}
 			before, err := readReport(c, beforePath)
 			if err != nil {
 				return err
@@ -168,8 +166,18 @@ func remediateCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var results []remediation.VerificationResult
-			if controlID != "" {
+			results := make([]remediation.VerificationResult, 0)
+			if verifyPlanPath != "" {
+				plan, perr := remediation.LoadPlanForVerify(verifyPlanPath)
+				if perr != nil {
+					return failure("REMEDIATION_REJECTED", "load_plan", verifyPlanPath, perr)
+				}
+				planResults, verr := remediation.VerifyPlan(&before, &after, plan, verifyActionID)
+				if verr != nil {
+					return failure("CONFIG_INVALID", "verify_plan", verifyActionID, verr)
+				}
+				results = append(results, planResults...)
+			} else if controlID != "" {
 				results = append(results, remediation.Verify(&before, &after, remediation.Action{
 					ID: "VERIFY-" + controlID, ControlID: controlID, TargetResource: controlID,
 				}))
@@ -186,12 +194,14 @@ func remediateCommand() *cobra.Command {
 			if merr != nil {
 				return merr
 			}
-			return write(c, raw, verifyOut)
+			return write(c, append(raw, '\n'), verifyOut)
 		},
 	}
+	verifyCmd.Flags().StringVar(&verifyPlanPath, "plan", "", "approved lasa.remediation-plan/v1 JSON plan for exact resource-specific verification")
+	verifyCmd.Flags().StringVar(&verifyActionID, "action", "", "optional specific action ID inside --plan to verify")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
-	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID to verify")
+	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for aggregate control-level verification (without --plan)")
 	verifyCmd.Flags().StringVar(&verifyOut, "output", "", "private atomic JSON destination")
 	_ = verifyCmd.MarkFlagRequired("before")
 	_ = verifyCmd.MarkFlagRequired("after")
@@ -209,9 +219,12 @@ func remediateCommand() *cobra.Command {
 			}
 			raw, merr := json.MarshalIndent(rec, "", "  ")
 			if merr != nil {
-				return merr
+				return failure("ROLLBACK_OUTPUT_FAILED", "marshal_output", rbOut, fmt.Errorf("rollback SUCCEEDED on disk (do NOT repeat rollback); failed to encode output: %w; bundle=%s journal=%s", merr, rec.RollbackBundle, rec.JournalPath))
 			}
-			return write(c, raw, rbOut)
+			if werr := write(c, append(raw, '\n'), rbOut); werr != nil {
+				return failure("ROLLBACK_OUTPUT_FAILED", "write_output", rbOut, fmt.Errorf("rollback SUCCEEDED on disk (do NOT repeat rollback); failed to write output: %w; bundle=%s journal=%s", werr, rec.RollbackBundle, rec.JournalPath))
+			}
+			return nil
 		},
 	}
 	rbCmd.Flags().StringVar(&bundlePath, "bundle", "", "path to lasa.remediation-rollback/v1 JSON bundle")
@@ -220,6 +233,63 @@ func remediateCommand() *cobra.Command {
 
 	c.AddCommand(planCmd, simCmd, applyCmd, verifyCmd, rbCmd)
 	return c
+}
+
+func reportApplyOutcome(writeFn func([]byte) error, recs []remediation.ExecutionRecord, applyErr error, planPath, outPath, recoveryDir string) error {
+	var outErr error
+	if len(recs) == 0 {
+		outErr = writeFn([]byte("[]\n"))
+	} else {
+		raw, merr := json.MarshalIndent(recs, "", "  ")
+		if merr != nil {
+			outErr = fmt.Errorf("marshal execution records: %w", merr)
+		} else {
+			outErr = writeFn(append(raw, '\n'))
+		}
+	}
+	recoverySummary := summarizeRecoveryArtifacts(recs, recoveryDir)
+	mutatedOnDisk := false
+	for _, r := range recs {
+		if !r.DryRun && (r.State == "mutation_verified" || r.Status == "applied_verified" || r.State == "recovery_required" || r.RollbackBundle != "") {
+			mutatedOnDisk = true
+			break
+		}
+	}
+	if applyErr != nil {
+		if outErr != nil {
+			return failure("REMEDIATION_FAILED", "apply", planPath, fmt.Errorf("%w; additionally failed to write execution records (%v); inspect durable recovery records: %s", applyErr, outErr, recoverySummary))
+		}
+		return failure("REMEDIATION_FAILED", "apply", planPath, applyErr)
+	}
+	if outErr != nil {
+		if mutatedOnDisk {
+			return failure("REMEDIATION_OUTPUT_FAILED", "write_output", outPath, fmt.Errorf("remediation mutation SUCCEEDED on disk (do NOT repeat apply); failed to write output: %w; inspect durable recovery records: %s", outErr, recoverySummary))
+		}
+		return failure("REMEDIATION_OUTPUT_FAILED", "write_output", outPath, fmt.Errorf("remediation execution completed but failed to write output: %w", outErr))
+	}
+	return nil
+}
+
+func summarizeRecoveryArtifacts(recs []remediation.ExecutionRecord, recoveryDir string) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, r := range recs {
+		if r.JournalPath != "" && !seen["journal="+r.JournalPath] {
+			seen["journal="+r.JournalPath] = true
+			parts = append(parts, "journal="+r.JournalPath)
+		}
+		if r.RollbackBundle != "" && !seen["bundle="+r.RollbackBundle] {
+			seen["bundle="+r.RollbackBundle] = true
+			parts = append(parts, "bundle="+r.RollbackBundle)
+		}
+	}
+	if len(parts) == 0 && strings.TrimSpace(recoveryDir) != "" {
+		parts = append(parts, "recovery_dir="+recoveryDir)
+	}
+	if len(parts) == 0 {
+		return "(none)"
+	}
+	return strings.Join(parts, ", ")
 }
 
 func policyCommand() *cobra.Command {

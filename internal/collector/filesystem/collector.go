@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -54,6 +55,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	seen := map[string]bool{}
 	at := time.Now().UTC()
+	procFS := linux.FS{Root: "/proc", Limit: 4096}
+	selfPID := strconv.Itoa(os.Getpid())
+	selfMountNS, _ := procFS.Readlink(selfPID + "/ns/mnt")
 
 	// Check sticky bit on conventional world-writable temporary directories (/tmp, /var/tmp, /dev/shm)
 	missingSticky := []string{}
@@ -151,15 +155,26 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			b.Coverage.Unsupported++
 			continue
 		}
-		f := domain.File{ID: domain.Hash(c.HostID, it.path), Path: it.path, Inode: st.Ino, Device: uint64(st.Dev), Mode: st.Mode, UID: st.Uid, GID: st.Gid, ACL: domain.Unknown, ReadOnly: domain.Unknown, Kind: kind(it.path, st.Mode)}
+		f := domain.File{ID: domain.Hash(c.HostID, it.path), Path: it.path, Inode: st.Ino, Device: uint64(st.Dev), Mode: st.Mode, UID: st.Uid, GID: st.Gid, ACL: domain.Unknown, ReadOnly: domain.Unknown, MountNamespace: selfMountNS, Kind: kind(it.path, st.Mode)}
 		var mountStat unix.Statfs_t
 		if e := unix.Fstatfs(int(h.Fd()), &mountStat); e != nil {
 			b.Diagnostics = append(b.Diagnostics, diagnostics.New("filesystem", "statfs", it.path, e))
 			b.Coverage.Inconclusive++
 		} else {
+			f.FSType = int64(mountStat.Type)
 			f.ReadOnly = domain.NotObserved
 			if mountStat.Flags&unix.ST_RDONLY != 0 {
 				f.ReadOnly = domain.Observed
+			}
+		}
+		if fdInfo, ferr := procFS.Read(fmt.Sprintf("%s/fdinfo/%d", selfPID, h.Fd())); ferr == nil {
+			for _, line := range strings.Split(string(fdInfo), "\n") {
+				if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+					if mid, perr := strconv.ParseUint(strings.TrimSpace(v), 10, 64); perr == nil && mid > 0 {
+						f.MountID = mid
+					}
+					break
+				}
 			}
 		}
 

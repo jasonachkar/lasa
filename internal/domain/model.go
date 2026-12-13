@@ -106,6 +106,7 @@ type Host struct {
 	PIDNamespace     string `json:"pid_namespace"`
 	UserNamespace    string `json:"user_namespace"`
 	NetworkNamespace string `json:"network_namespace"`
+	MountNamespace   string `json:"mount_namespace,omitempty"`
 }
 type Credentials struct {
 	UID    [4]uint32 `json:"uid"`
@@ -192,6 +193,8 @@ type File struct {
 	Immutable      bool       `json:"immutable,omitempty"`
 	AppendOnly     bool       `json:"append_only,omitempty"`
 	MountNamespace string     `json:"mount_namespace,omitempty"`
+	FSType         int64      `json:"fs_type,omitempty"`
+	MountID        uint64     `json:"mount_id,omitempty"`
 	Kind           string     `json:"kind"`
 }
 type Service struct {
