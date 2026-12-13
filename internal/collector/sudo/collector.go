@@ -64,6 +64,10 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, value, source, "sudo", state, at))
 	}
 
+	// Collect alternative privilege brokers (doas, Polkit, D-Bus, root-equivalent groups)
+	// even if /etc/sudoers is absent or unreadable.
+	c.collectPrivilegeExtensions(&b, statFn, at)
+
 	b.Coverage.Attempted++
 	mode, uid, _, statErr := statFn("/etc/sudoers")
 	if statErr != nil {

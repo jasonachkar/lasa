@@ -10,7 +10,11 @@ import (
 	"syscall"
 
 	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/collector/anomalies"
 	"github.com/jasonachkar/lasa/internal/collector/auth"
+	"github.com/jasonachkar/lasa/internal/collector/cloud"
+	"github.com/jasonachkar/lasa/internal/collector/credentials"
+	"github.com/jasonachkar/lasa/internal/collector/desktop"
 	sensor "github.com/jasonachkar/lasa/internal/collector/ebpf"
 	"github.com/jasonachkar/lasa/internal/collector/filesystem"
 	"github.com/jasonachkar/lasa/internal/collector/firewall"
@@ -27,6 +31,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/collector/ssh"
 	"github.com/jasonachkar/lasa/internal/collector/storage"
 	"github.com/jasonachkar/lasa/internal/collector/sudo"
+	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/diagnostics"
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -40,6 +45,9 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 	}
 	if e := c.Validate(); e != nil {
 		return Engine{}, e
+	}
+	if c.OfflineRoot != "" {
+		return OfflineRootEngine(c, pack)
 	}
 	if c.Profile == "deep" && os.Geteuid() != 0 {
 		return Engine{}, fmt.Errorf("PERMISSION_DENIED: deep profile requires an explicitly authorized effective UID 0; scanner does not elevate")
@@ -80,6 +88,8 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			sudo.Collector{Root: root, HostID: host.ID},
 			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID},
 			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
+			credentials.Collector{Root: root, RootPath: "/", HostID: host.ID},
+			cloud.Collector{Root: root, Sys: sys, HostID: host.ID},
 			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
 		}
 		if c.Profile == "sensor" {
@@ -99,6 +109,43 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			filesystem.Collector{Config: c, HostID: host.ID},
 			firewall.Collector{Root: root, Proc: proc, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
 			mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
+			workloads.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
+			desktop.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
+			anomalies.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
+		}
+	}}
+	return e, nil
+}
+
+// OfflineRootEngine builds a strictly read-only, non-executing scan engine
+// scoped to an offline Linux rootfs directory (e.g., extracted container image
+// or mounted VM disk). Live /proc, /sys, and Netlink probes are intentionally
+// omitted so runtime-only controls honestly remain UNKNOWN.
+func OfflineRootEngine(c config.Config, pack []rules.Rule) (Engine, error) {
+	root := linux.FS{Root: c.OfflineRoot, Limit: c.MaxRead}
+	pkgRoot := linux.FS{Root: c.OfflineRoot, Limit: 16 << 20}
+	host := domain.Host{
+		ID:           domain.Hash("lasa.offline-root/v1", c.OfflineRoot),
+		OS:           "linux",
+		Architecture: runtime.GOARCH,
+		Scope:        "Offline rootfs scan (" + c.OfflineRoot + "): static configuration, packages, integrity, credentials, and workloads only; live kernel/process/netlink state not assessed.",
+	}
+	e := Engine{Host: host, Rules: pack, AssessControls: true}
+	e.Stages = []Stage{func(*domain.Snapshot) []collector.Collector {
+		return []collector.Collector{
+			auth.Collector{Root: root, HostID: host.ID},
+			sudo.Collector{Root: root, HostID: host.ID},
+			ssh.Collector{Root: root, HostID: host.ID},
+			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: c.OfflineRoot, HostID: host.ID},
+			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: c.OfflineRoot, BaselinePath: c.IntegrityBaseline, HostID: host.ID},
+			services.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
+			logging.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
+			storage.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
+			credentials.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
+			workloads.Collector{Root: root, HostID: host.ID},
+			cloud.Collector{Root: root, HostID: host.ID},
+			desktop.Collector{Root: root, HostID: host.ID},
+			anomalies.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
 		}
 	}}
 	return e, nil

@@ -58,18 +58,21 @@ func (d Diagnostic) Error() string {
 }
 
 type Observation struct {
-	ID        string    `json:"id"`
-	Subject   string    `json:"subject"`
-	Key       string    `json:"key"`
-	Value     string    `json:"value,omitempty"`
-	State     State     `json:"state"`
-	Source    string    `json:"source"`
-	Collector string    `json:"collector"`
-	At        time.Time `json:"at"`
-	Derived   bool      `json:"derived"`
-	Redacted  bool      `json:"redacted"`
-	ErrorCode string    `json:"error_code,omitempty"`
-	Evidence  []string  `json:"evidence,omitempty"`
+	ID         string         `json:"id"`
+	Subject    string         `json:"subject"`
+	Key        string         `json:"key"`
+	Value      string         `json:"value,omitempty"`
+	State      State          `json:"state"`
+	Source     string         `json:"source"`
+	Collector  string         `json:"collector"`
+	At         time.Time      `json:"at"`
+	Derived    bool           `json:"derived"`
+	Redacted   bool           `json:"redacted"`
+	ErrorCode  string         `json:"error_code,omitempty"`
+	ReasonCode ReasonCode     `json:"reason_code,omitempty"`
+	Assurance  AssuranceLevel `json:"assurance,omitempty"`
+	Namespace  string         `json:"namespace,omitempty"`
+	Evidence   []string       `json:"evidence,omitempty"`
 }
 type Coverage struct {
 	Collector    string    `json:"collector"`

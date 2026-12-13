@@ -4,5 +4,6 @@ FROM scratch
 ARG LASA_BINARY=bin/lasa
 COPY --chmod=0755 ${LASA_BINARY} /lasa
 USER 65532:65532
+HEALTHCHECK NONE
 ENTRYPOINT ["/lasa"]
 CMD ["scan", "--profile", "container", "--format", "json"]

@@ -10,14 +10,41 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-const maxChainTraversalDepth = 16
+const (
+	maxChainTraversalDepth = 16
+	maxEvalSteps           = 4096
+)
+
+func chainKey(backend, netNS string, fam Family, table, name string) string {
+	return backend + "|" + netNS + "|" + string(fam) + "|" + table + "|" + name
+}
 
 // EvaluatePolicy performs conservative, evidence-backed reasoning over live
-// kernel rulesets (nftables and legacy IPv4/IPv6 iptables), separates
-// persistent configuration from runtime enforcement, correlates listening
-// sockets with live rules, and identifies semantic runtime-vs-persistent drift.
+// kernel rulesets for a single scanner network namespace. Listeners belonging
+// to any other network namespace are NEVER evaluated against this namespace's
+// ruleset and are explicitly marked unknown.
 func EvaluatePolicy(netNS string, nft, legacyV4, legacyV6 Ruleset, persist PersistentConfig, sockets []domain.Socket, procs []domain.Process) PolicyAssessment {
-	pa := PolicyAssessment{NetNS: netNS}
+	byNS := map[string]NamespaceRulesets{
+		netNS: {
+			NetNS:    netNS,
+			NFT:      nft,
+			LegacyV4: legacyV4,
+			LegacyV6: legacyV6,
+		},
+	}
+	return EvaluatePolicyMultiNS(netNS, byNS, persist, sockets, procs)
+}
+
+// EvaluatePolicyMultiNS evaluates firewall posture across one or more explicitly
+// inspected network namespaces, strictly correlating each listening socket ONLY
+// against firewall evidence belonging to that socket's exact network namespace.
+func EvaluatePolicyMultiNS(scannerNS string, byNS map[string]NamespaceRulesets, persist PersistentConfig, sockets []domain.Socket, procs []domain.Process) PolicyAssessment {
+	primary := byNS[scannerNS]
+	nft, legacyV4, legacyV6 := primary.NFT, primary.LegacyV4, primary.LegacyV6
+	pa := PolicyAssessment{
+		NetNS:             scannerNS,
+		NamespacePostures: make(map[string]NamespacePosture, len(byNS)),
+	}
 
 	if nft.Present {
 		pa.Backends = append(pa.Backends, nft.Backend)
@@ -29,30 +56,48 @@ func EvaluatePolicy(netNS string, nft, legacyV4, legacyV6 Ruleset, persist Persi
 		pa.Backends = append(pa.Backends, legacyV6.Backend)
 	}
 
-	// Build active table lookup (skip dormant nftables tables!)
-	dormant := map[string]bool{}
-	for _, t := range nft.Tables {
-		if t.Dormant {
-			dormant[string(t.Family)+"|"+t.Name] = true
+	dormantByNS := make(map[string]map[string]bool, len(byNS))
+	for ns, rs := range byNS {
+		dormant := map[string]bool{}
+		for _, t := range rs.NFT.Tables {
+			if t.Dormant {
+				dormant[string(t.Family)+"|"+t.Name] = true
+			}
+		}
+		dormantByNS[ns] = dormant
+		v4 := evaluateFamily("ipv4", ns, rs.NFT, rs.LegacyV4, dormant)
+		v6 := evaluateFamily("ipv6", ns, rs.NFT, rs.LegacyV6, dormant)
+		pa.NamespacePostures[ns] = NamespacePosture{
+			NetNS:         ns,
+			IPv4:          v4,
+			IPv6:          v6,
+			RuntimeActive: v4.ActiveFiltering || v6.ActiveFiltering,
+			DualStackDeny: v4.Complete && v4.DefaultInputDeny && !v4.BroadAcceptOverride &&
+				v6.Complete && v6.DefaultInputDeny && !v6.BroadAcceptOverride,
 		}
 	}
 
-	pa.IPv4 = evaluateFamily("ipv4", nft, legacyV4, dormant)
-	pa.IPv6 = evaluateFamily("ipv6", nft, legacyV6, dormant)
+	if primaryPosture, ok := pa.NamespacePostures[scannerNS]; ok {
+		pa.IPv4 = primaryPosture.IPv4
+		pa.IPv6 = primaryPosture.IPv6
+	}
 
 	pa.RuntimeKnown = pa.IPv4.RuntimeObserved || pa.IPv6.RuntimeObserved
 	pa.RuntimeActive = pa.IPv4.ActiveFiltering || pa.IPv6.ActiveFiltering
 	pa.DualStackDeny = pa.IPv4.Complete && pa.IPv4.DefaultInputDeny && !pa.IPv4.BroadAcceptOverride &&
 		pa.IPv6.Complete && pa.IPv6.DefaultInputDeny && !pa.IPv6.BroadAcceptOverride
 
-	// Correlate observed listening sockets with live kernel chains
-	pa.Listeners = correlateListeners(nft, legacyV4, legacyV6, dormant, pa.IPv4, pa.IPv6, sockets, procs)
+	// Correlate observed listening sockets STRICTLY within their own network namespace
+	pa.Listeners, pa.UnassessedNamespaceCount = correlateListenersMultiNS(scannerNS, byNS, dormantByNS, pa.NamespacePostures, sockets, procs)
 
 	// Detect runtime vs persistent configuration drift
 	pa.Drift = detectDrift(pa.IPv4, pa.IPv6, persist)
 
-	if netNS != "" {
-		pa.Limitations = append(pa.Limitations, "Firewall assessment is scoped strictly to network namespace "+netNS+"; other container or host namespaces are not inspected.")
+	if scannerNS != "" {
+		pa.Limitations = append(pa.Limitations, "Firewall assessment is scoped strictly to network namespace "+scannerNS+"; listeners in other network namespaces are marked unknown rather than reusing cross-namespace evidence.")
+	}
+	if pa.UnassessedNamespaceCount > 0 {
+		pa.Limitations = append(pa.Limitations, fmt.Sprintf("%d listening socket(s) belong to unassessed network namespace(s) and were conservatively marked unknown.", pa.UnassessedNamespaceCount))
 	}
 	if nft.PermissionDenied || legacyV4.PermissionDenied || legacyV6.PermissionDenied {
 		pa.Limitations = append(pa.Limitations, "Live kernel firewall ruleset inspection requires CAP_NET_ADMIN / root; configuration files alone cannot confirm runtime filtering.")
@@ -67,12 +112,9 @@ func EvaluatePolicy(netNS string, nft, legacyV4, legacyV6 Ruleset, persist Persi
 	return pa
 }
 
-func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) FamilyPosture {
+func evaluateFamily(fam, netNS string, nft, legacy Ruleset, dormant map[string]bool) FamilyPosture {
 	fp := FamilyPosture{Family: fam}
 
-	// Determine whether kernel visibility for this IP family is complete:
-	// - nftables must have completed (or be unsupported in kernel while legacy succeeded)
-	// - legacy iptables for this family must have completed (either absent or fully dumped)
 	nftOK := nft.Complete
 	nftMissingKernel := nft.UnsupportedKernel && !nft.PermissionDenied
 	legacyOK := legacy.Complete
@@ -93,7 +135,6 @@ func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) Fa
 	fp.RuntimeObserved = true
 	fp.Complete = true
 
-	// Collect all active filter base chains on HookInput applicable to this IP family
 	var inputChains []Chain
 	backends := []string{}
 	addChain := func(c Chain, backend string) {
@@ -105,6 +146,12 @@ func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) Fa
 		}
 		if fam == "ipv6" && c.Family != FamilyIP6 && c.Family != FamilyInet {
 			return
+		}
+		if c.Backend == "" {
+			c.Backend = backend
+		}
+		if c.NetNS == "" {
+			c.NetNS = netNS
 		}
 		inputChains = append(inputChains, c)
 		backends = appendUnique(backends, backend)
@@ -128,7 +175,7 @@ func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) Fa
 		if inputChains[i].Priority != inputChains[j].Priority {
 			return inputChains[i].Priority < inputChains[j].Priority
 		}
-		return inputChains[i].Table+inputChains[i].Name < inputChains[j].Table+inputChains[j].Name
+		return inputChains[i].Backend+inputChains[i].Table+inputChains[i].Name < inputChains[j].Backend+inputChains[j].Table+inputChains[j].Name
 	})
 
 	fp.BaseInputChains = len(inputChains)
@@ -145,27 +192,34 @@ func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) Fa
 		return fp
 	}
 
-	// Build chain lookup for jump/goto traversal
+	// Backend+namespace-scoped chain map so native nftables and legacy iptables never collide.
 	chainMap := map[string]Chain{}
 	for _, c := range nft.Chains {
-		chainMap[string(c.Family)+"|"+c.Table+"|"+c.Name] = c
+		if c.Backend == "" {
+			c.Backend = nft.Backend
+		}
+		if c.NetNS == "" {
+			c.NetNS = netNS
+		}
+		chainMap[chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)] = c
 	}
 	for _, c := range legacy.Chains {
-		chainMap[string(c.Family)+"|"+c.Table+"|"+c.Name] = c
+		if c.Backend == "" {
+			c.Backend = legacy.Backend
+		}
+		if c.NetNS == "" {
+			c.NetNS = netNS
+		}
+		chainMap[chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)] = c
 	}
 
-	// In Netfilter, a packet passes HookInput ONLY if EVERY base chain accepts it.
-	// Thus, if ANY complete input filter base chain enforces default-deny (via
-	// PolicyDrop or a terminal unconditional drop/reject rule) WITHOUT an earlier
-	// broad unconditional accept rule overriding it, input is default-deny!
-	// However, if a base chain has unsupported expressions BEFORE a drop, we
-	// remain conservative and do NOT claim confirmed protection from that chain.
 	anyActive := false
 	anyConfirmedDeny := false
 	anyBroadOverride := false
 
 	for _, c := range inputChains {
-		chainActive, chainDeny, broadOverride, unsup := inspectInputChain(c, chainMap, 0, map[string]bool{})
+		steps := 0
+		chainActive, chainDeny, broadOverride, unsup := inspectInputChain(c, chainMap, 0, &steps, map[string]bool{})
 		fp.UnsupportedExprCount += unsup
 		if chainActive {
 			anyActive = true
@@ -200,11 +254,11 @@ func evaluateFamily(fam string, nft, legacy Ruleset, dormant map[string]bool) Fa
 	return fp
 }
 
-func inspectInputChain(c Chain, chainMap map[string]Chain, depth int, visiting map[string]bool) (active, deny, broadAccept bool, unsup int) {
-	if depth > maxChainTraversalDepth {
+func inspectInputChain(c Chain, chainMap map[string]Chain, depth int, steps *int, visiting map[string]bool) (active, deny, broadAccept bool, unsup int) {
+	if depth > maxChainTraversalDepth || *steps >= maxEvalSteps {
 		return false, false, false, 1
 	}
-	key := string(c.Family) + "|" + c.Table + "|" + c.Name
+	key := chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)
 	if visiting[key] {
 		return false, false, false, 1
 	}
@@ -216,6 +270,10 @@ func inspectInputChain(c Chain, chainMap map[string]Chain, depth int, visiting m
 	sawUnsupportedBeforeVerdict := false
 
 	for _, r := range c.Rules {
+		*steps++
+		if *steps > maxEvalSteps {
+			return hasRestrictiveRule, false, broadAccept, unsup + 1
+		}
 		if r.HasUnsupportedExpr {
 			unsup++
 			sawUnsupportedBeforeVerdict = true
@@ -232,12 +290,14 @@ func inspectInputChain(c Chain, chainMap map[string]Chain, depth int, visiting m
 				broadAccept = true
 				break
 			}
-			// Scoped accept rule (e.g. loopback, ct established, specific port)
 			hasRestrictiveRule = true
 		}
+		if r.Verdict == VerdictReturn && len(r.Matches) == 0 && !r.HasUnsupportedExpr {
+			break
+		}
 		if (r.Verdict == VerdictJump || r.Verdict == VerdictGoto) && r.TargetChain != "" {
-			if target, ok := chainMap[string(c.Family)+"|"+c.Table+"|"+r.TargetChain]; ok {
-				sa, sd, sb, su := inspectInputChain(target, chainMap, depth+1, visiting)
+			if target, ok := chainMap[chainKey(c.Backend, c.NetNS, c.Family, c.Table, r.TargetChain)]; ok {
+				sa, sd, sb, su := inspectInputChain(target, chainMap, depth+1, steps, visiting)
 				unsup += su
 				if sa {
 					hasRestrictiveRule = true
@@ -250,23 +310,21 @@ func inspectInputChain(c Chain, chainMap map[string]Chain, depth int, visiting m
 					sawUnconditionalDrop = true
 					break
 				}
+				if r.Verdict == VerdictGoto && len(r.Matches) == 0 && !r.HasUnsupportedExpr {
+					break
+				}
 			}
 		}
 	}
 
 	effectiveDrop := (c.Policy == PolicyDrop || sawUnconditionalDrop) && !broadAccept
 	if effectiveDrop && sawUnsupportedBeforeVerdict && c.Policy == PolicyDrop {
-		// Conservative: if an unsupported expression appeared in an accept rule before policy drop,
-		// we know the chain is active filtering, but cannot claim guaranteed default-deny for all traffic.
 		return true, false, false, unsup
 	}
 	active = hasRestrictiveRule || c.Policy == PolicyDrop
 	return active, effectiveDrop, broadAccept, unsup
 }
 
-// isBroadUnconditionalAccept returns true if a rule unconditionally accepts
-// inbound non-loopback traffic (for example, `accept` with zero match conditions
-// or matching only `iifname != lo`).
 func isBroadUnconditionalAccept(r Rule) bool {
 	if r.Verdict != VerdictAccept || r.HasUnsupportedExpr {
 		return false
@@ -274,30 +332,67 @@ func isBroadUnconditionalAccept(r Rule) bool {
 	if len(r.Matches) == 0 {
 		return true
 	}
-	// Only match is `iifname != lo` -> accepts all external interfaces!
 	if len(r.Matches) == 1 && r.Matches[0].Kind == "iifname" && r.Matches[0].Invert && len(r.Matches[0].Values) == 1 && r.Matches[0].Values[0] == "lo" {
 		return true
 	}
 	return false
 }
 
-func correlateListeners(nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool, v4, v6 FamilyPosture, sockets []domain.Socket, procs []domain.Process) []ListenerExposure {
+func correlateListenersMultiNS(
+	scannerNS string,
+	byNS map[string]NamespaceRulesets,
+	dormantByNS map[string]map[string]bool,
+	postures map[string]NamespacePosture,
+	sockets []domain.Socket,
+	procs []domain.Process,
+) ([]ListenerExposure, int) {
 	procByID := make(map[string]domain.Process, len(procs))
 	for _, p := range procs {
 		procByID[p.ID] = p
 	}
-	chainMap := map[string]Chain{}
-	for _, c := range nft.Chains {
-		chainMap[string(c.Family)+"|"+c.Table+"|"+c.Name] = c
-	}
-	for _, c := range legacyV4.Chains {
-		chainMap[string(c.Family)+"|"+c.Table+"|"+c.Name] = c
-	}
-	for _, c := range legacyV6.Chains {
-		chainMap[string(c.Family)+"|"+c.Table+"|"+c.Name] = c
+
+	chainMapByNS := make(map[string]map[string]Chain, len(byNS))
+	setMapByNS := make(map[string]map[string]Set, len(byNS))
+	for ns, rs := range byNS {
+		cm := map[string]Chain{}
+		for _, c := range rs.NFT.Chains {
+			if c.Backend == "" {
+				c.Backend = rs.NFT.Backend
+			}
+			if c.NetNS == "" {
+				c.NetNS = ns
+			}
+			cm[chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)] = c
+		}
+		for _, c := range rs.LegacyV4.Chains {
+			if c.Backend == "" {
+				c.Backend = rs.LegacyV4.Backend
+			}
+			if c.NetNS == "" {
+				c.NetNS = ns
+			}
+			cm[chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)] = c
+		}
+		for _, c := range rs.LegacyV6.Chains {
+			if c.Backend == "" {
+				c.Backend = rs.LegacyV6.Backend
+			}
+			if c.NetNS == "" {
+				c.NetNS = ns
+			}
+			cm[chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)] = c
+		}
+		chainMapByNS[ns] = cm
+
+		sm := map[string]Set{}
+		for _, st := range rs.NFT.Sets {
+			sm[string(st.Family)+"|"+st.Table+"|"+st.Name] = st
+		}
+		setMapByNS[ns] = sm
 	}
 
 	var out []ListenerExposure
+	unassessedNS := 0
 	for _, s := range sockets {
 		st := strings.ToLower(s.State)
 		if (st != "listening" && st != "listen" && st != "bound") || s.Port == 0 {
@@ -318,17 +413,20 @@ func correlateListeners(nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool
 		}
 		pname := ""
 		pid := 0
+		sockNS := s.Namespace
 		if len(s.Owners) > 0 {
 			if p, ok := procByID[s.Owners[0]]; ok {
 				pname = p.Name
 				pid = p.PID
+				if sockNS == "" {
+					sockNS = p.Namespaces["net"]
+				}
 			}
 		}
 
-		// Loopback-only listeners are always locally_bound
 		if isLoopbackAddr(s.Address) {
 			out = append(out, ListenerExposure{
-				Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
+				NetNS: sockNS, Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
 				ProcessName: pname, PID: pid,
 				Classification: "locally_bound",
 				Reason:         "socket binds only to loopback interface",
@@ -336,13 +434,32 @@ func correlateListeners(nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool
 			continue
 		}
 
-		posture := v4
+		// STRICT NAMESPACE ISOLATION: never evaluate a listener using firewall
+		// rules from a different network namespace.
+		lookupNS := sockNS
+		if lookupNS == "" {
+			lookupNS = scannerNS
+		}
+		nsRules, hasNS := byNS[lookupNS]
+		nsPosture, hasPosture := postures[lookupNS]
+		if !hasNS || !hasPosture {
+			unassessedNS++
+			out = append(out, ListenerExposure{
+				NetNS: sockNS, Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
+				ProcessName: pname, PID: pid,
+				Classification: "unknown",
+				Reason:         fmt.Sprintf("socket belongs to unassessed network namespace %s (scanner inspected %s); cross-namespace firewall reuse is forbidden", sockNS, scannerNS),
+			})
+			continue
+		}
+
+		posture := nsPosture.IPv4
 		if fam == "ipv6" {
-			posture = v6
+			posture = nsPosture.IPv6
 		}
 		if !posture.RuntimeObserved || !posture.Complete {
 			out = append(out, ListenerExposure{
-				Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
+				NetNS: lookupNS, Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
 				ProcessName: pname, PID: pid,
 				Classification: "unknown",
 				Reason:         posture.Reason,
@@ -350,19 +467,18 @@ func correlateListeners(nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool
 			continue
 		}
 
-		// Evaluate listener against all active input filter base chains for this family
-		cls, reason := evaluateListenerAcrossChains(fam, proto, s.Address, s.Port, nft, legacyV4, legacyV6, dormant, chainMap)
+		cls, reason := evaluateListenerAcrossChains(lookupNS, fam, proto, s.Address, s.Port, nsRules.NFT, nsRules.LegacyV4, nsRules.LegacyV6, dormantByNS[lookupNS], chainMapByNS[lookupNS], setMapByNS[lookupNS])
 		out = append(out, ListenerExposure{
-			Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
+			NetNS: lookupNS, Protocol: proto, Family: fam, Address: s.Address, Port: s.Port,
 			ProcessName: pname, PID: pid,
 			Classification: cls,
 			Reason:         reason,
 		})
 	}
-	return out
+	return out, unassessedNS
 }
 
-func evaluateListenerAcrossChains(fam, proto, addr string, port uint16, nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool, chainMap map[string]Chain) (string, string) {
+func evaluateListenerAcrossChains(netNS, fam, proto, addr string, port uint16, nft, legacyV4, legacyV6 Ruleset, dormant map[string]bool, chainMap map[string]Chain, setMap map[string]Set) (string, string) {
 	var chains []Chain
 	collect := func(rs Ruleset, checkDormant bool) {
 		for _, c := range rs.Chains {
@@ -378,6 +494,12 @@ func evaluateListenerAcrossChains(fam, proto, addr string, port uint16, nft, leg
 			if fam == "ipv6" && c.Family != FamilyIP6 && c.Family != FamilyInet {
 				continue
 			}
+			if c.Backend == "" {
+				c.Backend = rs.Backend
+			}
+			if c.NetNS == "" {
+				c.NetNS = netNS
+			}
 			chains = append(chains, c)
 		}
 	}
@@ -391,17 +513,17 @@ func evaluateListenerAcrossChains(fam, proto, addr string, port uint16, nft, leg
 		collect(legacyV6, false)
 	}
 	if len(chains) == 0 {
-		return "allowed_by_local_filter", fmt.Sprintf("no live %s input filter chains loaded", fam)
+		return "allowed_by_local_filter", fmt.Sprintf("no live %s input filter chains loaded in %s", fam, netNS)
 	}
 	sort.Slice(chains, func(i, j int) bool { return chains[i].Priority < chains[j].Priority })
 
 	anyConditional := false
 	anyUnknown := false
 	for _, c := range chains {
-		res, why := evalChainForPort(c, fam, proto, port, chainMap, 0, map[string]bool{})
+		steps := 0
+		res, why := evalChainForPort(c, fam, proto, port, chainMap, setMap, 0, &steps, map[string]bool{})
 		switch res {
 		case "blocked":
-			// Any base chain dropping the packet blocks inbound access
 			return "blocked_by_local_filter", why
 		case "conditional":
 			anyConditional = true
@@ -410,7 +532,7 @@ func evaluateListenerAcrossChains(fam, proto, addr string, port uint16, nft, leg
 		}
 	}
 	if anyUnknown {
-		return "unknown", "unsupported or dynamic firewall expression prevented conclusive port verdict"
+		return "unknown", "unsupported, budgeted, or dynamic firewall expression prevented conclusive port verdict"
 	}
 	if anyConditional {
 		return "conditionally_reachable", fmt.Sprintf("live %s input filter allows %s/%d only under restricted source/interface conditions", fam, proto, port)
@@ -418,11 +540,11 @@ func evaluateListenerAcrossChains(fam, proto, addr string, port uint16, nft, leg
 	return "allowed_by_local_filter", fmt.Sprintf("live %s input filter permits inbound %s/%d", fam, proto, port)
 }
 
-func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[string]Chain, depth int, visiting map[string]bool) (string, string) {
-	if depth > maxChainTraversalDepth {
-		return "unknown", "nested chain traversal depth exceeded"
+func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[string]Chain, setMap map[string]Set, depth int, steps *int, visiting map[string]bool) (string, string) {
+	if depth > maxChainTraversalDepth || *steps >= maxEvalSteps {
+		return "unknown", "nested chain traversal depth or evaluation step budget exceeded"
 	}
-	key := string(c.Family) + "|" + c.Table + "|" + c.Name
+	key := chainKey(c.Backend, c.NetNS, c.Family, c.Table, c.Name)
 	if visiting[key] {
 		return "unknown", "chain jump cycle detected"
 	}
@@ -430,10 +552,14 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 	defer delete(visiting, key)
 
 	for _, r := range c.Rules {
+		*steps++
+		if *steps > maxEvalSteps {
+			return "unknown", "firewall rule evaluation step budget exceeded"
+		}
 		if r.HasUnsupportedExpr {
 			return "unknown", fmt.Sprintf("chain %s/%s contains unsupported expression (%s)", c.Table, c.Name, strings.Join(r.UnsupportedExprs, ","))
 		}
-		matchState := ruleMatchesPort(r, fam, proto, port)
+		matchState := ruleMatchesPort(r, fam, proto, port, setMap)
 		if matchState == "no" {
 			continue
 		}
@@ -442,7 +568,6 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 			if matchState == "yes" {
 				return "blocked", fmt.Sprintf("dropped by rule in %s/%s", c.Table, c.Name)
 			}
-			// Conditional drop -> traffic not matching condition falls through
 		case VerdictAccept:
 			if matchState == "yes" {
 				return "allowed", fmt.Sprintf("accepted by rule in %s/%s", c.Table, c.Name)
@@ -450,19 +575,27 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 			if matchState == "conditional" {
 				return "conditional", fmt.Sprintf("conditionally accepted by rule in %s/%s", c.Table, c.Name)
 			}
+		case VerdictReturn:
+			if matchState == "yes" && depth > 0 {
+				return "return", ""
+			}
 		case VerdictJump, VerdictGoto:
-			if target, ok := chainMap[string(c.Family)+"|"+c.Table+"|"+r.TargetChain]; ok {
-				sub, why := evalChainForPort(target, fam, proto, port, chainMap, depth+1, visiting)
+			if target, ok := chainMap[chainKey(c.Backend, c.NetNS, c.Family, c.Table, r.TargetChain)]; ok {
+				sub, why := evalChainForPort(target, fam, proto, port, chainMap, setMap, depth+1, steps, visiting)
 				if sub == "blocked" || sub == "allowed" || sub == "conditional" || sub == "unknown" {
 					if matchState == "conditional" && sub == "allowed" {
 						return "conditional", why
 					}
-					if matchState == "yes" || r.Verdict == VerdictGoto {
-						return sub, why
-					}
+					return sub, why
+				}
+				if r.Verdict == VerdictGoto && matchState == "yes" {
+					break
 				}
 			}
 		}
+	}
+	if depth > 0 {
+		return "return", ""
 	}
 	if c.Policy == PolicyDrop {
 		return "blocked", fmt.Sprintf("blocked by default drop policy on %s/%s", c.Table, c.Name)
@@ -473,16 +606,11 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 	return "unknown", fmt.Sprintf("unknown policy on %s/%s", c.Table, c.Name)
 }
 
-// ruleMatchesPort conservatively checks if a rule matches a new inbound packet
-// to (fam, proto, port). Returns "yes" (unconditional for this proto/port),
-// "conditional" (matches proto/port but constrained by source IP, interface, or set),
-// or "no" (definitely does not match new inbound packet to this port).
-func ruleMatchesPort(r Rule, fam, proto string, port uint16) string {
+func ruleMatchesPort(r Rule, fam, proto string, port uint16, setMap map[string]Set) string {
 	conditional := false
 	for _, m := range r.Matches {
 		switch m.Kind {
 		case "ct_state":
-			// established/related-only rules do NOT match new inbound connections
 			allowsNew := false
 			for _, v := range m.Values {
 				if v == "new" {
@@ -494,7 +622,7 @@ func ruleMatchesPort(r Rule, fam, proto string, port uint16) string {
 			}
 		case "iifname":
 			if !m.Invert && len(m.Values) == 1 && m.Values[0] == "lo" {
-				return "no" // loopback-only accept does not expose external interfaces
+				return "no"
 			}
 			if !(m.Invert && len(m.Values) == 1 && m.Values[0] == "lo") {
 				conditional = true
@@ -506,7 +634,7 @@ func ruleMatchesPort(r Rule, fam, proto string, port uint16) string {
 					matched = true
 				}
 			}
-			if m.Invert {
+			if m.Op == "neq" || m.Invert {
 				matched = !matched
 			}
 			if !matched {
@@ -514,13 +642,48 @@ func ruleMatchesPort(r Rule, fam, proto string, port uint16) string {
 			}
 		case "dport":
 			if m.Op == "in_set" {
-				conditional = true
+				resolved := false
+				if len(m.Values) == 1 && setMap != nil {
+					if st, ok := setMap[string(r.Family)+"|"+r.Table+"|"+m.Values[0]]; ok && !st.Dynamic && len(st.Elements) > 0 {
+						resolved = true
+						hit := false
+						for _, elem := range st.Elements {
+							if portMatchesSpec(port, "eq", elem) {
+								hit = true
+								break
+							}
+						}
+						if m.Invert {
+							hit = !hit
+						}
+						if !hit {
+							return "no"
+						}
+					}
+				}
+				if !resolved {
+					conditional = true
+				}
+				continue
+			}
+			if m.Op == "neq" {
+				allNotEqual := true
+				for _, v := range m.Values {
+					if !portMatchesSpec(port, "neq", v) {
+						allNotEqual = false
+						break
+					}
+				}
+				if !allNotEqual {
+					return "no"
+				}
 				continue
 			}
 			matched := false
 			for _, v := range m.Values {
 				if portMatchesSpec(port, m.Op, v) {
 					matched = true
+					break
 				}
 			}
 			if m.Invert {
@@ -544,19 +707,30 @@ func ruleMatchesPort(r Rule, fam, proto string, port uint16) string {
 	return "yes"
 }
 
+// portMatchesSpec evaluates whether port satisfies (op, val), supporting exact
+// ports and inclusive lo-hi ranges across eq, neq, lt, lte, gt, and gte.
 func portMatchesSpec(port uint16, op, val string) bool {
 	if a, b, ok := strings.Cut(val, "-"); ok {
-		lo, e1 := strconv.Atoi(a)
-		hi, e2 := strconv.Atoi(b)
-		return e1 == nil && e2 == nil && int(port) >= lo && int(port) <= hi
+		lo, e1 := strconv.Atoi(strings.TrimSpace(a))
+		hi, e2 := strconv.Atoi(strings.TrimSpace(b))
+		if e1 != nil || e2 != nil || lo > hi {
+			return false
+		}
+		inRange := int(port) >= lo && int(port) <= hi
+		if op == "neq" {
+			return !inRange
+		}
+		return inRange
 	}
-	n, err := strconv.Atoi(val)
+	n, err := strconv.Atoi(strings.TrimSpace(val))
 	if err != nil {
 		return false
 	}
 	switch op {
-	case "eq", "neq":
+	case "", "eq":
 		return int(port) == n
+	case "neq":
+		return int(port) != n
 	case "lt":
 		return int(port) < n
 	case "lte":

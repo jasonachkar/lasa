@@ -260,6 +260,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Inconclusive++
 	}
 
+	c.collectStorageAndHardwareExtensions(&b, at)
+
 	return b
 }
 

@@ -66,14 +66,18 @@ for line in syscalls:
             'nlmsg_type=NFNL_SUBSYS_NFTABLES<<8|NFT_MSG_GET' in args
             or re.search(r'nlmsg_type=0xa(01|04|07|0a|0d|10)\b', args) is not None
         )
+        audit_get = (
+            'nlmsg_type=AUDIT_GET,' in args
+            or re.search(r'nlmsg_type=0x3e8\b', args) is not None
+        )
         allowed = (
             call == 'socket' and args.startswith('AF_NETLINK, SOCK_RAW')
-            and (', NETLINK_ROUTE)' in args or ', NETLINK_NETFILTER)' in args)
+            and (', NETLINK_ROUTE)' in args or ', NETLINK_NETFILTER)' in args or ', NETLINK_AUDIT)' in args)
             or netlink_fd and call in {'recvfrom', 'getsockname'}
             or netlink_fd and call == 'setsockopt' and 'SO_RCVTIMEO' in args or netlink_fd and call == 'setsockopt' and 'SO_SNDTIMEO' in args
             or netlink_fd and call == 'bind' and kernel
             or netlink_fd and call == 'sendto' and kernel
-            and ('nlmsg_type=RTM_GETLINK,' in args or 'nlmsg_type=RTM_GETADDR,' in args or nft_get)
+            and ('nlmsg_type=RTM_GETLINK,' in args or 'nlmsg_type=RTM_GETADDR,' in args or nft_get or audit_get)
         )
         if not allowed:
             sys.exit(f'Unexpected syscall: {line[:320]}')

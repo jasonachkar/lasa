@@ -64,6 +64,8 @@ func Render(s domain.Snapshot, format string) ([]byte, error) {
 		return html(s)
 	case "sarif":
 		return sarif(s)
+	case "cyclonedx":
+		return RenderCycloneDX(s)
 	default:
 		return nil, fmt.Errorf("unsupported format %q; choose terminal, json, html or sarif", format)
 	}

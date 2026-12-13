@@ -1,6 +1,6 @@
 SHELL := /bin/sh
 GO ?= go
-GO_VERSION := 1.27.4
+GO_VERSION := 1.27.5
 VERSION ?= 0.1.0-dev
 VULN_DB ?=
 FUZZTIME ?= 3s
@@ -65,6 +65,9 @@ fuzz:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseManifest$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzOpenPGPVerify$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -46,7 +47,16 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	reqOverride := map[string]bool{}
 	optOverride := map[string]bool{}
 	exclOverride := map[string]string{}
+	now := snap.Completed
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
 	if opts.Policy != nil {
+		for _, ov := range opts.Policy.Overlays {
+			for _, id := range NamedOverlayControls[strings.ToLower(strings.TrimSpace(ov))] {
+				reqOverride[id] = true
+			}
+		}
 		for _, id := range opts.Policy.Require {
 			reqOverride[strings.ToUpper(strings.TrimSpace(id))] = true
 		}
@@ -54,7 +64,12 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			optOverride[strings.ToUpper(strings.TrimSpace(id))] = true
 		}
 		for _, ex := range opts.Policy.Exclude {
-			exclOverride[strings.ToUpper(strings.TrimSpace(ex.ID))] = strings.TrimSpace(ex.Reason)
+			id := strings.ToUpper(strings.TrimSpace(ex.ID))
+			if exp, hasExp, err := ParseExpiry(ex.Expires); err == nil && hasExp && now.After(exp) {
+				// Expired exception is no longer honored!
+				continue
+			}
+			exclOverride[id] = strings.TrimSpace(ex.Reason)
 		}
 	}
 
@@ -96,6 +111,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		if exReason, excluded := exclOverride[spec.ID]; excluded {
 			res.Status = domain.ControlNotAssessed
 			res.Confidence = "high"
+			res.ReasonCode = domain.ReasonExcludedPolicy
 			res.Mandatory = false // Excluded by explicit policy; tracked in NotAssessed count, never counted as PASS.
 			res.Reason = "excluded by organizational policy: " + exReason
 			results = append(results, res)
@@ -106,6 +122,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			if ok, reason := spec.Applicable(ctx); !ok {
 				res.Status = domain.ControlNotApplicable
 				res.Confidence = "high"
+				res.ReasonCode = domain.ReasonNotApplicable
 				res.Reason = reason
 				results = append(results, res)
 				continue
@@ -122,6 +139,8 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 		res.Affected = out.Affected
 		res.Evidence = out.Evidence
+		res.Assurance = deriveControlAssurance(res, obsByID(snap.Observations))
+		res.ReasonCode = deriveControlReasonCode(res)
 		results = append(results, res)
 
 		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
@@ -143,7 +162,129 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	assessment := ComputeAssessment(effectiveName, autoDetected, results)
+	assessment.AssuranceMetrics = computeAssuranceMetrics(snap, results, obs)
 	return results, assessment, findings
+}
+
+func obsByID(list []domain.Observation) map[string]domain.Observation {
+	out := make(map[string]domain.Observation, len(list))
+	for _, o := range list {
+		if o.ID != "" {
+			out[o.ID] = o
+		}
+	}
+	return out
+}
+
+func deriveControlAssurance(r domain.ControlResult, byID map[string]domain.Observation) domain.AssuranceLevel {
+	if r.Status == domain.ControlUnknown || r.Status == domain.ControlError || r.Status == domain.ControlNotAssessed || r.Status == domain.ControlNotApplicable {
+		return domain.AssuranceNone
+	}
+	var best domain.AssuranceLevel
+	for _, eid := range r.Evidence {
+		if o, ok := byID[eid]; ok {
+			lvl := domain.ClassifyObservationAssurance(o)
+			if lvl > best {
+				best = lvl
+			}
+		}
+	}
+	if best > 0 {
+		return best
+	}
+	switch r.Domain {
+	case "kernel", "firewall", "mac":
+		return domain.AssuranceKernelEnforced
+	case "integrity", "wsl":
+		return domain.AssuranceCrossValidated
+	case "network", "services", "logging", "storage", "container":
+		return domain.AssuranceRuntimeObserved
+	default:
+		return domain.AssuranceDeclaredConfig
+	}
+}
+
+func deriveControlReasonCode(r domain.ControlResult) domain.ReasonCode {
+	if r.ReasonCode != "" {
+		return r.ReasonCode
+	}
+	if r.Status == domain.ControlPass || r.Status == domain.ControlFail {
+		return domain.ReasonOK
+	}
+	if r.Status == domain.ControlNotApplicable {
+		return domain.ReasonNotApplicable
+	}
+	low := strings.ToLower(r.Reason + " " + r.Actual)
+	switch {
+	case strings.Contains(low, "permission"), strings.Contains(low, "eacces"), strings.Contains(low, "eperm"), strings.Contains(low, "root"), strings.Contains(low, "net_admin"):
+		return domain.ReasonPermissionDenied
+	case strings.Contains(low, "unsupported"), strings.Contains(low, "berkeley"), strings.Contains(low, "ndb"):
+		return domain.ReasonUnsupportedKernel
+	case strings.Contains(low, "stale"), strings.Contains(low, "future timestamp"):
+		return domain.ReasonStaleEvidence
+	case strings.Contains(low, "budget"), strings.Contains(low, "limit"):
+		return domain.ReasonBudgetExhausted
+	case strings.Contains(low, "namespace"):
+		return domain.ReasonUnassessedNamespace
+	case strings.Contains(low, "conflict"), strings.Contains(low, "drift"):
+		return domain.ReasonConflictingEvidence
+	case strings.Contains(low, "incomplete"), strings.Contains(low, "partial"):
+		return domain.ReasonIncomplete
+	default:
+		return domain.ReasonMissingEvidence
+	}
+}
+
+func computeAssuranceMetrics(snap *domain.Snapshot, results []domain.ControlResult, obs map[string]domain.Observation) *domain.AssuranceMetrics {
+	m := &domain.AssuranceMetrics{
+		TotalControls:       len(results),
+		AssuranceBreakdown:  map[string]int{},
+		ReasonCodeBreakdown: map[string]int{},
+		OfflineMode:         true,
+	}
+	applicable := 0
+	assessed := 0
+	for _, r := range results {
+		if r.Status != domain.ControlNotApplicable {
+			applicable++
+		}
+		if r.Status == domain.ControlPass || r.Status == domain.ControlFail {
+			assessed++
+		}
+		m.AssuranceBreakdown[r.Assurance.String()]++
+		if r.ReasonCode != "" && r.ReasonCode != domain.ReasonOK {
+			m.ReasonCodeBreakdown[string(r.ReasonCode)]++
+		}
+	}
+	m.AssessedControls = assessed
+	if applicable > 0 {
+		m.CompletenessPercent = float64(assessed) * 100.0 / float64(applicable)
+	}
+	for _, c := range snap.Coverage {
+		m.CollectorsTotal++
+		if c.Complete {
+			m.CollectorsComplete++
+		}
+	}
+	if snap.Platform != nil {
+		if snap.Platform.IsHostRoot {
+			m.PrivilegeScope = "host_root"
+		} else if snap.Platform.UserNamespaceRoot {
+			m.PrivilegeScope = "userns_root"
+		} else {
+			m.PrivilegeScope = "unprivileged"
+		}
+	}
+	if snap.VulnDB != nil && snap.VulnDB.Available && !snap.VulnDB.Stale && !snap.VulnDB.FutureTimestamp && !snap.VulnDB.Partial && snap.VulnDB.DistroCovered {
+		m.VulnDBFresh = true
+	}
+	if o, ok := obs["firewall.listeners_unassessed_ns_count"]; ok && o.State == domain.Observed {
+		var n int
+		if _, err := fmt.Sscanf(o.Value, "%d", &n); err == nil {
+			m.UnassessedNamespaces = n
+		}
+	}
+	return m
 }
 
 func controlToFinding(hostID string, r domain.ControlResult, validObs map[string]bool) domain.Finding {

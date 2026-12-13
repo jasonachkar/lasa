@@ -8,27 +8,60 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 	"gopkg.in/yaml.v3"
 )
 
 // PolicyFile represents an optional organizational baseline policy loaded via
-// --baseline-file.
+// --baseline-file, supporting composable overlays and expiring exceptions.
 type PolicyFile struct {
 	APIVersion string          `yaml:"apiVersion"`
 	Name       string          `yaml:"name"`
 	Extends    string          `yaml:"extends"`
+	Overlays   []string        `yaml:"overlays,omitempty"`
 	Require    []string        `yaml:"require"`
 	Optional   []string        `yaml:"optional"`
 	Exclude    []ExcludedEntry `yaml:"exclude"`
 }
 
 // ExcludedEntry documents an explicit control exclusion with a required reason
-// so excluded controls remain visible in policy accounting and never silently PASS.
+// and optional expiry timestamp (YYYY-MM-DD or RFC3339) so excluded controls
+// remain visible in policy accounting and automatically expire.
 type ExcludedEntry struct {
-	ID     string `yaml:"id"`
-	Reason string `yaml:"reason"`
+	ID      string `yaml:"id"`
+	Reason  string `yaml:"reason"`
+	Expires string `yaml:"expires,omitempty"`
+}
+
+// NamedOverlayControls maps composable workload/environment overlays to extra
+// mandatory control IDs.
+var NamedOverlayControls = map[string][]string{
+	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-SSH-017", "LASA-SSH-018"},
+	"database":        {"LASA-WKL-002", "LASA-TLS-001", "LASA-CRED-001", "LASA-MNT-008"},
+	"ci-runner":       {"LASA-WKL-007", "LASA-SUDO-012", "LASA-CRED-002", "LASA-ELF-002"},
+	"workstation":     {"LASA-DSK-001", "LASA-MNT-008", "LASA-CRED-002"},
+	"container-host":  {"LASA-SUDO-012", "LASA-CTR-001", "LASA-CTR-002", "LASA-CTR-003", "LASA-CTR-004"},
+	"k8s-node":        {"LASA-CRED-001", "LASA-CRED-002", "LASA-KRN-021", "LASA-ELF-001"},
+	"cloud-vm":        {"LASA-CLD-001", "LASA-SSH-019", "LASA-CRED-002"},
+	"bastion":         {"LASA-SSH-017", "LASA-SSH-018", "LASA-SSH-019", "LASA-SSH-020", "LASA-LOG-008"},
+	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-BOOT-005", "LASA-MAC-006", "LASA-LOG-008"},
+}
+
+// ParseExpiry parses YYYY-MM-DD or RFC3339 expiry timestamps on ExcludedEntry.
+func ParseExpiry(raw string) (time.Time, bool, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return time.Time{}, false, nil
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return t.UTC(), true, nil
+	}
+	if t, err := time.Parse("2006-01-02", s); err == nil {
+		return t.UTC().Add(24*time.Hour - time.Second), true, nil
+	}
+	return time.Time{}, false, fmt.Errorf("invalid expiry %q (use YYYY-MM-DD or RFC3339)", raw)
 }
 
 // LoadPolicyFile reads and validates a custom organizational baseline YAML file.
@@ -47,9 +80,26 @@ func LoadPolicyFile(path string) (*PolicyFile, error) {
 	if pf.APIVersion != "" && pf.APIVersion != "lasa.baseline/v1" {
 		return nil, fmt.Errorf("unsupported baseline apiVersion %q (expected lasa.baseline/v1)", pf.APIVersion)
 	}
+	reqSet := map[string]bool{}
+	for _, r := range pf.Require {
+		reqSet[strings.ToUpper(strings.TrimSpace(r))] = true
+	}
+	for _, ov := range pf.Overlays {
+		ovKey := strings.ToLower(strings.TrimSpace(ov))
+		if _, ok := NamedOverlayControls[ovKey]; !ok {
+			return nil, fmt.Errorf("unknown baseline overlay %q", ov)
+		}
+	}
 	for _, ex := range pf.Exclude {
-		if strings.TrimSpace(ex.ID) == "" || strings.TrimSpace(ex.Reason) == "" {
+		id := strings.ToUpper(strings.TrimSpace(ex.ID))
+		if id == "" || strings.TrimSpace(ex.Reason) == "" {
 			return nil, fmt.Errorf("baseline policy exclude entries require both id and reason")
+		}
+		if reqSet[id] {
+			return nil, fmt.Errorf("baseline policy conflict: control %s appears in both require and exclude", id)
+		}
+		if _, _, err := ParseExpiry(ex.Expires); err != nil {
+			return nil, fmt.Errorf("baseline policy exclude %s: %w", id, err)
 		}
 	}
 	return &pf, nil

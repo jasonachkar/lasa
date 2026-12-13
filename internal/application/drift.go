@@ -19,6 +19,27 @@ type Drift struct {
 	// UnknownReasons explains, per finding fingerprint, why an absent finding
 	// could not be classified as resolved.
 	UnknownReasons map[string]string `json:"unknown_reasons"`
+	// ControlDrift tracks explicit control-level posture changes while separating
+	// genuine security improvements from lost collector visibility.
+	ControlDrift *ControlDriftSummary `json:"control_drift,omitempty"`
+}
+
+// ControlChange records one control transition between two snapshots.
+type ControlChange struct {
+	ID         string               `json:"id"`
+	Domain     string               `json:"domain"`
+	FromStatus domain.ControlStatus `json:"from_status"`
+	ToStatus   domain.ControlStatus `json:"to_status"`
+	Reason     string               `json:"reason,omitempty"`
+}
+
+// ControlDriftSummary distinguishes genuine improvements from regressions and
+// lost visibility so missing collectors never look like security progress.
+type ControlDriftSummary struct {
+	Improved       []ControlChange `json:"improved,omitempty"`
+	Regressed      []ControlChange `json:"regressed,omitempty"`
+	LostVisibility []ControlChange `json:"lost_visibility,omitempty"`
+	GainedCoverage []ControlChange `json:"gained_coverage,omitempty"`
 }
 
 // Diff classifies findings across two snapshots of the same host. A finding
@@ -77,7 +98,37 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 	for _, list := range [][]domain.Finding{d.New, d.Continuing, d.Resolved, d.Changed, d.Unknown} {
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
+	d.ControlDrift = computeControlDrift(old.ControlResults, now.ControlResults)
 	return d, nil
+}
+
+func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary {
+	if len(prev) == 0 && len(cur) == 0 {
+		return nil
+	}
+	oldByID := make(map[string]domain.ControlResult, len(prev))
+	for _, c := range prev {
+		oldByID[c.ID] = c
+	}
+	sum := &ControlDriftSummary{}
+	for _, c := range cur {
+		o, ok := oldByID[c.ID]
+		if !ok || o.Status == c.Status {
+			continue
+		}
+		ch := ControlChange{ID: c.ID, Domain: c.Domain, FromStatus: o.Status, ToStatus: c.Status, Reason: c.Reason}
+		switch {
+		case o.Status == domain.ControlFail && c.Status == domain.ControlPass:
+			sum.Improved = append(sum.Improved, ch)
+		case o.Status == domain.ControlPass && c.Status == domain.ControlFail:
+			sum.Regressed = append(sum.Regressed, ch)
+		case (o.Status == domain.ControlPass || o.Status == domain.ControlFail) && (c.Status == domain.ControlUnknown || c.Status == domain.ControlError || c.Status == domain.ControlNotAssessed):
+			sum.LostVisibility = append(sum.LostVisibility, ch)
+		case (o.Status == domain.ControlUnknown || o.Status == domain.ControlError || o.Status == domain.ControlNotAssessed) && (c.Status == domain.ControlPass || c.Status == domain.ControlFail):
+			sum.GainedCoverage = append(sum.GainedCoverage, ch)
+		}
+	}
+	return sum
 }
 
 // resolution returns an empty string when the evaluations establish that a

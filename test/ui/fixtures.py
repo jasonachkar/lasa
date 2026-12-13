@@ -117,9 +117,10 @@ def branched_snapshot():
         "capabilities": {"CapEff": 4096}, "namespaces": {"pid": "pid:[4026531836]", "user": "user:[4026531837]"},
         "seccomp": 0, "seccomp_filters": 0, "no_new_privs": 0, "cgroups": [], "socket_inodes": [], "fd_complete": True, "container_hint": False,
     })
+    # Synthetic JSON report fixture addresses (not socket binds).
     rep["sockets"].extend([
-        {"id": sock1_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 8443, "state": "LISTEN", "inode": 1001, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},
-        {"id": sock2_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 9090, "state": "LISTEN", "inode": 1002, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},
+        {"id": sock1_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 8443, "state": "LISTEN", "inode": 1001, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},  # nosec B104
+        {"id": sock2_id, "protocol": "tcp", "family": "ipv4", "address": "0.0.0.0", "port": 9090, "state": "LISTEN", "inode": 1002, "namespace": "net:[4026531992]", "exposure": "potential", "owners": [proc_id]},  # nosec B104
     ])
     rep["graph"]["nodes"].extend([
         {"id": proc_id, "stable_id": proc_id, "kind": "process", "label": "/usr/local/bin/edge-proxy"},

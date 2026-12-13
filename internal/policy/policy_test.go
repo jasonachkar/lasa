@@ -1,0 +1,74 @@
+package policy
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+func TestDeclarativePolicyEngine(t *testing.T) {
+	yamlSpec := `
+apiVersion: lasa.policy/v1
+name: production-strict-gate
+rules:
+  - id: POL-001
+    title: Root SSH login must pass
+    severity: critical
+    type: control_must_pass
+    target: LASA-SSH-001
+  - id: POL-002
+    title: Firewall active at runtime
+    severity: high
+    type: observation_equals
+    target: firewall.active
+    expected: "true"
+  - id: POL-003
+    title: No critical findings
+    severity: critical
+    type: no_findings_at_or_above
+    expected: critical
+  - id: POL-004
+    title: Assessment completeness >= 80%
+    severity: medium
+    type: min_completeness_percent
+    min_percent: 80.0
+  - id: POL-005
+    title: Fresh offline VulnDB required
+    severity: high
+    type: require_fresh_vulndb
+`
+	doc, err := Parse([]byte(yamlSpec))
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	passingSnap := &domain.Snapshot{
+		ControlResults: []domain.ControlResult{
+			{ID: "LASA-SSH-001", Status: domain.ControlPass, Actual: "no"},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h", "firewall.active", "true", "kernel:nftables", "firewall", domain.Observed, now),
+		},
+		Assessment: &domain.BaselineAssessment{
+			AssuranceMetrics: &domain.AssuranceMetrics{CompletenessPercent: 92.5},
+		},
+		VulnDB: &domain.VulnDBStatus{Available: true, DistroCovered: true, AdvisoryCount: 100},
+	}
+	res := Evaluate(doc, passingSnap)
+	if !res.Passed || res.FailedCount != 0 || res.Inconclusive != 0 {
+		t.Fatalf("expected policy PASS, got %+v", res)
+	}
+
+	// Missing observation -> INCONCLUSIVE -> Passed=false!
+	incompleteSnap := &domain.Snapshot{
+		ControlResults: passingSnap.ControlResults,
+		Assessment:     passingSnap.Assessment,
+		VulnDB:         passingSnap.VulnDB,
+	}
+	res2 := Evaluate(doc, incompleteSnap)
+	if res2.Passed || res2.Inconclusive != 1 {
+		t.Fatalf("expected INCONCLUSIVE on missing firewall.active, got %+v", res2)
+	}
+}

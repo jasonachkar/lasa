@@ -179,6 +179,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("ssh.unsafe_file_perms_detail", strings.Join(unsafePerms, "; "), "/etc/ssh", domain.Observed)
 	}
 
+	c.collectDeepExtensions(&b, opts, statFn, src, at)
+
 	return b
 }
 

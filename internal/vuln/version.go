@@ -23,9 +23,80 @@ func Compare(ecosystem, a, b string) int {
 		strings.Contains(eco, "fedora") || strings.Contains(eco, "rocky") || strings.Contains(eco, "alma") ||
 		strings.Contains(eco, "centos") || strings.Contains(eco, "suse") || strings.Contains(eco, "amazon"):
 		return CompareRPM(a, b)
+	case eco == "semver":
+		return CompareSemVer(a, b)
 	default:
 		return CompareDPKG(a, b)
 	}
+}
+
+// CompareSemVer implements SemVer 2.0.0 precedence comparison (ignoring build metadata).
+func CompareSemVer(a, b string) int {
+	pa, preA := splitSemVer(a)
+	pb, preB := splitSemVer(b)
+	for i := 0; i < 3; i++ {
+		if pa[i] != pb[i] {
+			if pa[i] < pb[i] {
+				return -1
+			}
+			return 1
+		}
+	}
+	if preA == preB {
+		return 0
+	}
+	if preA == "" {
+		return 1 // release > pre-release
+	}
+	if preB == "" {
+		return -1
+	}
+	sa := strings.Split(preA, ".")
+	sb := strings.Split(preB, ".")
+	for i := 0; i < len(sa) && i < len(sb); i++ {
+		if sa[i] == sb[i] {
+			continue
+		}
+		na, ea := strconv.Atoi(sa[i])
+		nb, eb := strconv.Atoi(sb[i])
+		if ea == nil && eb == nil {
+			if na < nb {
+				return -1
+			}
+			return 1
+		}
+		if ea == nil {
+			return -1 // numeric identifiers always have lower precedence than non-numeric
+		}
+		if eb == nil {
+			return 1
+		}
+		if sa[i] < sb[i] {
+			return -1
+		}
+		return 1
+	}
+	if len(sa) < len(sb) {
+		return -1
+	}
+	if len(sa) > len(sb) {
+		return 1
+	}
+	return 0
+}
+
+func splitSemVer(v string) ([3]int, string) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.IndexByte(v, '+'); idx >= 0 {
+		v = v[:idx]
+	}
+	core, pre, _ := strings.Cut(v, "-")
+	parts := strings.Split(core, ".")
+	var nums [3]int
+	for i := 0; i < 3 && i < len(parts); i++ {
+		nums[i], _ = strconv.Atoi(parts[i])
+	}
+	return nums, pre
 }
 
 // CompareDPKG implements Debian Policy Manual §5.6.12 version comparison:

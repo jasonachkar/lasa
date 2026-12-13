@@ -92,6 +92,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Diagnostics = append(b.Diagnostics, diagnostics.New("process", "collect", "procfs", ctx.Err()))
 		b.Coverage.Inconclusive++
 	}
+	c.collectDeepProcessAndELFExtensions(&b, time.Now().UTC())
 	return b
 }
 func (c Collector) one(ctx context.Context, pid int) domain.Batch {

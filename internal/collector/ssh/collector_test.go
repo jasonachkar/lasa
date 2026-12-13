@@ -46,7 +46,12 @@ func TestSSHCollectorIncludePrecedenceAndWeakCrypto(t *testing.T) {
 	}
 	b := (Collector{Root: root, Stat: stat, Processes: []domain.Process{{Name: "sshd"}}, HostID: "h1"}).Collect(context.Background())
 	obs := map[string]domain.Observation{}
+	seenIDs := map[string]string{}
 	for _, o := range b.Observations {
+		if prevKey, dup := seenIDs[o.ID]; dup {
+			t.Fatalf("duplicate observation ID %q for keys %q and %q", o.ID, prevKey, o.Key)
+		}
+		seenIDs[o.ID] = o.Key
 		obs[o.Key] = o
 	}
 	// First-match-wins: Include appeared BEFORE PermitRootLogin yes, so PermitRootLogin must be "no"!

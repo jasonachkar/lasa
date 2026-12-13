@@ -167,7 +167,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), remediateCommand(), policyCommand(), monitorCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if interactive(c) {
 			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
 		}
@@ -222,6 +222,7 @@ func configFlags(c *cobra.Command, cfg *config.Config) {
 	f.StringVar(&cfg.BaselineFile, "baseline-file", cfg.BaselineFile, "optional custom organizational baseline YAML policy (lasa.baseline/v1)")
 	f.StringVar(&cfg.VulnDBPath, "vuln-db", cfg.VulnDBPath, "path to local offline vulnerability advisory DB (default: ~/.cache/lasa/vulndb.json)")
 	f.StringVar(&cfg.IntegrityBaseline, "integrity-baseline", cfg.IntegrityBaseline, "optional local SHA-256 file integrity baseline JSON manifest")
+	f.StringVar(&cfg.OfflineRoot, "offline-root", cfg.OfflineRoot, "optional absolute path to an offline Linux rootfs directory (skips live /proc and Netlink)")
 }
 
 // resolveProfileConfig merges profile-specific defaults with any explicitly
@@ -265,10 +266,13 @@ func resolveProfileConfig(c *cobra.Command, cfg *config.Config) {
 	if f.Changed("integrity-baseline") {
 		resolved.IntegrityBaseline = cfg.IntegrityBaseline
 	}
+	if f.Changed("offline-root") {
+		resolved.OfflineRoot = cfg.OfflineRoot
+	}
 	*cfg = resolved
 }
 func validFormat(format string) bool {
-	return format == "json" || format == "terminal" || format == "html" || format == "sarif"
+	return format == "json" || format == "terminal" || format == "html" || format == "sarif" || format == "cyclonedx"
 }
 func prepare(c *config.Config, path string) (application.Engine, error) {
 	// Relative roots are resolved against the working directory; absolute
@@ -417,7 +421,7 @@ func scanCommand() *cobra.Command {
 	configFlags(c, &cfg)
 	terminalViewFlags(c)
 	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the interactive findings explorer after scanning")
-	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
+	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif or cyclonedx")
 	c.Flags().StringVar(&output, "output", "", "private atomic report destination; parent must exist and contain no symlinks")
 	c.Flags().StringVar(&custom, "rules", "", "explicit local custom YAML rule pack (adds to builtins)")
 	c.Flags().StringVar(&policy, "suppressions", "", "local versioned JSON suppression policy")
@@ -501,7 +505,7 @@ func reportCommand() *cobra.Command {
 	terminalViewFlags(c)
 	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the saved report in the offline interactive findings explorer")
 	c.Flags().StringVar(&input, "input", "", "saved JSON report, or - for standard input")
-	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html or sarif")
+	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif or cyclonedx")
 	c.Flags().StringVar(&output, "output", "", "private atomic destination")
 	_ = c.MarkFlagRequired("input")
 	return c

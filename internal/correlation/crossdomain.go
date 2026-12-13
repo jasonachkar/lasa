@@ -170,4 +170,6 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 			}
 		}
 	}
+
+	evaluateSecondOrderIntelligence(s, obs, existing)
 }

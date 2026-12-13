@@ -161,4 +161,64 @@ printf 'ENABLED=yes\n' > /etc/ufw/ufw.conf
 su -s /bin/sh nobody -c "HOME=/tmp '$BIN' scan --format json" > "$TMPDIR/g.json"
 assert_eq "G.unpriv_unknown" "$(extract_obs "$TMPDIR/g.json" firewall.active)" "unknown||PERMISSION_DENIED"
 
+# Scenario H: Real 2-namespace isolation test (host restrictive DROP, isolated netns unrestricted listener)
+nft flush ruleset
+nft -f - <<'NFT'
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy drop;
+    iifname "lo" accept
+  }
+}
+NFT
+if command -v unshare >/dev/null 2>&1; then
+  unshare --net python3 -c '
+import socket, time
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("0.0.0.0", 18090))
+s.listen(5)
+time.sleep(20)
+' &
+  NS_PID=$!
+  sleep 0.5
+  "$BIN" scan --profile deep --format json --output "$TMPDIR/h.json" >/dev/null
+  kill "$NS_PID" 2>/dev/null || true
+  wait "$NS_PID" 2>/dev/null || true
+  assert_eq "H.active_host" "$(extract_obs "$TMPDIR/h.json" firewall.active)" "observed|true|"
+  assert_eq "H.host_not_falsely_protecting_other_ns" "$(extract_obs "$TMPDIR/h.json" firewall.listeners_blocked_count)" "observed|0|"
+  echo "PASS [H.netns_isolation]: isolated netns listener never falsely marked blocked by host firewall"
+fi
+
+# Scenario I: Live nftables neq port semantics (tcp dport != 22 drop; default accept)
+# Listener on 18081 MUST be blocked by != 22 drop; listener on 22022 if tcp dport != 22022 drop MUST be allowed!
+nft flush ruleset
+nft -f - <<'NFT'
+table inet filter {
+  chain input {
+    type filter hook input priority 0; policy accept;
+    tcp dport != 18082 drop
+  }
+}
+NFT
+python3 -c '
+import socket, time
+s1 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s1.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s1.bind(("0.0.0.0", 18081))
+s1.listen(5)
+s2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s2.bind(("0.0.0.0", 18082))
+s2.listen(5)
+time.sleep(20)
+' &
+NEQ_PID=$!
+sleep 0.5
+"$BIN" scan --profile deep --format json --output "$TMPDIR/i.json" >/dev/null
+kill "$NEQ_PID" 2>/dev/null || true
+wait "$NEQ_PID" 2>/dev/null || true
+assert_eq "I.neq_blocked_18081" "$(extract_obs "$TMPDIR/i.json" firewall.listeners_blocked_count)" "observed|1|"
+assert_eq "I.neq_allowed_18082" "$(extract_obs "$TMPDIR/i.json" firewall.listeners_allowed_count)" "observed|1|"
+
 echo "ALL LIVE LINUX FIREWALL VERIFICATION SCENARIOS PASSED!"

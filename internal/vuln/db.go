@@ -18,41 +18,57 @@ import (
 const (
 	DBSchemaVersion = "lasa.vulndb/v1"
 	DefaultMaxAge   = 7 * 24 * time.Hour
+	MaxClockSkew    = 15 * time.Minute
 	maxDBBytes      = 64 << 20
 )
 
 // AdvisoryDB is the locally cached, integrity-verified offline vulnerability
 // database consumed by `lasa scan` without making any network requests.
 type AdvisoryDB struct {
-	SchemaVersion string     `json:"schema_version"`
-	Source        string     `json:"source"`
-	UpdatedAt     time.Time  `json:"updated_at"`
-	Ecosystems    []string   `json:"ecosystems"`
-	Advisories    []Advisory `json:"advisories"`
+	SchemaVersion      string               `json:"schema_version"`
+	Source             string               `json:"source"`
+	TrustModel         string               `json:"trust_model,omitempty"` // local_integrity, https_transport, signed_manifest
+	UpdatedAt          time.Time            `json:"updated_at"`
+	Ecosystems         []string             `json:"ecosystems"`
+	EcosystemUpdatedAt map[string]time.Time `json:"ecosystem_updated_at,omitempty"`
+	InvalidRecords     int                  `json:"invalid_records,omitempty"`
+	UnsupportedRanges  int                  `json:"unsupported_ranges,omitempty"`
+	WithdrawnCount     int                  `json:"withdrawn_count,omitempty"`
+	DuplicateCount     int                  `json:"duplicate_count,omitempty"`
+	FeedErrors         []string             `json:"feed_errors,omitempty"`
+	Advisories         []Advisory           `json:"advisories"`
 }
 
 // Advisory represents a normalized distribution-specific security advisory.
 type Advisory struct {
 	ID             string          `json:"id"`
 	Aliases        []string        `json:"aliases,omitempty"`
+	Related        []string        `json:"related,omitempty"`
+	Modified       time.Time       `json:"modified,omitempty"`
 	Ecosystem      string          `json:"ecosystem"`               // e.g. "Ubuntu:24.04", "Debian:12", "Alpine:v3.20", "Red Hat", "Rocky Linux:9"
-	Distro         string          `json:"distro"`                  // normalized lowercase distro id: ubuntu, debian, alpine, rhel, rocky, almalinux, fedora, suse, opensuse, arch
+	Distro         string          `json:"distro"`                  // normalized lowercase distro id: ubuntu, debian, alpine, rhel, rocky, almalinux, fedora, suse, opensuse, arch, amazon
 	Release        string          `json:"release,omitempty"`       // optional release match, e.g. "24.04", "12", "3.20", "9"
 	Package        string          `json:"package"`                 // package or source package name
 	Ranges         []AffectedRange `json:"ranges,omitempty"`        // version intervals
+	Versions       []string        `json:"versions,omitempty"`      // explicit OSV affected version list
 	FixedVersion   string          `json:"fixed_version,omitempty"` // summary fixed version
 	Severity       string          `json:"severity"`                // critical, high, medium, low, unknown
 	SeveritySource string          `json:"severity_source,omitempty"`
+	CVSSVector     string          `json:"cvss_vector,omitempty"`
 	AdvisorySource string          `json:"advisory_source"`
 	Summary        string          `json:"summary,omitempty"`
 	References     []string        `json:"references,omitempty"`
 	Withdrawn      bool            `json:"withdrawn,omitempty"`
 }
 
-// AffectedRange describes an [Introduced, Fixed) version interval.
+// AffectedRange describes an OSV range interval supporting introduced (inclusive),
+// fixed (exclusive), last_affected (inclusive), and limit (exclusive).
 type AffectedRange struct {
-	Introduced string `json:"introduced,omitempty"`
-	Fixed      string `json:"fixed,omitempty"`
+	Type         string `json:"type,omitempty"` // ECOSYSTEM, SEMVER (GIT is explicitly unsupported for package version matching)
+	Introduced   string `json:"introduced,omitempty"`
+	Fixed        string `json:"fixed,omitempty"`
+	LastAffected string `json:"last_affected,omitempty"`
+	Limit        string `json:"limit,omitempty"`
 }
 
 // DefaultDBPath returns the standard local cache path for the offline
@@ -110,13 +126,26 @@ func LoadDB(path string) (*AdvisoryDB, error) {
 }
 
 // SaveDBAtomic writes the advisory database and its SHA-256 sidecar atomically
-// so a failed or interrupted update never leaves a corrupted database behind.
+// with rollback protection against downgrading to an older UpdatedAt timestamp.
 func SaveDBAtomic(path string, db *AdvisoryDB) error {
+	return saveDBAtomic(path, db, false)
+}
+
+func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
 	if db.SchemaVersion == "" {
 		db.SchemaVersion = DBSchemaVersion
+	}
+	if db.TrustModel == "" {
+		db.TrustModel = "local_integrity"
+	}
+	// Rollback protection: refuse to overwrite a newer valid DB with an older timestamp unless explicitly forced.
+	if !allowRollback && !db.UpdatedAt.IsZero() {
+		if prev, err := LoadDB(path); err == nil && prev != nil && prev.UpdatedAt.After(db.UpdatedAt) {
+			return fmt.Errorf("refusing vulnerability database rollback: existing DB updated %s is newer than candidate %s", prev.UpdatedAt.UTC().Format(time.RFC3339), db.UpdatedAt.UTC().Format(time.RFC3339))
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -191,7 +220,8 @@ func SaveDBAtomic(path string, db *AdvisoryDB) error {
 	return nil
 }
 
-// EvaluateStatus checks availability, freshness, and distribution coverage of
+// EvaluateStatus checks availability, freshness, future-timestamp skew,
+// provenance/trust model, parse completeness, and distribution coverage of
 // an already-loaded (or nil) AdvisoryDB.
 func EvaluateStatus(db *AdvisoryDB, loadErr error, distro, release string, now time.Time, maxAge time.Duration) domain.VulnDBStatus {
 	if maxAge <= 0 {
@@ -208,27 +238,47 @@ func EvaluateStatus(db *AdvisoryDB, loadErr error, distro, release string, now t
 		}
 	}
 	age := now.UTC().Sub(db.UpdatedAt)
+	futureTS := !db.UpdatedAt.IsZero() && age < -MaxClockSkew
 	ageHours := int(age.Hours())
 	if ageHours < 0 {
 		ageHours = 0
 	}
-	stale := db.UpdatedAt.IsZero() || age > maxAge
+	stale := db.UpdatedAt.IsZero() || age > maxAge || futureTS
+	partial := len(db.FeedErrors) > 0 || db.InvalidRecords > 0
 	covered := distroCovered(db, distro, release)
+	trustModel := db.TrustModel
+	if trustModel == "" {
+		trustModel = "local_integrity"
+	}
 	reason := "offline vulnerability database loaded"
-	if stale {
+	switch {
+	case futureTS:
+		reason = fmt.Sprintf("vulnerability database updated_at (%s) is in the future beyond %s clock-skew tolerance", db.UpdatedAt.UTC().Format(time.RFC3339), MaxClockSkew)
+	case stale:
 		reason = fmt.Sprintf("vulnerability database is stale (%d hours old; threshold %d hours); run 'lasa db update'", ageHours, int(maxAge.Hours()))
-	} else if distro != "" && !covered {
+	case len(db.FeedErrors) > 0:
+		reason = fmt.Sprintf("vulnerability database update had %d feed error(s): %s", len(db.FeedErrors), strings.Join(db.FeedErrors, "; "))
+	case db.InvalidRecords > 0:
+		reason = fmt.Sprintf("vulnerability database contains %d invalid/unparsed advisory record(s); coverage may be partial", db.InvalidRecords)
+	case distro != "" && !covered:
 		reason = fmt.Sprintf("vulnerability database does not include advisories for distribution %q %q", distro, release)
 	}
 	return domain.VulnDBStatus{
-		Available:     true,
-		Stale:         stale,
-		Source:        db.Source,
-		UpdatedAt:     db.UpdatedAt,
-		AgeHours:      ageHours,
-		AdvisoryCount: len(db.Advisories),
-		DistroCovered: covered,
-		Reason:        reason,
+		Available:         true,
+		Stale:             stale,
+		FutureTimestamp:   futureTS,
+		Partial:           partial,
+		Source:            db.Source,
+		TrustModel:        trustModel,
+		UpdatedAt:         db.UpdatedAt,
+		AgeHours:          ageHours,
+		AdvisoryCount:     len(db.Advisories),
+		InvalidRecords:    db.InvalidRecords,
+		UnsupportedRanges: db.UnsupportedRanges,
+		WithdrawnCount:    db.WithdrawnCount,
+		FeedErrors:        db.FeedErrors,
+		DistroCovered:     covered,
+		Reason:            reason,
 	}
 }
 
@@ -325,8 +375,21 @@ func Match(packages []domain.Package, distro, release string, db *AdvisoryDB, lo
 }
 
 func isVersionAffected(adv Advisory, installedVer, distro string) (string, bool) {
+	// 1. Check explicit OSV affected-versions list first.
+	for _, v := range adv.Versions {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if installedVer == v || Compare(distro, installedVer, v) == 0 {
+			return adv.FixedVersion, true
+		}
+	}
+
 	if len(adv.Ranges) == 0 {
-		// If advisory specifies only a FixedVersion without ranges, treat versions strictly less than FixedVersion as affected.
+		if len(adv.Versions) > 0 {
+			return "", false
+		}
 		if adv.FixedVersion != "" {
 			if Compare(distro, installedVer, adv.FixedVersion) < 0 {
 				return adv.FixedVersion, true
@@ -334,20 +397,45 @@ func isVersionAffected(adv Advisory, installedVer, distro string) (string, bool)
 		}
 		return "", false
 	}
+
 	for _, r := range adv.Ranges {
+		cmpEco := distro
+		switch strings.ToUpper(strings.TrimSpace(r.Type)) {
+		case "", "ECOSYSTEM":
+			cmpEco = distro
+		case "SEMVER":
+			cmpEco = "semver"
+		default:
+			// Never evaluate GIT commit SHAs or unsupported range types with package comparators!
+			continue
+		}
 		if r.Introduced != "" && r.Introduced != "0" {
-			if Compare(distro, installedVer, r.Introduced) < 0 {
+			if Compare(cmpEco, installedVer, r.Introduced) < 0 {
 				continue
 			}
 		}
+		// Exclusive upper bounds: fixed and limit
 		if r.Fixed != "" {
-			if Compare(distro, installedVer, r.Fixed) < 0 {
+			if Compare(cmpEco, installedVer, r.Fixed) < 0 {
 				return r.Fixed, true
 			}
-		} else {
-			// Unfixed vulnerability in the distribution release
-			return adv.FixedVersion, true
+			continue
 		}
+		if r.Limit != "" {
+			if Compare(cmpEco, installedVer, r.Limit) < 0 {
+				return adv.FixedVersion, true
+			}
+			continue
+		}
+		// Inclusive upper bound: last_affected
+		if r.LastAffected != "" {
+			if Compare(cmpEco, installedVer, r.LastAffected) <= 0 {
+				return adv.FixedVersion, true
+			}
+			continue
+		}
+		// Open-ended introduced with no fix/last_affected/limit
+		return adv.FixedVersion, true
 	}
 	return "", false
 }

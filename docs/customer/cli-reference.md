@@ -40,8 +40,9 @@ lasa scan --format sarif --output host.sarif --fail-on high
 | `--enforce-baseline` | false | Exit `4` if the security baseline verdict is `FAIL` or `INCONCLUSIVE`, after writing the report |
 | `--vuln-db` | `~/.cache/lasa/vulndb.json` | Path to local offline vulnerability advisory database (no network calls during `lasa scan`) |
 | `--integrity-baseline` | none | Optional local SHA-256 file integrity baseline JSON manifest |
+| `--offline-root` | none | Optional absolute path to an offline Linux rootfs directory (static inspection only; skips live `/proc` and Netlink) |
 | `--sensor-duration` | `3s` | Optional event window, 1ms–10m, only used by sensor profile |
-| `--format` | `terminal` | `terminal`, `json`, `html`, `sarif` |
+| `--format` | `terminal` | `terminal`, `json`, `html`, `sarif`, `cyclonedx` |
 | `--interactive` (`-i`) | false | Launch the keyboard-driven terminal findings explorer after scanning (requires interactive TTY) |
 | `--verbose` | false | Full terminal report with evidence, attack-path diagrams, risk factors, remediation commands and diagnostic groups |
 | `--min-severity` | all | Show findings at or above this severity in the terminal report. Applies to compact and verbose output. |
@@ -119,6 +120,7 @@ lasa report --input host.report.json --verbose
 lasa report --input host.report.json --min-severity high --limit 0
 lasa report --input host.report.json --format html --output host.report.html
 lasa report --input host.report.json --format sarif --output host.sarif
+lasa report --input host.report.json --format cyclonedx --output host.sbom.json
 ```
 
 Renders without contacting or inspecting the scanned host. Inputs are capped at 64 MiB. A scan whose JSON would exceed that limit omits file metadata entries that no finding depends on, records the omission as skipped filesystem coverage with a `RESOURCE_LIMIT` diagnostic and still writes the report. Inputs must be regular files, must use the supported report schema and must preserve valid evidence references. Unknown JSON fields are rejected for this schema version.
@@ -149,6 +151,32 @@ lasa db status --format json
 ```
 
 Manages LASA's local offline vulnerability advisory database. `lasa db update` downloads official Linux distribution OSV bundles over HTTPS and writes them atomically with a `.sha256` integrity sidecar. Ordinary `lasa scan` invocations remain strictly offline and read only the local database.
+
+## `lasa remediate`
+
+```sh
+lasa remediate --input host.report.json
+lasa remediate --input host.report.json --format json
+```
+
+Computes a counterfactual, strictly read-only remediation impact plan from a saved report, ranking actions by mandatory baseline blockers and findings resolved without modifying the host.
+
+## `lasa policy check`
+
+```sh
+lasa policy check --policy policy.yaml --input host.report.json
+lasa policy check --policy policy.yaml --input host.report.json --format json
+```
+
+Evaluates a declarative, non-executing YAML policy (`lasa.policy/v1`) offline against a saved JSON report. Exits `4` when any policy rule fails or is inconclusive due to missing evidence.
+
+## `lasa monitor fim`
+
+```sh
+lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --duration 30s --output fim.json
+```
+
+Opt-in bounded Linux `inotify` file integrity monitor. Never runs during ordinary `lasa scan` invocations. Explicitly records `queue_overflow` and `gap_detected` when kernel `IN_Q_OVERFLOW` or event caps occur.
 
 ## `lasa daemon`
 

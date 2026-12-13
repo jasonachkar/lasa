@@ -66,6 +66,8 @@ type Table struct {
 
 // Chain represents one base or regular firewall chain.
 type Chain struct {
+	Backend  string // nftables, iptables-nft, iptables-legacy, ip6tables-legacy
+	NetNS    string // network namespace identity, e.g. net:[4026531992]
 	Family   Family
 	Table    string
 	Name     string
@@ -169,8 +171,26 @@ type FamilyPosture struct {
 	Reason               string
 }
 
+// NamespaceRulesets bundles the live rulesets collected inside one network namespace.
+type NamespaceRulesets struct {
+	NetNS    string
+	NFT      Ruleset
+	LegacyV4 Ruleset
+	LegacyV6 Ruleset
+}
+
+// NamespacePosture summarizes the evaluated IPv4/IPv6 firewall posture for one network namespace.
+type NamespacePosture struct {
+	NetNS         string
+	IPv4          FamilyPosture
+	IPv6          FamilyPosture
+	RuntimeActive bool
+	DualStackDeny bool
+}
+
 // ListenerExposure classifies how observed local firewall filtering affects a listening socket.
 type ListenerExposure struct {
+	NetNS          string // network namespace of the listening socket
 	Protocol       string // tcp, udp
 	Family         string // ipv4, ipv6
 	Address        string
@@ -187,16 +207,21 @@ type DriftItem struct {
 	Detail string
 }
 
-// PolicyAssessment aggregates IPv4, IPv6, drift, and listener correlation results.
+// PolicyAssessment aggregates IPv4, IPv6, namespace postures, drift, opaque BPF,
+// and listener correlation results.
 type PolicyAssessment struct {
-	NetNS         string
-	IPv4          FamilyPosture
-	IPv6          FamilyPosture
-	Backends      []string
-	RuntimeActive bool // true only if IPv4 and/or IPv6 has confirmed live kernel filtering
-	RuntimeKnown  bool
-	DualStackDeny bool // true ONLY when BOTH IPv4 and IPv6 have complete confirmed default-deny without broad accept override
-	Drift         []DriftItem
-	Listeners     []ListenerExposure
-	Limitations   []string
+	NetNS                    string
+	IPv4                     FamilyPosture
+	IPv6                     FamilyPosture
+	NamespacePostures        map[string]NamespacePosture
+	Backends                 []string
+	RuntimeActive            bool // true only if IPv4 and/or IPv6 has confirmed live kernel filtering
+	RuntimeKnown             bool
+	DualStackDeny            bool // true ONLY when BOTH IPv4 and IPv6 have complete confirmed default-deny without broad accept override
+	UnassessedNamespaceCount int
+	OpaqueBPFPresent         bool
+	OpaqueBPFDetails         []string
+	Drift                    []DriftItem
+	Listeners                []ListenerExposure
+	Limitations              []string
 }
