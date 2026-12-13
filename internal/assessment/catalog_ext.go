@@ -88,7 +88,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep CONFIG_HARDENED_USERCOPY /boot/config-$(uname -r)",
 			References:   []string{"https://docs.kernel.org/security/self-protection.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalBoolIs("kernel.build.hardened_usercopy", true),
+			Evaluate: evalBoolIs("kernel.build.hardened_usercopy", true),
 		},
 		{
 			ID: "LASA-KRN-025", Version: "1", Domain: "kernel", Severity: "low",
@@ -100,7 +100,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "ls /sys/kernel/iommu_groups",
 			References:   []string{"https://docs.kernel.org/admin-guide/kernel-parameters.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalBoolIs("kernel.iommu_enabled", true),
+			Evaluate: evalBoolIs("kernel.iommu_enabled", true),
 		},
 
 		// =====================================================================
@@ -116,7 +116,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -rnE 'nullok' /etc/pam.d/",
 			References:   []string{"https://man7.org/linux/man-pages/man8/pam_unix.8.html"},
 			MandatoryIn:  allBaselines, Applicable: appNotContainer,
-			Evaluate:     evalBoolIs("auth.pam_nullok_present", false),
+			Evaluate: evalBoolIs("auth.pam_nullok_present", false),
 		},
 		{
 			ID: "LASA-AUTH-014", Version: "1", Domain: "auth", Severity: "high",
@@ -164,7 +164,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "stat -c '%U:%G %a' /etc/skel",
 			References:   []string{"https://man7.org/linux/man-pages/man8/useradd.8.html"},
 			MandatoryIn:  serverHardened, Applicable: appNotContainer,
-			Evaluate:     evalBoolIs("auth.skel_unsafe_perms", false),
+			Evaluate: evalBoolIs("auth.skel_unsafe_perms", false),
 		},
 
 		// =====================================================================
@@ -180,7 +180,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "sshd -T | grep -i allowagentforwarding",
 			References:   []string{"https://man.openbsd.org/sshd_config#AllowAgentForwarding"},
 			MandatoryIn:  hardenedOnly, Applicable: appSSHInstalled,
-			Evaluate:     evalEq("ssh.allow_agent_forwarding", "no"),
+			Evaluate: evalEq("ssh.allow_agent_forwarding", "no"),
 		},
 		{
 			ID: "LASA-SSH-018", Version: "1", Domain: "ssh", Severity: "medium",
@@ -214,7 +214,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "sshd -T | grep -i strictmodes",
 			References:   []string{"https://man.openbsd.org/sshd_config#StrictModes"},
 			MandatoryIn:  allBaselines, Applicable: appSSHInstalled,
-			Evaluate:     evalEq("ssh.strict_modes", "yes"),
+			Evaluate: evalEq("ssh.strict_modes", "yes"),
 		},
 		{
 			ID: "LASA-SSH-020", Version: "1", Domain: "ssh", Severity: "high",
@@ -244,7 +244,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -iE 'StrictHostKeyChecking|UserKnownHostsFile|ForwardAgent' /etc/ssh/ssh_config",
 			References:   []string{"https://man.openbsd.org/ssh_config"},
 			MandatoryIn:  serverHardened, Applicable: appNotContainer,
-			Evaluate:     evalZero("ssh.client_weak_trust_count"),
+			Evaluate: evalZero("ssh.client_weak_trust_count"),
 		},
 
 		// =====================================================================
@@ -324,7 +324,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -E '^(docker|lxd|incus|libvirt|disk|shadow):' /etc/group",
 			References:   []string{"https://docs.docker.com/engine/security/"},
 			MandatoryIn:  hardenedOnly, Applicable: appNotContainer,
-			Evaluate:     evalZero("priv.root_equiv_group_members"),
+			Evaluate: evalZero("priv.root_equiv_group_members"),
 		},
 
 		// =====================================================================
@@ -340,7 +340,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "systemd-analyze security",
 			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#NoNewPrivileges="},
 			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate:     evalZero("svc.missing_no_new_privs_count"),
+			Evaluate: evalZero("svc.missing_no_new_privs_count"),
 		},
 		{
 			ID: "LASA-SVC-006", Version: "1", Domain: "services", Severity: "medium",
@@ -352,7 +352,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "systemd-analyze security",
 			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#ProtectSystem="},
 			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate:     evalZero("svc.missing_protect_system_count"),
+			Evaluate: evalZero("svc.missing_protect_system_count"),
 		},
 		{
 			ID: "LASA-SVC-007", Version: "1", Domain: "services", Severity: "low",
@@ -434,7 +434,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "cat /sys/kernel/security/lsm",
 			References:   []string{"https://docs.kernel.org/userspace-api/landlock.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalBoolIs("mac.landlock_enabled", true),
+			Evaluate: evalBoolIs("mac.landlock_enabled", true),
 		},
 		{
 			ID: "LASA-MAC-006", Version: "1", Domain: "mac", Severity: "medium",
@@ -492,7 +492,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "auditctl -s | grep lost",
 			References:   []string{"https://man7.org/linux/man-pages/man8/auditctl.8.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalZero("audit.kernel_lost"),
+			Evaluate: evalZero("audit.kernel_lost"),
 		},
 		{
 			ID: "LASA-LOG-010", Version: "1", Domain: "logging", Severity: "medium",
@@ -526,7 +526,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "cat /proc/swaps && lsblk -o NAME,TYPE,FSTYPE",
 			References:   []string{"https://docs.kernel.org/admin-guide/device-mapper/dm-crypt.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalZero("storage.swap_unencrypted_count"),
+			Evaluate: evalZero("storage.swap_unencrypted_count"),
 		},
 		{
 			ID: "LASA-BOOT-005", Version: "1", Domain: "boot", Severity: "high",
@@ -556,7 +556,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "ls -la /boot/initrd* /boot/initramfs* 2>/dev/null",
 			References:   []string{"https://manpages.debian.org/initramfs.conf.5"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalZero("boot.initramfs_world_readable_count"),
+			Evaluate: evalZero("boot.initramfs_world_readable_count"),
 		},
 		{
 			ID: "LASA-BOOT-007", Version: "1", Domain: "boot", Severity: "low",
@@ -568,7 +568,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "ls -la /sys/class/tpm/",
 			References:   []string{"https://docs.kernel.org/security/tpm/"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate:     evalBoolIs("boot.tpm_present", true),
+			Evaluate: evalBoolIs("boot.tpm_present", true),
 		},
 		{
 			ID: "LASA-ELF-001", Version: "1", Domain: "integrity", Severity: "high",
@@ -616,7 +616,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "ls -la /proc/*/exe 2>/dev/null | grep deleted || true",
 			References:   []string{"https://man7.org/linux/man-pages/man5/proc.5.html"},
 			MandatoryIn:  serverHardened, Applicable: appAlways,
-			Evaluate:     evalZero("proc.deleted_executables_count"),
+			Evaluate: evalZero("proc.deleted_executables_count"),
 		},
 		{
 			ID: "LASA-ELF-004", Version: "1", Domain: "integrity", Severity: "high",
@@ -646,7 +646,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "find /etc/ssl/private /etc/pki/tls/private -type f -perm /027 2>/dev/null",
 			References:   []string{"https://ssl-config.mozilla.org/"},
 			MandatoryIn:  allBaselines, Applicable: appAlways,
-			Evaluate:     evalZero("cred.unsafe_tls_private_keys"),
+			Evaluate: evalZero("cred.unsafe_tls_private_keys"),
 		},
 		{
 			ID: "LASA-CRED-002", Version: "1", Domain: "credentials", Severity: "high",
@@ -658,7 +658,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "lasa scan --profile deep --verbose",
 			References:   []string{"https://man.openbsd.org/ssh#FILES"},
 			MandatoryIn:  allBaselines, Applicable: appAlways,
-			Evaluate:     evalZero("cred.unsafe_secret_file_perms"),
+			Evaluate: evalZero("cred.unsafe_secret_file_perms"),
 		},
 		{
 			ID: "LASA-CRED-003", Version: "1", Domain: "credentials", Severity: "medium",
@@ -670,7 +670,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "find /var/lib/systemd/coredump /var/crash -type f -perm /004 2>/dev/null",
 			References:   []string{"https://www.freedesktop.org/software/systemd/man/coredump.conf.html"},
 			MandatoryIn:  serverHardened, Applicable: appNotContainer,
-			Evaluate:     evalZero("cred.world_readable_coredumps"),
+			Evaluate: evalZero("cred.world_readable_coredumps"),
 		},
 
 		// =====================================================================
@@ -732,7 +732,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "ss -tulpn",
 			References:   []string{"https://owasp.org/www-project-top-ten/"},
 			MandatoryIn:  serverHardened, Applicable: appAlways,
-			Evaluate:     evalZero("tls.plaintext_sensitive_listeners"),
+			Evaluate: evalZero("tls.plaintext_sensitive_listeners"),
 		},
 		{
 			ID: "LASA-WKL-001", Version: "1", Domain: "workloads", Severity: "high",
@@ -924,7 +924,35 @@ func extendedCatalog() []ControlSpec {
 			Verification: "systemctl is-active cups avahi-daemon bluetooth 2>/dev/null || true",
 			References:   []string{"https://www.cisecurity.org/cis-benchmarks"},
 			MandatoryIn:  serverHardened, Applicable: appNativeHost,
-			Evaluate:     evalZero("desktop.peripheral_daemons_count"),
+			Evaluate: evalZero("desktop.peripheral_daemons_count"),
+		},
+
+		// =====================================================================
+		// DEFENSIVE ANOMALY & INTEGRITY INDICATORS (M6)
+		// =====================================================================
+		{
+			ID: "LASA-ANOM-001", Version: "1", Domain: "integrity", Severity: "high",
+			Title:        "No unexpected shared library preload entries in /etc/ld.so.preload",
+			Expected:     "anomaly.ld_so_preload_entries = 0",
+			Explanation:  "Checks /etc/ld.so.preload for global dynamic-linker preload libraries. Reports configuration_deviation/observed_anomaly without claiming malware certainty.",
+			Impact:       "Unauthorized /etc/ld.so.preload entries inject shared libraries into every dynamically linked process on the host.",
+			Remediation:  "Review /etc/ld.so.preload and remove any unapproved or unexpected shared library paths.",
+			Verification: "cat /etc/ld.so.preload 2>/dev/null || true",
+			References:   []string{"https://man7.org/linux/man-pages/man8/ld.so.8.html"},
+			MandatoryIn:  allBaselines, Applicable: appAlways,
+			Evaluate: evalZero("anomaly.ld_so_preload_entries"),
+		},
+		{
+			ID: "LASA-ANOM-002", Version: "1", Domain: "integrity", Severity: "high",
+			Title:        "No running processes execute directly from /tmp, /var/tmp, /dev/shm, or memfd",
+			Expected:     "anomaly.volatile_path_processes = 0",
+			Explanation:  "Flags processes whose /proc/<pid>/exe resolves to /tmp, /var/tmp, /dev/shm, or anonymous memfd regions as observed_anomaly requiring investigation.",
+			Impact:       "Executing binaries from world-writable temporary directories or memory-only descriptors bypasses package provenance and standard binary integrity checks.",
+			Remediation:  "Inspect flagged processes, verify legitimate provenance, or terminate unauthorized workloads.",
+			Verification: "ls -la /proc/*/exe 2>/dev/null | grep -E '/tmp/|/var/tmp/|/dev/shm/|memfd:' || true",
+			References:   []string{"https://attack.mitre.org/techniques/T1620/"},
+			MandatoryIn:  serverHardened, Applicable: appAlways,
+			Evaluate: evalZero("anomaly.volatile_path_processes"),
 		},
 	}
 }

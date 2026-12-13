@@ -30,6 +30,10 @@ Scanned process metadata, filesystem names, procfs strings, socket tables, saved
 | BPF resource leak or backpressure | Owned links/maps/reader closed, context window, drop counts and bounded retained events | Unsupported hooks and dropped events reduce coverage and remain diagnostic |
 | Compromised generated BPF object enters release | Pinned compiler/base image/dependencies, regeneration comparison, module checksums and review | No local privileged verification here; trusted VM release gates are still required |
 | Dependency supply-chain failure | Pinned module versions/checksums, dependency allowlist, govulncheck, SBOM, attestation workflow | Advisory data can be stale; no static scan proves absence of unknown vulnerabilities |
+| Cross-namespace firewall false assurance | Network namespace scoping across listeners, processes, and firewall rulesets; unassessed namespaces yield `unknown` | Multi-namespace container firewall inspection requires authorized visibility into each target netns |
+| Malicious ELF binary or OSV zip archive causes resource exhaustion | Bounded pure-Go `debug/elf` (64 MiB cap) and aggregate OSV zip decompression cap (512 MiB), zip-slip rejection, parse deadlines, fuzz targets | Stripped static binaries report symbol-based mitigations (`canary`, `fortify`) as `unknown` |
+| Credential or private-key leakage during posture checks | Stat-metadata-only inspection for TLS/SSH/cloud/kubeconfig files; zero key/secret reads; regression tests assert zero synthetic secret leakage | Path names and permission bits are still included in private report files |
+| Opt-in FIM inotify queue overflow hides tampering | Bounded watch/event caps and explicit `IN_Q_OVERFLOW` -> `queue_overflow`/`gap_detected` reporting | High-frequency write bursts can still overflow kernel inotify queues; gaps are surfaced, never concealed |
 
 ## Privileged operation
 

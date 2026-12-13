@@ -1,6 +1,6 @@
 # Security Control Catalog
 
-LASA evaluates **131 original, evidence-backed Linux security controls** across **16 security domains**.
+LASA evaluates **187 original, evidence-backed Linux security controls** across **21 security domains**.
 This catalog is generated directly from `lasa controls list --format json` so documented controls always match the scanner binary.
 
 Each control evaluates to an explicit outcome (`PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`, or `NOT_ASSESSED`).
@@ -10,22 +10,27 @@ Missing or inaccessible evidence never produces `PASS`.
 
 | Domain | Controls |
 | --- | ---: |
-| `auth` | 12 |
-| `boot` | 4 |
+| `auth` | 16 |
+| `boot` | 7 |
+| `cloud` | 1 |
 | `container` | 4 |
+| `credentials` | 3 |
+| `desktop` | 2 |
 | `filesystem` | 6 |
-| `integrity` | 4 |
-| `kernel` | 20 |
-| `logging` | 7 |
-| `mac` | 4 |
+| `integrity` | 10 |
+| `kernel` | 25 |
+| `logging` | 10 |
+| `mac` | 6 |
 | `network` | 18 |
 | `packages` | 6 |
 | `persistence` | 5 |
-| `services` | 4 |
-| `ssh` | 16 |
-| `storage` | 7 |
-| `sudo` | 8 |
-| `wsl` | 6 |
+| `services` | 9 |
+| `ssh` | 21 |
+| `storage` | 8 |
+| `sudo` | 12 |
+| `tls` | 3 |
+| `workloads` | 8 |
+| `wsl` | 7 |
 
 ## Domain: `auth`
 
@@ -43,6 +48,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-AUTH-010` | `medium` | `server`, `hardened` | PAM password quality enforcement configured (pwquality/cracklib) | `auth.pam_pwquality = true` |
 | `LASA-AUTH-011` | `medium` | `server`, `hardened` | PAM authentication lockout configured (pam_faillock) | `auth.pam_faillock = true` |
 | `LASA-AUTH-012` | `low` | `server`, `hardened` | Default user creation umask is 027 or stricter | `auth.umask in [027, 0027, 077, 0077]` |
+| `LASA-AUTH-013` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Recursive PAM authentication stack prohibits nullok empty-password login | `auth.pam_nullok_present = 0` |
+| `LASA-AUTH-014` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | SSSD LDAP identity integration enforces TLS certificate verification | `auth.sssd_ldap_tls_weak = 0` |
+| `LASA-AUTH-015` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Kerberos host keytab permissions restricted to root (0600) | `auth.krb5_keytab_unsafe_perms = 0` |
+| `LASA-AUTH-016` | `medium` | `server`, `hardened` | Default skeleton directory /etc/skel is root-owned and non-writable by others | `auth.skel_unsafe_perms = 0` |
 
 ## Domain: `boot`
 
@@ -52,6 +61,15 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-BOOT-002` | `high` | `general`, `workstation`, `server`, `hardened` | GRUB bootloader configuration has strict root-only permissions | `boot.grub_perms_ok = 1` |
 | `LASA-BOOT-003` | `medium` | `hardened` | GRUB bootloader authentication password configured | `boot.grub_password_set = 1` |
 | `LASA-BOOT-004` | `critical` | `general`, `workstation`, `server`, `hardened` | Kernel boot parameters do not disable CPU mitigations or MAC | `boot.cmdline_mitigations_off=0 and boot.cmdline_mac_disabled=0` |
+| `LASA-BOOT-005` | `high` | `hardened` | UEFI firmware is not left in Setup Mode | `boot.uefi_setup_mode = 0` |
+| `LASA-BOOT-006` | `low` | `hardened` | Initramfs boot images are not world-readable | `boot.initramfs_world_readable_count = 0` |
+| `LASA-BOOT-007` | `low` | `hardened` | TPM 2.0 device available for hardware-backed measured boot and key sealing | `boot.tpm_present = 1` |
+
+## Domain: `cloud`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-CLD-001` | `high` | `server`, `hardened` | Cloud-init configuration does not enable password SSH login or root SSH access | `cloud.cloud_init_insecure_ssh = 0` |
 
 ## Domain: `container`
 
@@ -61,6 +79,21 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-CTR-002` | `high` | `container` | Container processes enforce NoNewPrivs and seccomp filtering | `Workload processes have NoNewPrivs=1 and seccomp enabled` |
 | `LASA-CTR-003` | `medium` | `container` | Container workload avoids running as UID 0 | `PID 1 runs as non-root UID (or mapped rootless user namespace)` |
 | `LASA-CTR-004` | `critical` | `container` | Host container runtime sockets are not mounted into containers | `No docker.sock or containerd.sock accessible inside container` |
+
+## Domain: `credentials`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-CRED-001` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | System TLS private key files are not world-readable or group/world-writable | `cred.unsafe_tls_private_keys = 0` |
+| `LASA-CRED-002` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Cloud, Kubernetes, SSH, and client credential files restrict permissions to owner-only (0600) | `cred.unsafe_secret_file_perms = 0` |
+| `LASA-CRED-003` | `medium` | `server`, `hardened` | Core dump directories contain no world-readable crash dump files | `cred.world_readable_coredumps = 0` |
+
+## Domain: `desktop`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-DSK-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Display manager automatic login is disabled | `desktop.autologin_enabled = 0` |
+| `LASA-DSK-002` | `low` | `server`, `hardened` | Unnecessary workstation peripheral daemons (CUPS/Avahi/Bluetooth) disabled on servers | `desktop.peripheral_daemons_count = 0` |
 
 ## Domain: `filesystem`
 
@@ -81,6 +114,12 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-INT-002` | `medium` | `hardened` | File integrity monitoring tool (AIDE) configured | `fim.aide_configured = 1` |
 | `LASA-INT-003` | `low` | `hardened` | Linux Integrity Measurement Architecture (IMA) active | `fim.ima_enabled = 1` |
 | `LASA-INT-004` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | User-supplied integrity baseline completely matches host files | `fim.baseline_mismatch_count = 0 AND fim.baseline_missing_count = 0 AND fim.baseline_complete = true` |
+| `LASA-ELF-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Audited running executables enforce non-executable stacks (NX / PT_GNU_STACK) | `elf.executable_stack_count = 0` |
+| `LASA-ELF-002` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Audited running executables contain no unsafe RPATH/RUNPATH entries | `elf.unsafe_rpath_count = 0` |
+| `LASA-ELF-003` | `medium` | `server`, `hardened` | No running processes execute from deleted on-disk executables | `proc.deleted_executables_count = 0` |
+| `LASA-ELF-004` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Dynamic linker configuration contains no relative or world-writable search paths | `pkg.ldso_unsafe_paths_count = 0` |
+| `LASA-ANOM-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No unexpected shared library preload entries in /etc/ld.so.preload | `anomaly.ld_so_preload_entries = 0` |
+| `LASA-ANOM-002` | `high` | `server`, `hardened` | No running processes execute directly from /tmp, /var/tmp, /dev/shm, or memfd | `anomaly.volatile_path_processes = 0` |
 
 ## Domain: `kernel`
 
@@ -106,6 +145,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-KRN-018` | `medium` | `hardened` | Unprivileged user namespaces restricted on hardened hosts | `kernel.unprivileged_userns_clone = 0 or user.max_user_namespaces = 0` |
 | `LASA-KRN-019` | `high` | `general`, `workstation`, `server`, `hardened` | CPU hardware vulnerability mitigations active | `kernel.cpu_vulns_unmitigated = 0` |
 | `LASA-KRN-020` | `low` | `server`, `hardened` | Persistent sysctl configuration matches running kernel values | `kernel.sysctl_persistent_conflicts = 0` |
+| `LASA-KRN-021` | `medium` | `hardened` | No unsigned or out-of-tree kernel modules loaded | `kernel.unsigned_modules_count = 0 AND kernel.out_of_tree_modules_count = 0` |
+| `LASA-KRN-022` | `medium` | `hardened` | Kernel build enforces strict kernel and module RWX memory protections | `CONFIG_STRICT_KERNEL_RWX=y AND CONFIG_STRICT_MODULE_RWX=y` |
+| `LASA-KRN-023` | `medium` | `hardened` | Kernel build enables KASLR and strong stack protector | `CONFIG_RANDOMIZE_BASE=y AND CONFIG_STACKPROTECTOR_STRONG=y` |
+| `LASA-KRN-024` | `low` | `hardened` | Kernel build enables hardened usercopy bounds checking | `CONFIG_HARDENED_USERCOPY=y` |
+| `LASA-KRN-025` | `low` | `hardened` | IOMMU DMA isolation active on physical host | `kernel.iommu_enabled = 1` |
 
 ## Domain: `logging`
 
@@ -118,6 +162,9 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LOG-005` | `medium` | `server`, `hardened` | systemd-journald stores logs persistently to disk | `log.journald_persistent = 1` |
 | `LASA-LOG-006` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /var/log directory is not world-writable | `log.var_log_world_writable = 0` |
 | `LASA-LOG-007` | `medium` | `server`, `hardened` | Time synchronization daemon is active (chrony, timesyncd, or ntpd) | `time.sync_running = 1` |
+| `LASA-LOG-008` | `high` | `server`, `hardened` | Linux kernel audit subsystem enabled at runtime (NETLINK_AUDIT AUDIT_GET) | `audit.kernel_enabled >= 1` |
+| `LASA-LOG-009` | `medium` | `hardened` | Linux kernel audit subsystem has zero lost audit events | `audit.kernel_lost = 0` |
+| `LASA-LOG-010` | `medium` | `server`, `hardened` | Remote syslog forwarding uses TLS encryption | `log.remote_forwarding_tls = 1` |
 
 ## Domain: `mac`
 
@@ -127,6 +174,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MAC-002` | `medium` | `hardened` | No AppArmor profiles left in complain-only mode | `mac.apparmor_profiles_complain = 0` |
 | `LASA-MAC-003` | `high` | `general`, `workstation`, `server`, `hardened` | SELinux persistent config matches enforcing policy | `mac.selinux_config = enforcing` |
 | `LASA-MAC-004` | `medium` | `hardened` | Network-listening services are confined by MAC policies | `mac.unconfined_listeners = 0` |
+| `LASA-MAC-005` | `low` | `hardened` | Landlock LSM enabled in running kernel LSM stack | `mac.landlock_enabled = 1` |
+| `LASA-MAC-006` | `medium` | `hardened` | Kernel Lockdown LSM active (integrity or confidentiality mode) | `mac.lockdown_mode = integrity or confidentiality` |
 
 ## Domain: `network`
 
@@ -180,6 +229,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SVC-002` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No systemd unit files are group- or world-writable | `svc.writable_unit_files = 0` |
 | `LASA-SVC-003` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | Systemd EnvironmentFile files are not world-readable or writable | `svc.permissive_env_files = 0` |
 | `LASA-SVC-004` | `medium` | `hardened` | Enabled root systemd services apply sandboxing directives | `svc.root_unhardened_count = 0` |
+| `LASA-SVC-005` | `medium` | `hardened` | Enabled systemd services enforce NoNewPrivileges=yes | `svc.missing_no_new_privs_count = 0` |
+| `LASA-SVC-006` | `medium` | `hardened` | Enabled systemd services enforce filesystem isolation via ProtectSystem | `svc.missing_protect_system_count = 0` |
+| `LASA-SVC-007` | `low` | `hardened` | Enabled systemd services enforce PrivateTmp and PrivateDevices | `svc.missing_private_tmp_count = 0 AND svc.missing_private_devices_count = 0` |
+| `LASA-SVC-008` | `low` | `hardened` | Enabled systemd services apply SystemCallFilter and RestrictSUIDSGID | `svc.missing_syscall_filter_count = 0 AND svc.missing_restrict_suid_sgid_count = 0` |
+| `LASA-SVC-009` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Init scripts and extended persistence hooks are not group- or world-writable | `svc.writable_init_scripts = 0 AND persist.writable_extended_hooks = 0` |
 
 ## Domain: `ssh`
 
@@ -201,6 +255,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SSH-014` | `medium` | `server`, `hardened` | SSH access restricted to explicit users or groups | `ssh.access_restricted = true` |
 | `LASA-SSH-015` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | No deprecated or weak SSH cryptographic algorithms configured | `ssh.weak_crypto_count = 0` |
 | `LASA-SSH-016` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | SSH configuration and private host keys have strict permissions | `ssh.unsafe_file_perms = 0` |
+| `LASA-SSH-017` | `medium` | `hardened` | OpenSSH server disables SSH agent forwarding | `ssh.allow_agent_forwarding = no` |
+| `LASA-SSH-018` | `medium` | `server`, `hardened` | OpenSSH server disables PermitTunnel and GatewayPorts | `ssh.permit_tunnel = no AND ssh.gateway_ports = no` |
+| `LASA-SSH-019` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH server enforces StrictModes yes | `ssh.strict_modes = yes` |
+| `LASA-SSH-020` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH AuthorizedKeysCommand binary is root-owned and non-writable | `ssh.authorized_keys_command_unsafe = 0` |
+| `LASA-SSH-021` | `medium` | `server`, `hardened` | System-wide SSH client config enforces host key verification | `ssh.client_weak_trust_count = 0` |
 
 ## Domain: `storage`
 
@@ -213,6 +272,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MNT-005` | `low` | `hardened` | /home is mounted with nodev | `mount.home.nodev = 1` |
 | `LASA-MNT-006` | `medium` | `workstation`, `hardened` | Disk encryption (LUKS / dm-crypt) evidence detected on workstations | `storage.disk_encryption_detected = 1` |
 | `LASA-MNT-007` | `low` | `hardened` | No unexpected unencrypted network filesystems mounted | `mount.network_fs_count = 0` |
+| `LASA-MNT-008` | `medium` | `hardened` | Active swap space is encrypted (or swap is disabled) | `storage.swap_unencrypted_count = 0` |
 
 ## Domain: `sudo`
 
@@ -226,6 +286,31 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SUDO-006` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | Sudo resets caller environment (env_reset) | `sudo.env_reset = true` |
 | `LASA-SUDO-007` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | Sudo does not preserve dangerous environment variables | `sudo.unsafe_env_keep = 0` |
 | `LASA-SUDO-008` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | Sudo enforces a trusted secure_path | `sudo.secure_path = true` |
+| `LASA-SUDO-009` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenDoas configuration has no unrestricted passwordless root rules | `priv.doas_nopass_unrestricted = 0` |
+| `LASA-SUDO-010` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Polkit rules are root-owned, non-writable, and free of unconditional Result.YES bypasses | `priv.polkit_writable_rules = 0 AND priv.polkit_unconditional_allow = 0` |
+| `LASA-SUDO-011` | `medium` | `server`, `hardened` | Custom D-Bus system bus policies avoid wildcard default allow directives | `priv.dbus_broad_default_policies = 0` |
+| `LASA-SUDO-012` | `high` | `hardened` | No non-root users hold root-equivalent host group memberships (docker/lxd/incus/libvirt/disk/shadow) | `priv.root_equiv_group_members = 0` |
+
+## Domain: `tls`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-TLS-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No expired public TLS certificates installed in audited service directories | `tls.expired_certs_count = 0` |
+| `LASA-TLS-002` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Audited TLS certificates use strong signatures and >= 2048-bit RSA keys | `tls.weak_sig_certs_count = 0 AND tls.weak_key_certs_count = 0` |
+| `LASA-TLS-003` | `high` | `server`, `hardened` | No sensitive plaintext protocols (FTP/Telnet/Redis/Memcached/Elasticsearch/MongoDB) bound beyond loopback | `tls.plaintext_sensitive_listeners = 0` |
+
+## Domain: `workloads`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WKL-001` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Installed web servers and reverse proxies (Nginx/Apache/Caddy/HAProxy/Traefik) avoid insecure TLS and unauthenticated dashboards | `workload.web_proxy_issues_count = 0` |
+| `LASA-WKL-002` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Installed databases (PostgreSQL/MySQL/MariaDB/MongoDB) enforce authentication and TLS | `workload.database_issues_count = 0` |
+| `LASA-WKL-003` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Installed caches (Redis/Memcached) enforce protected mode, authentication, and loopback binding | `workload.cache_issues_count = 0` |
+| `LASA-WKL-004` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Installed search engines and message brokers (Elasticsearch/OpenSearch/RabbitMQ/Kafka/Mosquitto) enforce authentication | `workload.search_broker_issues_count = 0` |
+| `LASA-WKL-005` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | File sharing services (Samba/NFS/FTP) prohibit anonymous/guest access, SMBv1, and NFS no_root_squash | `workload.fileshare_issues_count = 0` |
+| `LASA-WKL-006` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | DNS and Mail servers (BIND/Postfix/Dovecot) prohibit open recursion, open relay, and disabled TLS | `workload.dns_mail_issues_count = 0` |
+| `LASA-WKL-007` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Observability and CI/CD workloads (Grafana/Jenkins/GitLab Runner) enforce authentication and non-privileged execution | `workload.obs_cicd_issues_count = 0` |
+| `LASA-WKL-008` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Virtualization services (libvirt/QEMU) prohibit unauthenticated TCP and public VNC bindings | `workload.virtualization_issues_count = 0` |
 
 ## Domain: `wsl`
 
@@ -237,3 +322,4 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WSL-004` | `medium` | `wsl` | WSL uses WSL2 architecture (isolated Linux kernel VM) rather than legacy WSL1 | `platform.wsl_version = 2` |
 | `LASA-WSL-005` | `low` | `hardened` | WSL systemd support enabled and active for native service and logging controls | `wsl.systemd_enabled = true AND wsl.systemd_runtime_active = true` |
 | `LASA-WSL-006` | `medium` | `wsl` | Saved /etc/wsl.conf matches active WSL runtime state (no pending-restart drift) | `wsl.config_runtime_drift_count = 0` |
+| `LASA-WSL-007` | `medium` | `hardened` | WSL2 Linux guest has an active runtime inbound firewall (Windows host firewall not assumed) | `firewall.active = true AND firewall.default_input_deny = true` |

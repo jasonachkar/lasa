@@ -65,6 +65,9 @@ fuzz:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseManifest$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzOpenPGPVerify$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices

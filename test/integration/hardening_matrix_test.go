@@ -147,6 +147,22 @@ func hardenedLinuxKV() map[string]string {
 		"fim.pkg_verified_count":                     "24",
 		"fim.pkg_mismatch_count":                     "0",
 		"fim.pkg_missing_count":                      "0",
+		"auth.pam_nullok_present":                    "0",
+		"auth.skel_unsafe_perms":                     "0",
+		"ssh.permit_tunnel":                          "no",
+		"ssh.gateway_ports":                          "no",
+		"ssh.client_weak_trust_count":                "0",
+		"svc.writable_init_scripts":                  "0",
+		"persist.writable_extended_hooks":            "0",
+		"audit.kernel_enabled":                       "1",
+		"proc.deleted_executables_count":             "0",
+		"cred.unsafe_tls_private_keys":               "0",
+		"cred.unsafe_secret_file_perms":              "0",
+		"cred.world_readable_coredumps":              "0",
+		"tls.plaintext_sensitive_listeners":          "0",
+		"desktop.peripheral_daemons_count":           "0",
+		"anomaly.ld_so_preload_entries":              "0",
+		"anomaly.volatile_path_processes":            "0",
 	}
 }
 
