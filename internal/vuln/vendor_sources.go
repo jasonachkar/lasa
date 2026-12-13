@@ -659,6 +659,7 @@ func vendorRecordToAdvisory(vr VendorAdvisoryRecord) Advisory {
 		Ecosystem:      eco,
 		Distro:         strings.ToLower(vr.Distro),
 		Release:        vr.Release,
+		Arch:           vr.Arch,
 		Package:        pkg,
 		FixedVersion:   vr.FixedVersion,
 		Severity:       vr.Severity,

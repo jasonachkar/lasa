@@ -49,6 +49,7 @@ type FetchOptions struct {
 	BaseURL        string
 	DestPath       string
 	Ecosystems     []string
+	SkipOSV        bool
 	VendorFeeds    []VendorFeedConfig
 	Client         *http.Client
 	Now            func() time.Time
@@ -83,12 +84,25 @@ func UpdateDB(ctx context.Context, opts FetchOptions) (*AdvisoryDB, error) {
 		return nil, fmt.Errorf("vulnerability database feed URL must use HTTPS: %q", baseURL)
 	}
 	ecos := opts.Ecosystems
-	if len(ecos) == 0 {
+	if opts.SkipOSV {
+		ecos = nil
+	} else if len(ecos) == 0 {
 		ecos = SupportedOSVEcosystems
 	}
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("too many HTTP redirects")
+				}
+				if req.URL.Scheme != "https" && req.URL.Hostname() != "127.0.0.1" && req.URL.Hostname() != "localhost" {
+					return fmt.Errorf("refusing redirect to non-HTTPS URL %q", req.URL.String())
+				}
+				return nil
+			},
+		}
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -205,10 +219,21 @@ func UpdateDB(ctx context.Context, opts FetchOptions) (*AdvisoryDB, error) {
 			}
 			vendorRecs = append(vendorRecs, recs...)
 			db.EcosystemUpdatedAt[vf.AdapterName] = now
+			ecoSet[ad.Distro()] = struct{}{}
+			for _, vr := range recs {
+				if vr.Release != "" {
+					ecoSet[strings.ToUpper(vr.Distro[:1])+vr.Distro[1:]+":"+vr.Release] = struct{}{}
+				}
+			}
 		}
 		if len(vendorRecs) > 0 {
 			db.Advisories = MergeVendorPrecedence(db.Advisories, vendorRecs)
 		}
+		db.Ecosystems = nil
+		for e := range ecoSet {
+			db.Ecosystems = append(db.Ecosystems, e)
+		}
+		sort.Strings(db.Ecosystems)
 	}
 
 	if opts.DestPath != "" {

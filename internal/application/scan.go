@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -231,7 +232,23 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 		if dbPath == "" {
 			dbPath = vuln.DefaultDBPath()
 		}
-		db, loadErr := vuln.LoadDB(dbPath)
+		var db *vuln.AdvisoryDB
+		var loadErr error
+		pubKeyHex := c.VulnPubKey
+		if pubKeyHex == "" {
+			pubKeyHex = os.Getenv("LASA_VULN_PUBKEY")
+		}
+		if pubKeyHex != "" {
+			pubKey, kerr := vuln.ParseTrustedEd25519KeyHex(pubKeyHex)
+			if kerr != nil {
+				loadErr = kerr
+			} else {
+				// Strictly enforces Ed25519 signed manifest with ZERO fallback to unsigned DB!
+				db, loadErr = vuln.LoadDBWithTrust(dbPath, pubKey)
+			}
+		} else {
+			db, loadErr = vuln.LoadDB(dbPath)
+		}
 		distro, release := "", ""
 		if s.Platform != nil {
 			distro = s.Platform.DistroID

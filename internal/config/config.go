@@ -11,6 +11,7 @@ type Config struct {
 	Baseline          string
 	BaselineFile      string
 	VulnDBPath        string
+	VulnPubKey        string // Optional hex-encoded Ed25519 trusted publisher key (enforces signed_manifest)
 	IntegrityBaseline string
 	OfflineRoot       string
 	SensorDuration    time.Duration

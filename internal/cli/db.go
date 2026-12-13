@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -22,11 +23,12 @@ func dbCommand() *cobra.Command {
 
 func dbUpdateCommand() *cobra.Command {
 	var dest, source, format string
-	var ecosystems []string
+	var ecosystems, vendorFeeds []string
+	var skipOSV, allowPartial bool
 	c := &cobra.Command{
 		Use:     "update",
 		Short:   "Download and atomically verify official distribution advisories for offline scans",
-		Example: "  lasa db update\n  lasa db update --ecosystems Ubuntu,Debian\n  lasa db update --output /var/cache/lasa/vulndb.json",
+		Example: "  lasa db update\n  lasa db update --ecosystems Ubuntu,Debian\n  lasa db update --vendor-feed debian-security-tracker=https://security-tracker.debian.org/tracker/data/json\n  lasa db update --output /var/cache/lasa/vulndb.json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if format != "terminal" && format != "json" {
@@ -35,10 +37,24 @@ func dbUpdateCommand() *cobra.Command {
 			if dest == "" {
 				dest = vuln.DefaultDBPath()
 			}
+			var parsedFeeds []vuln.VendorFeedConfig
+			for _, raw := range vendorFeeds {
+				name, feedURL, ok := strings.Cut(raw, "=")
+				if !ok || strings.TrimSpace(name) == "" || strings.TrimSpace(feedURL) == "" {
+					return failure("CONFIG_INVALID", "validate", "--vendor-feed", fmt.Errorf("expected adapter=https://url, got %q", raw))
+				}
+				parsedFeeds = append(parsedFeeds, vuln.VendorFeedConfig{
+					AdapterName: strings.TrimSpace(name),
+					URL:         strings.TrimSpace(feedURL),
+				})
+			}
 			db, err := vuln.UpdateDB(c.Context(), vuln.FetchOptions{
-				BaseURL:    source,
-				DestPath:   dest,
-				Ecosystems: ecosystems,
+				BaseURL:      source,
+				DestPath:     dest,
+				Ecosystems:   ecosystems,
+				SkipOSV:      skipOSV,
+				VendorFeeds:  parsedFeeds,
+				AllowPartial: allowPartial,
 			})
 			if err != nil {
 				return failure("DB_UPDATE_FAILED", "update", dest, err)
@@ -48,6 +64,7 @@ func dbUpdateCommand() *cobra.Command {
 					"schema":         db.SchemaVersion,
 					"path":           dest,
 					"source":         db.Source,
+					"trust_model":    db.TrustModel,
 					"updated_at":     db.UpdatedAt,
 					"ecosystems":     db.Ecosystems,
 					"advisory_count": len(db.Advisories),
@@ -63,6 +80,7 @@ func dbUpdateCommand() *cobra.Command {
 				Items: []report.TerminalItem{
 					{Status: "PASS", Title: "Path", Detail: dest},
 					{Status: "INFO", Title: "Source", Detail: db.Source},
+					{Status: "INFO", Title: "Trust model", Detail: db.TrustModel},
 					{Status: "INFO", Title: "Updated", Detail: db.UpdatedAt.Format(time.RFC3339)},
 					{Status: "INFO", Title: "Advisories", Detail: fmt.Sprintf("%d across %d ecosystem(s)", len(db.Advisories), len(db.Ecosystems))},
 				},
@@ -73,12 +91,15 @@ func dbUpdateCommand() *cobra.Command {
 	c.Flags().StringVar(&dest, "output", "", "destination path for local advisory database (default: ~/.cache/lasa/vulndb.json)")
 	c.Flags().StringVar(&source, "source", vuln.OSVBaseURL, "HTTPS base URL for official OSV distribution bundles")
 	c.Flags().StringSliceVar(&ecosystems, "ecosystems", nil, "comma-separated distribution ecosystems to download (default: all supported Linux distributions)")
+	c.Flags().StringArrayVar(&vendorFeeds, "vendor-feed", nil, "authoritative vendor advisory feed as adapter=url (e.g. debian-security-tracker=https://...)")
+	c.Flags().BoolVar(&skipOSV, "skip-osv", false, "skip OSV bundle download and use only explicitly configured --vendor-feed sources")
+	c.Flags().BoolVar(&allowPartial, "allow-partial", false, "save database with explicit feed_errors if one optional feed fails")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	return c
 }
 
 func dbStatusCommand() *cobra.Command {
-	var path, format string
+	var path, format, trustedPubKey string
 	c := &cobra.Command{
 		Use:     "status",
 		Short:   "Inspect local offline vulnerability database availability and freshness",
@@ -91,7 +112,22 @@ func dbStatusCommand() *cobra.Command {
 			if path == "" {
 				path = vuln.DefaultDBPath()
 			}
-			db, loadErr := vuln.LoadDB(path)
+			var db *vuln.AdvisoryDB
+			var loadErr error
+			keyHex := trustedPubKey
+			if keyHex == "" {
+				keyHex = os.Getenv("LASA_VULN_PUBKEY")
+			}
+			if keyHex != "" {
+				pk, kerr := vuln.ParseTrustedEd25519KeyHex(keyHex)
+				if kerr != nil {
+					loadErr = kerr
+				} else {
+					db, loadErr = vuln.LoadDBWithTrust(path, pk)
+				}
+			} else {
+				db, loadErr = vuln.LoadDB(path)
+			}
 			st := vuln.EvaluateStatus(db, loadErr, "", "", time.Now().UTC(), vuln.DefaultMaxAge)
 			if format == "json" {
 				payload := map[string]any{
@@ -130,6 +166,7 @@ func dbStatusCommand() *cobra.Command {
 		},
 	}
 	c.Flags().StringVar(&path, "input", "", "path to local advisory database (default: ~/.cache/lasa/vulndb.json)")
+	c.Flags().StringVar(&trustedPubKey, "trusted-pubkey", "", "optional 64-hex Ed25519 publisher public key to enforce signed_manifest verification")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	return c
 }

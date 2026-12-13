@@ -49,6 +49,7 @@ type Advisory struct {
 	Ecosystem      string          `json:"ecosystem"`               // e.g. "Ubuntu:24.04", "Debian:12", "Alpine:v3.20", "Red Hat", "Rocky Linux:9"
 	Distro         string          `json:"distro"`                  // normalized lowercase distro id: ubuntu, debian, alpine, rhel, rocky, almalinux, fedora, suse, opensuse, arch, amazon
 	Release        string          `json:"release,omitempty"`       // optional release match, e.g. "24.04", "12", "3.20", "9"
+	Arch           string          `json:"arch,omitempty"`          // optional architecture restriction (e.g. amd64/x86_64, arm64/aarch64)
 	Package        string          `json:"package"`                 // package or source package name
 	Ranges         []AffectedRange `json:"ranges,omitempty"`        // version intervals
 	Versions       []string        `json:"versions,omitempty"`      // explicit OSV affected version list
@@ -370,6 +371,9 @@ func Match(packages []domain.Package, distro, release string, db *AdvisoryDB, lo
 		for _, cand := range candidates {
 			advs := byPkg[cand.name]
 			for _, adv := range advs {
+				if adv.Arch != "" && pkg.Arch != "" && !archMatches(adv.Arch, pkg.Arch) {
+					continue
+				}
 				fixed, affected := isVersionAffected(adv, cand.ver, normDistro)
 				if !affected {
 					continue
@@ -539,6 +543,35 @@ func normalizeDistro(d string) string {
 	default:
 		return d
 	}
+}
+
+// ParseTrustedEd25519KeyHex decodes a 64-character hex Ed25519 public key.
+func ParseTrustedEd25519KeyHex(raw string) (ed25519.PublicKey, error) {
+	b, err := hex.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid hex Ed25519 public key: %w", err)
+	}
+	if len(b) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid Ed25519 public key length %d (expected %d bytes)", len(b), ed25519.PublicKeySize)
+	}
+	return ed25519.PublicKey(b), nil
+}
+
+func archMatches(a, b string) bool {
+	norm := func(s string) string {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "x86_64", "amd64":
+			return "amd64"
+		case "aarch64", "arm64":
+			return "arm64"
+		case "all", "noarch", "any":
+			return "any"
+		default:
+			return strings.ToLower(strings.TrimSpace(s))
+		}
+	}
+	na, nb := norm(a), norm(b)
+	return na == "any" || nb == "any" || na == nb
 }
 
 func normalizeRelease(distro, rel string) string {
