@@ -1,69 +1,143 @@
 package remediation
 
 import (
-	"encoding/json"
+	"bytes"
+	jsonv2 "encoding/json/v2"
 	"fmt"
+	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
 
-const MaxPlanBytes = 2 << 20 // 2 MiB cap for untrusted remediation plans
+const (
+	MaxPlanBytes    = 2 << 20 // 2 MiB hard cap applied BEFORE loading into memory
+	MaxPlanActions  = 128
+	MaxPlanLifetime = 72 * time.Hour
+	MaxClockSkew    = 5 * time.Minute
+)
 
-// ApplyOptions enforces explicit operator authorization, host binding,
-// plan freshness, and dry-run separation before any controlled mutation.
+// ApplyOptions enforces mandatory locally derived host binding, explicit
+// operator approval, independently trusted target policy, and dry-run defaults.
+//
+// NOTE: PlanDigest provides tamper detection and binds operator approval to an
+// exact plan payload; it does NOT establish publisher authenticity or
+// independent authorization.
 type ApplyOptions struct {
-	HostID         string
-	ApprovedDigest string // Must match Plan.PlanDigest when DryRun == false
+	LocalHost      *HostBinding // Mandatory; resolved locally when nil in ApplyPlan
+	ApprovedDigest string       // Must match verified PlanDigest when DryRun == false
 	DryRun         bool
-	RecoveryDir    string // Private directory (0700) for rollback bundles
+	RecoveryDir    string                 // Independently owned 0700 directory for rollback & journal
+	Policy         TrustedOperationPolicy // Independently trusted allowlist policy
 	MaxSnapshotAge time.Duration
 	Now            func() time.Time
 }
 
-// ExecutionRecord logs the auditable outcome of one controlled remediation step.
+// ExecutionRecord logs the durable auditable lifecycle of one remediation step.
 type ExecutionRecord struct {
 	ActionID       string    `json:"action_id"`
 	Operation      string    `json:"operation"`
 	TargetResource string    `json:"target_resource"`
 	DryRun         bool      `json:"dry_run"`
-	Status         string    `json:"status"` // dry_run_ok, applied_verified, rolled_back, skipped_recommendation_only, rejected
+	State          string    `json:"state"` // pending, preconditions_verified, recovery_persisted, mutation_attempted, mutation_verified, mutation_failed, rollback_attempted, rollback_verified, rollback_failed, recovery_required, skipped_recommendation_only
+	Status         string    `json:"status"`
 	BeforeMode     string    `json:"before_mode,omitempty"`
 	AfterMode      string    `json:"after_mode,omitempty"`
 	RollbackBundle string    `json:"rollback_bundle,omitempty"`
+	JournalPath    string    `json:"journal_path,omitempty"`
 	Timestamp      time.Time `json:"timestamp"`
 	Detail         string    `json:"detail"`
 }
 
-// RollbackBundle preserves private recovery metadata for reversible operations.
-type RollbackBundle struct {
-	Schema       string    `json:"schema"` // lasa.remediation-rollback/v1
-	PlanDigest   string    `json:"plan_digest"`
-	HostID       string    `json:"host_id"`
-	ActionID     string    `json:"action_id"`
-	Operation    string    `json:"operation"`
-	TargetPath   string    `json:"target_path"`
-	Inode        uint64    `json:"inode"`
-	Device       uint64    `json:"device"`
-	OriginalMode uint32    `json:"original_mode"`
-	AppliedMode  uint32    `json:"applied_mode"`
-	CreatedAt    time.Time `json:"created_at"`
+// ExecutionJournal durably records per-action execution state so partial
+// execution outcomes are never lost when a later step fails.
+type ExecutionJournal struct {
+	Schema       string            `json:"schema"` // lasa.remediation-journal/v1
+	PlanDigest   string            `json:"plan_digest"`
+	HostID       string            `json:"host_id"`
+	BootID       string            `json:"boot_id,omitempty"`
+	DryRun       bool              `json:"dry_run"`
+	StartedAt    time.Time         `json:"started_at"`
+	UpdatedAt    time.Time         `json:"updated_at"`
+	Records      []ExecutionRecord `json:"records"`
+	PartialError string            `json:"partial_error,omitempty"`
 }
 
-// LoadAndValidatePlan parses an untrusted remediation plan JSON file and
-// validates its schema, host binding, expiry, snapshot freshness, digest, and
-// operation allowlist.
+// RollbackBundle preserves verified, tamper-evident private recovery metadata
+// for reversible operations inside a trusted 0700 recovery directory.
+type RollbackBundle struct {
+	Schema         string    `json:"schema"` // lasa.remediation-rollback/v1
+	BundleDigest   string    `json:"bundle_digest,omitempty"`
+	PlanDigest     string    `json:"plan_digest"`
+	HostID         string    `json:"host_id"`
+	BootID         string    `json:"boot_id,omitempty"`
+	MountNamespace string    `json:"mount_namespace,omitempty"`
+	ActionID       string    `json:"action_id"`
+	Operation      string    `json:"operation"`
+	TargetPath     string    `json:"target_path"`
+	Inode          uint64    `json:"inode"`
+	Device         uint64    `json:"device"`
+	UID            uint32    `json:"uid"`
+	GID            uint32    `json:"gid"`
+	OriginalMode   uint32    `json:"original_mode"`
+	AppliedMode    uint32    `json:"applied_mode"`
+	HasExtendedACL bool      `json:"has_extended_acl"`
+	HasFileCaps    bool      `json:"has_file_caps"`
+	State          string    `json:"state"` // active, rolled_back, rollback_failed
+	CreatedAt      time.Time `json:"created_at"`
+	RolledBackAt   time.Time `json:"rolled_back_at,omitempty"`
+}
+
+// ReadBoundedFile reads up to limit bytes before refusing oversized inputs.
+func ReadBoundedFile(path string, limit int64) ([]byte, error) {
+	f, err := os.Open(path) // #nosec G304 -- operator-supplied plan or bundle path
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("input %q must be a regular file", path)
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("input %q exceeds %d byte cap", path, limit)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("input %q exceeds %d byte cap", path, limit)
+	}
+	return raw, nil
+}
+
+// StrictDecodeJSON decodes a single JSON document, rejecting unknown fields,
+// duplicate keys, and trailing JSON documents.
+func StrictDecodeJSON(raw []byte, dst any) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("empty JSON payload")
+	}
+	if err := jsonv2.Unmarshal(trimmed, dst, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return fmt.Errorf("strict JSON decode failed: %w", err)
+	}
+	return nil
+}
+
+// LoadAndValidatePlan parses an untrusted remediation plan JSON file with
+// bounded reads, strict JSON decoding, mandatory local host binding, and
+// independently trusted target policy validation.
 func LoadAndValidatePlan(path string, opts ApplyOptions) (Plan, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicitly operator-supplied plan path
+	raw, err := ReadBoundedFile(path, MaxPlanBytes)
 	if err != nil {
 		return Plan{}, err
 	}
-	if len(raw) > MaxPlanBytes {
-		return Plan{}, fmt.Errorf("remediation plan exceeds %d byte cap", MaxPlanBytes)
-	}
 	var p Plan
-	if err := json.Unmarshal(raw, &p); err != nil {
+	if err := StrictDecodeJSON(raw, &p); err != nil {
 		return Plan{}, fmt.Errorf("decode remediation plan: %w", err)
 	}
 	if err := ValidatePlan(p, opts); err != nil {
@@ -73,7 +147,7 @@ func LoadAndValidatePlan(path string, opts ApplyOptions) (Plan, error) {
 }
 
 // ValidatePlan enforces all security invariants on an untrusted Plan before
-// dry-run or execution.
+// dry-run or execution. Mandatory local host identity verification cannot be omitted.
 func ValidatePlan(p Plan, opts ApplyOptions) error {
 	if p.Schema != PlanSchemaVersion {
 		return fmt.Errorf("unsupported remediation plan schema %q (expected %s)", p.Schema, PlanSchemaVersion)
@@ -81,24 +155,62 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 	if strings.TrimSpace(p.HostID) == "" {
 		return fmt.Errorf("remediation plan missing host_id binding")
 	}
-	if opts.HostID != "" && p.HostID != opts.HostID {
-		return fmt.Errorf("remediation plan host_id mismatch: plan=%s current_host=%s (refusing cross-host execution)", p.HostID, opts.HostID)
+	if p.OfflineRoot != "" || strings.EqualFold(p.Profile, "offline-root") || strings.EqualFold(p.Profile, "container") {
+		return fmt.Errorf("refusing remediation on offline-root or container-view snapshot (profile=%q offline_root=%q)", p.Profile, p.OfflineRoot)
 	}
+	if opts.LocalHost == nil || strings.TrimSpace(opts.LocalHost.HostID) == "" {
+		return fmt.Errorf("mandatory local host identity verification missing; refusing to validate plan without local host binding")
+	}
+	if p.HostID != opts.LocalHost.HostID {
+		return fmt.Errorf("remediation plan host_id mismatch: plan=%s local_host=%s (cross-host execution refused)", p.HostID, opts.LocalHost.HostID)
+	}
+	if p.BootID != "" && opts.LocalHost.BootID != "" && p.BootID != opts.LocalHost.BootID {
+		return fmt.Errorf("remediation plan boot_id mismatch: plan=%s local_boot=%s (host rebooted since scan)", p.BootID, opts.LocalHost.BootID)
+	}
+	if p.MountNamespace != "" && opts.LocalHost.MountNamespace != "" && p.MountNamespace != opts.LocalHost.MountNamespace {
+		return fmt.Errorf("remediation plan mount namespace mismatch: plan=%s local=%s", p.MountNamespace, opts.LocalHost.MountNamespace)
+	}
+	if strings.TrimSpace(p.SnapshotScanID) == "" {
+		return fmt.Errorf("remediation plan missing snapshot_scan_id")
+	}
+
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
 	}
 	now := nowFn().UTC()
-	if !p.ExpiresAt.IsZero() && now.After(p.ExpiresAt) {
+
+	// Mandatory timestamp presence, ordering, clock-skew, lifetime, and freshness checks.
+	if p.CreatedAt.IsZero() || p.ExpiresAt.IsZero() || p.SnapshotCompletedAt.IsZero() {
+		return fmt.Errorf("remediation plan requires non-zero created_at, expires_at, and snapshot_completed_at timestamps")
+	}
+	if p.CreatedAt.After(now.Add(MaxClockSkew)) {
+		return fmt.Errorf("remediation plan created_at %s is unreasonably in the future", p.CreatedAt.UTC().Format(time.RFC3339))
+	}
+	if p.SnapshotCompletedAt.After(now.Add(MaxClockSkew)) {
+		return fmt.Errorf("remediation plan snapshot_completed_at %s is unreasonably in the future", p.SnapshotCompletedAt.UTC().Format(time.RFC3339))
+	}
+	if p.SnapshotCompletedAt.After(p.CreatedAt.Add(MaxClockSkew)) {
+		return fmt.Errorf("remediation plan chronological error: snapshot_completed_at is after created_at")
+	}
+	if !p.ExpiresAt.After(p.CreatedAt) {
+		return fmt.Errorf("remediation plan expires_at must be strictly after created_at")
+	}
+	if p.ExpiresAt.Sub(p.CreatedAt) > MaxPlanLifetime {
+		return fmt.Errorf("remediation plan lifetime %s exceeds maximum %s", p.ExpiresAt.Sub(p.CreatedAt), MaxPlanLifetime)
+	}
+	if now.After(p.ExpiresAt) {
 		return fmt.Errorf("remediation plan expired at %s", p.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	maxAge := opts.MaxSnapshotAge
 	if maxAge <= 0 {
 		maxAge = 24 * time.Hour
 	}
-	if !p.SnapshotCompletedAt.IsZero() && now.Sub(p.SnapshotCompletedAt) > maxAge {
+	if now.Sub(p.SnapshotCompletedAt) > maxAge {
 		return fmt.Errorf("remediation plan snapshot is stale (%s old; max %s)", now.Sub(p.SnapshotCompletedAt).Round(time.Minute), maxAge)
 	}
+
+	// Verify plan integrity digest (integrity + approval binding, NOT independent authorization).
 	computed, err := p.ComputeDigest()
 	if err != nil {
 		return fmt.Errorf("compute plan digest: %w", err)
@@ -106,8 +218,6 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 	if p.PlanDigest == "" || !strings.EqualFold(p.PlanDigest, computed) {
 		return fmt.Errorf("remediation plan digest mismatch (plan tampered or unsigned)")
 	}
-	// Digest does not independently establish authorization: non-dry-run requires
-	// explicit operator approval of the exact verified plan digest!
 	if !opts.DryRun {
 		if strings.TrimSpace(opts.ApprovedDigest) == "" {
 			return fmt.Errorf("explicit approval required: pass --approve-digest %s to execute plan", computed)
@@ -117,45 +227,73 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 		}
 	}
 
+	if len(p.Actions) > MaxPlanActions {
+		return fmt.Errorf("remediation plan action count %d exceeds cap %d", len(p.Actions), MaxPlanActions)
+	}
+
+	seenIDs := map[string]bool{}
+	seenTargets := map[string]string{}
 	for _, a := range p.Actions {
+		if strings.TrimSpace(a.ID) == "" {
+			return fmt.Errorf("remediation action missing id")
+		}
+		if seenIDs[a.ID] {
+			return fmt.Errorf("duplicate remediation action id %q", a.ID)
+		}
+		seenIDs[a.ID] = true
+		if a.Platform != "linux" {
+			return fmt.Errorf("action %s has unsupported platform %q (expected linux)", a.ID, a.Platform)
+		}
+		// Reject contradictory metadata combinations regardless of self-declared fields.
+		if a.Executable && a.RecommendationOnly {
+			return fmt.Errorf("action %s has contradictory executable=true and recommendation_only=true", a.ID)
+		}
+		if a.Executable && a.RiskTier != "low" {
+			return fmt.Errorf("action %s declares risk_tier=%q and cannot be executable", a.ID, a.RiskTier)
+		}
+		if a.Executable && !a.Reversible {
+			return fmt.Errorf("action %s is marked non-reversible and cannot be executable", a.ID)
+		}
 		if a.Executable {
 			switch a.Operation {
-			case OpChmodFile, OpChmodDir:
-				if !filepath.IsAbs(a.TargetResource) || strings.Contains(a.TargetResource, "..") || strings.ContainsRune(a.TargetResource, 0) {
-					return fmt.Errorf("action %s target path %q is invalid", a.ID, a.TargetResource)
+			case OpChmodFile:
+				if a.ResourceType != "file" {
+					return fmt.Errorf("action %s operation chmod_file requires resource_type=file (got %q)", a.ID, a.ResourceType)
 				}
-				if a.ExpectedInode == 0 {
-					return fmt.Errorf("action %s missing expected_inode identity binding", a.ID)
-				}
-				if a.ProposedMode == 0 || a.ProposedMode > 0o7777 {
-					return fmt.Errorf("action %s has invalid proposed_mode %04o", a.ID, a.ProposedMode)
-				}
-				if a.RiskTier == "high" {
-					return fmt.Errorf("action %s is high-risk and cannot be marked executable", a.ID)
+			case OpChmodDir:
+				if a.ResourceType != "directory" {
+					return fmt.Errorf("action %s operation chmod_dir requires resource_type=directory (got %q)", a.ID, a.ResourceType)
 				}
 			default:
 				return fmt.Errorf("action %s uses non-allowlisted executable operation %q (arbitrary commands forbidden)", a.ID, a.Operation)
 			}
+			if a.ExpectedInode == 0 {
+				return fmt.Errorf("action %s missing expected_inode identity binding", a.ID)
+			}
+			if prev, dup := seenTargets[a.TargetResource]; dup {
+				return fmt.Errorf("conflicting executable actions %s and %s target the same resource %q", prev, a.ID, a.TargetResource)
+			}
+			seenTargets[a.TargetResource] = a.ID
+			if err := ValidateTargetPathPolicy(opts.Policy, a); err != nil {
+				return err
+			}
+		}
+	}
+	// Validate dependency and conflict references point to real action IDs without self-cycles.
+	for _, a := range p.Actions {
+		for _, dep := range a.Dependencies {
+			if dep == a.ID || !seenIDs[dep] {
+				return fmt.Errorf("action %s references invalid dependency %q", a.ID, dep)
+			}
+		}
+		for _, conf := range a.Conflicts {
+			if conf == a.ID || !seenIDs[conf] {
+				return fmt.Errorf("action %s references invalid conflict %q", a.ID, conf)
+			}
+			if a.Executable {
+				return fmt.Errorf("action %s declares active conflict with %q; resolve conflicts before execution", a.ID, conf)
+			}
 		}
 	}
 	return nil
-}
-
-func saveRollbackBundle(dir string, bundle RollbackBundle) (string, error) {
-	if dir == "" {
-		dir = filepath.Join(os.TempDir(), "lasa-remediation-recovery")
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", err
-	}
-	raw, err := json.MarshalIndent(bundle, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	name := fmt.Sprintf("rollback-%s-%d.json", bundle.ActionID, bundle.CreatedAt.UnixNano())
-	dest := filepath.Join(dir, name)
-	if err := os.WriteFile(dest, raw, 0o600); err != nil {
-		return "", err
-	}
-	return dest, nil
 }

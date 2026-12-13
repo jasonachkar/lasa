@@ -4,7 +4,16 @@ package remediation
 
 import "fmt"
 
-// ApplyPlan requires native Linux descriptor enforcement on non-Linux hosts.
+// RollbackOptions governs explicitly authorized, host-bound rollback execution.
+type RollbackOptions struct {
+	LocalHost   *HostBinding
+	RecoveryDir string
+	Policy      TrustedOperationPolicy
+	Force       bool
+	Now         func() any
+}
+
+// ApplyPlan requires native Linux openat2/descriptor enforcement on non-Linux hosts.
 func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 	if err := ValidatePlan(p, opts); err != nil {
 		return nil, err

@@ -3,8 +3,8 @@
 // separated, explicitly authorized low-risk controlled remediation lifecycle.
 //
 // SECURITY INVARIANT: Simulate, BuildPlan, and Verify NEVER modify host files,
-// firewall rules, services, or packages. Only the explicitly invoked,
-// host-bound, approved Executor performs allowlisted reversible operations.
+// firewall rules, services, or packages. Only the explicitly invoked, locally
+// host-bound, digest-approved Executor performs allowlisted reversible operations.
 package remediation
 
 import (
@@ -42,7 +42,7 @@ const (
 	OutcomePotentialRegression  = "potential_regression"
 )
 
-// Remediation verification classifications (Section 45).
+// Remediation verification classifications.
 const (
 	VerifyFixed                 = "verified_fixed"
 	VerifyPartiallyFixed        = "partially_fixed"
@@ -50,6 +50,8 @@ const (
 	VerifyUnknownLostVisibility = "unknown_lost_visibility"
 	VerifyRegressed             = "regressed"
 	VerifyNewIssueIntroduced    = "new_issue_introduced"
+	VerifyAlreadyPassing        = "already_passing"
+	VerifyIncomparable          = "incomparable_scope"
 )
 
 // Plan summarizes prioritized, resource-specific remediation actions and
@@ -57,7 +59,12 @@ const (
 type Plan struct {
 	Schema              string    `json:"schema"`
 	HostID              string    `json:"host_id"`
+	BootID              string    `json:"boot_id,omitempty"`
+	MountNamespace      string    `json:"mount_namespace,omitempty"`
+	Profile             string    `json:"profile,omitempty"`
+	OfflineRoot         string    `json:"offline_root,omitempty"`
 	Baseline            string    `json:"baseline,omitempty"`
+	PolicyEquivalent    bool      `json:"policy_equivalent"`
 	SnapshotScanID      string    `json:"snapshot_scan_id,omitempty"`
 	SnapshotCompletedAt time.Time `json:"snapshot_completed_at,omitempty"`
 	CreatedAt           time.Time `json:"created_at,omitempty"`
@@ -68,11 +75,20 @@ type Plan struct {
 	Actions             []Action  `json:"actions"`
 }
 
+// SimulateOptions lets callers preserve custom organizational policies during
+// counterfactual re-evaluation.
+type SimulateOptions struct {
+	Policy *assessment.PolicyFile
+	Now    func() time.Time
+}
+
 // CounterfactualResult captures the before/after delta obtained by cloning the
-// evidence snapshot, applying a hypothetical state transition, rebuilding the
-// trust graph, and re-evaluating security controls.
+// evidence snapshot, applying a genuine resource-level hypothetical transition,
+// rebuilding the trust graph, and re-evaluating security controls.
 type CounterfactualResult struct {
 	Outcome              string   `json:"outcome"`
+	PolicyEquivalent     bool     `json:"policy_equivalent"`
+	GraphRebuildFailed   bool     `json:"graph_rebuild_failed,omitempty"`
 	ControlsBeforeFail   int      `json:"controls_before_fail"`
 	ControlsAfterFail    int      `json:"controls_after_fail"`
 	ControlsBeforePass   int      `json:"controls_before_pass"`
@@ -80,6 +96,8 @@ type CounterfactualResult struct {
 	ControlsResolved     []string `json:"controls_resolved,omitempty"`
 	ControlsStillFailing []string `json:"controls_still_failing,omitempty"`
 	ControlsRegressed    []string `json:"controls_regressed,omitempty"`
+	ControlsLostVis      []string `json:"controls_lost_visibility,omitempty"`
+	RemainingInsecure    int      `json:"remaining_insecure_resources,omitempty"`
 	AuthzWriteEdgesDelta int      `json:"authz_write_edges_delta,omitempty"`
 	Summary              string   `json:"summary"`
 }
@@ -91,8 +109,9 @@ type Action struct {
 	Domain               string                `json:"domain"`
 	Title                string                `json:"title"`
 	TargetResource       string                `json:"target_resource"`
+	TargetNamespace      string                `json:"target_namespace,omitempty"`
 	ResourceType         string                `json:"resource_type"` // file, directory, sysctl, config, service, firewall, ssh, pam, package, boot, storage, mac
-	Operation            string                `json:"operation"`     // chmod_file, chmod_dir, sysctl_write, recommendation_only
+	Operation            string                `json:"operation"`     // chmod_file, chmod_dir, recommendation_only
 	Executable           bool                  `json:"executable"`
 	RecommendationOnly   bool                  `json:"recommendation_only"`
 	RiskTier             string                `json:"risk_tier"` // low, medium, high
@@ -135,28 +154,50 @@ func (p Plan) ComputeDigest() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// Simulate builds a typed, resource-specific remediation plan from snap and
-// runs genuine counterfactual simulations (cloning the evidence snapshot,
-// applying hypothetical state transitions, rebuilding the trust graph, and
-// re-evaluating controls) without ever mutating snap or the host.
+// Simulate builds a typed, resource-specific remediation plan from snap.
 func Simulate(snap *domain.Snapshot) Plan {
-	now := time.Now().UTC()
+	return SimulateWithOptions(snap, SimulateOptions{})
+}
+
+// SimulateWithOptions builds a typed remediation plan while preserving an
+// optional custom assessment.PolicyFile for policy-equivalent counterfactuals.
+func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
+	nowFn := opts.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn().UTC()
 	p := Plan{
-		Schema:    PlanSchemaVersion,
-		CreatedAt: now,
-		ExpiresAt: now.Add(24 * time.Hour),
+		Schema:           PlanSchemaVersion,
+		CreatedAt:        now,
+		ExpiresAt:        now.Add(24 * time.Hour),
+		PolicyEquivalent: opts.Policy != nil,
 	}
 	if snap == nil {
 		return p
 	}
 	p.HostID = snap.Host.ID
+	p.BootID = snap.Host.BootID
+	p.Profile = snap.Profile
 	p.SnapshotScanID = snap.ScanID
 	p.SnapshotCompletedAt = snap.Completed
+	if strings.HasPrefix(snap.Host.Scope, "Offline rootfs scan") {
+		p.OfflineRoot = snap.Host.Scope
+	}
 	if snap.Assessment != nil {
 		p.Baseline = snap.Assessment.Baseline
+		if opts.Policy == nil && isBuiltinBaseline(snap.Assessment.Baseline) {
+			p.PolicyEquivalent = true
+		}
+	}
+	// Capture host mount namespace if uniformly observed on processes.
+	for _, pr := range snap.Processes {
+		if mns := pr.Namespaces["mnt"]; mns != "" {
+			p.MountNamespace = mns
+			break
+		}
 	}
 
-	// Count total failures and unsuppressed findings.
 	for _, c := range snap.ControlResults {
 		if c.Status == domain.ControlFail {
 			p.TotalFailures++
@@ -168,8 +209,11 @@ func Simulate(snap *domain.Snapshot) Plan {
 		}
 	}
 
-	// 1. Generate typed low-risk reversible file/directory permission actions from actual Files.
 	seenActionID := map[string]bool{}
+	defaultPol := TrustedOperationPolicy{AllowedRoot: "/"}
+
+	// 1. Generate resource-specific file/directory permission actions from actual Files.
+	// High-risk paths (sudoers, PAM, SSH, shadow, etc.) stay strictly recommendation_only!
 	for _, f := range snap.Files {
 		mode := f.Mode & 0o7777
 		isDir := f.Kind == "directory" || (f.Mode&0o170000 == 0o040000)
@@ -178,15 +222,14 @@ func Simulate(snap *domain.Snapshot) Plan {
 		if isDir && isSearchDir && (mode&0o022 != 0) {
 			proposed := mode &^ 0o022
 			act := Action{
-				ID:                   "REM-DIR-" + domain.Hash(f.Path)[:8],
+				ID:                   "REM-DIR-" + domain.Hash(f.Path, f.MountNamespace)[:8],
 				ControlID:            "LASA-FS-004",
 				Domain:               "filesystem",
 				Title:                fmt.Sprintf("Remove group/world write bits on search directory %s (%04o -> %04o)", f.Path, mode, proposed),
 				TargetResource:       f.Path,
+				TargetNamespace:      f.MountNamespace,
 				ResourceType:         "directory",
 				Operation:            OpChmodDir,
-				Executable:           true,
-				RecommendationOnly:   false,
 				RiskTier:             "low",
 				CurrentState:         fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
@@ -194,41 +237,43 @@ func Simulate(snap *domain.Snapshot) Plan {
 				ExpectedDevice:       f.Device,
 				ExpectedBeforeMode:   mode,
 				ProposedMode:         proposed,
-				Preconditions:        []string{"inode and device match snapshot", "target is not a symlink", "current mode matches snapshot"},
+				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs", "current mode matches snapshot"},
 				RequiredPrivilege:    "root or directory owner",
 				Platform:             "linux",
 				Reversible:           true,
-				RestartRequired:      false,
 				BlastRadius:          "low",
 				VerificationEvidence: []string{"file.metadata:" + f.Path},
 				RemediationGuidance:  fmt.Sprintf("chmod %04o %s", proposed, f.Path),
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
+			// Independently verify whether our trusted policy permits execution.
+			if f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 {
+				act.Executable = true
+				act.RecommendationOnly = false
+			} else {
+				act.Executable = false
+				act.RecommendationOnly = true
+				act.Operation = OpRecommendationOnly
+			}
 			if !seenActionID[act.ID] {
 				seenActionID[act.ID] = true
-				act.Counterfactual = SimulateCounterfactual(snap, act)
+				act.Counterfactual = SimulateCounterfactualWithOptions(snap, act, opts)
 				act.ControlsResolved = act.Counterfactual.ControlsResolved
 				act.ImpactScore = computeActionScore(act, snap)
 				p.Actions = append(p.Actions, act)
 			}
 		} else if !isDir && isSensitive && (mode&0o022 != 0) {
+			// Only remove excessive group/other write bits without stripping group read bits.
 			proposed := mode &^ 0o022
-			if f.Kind == "sudoers" || f.Kind == "authorized_keys" {
-				proposed = mode & 0o600
-				if proposed == 0 {
-					proposed = 0o600
-				}
-			}
 			act := Action{
-				ID:                   "REM-FILE-" + domain.Hash(f.Path)[:8],
+				ID:                   "REM-FILE-" + domain.Hash(f.Path, f.MountNamespace)[:8],
 				ControlID:            "LASA-FS-003",
 				Domain:               "filesystem",
-				Title:                fmt.Sprintf("Tighten permissions on sensitive file %s (%04o -> %04o)", f.Path, mode, proposed),
+				Title:                fmt.Sprintf("Remove group/world write bits on sensitive file %s (%04o -> %04o)", f.Path, mode, proposed),
 				TargetResource:       f.Path,
+				TargetNamespace:      f.MountNamespace,
 				ResourceType:         "file",
 				Operation:            OpChmodFile,
-				Executable:           true,
-				RecommendationOnly:   false,
 				RiskTier:             "low",
 				CurrentState:         fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
 				ProposedState:        fmt.Sprintf("mode=%04o", proposed),
@@ -236,19 +281,28 @@ func Simulate(snap *domain.Snapshot) Plan {
 				ExpectedDevice:       f.Device,
 				ExpectedBeforeMode:   mode,
 				ProposedMode:         proposed,
-				Preconditions:        []string{"inode and device match snapshot", "target is a regular file (O_NOFOLLOW)", "current mode matches snapshot"},
+				Preconditions:        []string{"inode and device match snapshot", "openat2 no-symlink full path", "no extended POSIX ACLs or file caps"},
 				RequiredPrivilege:    "root or file owner",
 				Platform:             "linux",
 				Reversible:           true,
-				RestartRequired:      false,
 				BlastRadius:          "low",
 				VerificationEvidence: []string{"file.metadata:" + f.Path},
 				RemediationGuidance:  fmt.Sprintf("chmod %04o %s", proposed, f.Path),
 				VerificationCommand:  fmt.Sprintf("stat -c '%%a %%U:%%G' %s", f.Path),
 			}
+			// Sensitive system auth/sudo/ssh/pam files are ALWAYS denied by TrustedOperationPolicy -> recommendation_only!
+			if f.ACL == domain.NotObserved && f.Capabilities == "" && ValidateTargetPathPolicy(defaultPol, act) == nil && f.Inode != 0 {
+				act.Executable = true
+				act.RecommendationOnly = false
+			} else {
+				act.Executable = false
+				act.RecommendationOnly = true
+				act.Operation = OpRecommendationOnly
+				act.RiskTier = "high"
+			}
 			if !seenActionID[act.ID] {
 				seenActionID[act.ID] = true
-				act.Counterfactual = SimulateCounterfactual(snap, act)
+				act.Counterfactual = SimulateCounterfactualWithOptions(snap, act, opts)
 				act.ControlsResolved = act.Counterfactual.ControlsResolved
 				act.ImpactScore = computeActionScore(act, snap)
 				p.Actions = append(p.Actions, act)
@@ -256,7 +310,7 @@ func Simulate(snap *domain.Snapshot) Plan {
 		}
 	}
 
-	// 2. Generate typed per-control counterfactual actions for failed controls.
+	// 2. Generate typed per-control actions for failed controls.
 	for _, c := range snap.ControlResults {
 		if c.Status != domain.ControlFail {
 			continue
@@ -296,14 +350,13 @@ func Simulate(snap *domain.Snapshot) Plan {
 		}
 		if !seenActionID[act.ID] {
 			seenActionID[act.ID] = true
-			act.Counterfactual = SimulateCounterfactual(snap, act)
+			act.Counterfactual = SimulateCounterfactualWithOptions(snap, act, opts)
 			act.ControlsResolved = act.Counterfactual.ControlsResolved
 			act.ImpactScore = computeActionScore(act, snap)
 			p.Actions = append(p.Actions, act)
 		}
 	}
 
-	// Collect finding-only remediation suggestions if no failed controls produced actions.
 	if len(p.Actions) == 0 && p.TotalFindings > 0 {
 		for _, f := range snap.Findings {
 			if f.Suppressed {
@@ -345,11 +398,16 @@ func Simulate(snap *domain.Snapshot) Plan {
 	return p
 }
 
-// SimulateCounterfactual clones snap, applies action's hypothetical state
-// transition to the clone, rebuilds the security trust graph, re-evaluates all
-// security controls, and reports exact modeled before/after outcomes.
-// NEVER modifies snap or host state.
+// SimulateCounterfactual runs genuine counterfactual evaluation on a cloned
+// snapshot without mutating snap or the host.
 func SimulateCounterfactual(snap *domain.Snapshot, action Action) *CounterfactualResult {
+	return SimulateCounterfactualWithOptions(snap, action, SimulateOptions{})
+}
+
+// SimulateCounterfactualWithOptions preserves optional custom policy semantics
+// during counterfactual re-evaluation and explicitly reports non-modelable
+// actions as OutcomeUnknownImpact (never synthesizing fake aggregate fixes).
+func SimulateCounterfactualWithOptions(snap *domain.Snapshot, action Action, opts SimulateOptions) *CounterfactualResult {
 	res := &CounterfactualResult{Outcome: OutcomeUnknownImpact}
 	if snap == nil {
 		res.Summary = "snapshot unavailable for counterfactual simulation"
@@ -359,8 +417,10 @@ func SimulateCounterfactual(snap *domain.Snapshot, action Action) *Counterfactua
 	if snap.Assessment != nil && snap.Assessment.Baseline != "" {
 		baseline = snap.Assessment.Baseline
 	}
+	res.PolicyEquivalent = opts.Policy != nil || isBuiltinBaseline(baseline)
 
-	beforeCtrls, _, _ := assessment.Evaluate(snap, assessment.Options{Baseline: baseline})
+	evalOpts := assessment.Options{Baseline: baseline, Policy: opts.Policy}
+	beforeCtrls, _, _ := assessment.Evaluate(snap, evalOpts)
 	beforeStatus := map[string]domain.ControlStatus{}
 	for _, c := range beforeCtrls {
 		beforeStatus[c.ID] = c.Status
@@ -373,24 +433,28 @@ func SimulateCounterfactual(snap *domain.Snapshot, action Action) *Counterfactua
 	}
 	beforeWriteEdges := countWriteEdges(snap.Graph)
 
-	// Deep-clone evidence snapshot so original snapshot is strictly untouched.
 	cloned := cloneSnapshot(snap)
-	transitionApplied := applyHypotheticalTransition(&cloned, action)
+	transitionApplied, remainingInsecure := applyResourceTransition(&cloned, action)
+	res.RemainingInsecure = remainingInsecure
 	if !transitionApplied {
 		res.Outcome = OutcomeUnknownImpact
 		res.ControlsAfterFail = res.ControlsBeforeFail
 		res.ControlsAfterPass = res.ControlsBeforePass
-		res.Summary = "no typed state transition could be modeled for this action; manual impact review required"
+		res.Summary = "no concrete resource-level state transition can be modeled from available evidence; impact is unknown"
 		return res
 	}
 
-	// Rebuild trust graph over mutated clone to recompute authz canWrite edges!
-	if _, err := graph.Build(&cloned); err == nil {
-		afterWriteEdges := countWriteEdges(cloned.Graph)
-		res.AuthzWriteEdgesDelta = afterWriteEdges - beforeWriteEdges
+	// Rebuild trust graph over mutated clone; explicitly surface any rebuild error!
+	if _, err := graph.Build(&cloned); err != nil {
+		res.GraphRebuildFailed = true
+		res.Outcome = OutcomeUnknownImpact
+		res.Summary = fmt.Sprintf("counterfactual trust graph rebuild failed: %v", err)
+		return res
 	}
+	afterWriteEdges := countWriteEdges(cloned.Graph)
+	res.AuthzWriteEdgesDelta = afterWriteEdges - beforeWriteEdges
 
-	afterCtrls, _, _ := assessment.Evaluate(&cloned, assessment.Options{Baseline: baseline})
+	afterCtrls, _, _ := assessment.Evaluate(&cloned, evalOpts)
 	for _, c := range afterCtrls {
 		switch c.Status {
 		case domain.ControlFail:
@@ -399,28 +463,32 @@ func SimulateCounterfactual(snap *domain.Snapshot, action Action) *Counterfactua
 			res.ControlsAfterPass++
 		}
 		prev := beforeStatus[c.ID]
-		if prev == domain.ControlFail && c.Status == domain.ControlPass {
+		switch {
+		case prev == domain.ControlFail && c.Status == domain.ControlPass:
 			res.ControlsResolved = append(res.ControlsResolved, c.ID)
-		} else if prev == domain.ControlPass && c.Status == domain.ControlFail {
+		case prev == domain.ControlPass && c.Status == domain.ControlFail:
 			res.ControlsRegressed = append(res.ControlsRegressed, c.ID)
-		} else if prev == domain.ControlFail && c.Status == domain.ControlFail && c.ID == action.ControlID {
+		case (prev == domain.ControlPass || prev == domain.ControlFail) && (c.Status == domain.ControlUnknown || c.Status == domain.ControlError):
+			res.ControlsLostVis = append(res.ControlsLostVis, c.ID)
+		case prev == domain.ControlFail && c.Status == domain.ControlFail && c.ID == action.ControlID:
 			res.ControlsStillFailing = append(res.ControlsStillFailing, c.ID)
 		}
 	}
 	sort.Strings(res.ControlsResolved)
 	sort.Strings(res.ControlsRegressed)
 	sort.Strings(res.ControlsStillFailing)
+	sort.Strings(res.ControlsLostVis)
 
 	switch {
 	case len(res.ControlsRegressed) > 0:
 		res.Outcome = OutcomePotentialRegression
 		res.Summary = fmt.Sprintf("hypothetical transition resolved %d control(s) but regressed %d control(s)", len(res.ControlsResolved), len(res.ControlsRegressed))
-	case len(res.ControlsResolved) > 0 && len(res.ControlsStillFailing) == 0:
+	case len(res.ControlsResolved) > 0 && len(res.ControlsStillFailing) == 0 && remainingInsecure == 0:
 		res.Outcome = OutcomePredictedImprovement
 		res.Summary = fmt.Sprintf("hypothetical transition resolved %d control(s) (authz canWrite edge delta: %d)", len(res.ControlsResolved), res.AuthzWriteEdgesDelta)
-	case len(res.ControlsResolved) > 0 || res.AuthzWriteEdgesDelta < 0:
+	case len(res.ControlsResolved) > 0 || res.AuthzWriteEdgesDelta < 0 || remainingInsecure > 0:
 		res.Outcome = OutcomePartiallyAddressed
-		res.Summary = fmt.Sprintf("partially improved posture (%d control(s) resolved, authz canWrite edge delta: %d)", len(res.ControlsResolved), res.AuthzWriteEdgesDelta)
+		res.Summary = fmt.Sprintf("partially improved posture (%d control(s) resolved, %d insecure peer resource(s) remain, authz canWrite delta: %d)", len(res.ControlsResolved), remainingInsecure, res.AuthzWriteEdgesDelta)
 	default:
 		res.Outcome = OutcomeNoImprovement
 		res.Summary = "hypothetical transition produced no modeled control status change"
@@ -428,12 +496,13 @@ func SimulateCounterfactual(snap *domain.Snapshot, action Action) *Counterfactua
 	return res
 }
 
-// VerificationResult reports the resource-specific post-remediation check
-// comparing a before-remediation snapshot against an after-remediation snapshot.
+// VerificationResult reports host-bound, chronologically validated,
+// resource-specific post-remediation verification between two snapshots.
 type VerificationResult struct {
 	ActionID       string               `json:"action_id"`
 	ControlID      string               `json:"control_id,omitempty"`
 	TargetResource string               `json:"target_resource"`
+	HostID         string               `json:"host_id,omitempty"`
 	Status         string               `json:"status"`
 	BeforeStatus   domain.ControlStatus `json:"before_status,omitempty"`
 	AfterStatus    domain.ControlStatus `json:"after_status,omitempty"`
@@ -441,12 +510,15 @@ type VerificationResult struct {
 	BeforeScanID   string               `json:"before_scan_id,omitempty"`
 	AfterScanID    string               `json:"after_scan_id,omitempty"`
 	NewFailures    []string             `json:"new_failures,omitempty"`
+	LostAssurance  []string             `json:"lost_assurance,omitempty"`
 	Evidence       []string             `json:"evidence,omitempty"`
 	Detail         string               `json:"detail"`
 }
 
-// Verify compares before and after snapshots for a specific remediation action.
-// Missing or lost visibility NEVER produces VerifyFixed!
+// Verify compares before and after snapshots for a specific remediation action,
+// enforcing same-host binding, compatible profile/scope, chronological ordering,
+// and refusing to report VerifyFixed when evidence was lost or target was
+// already passing before remediation.
 func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 	res := VerificationResult{
 		ActionID:       action.ID,
@@ -461,6 +533,23 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 	}
 	res.BeforeScanID = before.ScanID
 	res.AfterScanID = after.ScanID
+	res.HostID = after.Host.ID
+
+	if before.Host.ID == "" || after.Host.ID == "" || before.Host.ID != after.Host.ID {
+		res.Status = VerifyIncomparable
+		res.Detail = fmt.Sprintf("cannot verify across different hosts (before=%q after=%q)", before.Host.ID, after.Host.ID)
+		return res
+	}
+	if before.Profile != "" && after.Profile != "" && before.Profile != after.Profile {
+		res.Status = VerifyIncomparable
+		res.Detail = fmt.Sprintf("scan profile changed (%s -> %s); snapshots are not scope-equivalent", before.Profile, after.Profile)
+		return res
+	}
+	if !before.Completed.IsZero() && !after.Completed.IsZero() && after.Completed.Before(before.Completed) {
+		res.Status = VerifyIncomparable
+		res.Detail = "after snapshot timestamp precedes before snapshot timestamp"
+		return res
+	}
 
 	beforeByID := map[string]domain.ControlResult{}
 	for _, c := range before.ControlResults {
@@ -471,13 +560,18 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 		afterByID[c.ID] = c
 	}
 
-	// Detect any newly failing controls introduced between snapshots.
 	for id, ac := range afterByID {
-		if bc, ok := beforeByID[id]; ok && bc.Status == domain.ControlPass && ac.Status == domain.ControlFail {
-			res.NewFailures = append(res.NewFailures, id)
+		if bc, ok := beforeByID[id]; ok {
+			if bc.Status == domain.ControlPass && ac.Status == domain.ControlFail {
+				res.NewFailures = append(res.NewFailures, id)
+			}
+			if bc.Status == domain.ControlPass && (ac.Status == domain.ControlUnknown || ac.Status == domain.ControlError) {
+				res.LostAssurance = append(res.LostAssurance, id)
+			}
 		}
 	}
 	sort.Strings(res.NewFailures)
+	sort.Strings(res.LostAssurance)
 
 	if action.ControlID != "" {
 		bc, hasB := beforeByID[action.ControlID]
@@ -489,19 +583,19 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 			res.AfterStatus = ac.Status
 			res.Evidence = ac.Evidence
 		}
-		if !hasA || ac.Status == domain.ControlUnknown || ac.Status == domain.ControlError || ac.Status == domain.ControlNotAssessed {
+		if !hasB {
 			res.Status = VerifyUnknownLostVisibility
-			res.Detail = fmt.Sprintf("control %s is %s in post-remediation scan; missing evidence cannot verify fix", action.ControlID, ac.Status)
+			res.Detail = fmt.Sprintf("control %s was absent in before snapshot; cannot establish prior failure", action.ControlID)
 			return res
 		}
-		if ac.Status == domain.ControlPass {
-			if len(res.NewFailures) > 0 {
-				res.Status = VerifyNewIssueIntroduced
-				res.Detail = fmt.Sprintf("control %s passed, but %d new failure(s) appeared (%s)", action.ControlID, len(res.NewFailures), strings.Join(res.NewFailures, ", "))
-				return res
-			}
-			res.Status = VerifyFixed
-			res.Detail = fmt.Sprintf("control %s transitioned %s -> PASS with observed evidence", action.ControlID, bc.Status)
+		if !hasA || ac.Status == domain.ControlUnknown || ac.Status == domain.ControlError || ac.Status == domain.ControlNotAssessed {
+			res.Status = VerifyUnknownLostVisibility
+			res.Detail = fmt.Sprintf("control %s is %s in post-remediation scan; lost visibility never verifies a fix", action.ControlID, ac.Status)
+			return res
+		}
+		if bc.Status == domain.ControlPass && ac.Status == domain.ControlPass {
+			res.Status = VerifyAlreadyPassing
+			res.Detail = fmt.Sprintf("control %s was already PASS before remediation; cannot claim newly fixed", action.ControlID)
 			return res
 		}
 		if bc.Status == domain.ControlPass && ac.Status == domain.ControlFail {
@@ -509,10 +603,23 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 			res.Detail = fmt.Sprintf("control %s regressed PASS -> FAIL (%s)", action.ControlID, ac.Reason)
 			return res
 		}
-		if len(ac.Affected) < len(bc.Affected) && len(ac.Affected) > 0 {
-			res.Status = VerifyPartiallyFixed
-			res.Detail = fmt.Sprintf("control %s still failing, affected resources reduced from %d to %d", action.ControlID, len(bc.Affected), len(ac.Affected))
+		if bc.Status == domain.ControlFail && ac.Status == domain.ControlPass {
+			if len(res.NewFailures) > 0 {
+				res.Status = VerifyNewIssueIntroduced
+				res.Detail = fmt.Sprintf("control %s passed, but %d new failure(s) appeared (%s)", action.ControlID, len(res.NewFailures), strings.Join(res.NewFailures, ", "))
+				return res
+			}
+			res.Status = VerifyFixed
+			res.Detail = fmt.Sprintf("control %s verified transition FAIL -> PASS on host %s", action.ControlID, after.Host.ID)
 			return res
+		}
+		// Check whether target resource itself transitioned FAIL -> PASS in ResourceOutcomes!
+		if bc.Status == domain.ControlFail && ac.Status == domain.ControlFail && action.TargetResource != "" {
+			if resourceTransitionedPass(bc.ResourceOutcomes, ac.ResourceOutcomes, action.TargetResource) {
+				res.Status = VerifyPartiallyFixed
+				res.Detail = fmt.Sprintf("target resource %s verified fixed, while control %s still fails on other resources", action.TargetResource, action.ControlID)
+				return res
+			}
 		}
 		res.Status = VerifyStillFailing
 		res.Detail = fmt.Sprintf("control %s remains FAIL (%s)", action.ControlID, ac.Reason)
@@ -524,39 +631,100 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 	return res
 }
 
-func applyHypotheticalTransition(snap *domain.Snapshot, act Action) bool {
-	applied := false
-	if act.Operation == OpChmodFile || act.Operation == OpChmodDir {
+func resourceTransitionedPass(before, after []domain.ResourceOutcome, target string) bool {
+	wasFail := false
+	for _, ro := range before {
+		if (ro.ResourceName == target || ro.ResourceID == target) && ro.Status == domain.ControlFail {
+			wasFail = true
+			break
+		}
+	}
+	if !wasFail {
+		return false
+	}
+	for _, ro := range after {
+		if (ro.ResourceName == target || ro.ResourceID == target) && ro.Status == domain.ControlPass {
+			return true
+		}
+	}
+	return false
+}
+
+// applyResourceTransition mutates ONLY the specific target resource in the
+// cloned snapshot and genuinely recomputes derived observations from the
+// remaining resources (never overwriting an aggregate count blindly to zero!).
+func applyResourceTransition(snap *domain.Snapshot, act Action) (applied bool, remainingInsecure int) {
+	if act.Operation == OpChmodFile || act.Operation == OpChmodDir || (act.ResourceType == "file" || act.ResourceType == "directory") && act.ProposedMode != 0 {
 		for i := range snap.Files {
-			if snap.Files[i].Path == act.TargetResource {
-				// Preserve file type bits (S_IFMT) and replace permission bits.
-				snap.Files[i].Mode = (snap.Files[i].Mode &^ 0o7777) | (act.ProposedMode & 0o7777)
-				applied = true
+			f := &snap.Files[i]
+			if f.Path != act.TargetResource {
+				continue
+			}
+			if act.TargetNamespace != "" && f.MountNamespace != "" && f.MountNamespace != act.TargetNamespace {
+				continue
+			}
+			if act.ExpectedInode != 0 && f.Inode != 0 && f.Inode != act.ExpectedInode {
+				continue
+			}
+			f.Mode = (f.Mode &^ 0o7777) | (act.ProposedMode & 0o7777)
+			applied = true
+		}
+		if !applied {
+			return false, 0
+		}
+		// Genuinely recompute remaining writable sensitive files across ALL snap.Files!
+		remSensitive := 0
+		remSearchDirs := 0
+		for _, f := range snap.Files {
+			mode := f.Mode & 0o7777
+			isDir := f.Kind == "directory" || (f.Mode&0o170000 == 0o040000)
+			if !isDir && (f.Kind == "sudoers" || f.Kind == "service_config" || f.Kind == "authorized_keys" || f.Kind == "cron" || f.Kind == "pam" || f.Kind == "runtime_socket") {
+				if (mode&0o002 != 0 || (mode&0o020 != 0 && f.GID != 0)) && f.ReadOnly != domain.Observed {
+					remSensitive++
+				}
+			}
+			if isDir && (f.Path == "/usr/bin" || f.Path == "/usr/sbin" || f.Path == "/usr/local/bin" || f.Path == "/usr/local/sbin") {
+				if mode&0o022 != 0 {
+					remSearchDirs++
+				}
 			}
 		}
 		if act.ControlID == "LASA-FS-003" {
-			updateObs(snap, "fs.writable_sensitive_count", "0")
-			applied = true
+			updateObs(snap, "fs.writable_sensitive_count", strconv.Itoa(remSensitive))
+			return true, remSensitive
 		}
+		if act.ControlID == "LASA-FS-004" {
+			return true, remSearchDirs
+		}
+		return true, remSensitive
 	}
-	if act.TargetObsKey != "" && act.ProposedObsValue != "" {
-		updateObs(snap, act.TargetObsKey, act.ProposedObsValue)
-		applied = true
+
+	// Only simulate single-parameter kernel sysctl observations when the
+	// observation already exists in snap. Do NOT fabricate expected values for
+	// opaque/multi-factor recommendation-only controls!
+	if act.Domain == "kernel" && act.TargetObsKey != "" && act.ProposedObsValue != "" {
+		for i := range snap.Observations {
+			if snap.Observations[i].Key == act.TargetObsKey && snap.Observations[i].State == domain.Observed {
+				snap.Observations[i].Value = act.ProposedObsValue
+				snap.Observations[i].Assurance = domain.AssuranceNone // Simulated evidence is NEVER kernel-enforced!
+				snap.Observations[i].Source = "counterfactual-sim"
+				applied = true
+			}
+		}
+		return applied, 0
 	}
-	return applied
+	return false, 0
 }
 
 func updateObs(snap *domain.Snapshot, key, val string) {
-	found := false
 	for i := range snap.Observations {
 		if snap.Observations[i].Key == key {
 			snap.Observations[i].Value = val
 			snap.Observations[i].State = domain.Observed
-			found = true
+			snap.Observations[i].Source = "counterfactual-sim"
+			snap.Observations[i].Assurance = domain.AssuranceNone
+			return
 		}
-	}
-	if !found {
-		snap.Observations = append(snap.Observations, domain.Fact(snap.Host.ID, key, val, "counterfactual-sim", "remediation", domain.Observed, snap.Completed))
 	}
 }
 
@@ -589,17 +757,23 @@ func countWriteEdges(g domain.Graph) int {
 	return n
 }
 
-// classifyControlTransition maps a failed control to its hypothetical
-// observation key/value and enforces the strict risk boundary keeping high-risk
-// operations (SSH, firewall, PAM, sudo, services, packages, boot, storage, MAC)
-// recommendation-only.
+func isBuiltinBaseline(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "", "auto", "general", "workstation", "server", "hardened", "container", "wsl":
+		return true
+	default:
+		return false
+	}
+}
+
+// classifyControlTransition enforces the strict risk boundary keeping all
+// high-risk operations recommendation-only.
 func classifyControlTransition(c domain.ControlResult) (obsKey, proposedVal, op string, executable bool, riskTier, blast string, restart bool) {
 	op = OpRecommendationOnly
 	executable = false
 	riskTier = "medium"
 	blast = "medium"
 
-	// High-risk domains ALWAYS remain recommendation-only (Section 50).
 	switch c.Domain {
 	case "ssh", "network", "firewall", "auth", "sudo", "services", "packages", "boot", "storage", "mac", "wsl":
 		riskTier = "high"
@@ -607,8 +781,8 @@ func classifyControlTransition(c domain.ControlResult) (obsKey, proposedVal, op 
 		if c.Domain == "boot" || c.Domain == "storage" || c.Domain == "wsl" {
 			restart = true
 		}
+		return "", "", op, executable, riskTier, blast, restart
 	case "kernel":
-		// Low-risk reversible sysctls may be modeled cleanly.
 		if strings.HasPrefix(c.Expected, "kernel.") || strings.HasPrefix(c.Expected, "net.") || strings.HasPrefix(c.Expected, "fs.") {
 			parts := strings.Fields(c.Expected)
 			if len(parts) >= 3 && (parts[1] == "=" || parts[1] == ">=") {
@@ -622,17 +796,8 @@ func classifyControlTransition(c domain.ControlResult) (obsKey, proposedVal, op 
 	default:
 		riskTier = "medium"
 		blast = "low"
+		return "", "", op, executable, riskTier, blast, restart
 	}
-
-	// Parse canonical "key = value" expectations for counterfactual simulation (never auto-executed!).
-	parts := strings.Fields(c.Expected)
-	if len(parts) >= 3 && (parts[1] == "=" || parts[1] == ">=" || parts[1] == "<=") {
-		if strings.Contains(parts[0], ".") {
-			obsKey = parts[0]
-			proposedVal = strings.TrimRight(parts[2], ",")
-		}
-	}
-	return obsKey, proposedVal, op, executable, riskTier, blast, restart
 }
 
 func computeActionScore(act Action, snap *domain.Snapshot) int {

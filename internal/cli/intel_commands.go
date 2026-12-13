@@ -98,36 +98,48 @@ func remediateCommand() *cobra.Command {
 	simCmd.Flags().StringVar(&simOut, "output", "", "private atomic destination")
 	_ = simCmd.MarkFlagRequired("input")
 
-	// Subcommand: lasa remediate apply
-	var applyPlanPath, approveDigest, hostID, recoveryDir, applyOut string
+	// Subcommand: lasa remediate apply (experimental, strictly locally host-bound)
+	var applyPlanPath, approveDigest, recoveryDir, applyOut string
 	var dryRun bool
 	applyCmd := &cobra.Command{
 		Use:   "apply",
-		Short: "Apply allowlisted low-risk reversible remediation actions from an approved plan",
+		Short: "Apply allowlisted low-risk reversible remediation actions from an approved plan (experimental)",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			localHost, herr := remediation.ResolveLocalHostIdentity()
+			if herr != nil {
+				return failure("REMEDIATION_REJECTED", "resolve_host_identity", applyPlanPath, herr)
+			}
 			opts := remediation.ApplyOptions{
-				HostID:         hostID,
+				LocalHost:      &localHost,
 				ApprovedDigest: approveDigest,
 				DryRun:         dryRun,
 				RecoveryDir:    recoveryDir,
+				Policy:         remediation.TrustedOperationPolicy{AllowedRoot: "/"},
 			}
 			plan, err := remediation.LoadAndValidatePlan(applyPlanPath, opts)
 			if err != nil {
 				return failure("REMEDIATION_REJECTED", "validate_plan", applyPlanPath, err)
 			}
 			recs, err := remediation.ApplyPlan(plan, opts)
-			raw, _ := json.MarshalIndent(recs, "", "  ")
+			// Always preserve partial execution records even when a later action fails!
+			if len(recs) > 0 {
+				if raw, merr := json.MarshalIndent(recs, "", "  "); merr == nil {
+					_ = write(c, raw, applyOut)
+				}
+			}
 			if err != nil {
 				return failure("REMEDIATION_FAILED", "apply", applyPlanPath, err)
 			}
-			return write(c, raw, applyOut)
+			if len(recs) == 0 {
+				return write(c, []byte("[]\n"), applyOut)
+			}
+			return nil
 		},
 	}
 	applyCmd.Flags().StringVar(&applyPlanPath, "plan", "", "path to lasa.remediation-plan/v1 JSON plan")
 	applyCmd.Flags().StringVar(&approveDigest, "approve-digest", "", "explicit SHA-256 plan digest approval required when --dry-run=false")
-	applyCmd.Flags().StringVar(&hostID, "host-id", "", "optional expected host ID override for strict host binding")
-	applyCmd.Flags().StringVar(&recoveryDir, "recovery-dir", "", "private directory for rollback bundles")
+	applyCmd.Flags().StringVar(&recoveryDir, "recovery-dir", "", "trusted 0700 directory owned by caller for rollback bundles and execution journal")
 	applyCmd.Flags().BoolVar(&dryRun, "dry-run", true, "verify preconditions without mutating host state (default true)")
 	applyCmd.Flags().StringVar(&applyOut, "output", "", "private atomic JSON destination")
 	_ = applyCmd.MarkFlagRequired("plan")

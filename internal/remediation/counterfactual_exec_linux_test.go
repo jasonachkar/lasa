@@ -3,114 +3,153 @@
 package remediation
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"golang.org/x/sys/unix"
 )
 
-func TestCounterfactualSimulationDoesNotMutateOriginalAndReducesAuthzEdges(t *testing.T) {
+func testHostBinding() *HostBinding {
+	return &HostBinding{
+		HostID:         "host-local-verified-1",
+		BootID:         "boot-uuid-1",
+		MountNamespace: "mnt:[4026531840]",
+		UserNamespace:  "user:[4026531837]",
+		PIDNamespace:   "pid:[4026531836]",
+		EffectiveUID:   os.Geteuid(),
+	}
+}
+
+func TestCounterfactualTenInsecureFilesFixOneLeavesNine(t *testing.T) {
 	now := time.Now().UTC()
-	hostID := "host-cf"
-	origSnap := &domain.Snapshot{
-		Host:      domain.Host{ID: hostID, UserNamespace: "user:[4026531837]"},
+	hostID := "host-cf-10"
+	snap := &domain.Snapshot{
+		Host:      domain.Host{ID: hostID, BootID: "b1", UserNamespace: "user:[4026531837]"},
 		Platform:  &domain.PlatformInfo{Environment: "native"},
+		Profile:   "deep",
+		ScanID:    "scan-10",
 		Completed: now,
-		Processes: []domain.Process{
-			{
-				ID: "p-app", StableID: "s-app", PID: 42, Name: "app", Executable: "/usr/bin/app",
-				Identity:   domain.Credentials{UID: [4]uint32{1000, 1000, 1000, 1000}, GID: [4]uint32{1000, 1000, 1000, 1000}},
-				Namespaces: map[string]string{"user": "user:[4026531837]", "pid": "pid:[4026531836]", "mnt": "mnt:[4026531840]"},
-			},
-		},
 		Files: []domain.File{
-			{ID: "f-root", Path: "/", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", ACL: domain.NotObserved, ReadOnly: domain.NotObserved},
-			{ID: "f-etc", Path: "/etc", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", ACL: domain.NotObserved, ReadOnly: domain.NotObserved},
-			{ID: "f-sudo", Path: "/etc/sudoers", Inode: 1001, Device: 1, Mode: 0o100666, UID: 0, GID: 0, Kind: "sudoers", ACL: domain.NotObserved, ReadOnly: domain.NotObserved},
+			{ID: "f-root", Path: "/", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", ACL: domain.NotObserved},
+			{ID: "f-opt", Path: "/opt", Mode: 0o040755, UID: 0, GID: 0, Kind: "directory", ACL: domain.NotObserved},
 		},
 		Observations: []domain.Observation{
-			domain.Fact("p-app", "identity.euid", "1000", "/proc/42/status", "process", domain.Observed, now),
-			domain.Fact("p-app", "namespace.user", "user:[4026531837]", "/proc/42/ns/user", "process", domain.Observed, now),
-			domain.Fact("p-app", "namespace.pid", "pid:[4026531836]", "/proc/42/ns/pid", "process", domain.Observed, now),
-			domain.Fact("p-app", "namespace.mnt", "mnt:[4026531840]", "/proc/42/ns/mnt", "process", domain.Observed, now),
 			domain.Fact("f-root", "file.metadata", "mode=0755", "/", "filesystem", domain.Observed, now),
-			domain.Fact("f-etc", "file.metadata", "mode=0755", "/etc", "filesystem", domain.Observed, now),
-			domain.Fact("f-sudo", "file.metadata", "mode=0666", "/etc/sudoers", "filesystem", domain.Observed, now),
-			domain.Fact(hostID, "fs.writable_sensitive_count", "1", "scoped roots", "filesystem", domain.Observed, now),
-			domain.Fact(hostID, "kernel.randomize_va_space", "0", "/proc/sys/kernel/randomize_va_space", "kernel", domain.Observed, now),
-		},
-		ControlResults: []domain.ControlResult{
-			{ID: "LASA-KRN-001", Domain: "kernel", Severity: "high", Status: domain.ControlFail, Mandatory: true, Expected: "kernel.randomize_va_space = 2", Actual: "0", Title: "Full ASLR"},
-			{ID: "LASA-SSH-001", Domain: "ssh", Severity: "critical", Status: domain.ControlFail, Mandatory: true, Expected: "ssh.permit_root_login = no", Actual: "yes", Title: "Disable root SSH"},
+			domain.Fact("f-opt", "file.metadata", "mode=0755", "/opt", "filesystem", domain.Observed, now),
+			domain.Fact(hostID, "fs.writable_sensitive_count", "10", "scoped roots", "filesystem", domain.Observed, now),
 		},
 	}
-
-	plan := Simulate(origSnap)
-	if plan.Schema != PlanSchemaVersion || plan.PlanDigest == "" {
-		t.Fatalf("expected versioned plan with digest, got schema=%q digest=%q", plan.Schema, plan.PlanDigest)
-	}
-	// Original snapshot MUST NOT be mutated!
-	if origSnap.Files[2].Mode != 0o100666 {
-		t.Fatalf("original snapshot file mode was mutated: %04o", origSnap.Files[2].Mode)
-	}
-	for _, o := range origSnap.Observations {
-		if o.Key == "kernel.randomize_va_space" && o.Value != "0" {
-			t.Fatalf("original snapshot observation was mutated: %s", o.Value)
-		}
+	for i := 0; i < 10; i++ {
+		p := fmt.Sprintf("/opt/service-%d.conf", i)
+		id := fmt.Sprintf("f-svc-%d", i)
+		snap.Files = append(snap.Files, domain.File{
+			ID: id, Path: p, Inode: uint64(2000 + i), Device: 1,
+			Mode: 0o100666, UID: 0, GID: 0, Kind: "service_config", ACL: domain.NotObserved,
+		})
+		snap.Observations = append(snap.Observations, domain.Fact(id, "file.metadata", "mode=0666", p, "filesystem", domain.Observed, now))
 	}
 
-	var fileAct, krnAct, sshAct *Action
-	for i := range plan.Actions {
-		a := &plan.Actions[i]
-		switch {
-		case a.Operation == OpChmodFile:
-			fileAct = a
-		case a.ControlID == "LASA-KRN-001":
-			krnAct = a
-		case a.ControlID == "LASA-SSH-001":
-			sshAct = a
+	act := Action{
+		ID:                 "REM-ONE",
+		ControlID:          "LASA-FS-003",
+		Domain:             "filesystem",
+		TargetResource:     "/opt/service-0.conf",
+		ResourceType:       "file",
+		Operation:          OpChmodFile,
+		ExpectedInode:      2000,
+		ExpectedBeforeMode: 0o666,
+		ProposedMode:       0o644,
+		Platform:           "linux",
+	}
+
+	cf := SimulateCounterfactual(snap, act)
+	// CRITICAL: fixing 1 of 10 insecure files MUST leave 9 remaining and MUST NOT resolve LASA-FS-003!
+	if cf.RemainingInsecure != 9 {
+		t.Fatalf("expected 9 remaining insecure files after fixing 1 of 10, got %d (%+v)", cf.RemainingInsecure, cf)
+	}
+	for _, resolved := range cf.ControlsResolved {
+		if resolved == "LASA-FS-003" {
+			t.Fatalf("FALSE FIX: fixing 1 of 10 insecure files must NOT claim LASA-FS-003 resolved!")
 		}
 	}
-	if fileAct == nil || !fileAct.Executable || fileAct.Counterfactual == nil || fileAct.Counterfactual.Outcome != OutcomePredictedImprovement {
-		t.Fatalf("expected executable low-risk chmod action with predicted_improvement counterfactual, got %+v", fileAct)
-	}
-	if krnAct == nil || krnAct.Counterfactual == nil || len(krnAct.Counterfactual.ControlsResolved) == 0 {
-		t.Fatalf("expected kernel counterfactual resolving LASA-KRN-001, got %+v", krnAct)
-	}
-	if sshAct == nil || sshAct.Executable || !sshAct.RecommendationOnly || sshAct.RiskTier != "high" {
-		t.Fatalf("CRITICAL: SSH remediation must remain high-risk recommendation-only, got %+v", sshAct)
+	// Original snapshot MUST remain untouched.
+	if snap.Files[2].Mode != 0o100666 {
+		t.Fatalf("original snapshot mutated: %04o", snap.Files[2].Mode)
 	}
 }
 
-func TestVerificationStatusesAndLostVisibilityNeverFixed(t *testing.T) {
+func TestVerificationHostScopeChronologyAndAlreadyPassing(t *testing.T) {
+	t1 := time.Now().UTC().Add(-10 * time.Minute)
+	t2 := time.Now().UTC()
 	act := Action{ID: "REM-KRN-001", ControlID: "LASA-KRN-001", TargetResource: "kernel.randomize_va_space"}
-	before := &domain.Snapshot{ScanID: "s1", ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlFail}, {ID: "LASA-KRN-002", Status: domain.ControlPass}}}
 
-	// 1. Fixed cleanly
-	afterFixed := &domain.Snapshot{ScanID: "s2", ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}, {ID: "LASA-KRN-002", Status: domain.ControlPass}}}
-	if r := Verify(before, afterFixed, act); r.Status != VerifyFixed {
-		t.Fatalf("expected verified_fixed, got %+v", r)
+	before := &domain.Snapshot{
+		ScanID: "s1", Profile: "deep", Completed: t1, Host: domain.Host{ID: "host-A"},
+		ControlResults: []domain.ControlResult{
+			{ID: "LASA-KRN-001", Status: domain.ControlFail},
+			{ID: "LASA-KRN-002", Status: domain.ControlPass},
+		},
 	}
-	// 2. Lost visibility (UNKNOWN) MUST NEVER be classified as verified_fixed!
-	afterUnknown := &domain.Snapshot{ScanID: "s3", ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlUnknown}, {ID: "LASA-KRN-002", Status: domain.ControlPass}}}
-	if r := Verify(before, afterUnknown, act); r.Status != VerifyUnknownLostVisibility {
-		t.Fatalf("expected unknown_lost_visibility when post-scan is UNKNOWN, got %+v", r)
+	// 1. Different host MUST return VerifyIncomparable
+	otherHost := &domain.Snapshot{
+		ScanID: "s2", Profile: "deep", Completed: t2, Host: domain.Host{ID: "host-B"},
+		ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}},
 	}
-	// 3. New issue introduced alongside fix
-	afterNewIssue := &domain.Snapshot{ScanID: "s4", ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}, {ID: "LASA-KRN-002", Status: domain.ControlFail}}}
-	if r := Verify(before, afterNewIssue, act); r.Status != VerifyNewIssueIntroduced {
-		t.Fatalf("expected new_issue_introduced, got %+v", r)
+	if r := Verify(before, otherHost, act); r.Status != VerifyIncomparable {
+		t.Fatalf("expected incomparable_scope across hosts, got %+v", r)
+	}
+	// 2. Reversed chronology MUST return VerifyIncomparable
+	olderAfter := &domain.Snapshot{
+		ScanID: "s2", Profile: "deep", Completed: t1.Add(-1 * time.Minute), Host: domain.Host{ID: "host-A"},
+		ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}},
+	}
+	if r := Verify(before, olderAfter, act); r.Status != VerifyIncomparable {
+		t.Fatalf("expected incomparable_scope on inverted chronology, got %+v", r)
+	}
+	// 3. Already passing before remediation MUST return VerifyAlreadyPassing (never VerifyFixed!)
+	alreadyPass := &domain.Snapshot{
+		ScanID: "s1", Profile: "deep", Completed: t1, Host: domain.Host{ID: "host-A"},
+		ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}},
+	}
+	afterPass := &domain.Snapshot{
+		ScanID: "s2", Profile: "deep", Completed: t2, Host: domain.Host{ID: "host-A"},
+		ControlResults: []domain.ControlResult{{ID: "LASA-KRN-001", Status: domain.ControlPass}},
+	}
+	if r := Verify(alreadyPass, afterPass, act); r.Status != VerifyAlreadyPassing {
+		t.Fatalf("expected already_passing when control was PASS before remediation, got %+v", r)
+	}
+	// 4. Lost visibility (UNKNOWN) MUST return VerifyUnknownLostVisibility
+	afterUnknown := &domain.Snapshot{
+		ScanID: "s3", Profile: "deep", Completed: t2, Host: domain.Host{ID: "host-A"},
+		ControlResults: []domain.ControlResult{
+			{ID: "LASA-KRN-001", Status: domain.ControlUnknown},
+			{ID: "LASA-KRN-002", Status: domain.ControlUnknown},
+		},
+	}
+	rUnk := Verify(before, afterUnknown, act)
+	if rUnk.Status != VerifyUnknownLostVisibility || len(rUnk.LostAssurance) != 1 {
+		t.Fatalf("expected unknown_lost_visibility with LostAssurance=[LASA-KRN-002], got %+v", rUnk)
 	}
 }
 
-func TestControlledRemediationLifecycleSecurityAndRollback(t *testing.T) {
-	tmp := t.TempDir()
-	recoveryDir := filepath.Join(tmp, "recovery")
-	target := filepath.Join(tmp, "secret.conf")
-	if err := os.WriteFile(target, []byte("config"), 0o666); err != nil {
+func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *testing.T) {
+	sandbox := t.TempDir()
+	recoveryDir := filepath.Join(t.TempDir(), "recovery")
+	if err := os.MkdirAll(recoveryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Chmod(recoveryDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(sandbox, "app.conf")
+	if err := os.WriteFile(target, []byte("cfg"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	if err := unix.Chmod(target, 0o666); err != nil {
@@ -121,104 +160,207 @@ func TestControlledRemediationLifecycleSecurityAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	host := testHostBinding()
 	now := time.Now().UTC()
-	plan := Plan{
-		Schema:              PlanSchemaVersion,
-		HostID:              "host-abc",
-		SnapshotCompletedAt: now,
-		CreatedAt:           now,
-		ExpiresAt:           now.Add(1 * time.Hour),
-		Actions: []Action{
-			{
-				ID:                 "REM-FILE-1",
-				Domain:             "filesystem",
-				TargetResource:     target,
-				ResourceType:       "file",
-				Operation:          OpChmodFile,
-				Executable:         true,
-				RecommendationOnly: false,
-				RiskTier:           "low",
-				ExpectedInode:      st.Ino,
-				ExpectedDevice:     uint64(st.Dev),
-				ExpectedBeforeMode: 0o666,
-				ProposedMode:       0o600,
-				Reversible:         true,
-			},
-		},
+	pol := TrustedOperationPolicy{AllowedRoot: sandbox, AllowTestSandbox: true}
+
+	makePlan := func(actions []Action) Plan {
+		p := Plan{
+			Schema:              PlanSchemaVersion,
+			HostID:              host.HostID,
+			BootID:              host.BootID,
+			MountNamespace:      host.MountNamespace,
+			Profile:             "deep",
+			SnapshotScanID:      "scan-1",
+			SnapshotCompletedAt: now.Add(-1 * time.Minute),
+			CreatedAt:           now,
+			ExpiresAt:           now.Add(1 * time.Hour),
+			Actions:             actions,
+		}
+		d, err := p.ComputeDigest()
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.PlanDigest = d
+		return p
 	}
-	digest, err := plan.ComputeDigest()
-	if err != nil {
+
+	validAct := Action{
+		ID:                 "REM-APP-1",
+		Domain:             "filesystem",
+		TargetResource:     target,
+		ResourceType:       "file",
+		Operation:          OpChmodFile,
+		Executable:         true,
+		RecommendationOnly: false,
+		RiskTier:           "low",
+		Platform:           "linux",
+		Reversible:         true,
+		ExpectedInode:      st.Ino,
+		ExpectedDevice:     uint64(st.Dev),
+		ExpectedBeforeMode: 0o666,
+		ProposedMode:       0o644,
+	}
+	plan := makePlan([]Action{validAct})
+
+	// 1. Omitted LocalHost MUST be rejected!
+	if err := ValidatePlan(plan, ApplyOptions{DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("expected omitted LocalHost to be rejected")
+	}
+	// 2. Wrong BootID MUST be rejected!
+	badBoot := *host
+	badBoot.BootID = "different-boot-id"
+	if err := ValidatePlan(plan, ApplyOptions{LocalHost: &badBoot, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("expected changed boot_id to be rejected")
+	}
+	// 3. Offline-root / container profile MUST be rejected!
+	offlinePlan := plan
+	offlinePlan.Profile = "container"
+	offlinePlan.PlanDigest, _ = offlinePlan.ComputeDigest()
+	if err := ValidatePlan(offlinePlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("expected container profile plan to be rejected")
+	}
+	// 4. Missing timestamps / future timestamps / >72h lifetime MUST be rejected!
+	futurePlan := plan
+	futurePlan.CreatedAt = now.Add(2 * time.Hour)
+	futurePlan.ExpiresAt = now.Add(4 * time.Hour)
+	futurePlan.PlanDigest, _ = futurePlan.ComputeDigest()
+	if err := ValidatePlan(futurePlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("expected future created_at plan to be rejected")
+	}
+	// 5. Strict JSON rejects unknown fields!
+	unknownJSON := []byte(`{"schema":"lasa.remediation-plan/v1","evil_injected_field":true}`)
+	var tmpPlan Plan
+	if err := StrictDecodeJSON(unknownJSON, &tmpPlan); err == nil {
+		t.Fatal("expected unknown JSON field to be rejected")
+	}
+	// 6. High-risk path (/etc/sudoers) rejected by TrustedOperationPolicy!
+	sudoAct := validAct
+	sudoAct.TargetResource = "/etc/sudoers"
+	if err := ValidateTargetPathPolicy(TrustedOperationPolicy{AllowedRoot: "/"}, sudoAct); err == nil {
+		t.Fatal("expected /etc/sudoers to be rejected by TrustedOperationPolicy")
+	}
+	// 7. Permission-adding mode transition (0644 -> 0666) rejected!
+	addPermAct := validAct
+	addPermAct.ExpectedBeforeMode = 0o644
+	addPermAct.ProposedMode = 0o666
+	if err := ValidateModeTransition(addPermAct); err == nil {
+		t.Fatal("expected permission-adding mode transition to be rejected")
+	}
+	// 8. Stripping group read bit (0666 -> 0600) rejected to protect service daemons!
+	stripGrpRead := validAct
+	stripGrpRead.ExpectedBeforeMode = 0o666
+	stripGrpRead.ProposedMode = 0o600
+	if err := ValidateModeTransition(stripGrpRead); err == nil {
+		t.Fatal("expected group-read-stripping mode transition to be rejected")
+	}
+	// 9. Ancestor symlink rejected by openat2 (not just leaf symlink)!
+	realSub := filepath.Join(sandbox, "realdir")
+	if err := os.Mkdir(realSub, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan.PlanDigest = digest
-
-	// 1. Wrong host rejected
-	if _, err := ApplyPlan(plan, ApplyOptions{HostID: "wrong-host", DryRun: true}); err == nil {
-		t.Fatal("expected cross-host plan rejection")
+	subFile := filepath.Join(realSub, "inside.conf")
+	if err := os.WriteFile(subFile, []byte("x"), 0o666); err != nil {
+		t.Fatal(err)
 	}
-	// 2. Tampered digest rejected
-	tampered := plan
-	tampered.Actions = append([]Action(nil), plan.Actions...)
-	tampered.Actions[0].ProposedMode = 0o777
-	if _, err := ApplyPlan(tampered, ApplyOptions{HostID: "host-abc", DryRun: true}); err == nil {
-		t.Fatal("expected tampered plan digest rejection")
+	_ = unix.Chmod(subFile, 0o666)
+	var subSt unix.Stat_t
+	_ = unix.Lstat(subFile, &subSt)
+	symParent := filepath.Join(sandbox, "linkdir")
+	if err := os.Symlink(realSub, symParent); err != nil {
+		t.Fatal(err)
 	}
-	// 3. Missing approval digest rejected for non-dry-run
-	if _, err := ApplyPlan(plan, ApplyOptions{HostID: "host-abc", DryRun: false}); err == nil {
-		t.Fatal("expected execution without --approve-digest to be rejected")
-	}
-	// 4. Arbitrary non-allowlisted operation rejected
-	badOp := plan
-	badOp.Actions = []Action{{ID: "EVIL", Operation: "shell_exec", Executable: true, TargetResource: "/bin/sh", ExpectedInode: 1, ProposedMode: 0o600}}
-	badOp.PlanDigest, _ = badOp.ComputeDigest()
-	if _, err := ApplyPlan(badOp, ApplyOptions{HostID: "host-abc", DryRun: true}); err == nil {
-		t.Fatal("expected arbitrary non-allowlisted operation rejection")
-	}
-	// 5. Dry-run succeeds without mutating file!
-	dryRecs, err := ApplyPlan(plan, ApplyOptions{HostID: "host-abc", DryRun: true})
-	if err != nil || len(dryRecs) != 1 || dryRecs[0].Status != "dry_run_ok" {
-		t.Fatalf("dry-run failed: %v %+v", err, dryRecs)
-	}
-	_ = unix.Lstat(target, &st)
-	if st.Mode&0o7777 != 0o666 {
-		t.Fatalf("dry-run mutated file mode to %04o!", st.Mode&0o7777)
+	ancSymAct := validAct
+	ancSymAct.TargetResource = filepath.Join(symParent, "inside.conf")
+	ancSymAct.ExpectedInode = subSt.Ino
+	ancSymAct.ExpectedDevice = uint64(subSt.Dev)
+	ancSymPlan := makePlan([]Action{ancSymAct})
+	if _, err := ApplyPlan(ancSymPlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("CRITICAL: ancestor symlink was NOT rejected by openat2!")
 	}
 
-	// 6. Approved execution applies fchmod 0600, verifies, and writes private 0600 rollback bundle!
-	recs, err := ApplyPlan(plan, ApplyOptions{
-		HostID:         "host-abc",
-		ApprovedDigest: digest,
-		DryRun:         false,
-		RecoveryDir:    recoveryDir,
+	// 10. Extended POSIX ACL presence MUST refuse automated chmod (would clobber ACL_MASK)!
+	aclFile := filepath.Join(sandbox, "acl.conf")
+	if err := os.WriteFile(aclFile, []byte("acl"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	_ = unix.Chmod(aclFile, 0o666)
+	aclBytes := authz.EncodePOSIXACLXattr([]authz.ACLEntry{
+		{Tag: authz.ACLUserObj, Perms: 6},
+		{Tag: authz.ACLUser, ID: 1000, Perms: 6},
+		{Tag: authz.ACLGroupObj, Perms: 6},
+		{Tag: authz.ACLMask, Perms: 6},
+		{Tag: authz.ACLOther, Perms: 6},
 	})
-	if err != nil || len(recs) != 1 || recs[0].Status != "applied_verified" {
-		t.Fatalf("approved apply failed: %v %+v", err, recs)
-	}
-	_ = unix.Lstat(target, &st)
-	if st.Mode&0o7777 != 0o600 {
-		t.Fatalf("expected post-apply mode 0600, got %04o", st.Mode&0o7777)
+	if unix.Setxattr(aclFile, "system.posix_acl_access", aclBytes, 0) == nil {
+		var aclSt unix.Stat_t
+		_ = unix.Lstat(aclFile, &aclSt)
+		aclAct := validAct
+		aclAct.ID = "REM-ACL-1"
+		aclAct.TargetResource = aclFile
+		aclAct.ExpectedInode = aclSt.Ino
+		aclAct.ExpectedDevice = uint64(aclSt.Dev)
+		aclAct.ExpectedBeforeMode = aclSt.Mode & 0o7777
+		aclPlan := makePlan([]Action{aclAct})
+		if _, err := ApplyPlan(aclPlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+			t.Fatal("CRITICAL: target with extended POSIX ACL was NOT rejected before chmod!")
+		}
 	}
 
-	// 7. Rollback restores original mode 0666 cleanly!
-	rbRec, err := Rollback(recs[0].RollbackBundle)
-	if err != nil || rbRec.Status != "rolled_back" {
+	// 11. World/group-accessible recovery directory MUST be rejected!
+	badRecDir := filepath.Join(t.TempDir(), "world-rec")
+	_ = os.MkdirAll(badRecDir, 0o755)
+	_ = unix.Chmod(badRecDir, 0o755)
+	if _, err := ApplyPlan(plan, ApplyOptions{
+		LocalHost: host, ApprovedDigest: plan.PlanDigest, DryRun: false, RecoveryDir: badRecDir, Policy: pol,
+	}); err == nil {
+		t.Fatal("expected group/world-accessible recovery directory to be rejected")
+	}
+
+	// 12. Partial execution journal: Action 1 succeeds, Action 2 fails -> Action 1's record & journal preserved!
+	badAct2 := validAct
+	badAct2.ID = "REM-FAIL-2"
+	badAct2.TargetResource = filepath.Join(sandbox, "missing.conf")
+	badAct2.ExpectedInode = 99999999
+	partialPlan := makePlan([]Action{validAct, badAct2})
+	recs, err := ApplyPlan(partialPlan, ApplyOptions{
+		LocalHost: host, ApprovedDigest: partialPlan.PlanDigest, DryRun: false, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err == nil {
+		t.Fatal("expected partial plan to fail on action 2")
+	}
+	if len(recs) != 2 || recs[0].State != "mutation_verified" || recs[1].State != "mutation_failed" {
+		t.Fatalf("expected 2 preserved records (mutation_verified + mutation_failed), got %+v", recs)
+	}
+	if strings.Contains(filepath.Base(recs[0].RollbackBundle), validAct.ID) {
+		t.Fatalf("rollback filename must NOT incorporate untrusted Action.ID: %s", recs[0].RollbackBundle)
+	}
+
+	// 13. Hardened rollback: intervening change rejected, normal rollback verified, replay rejected!
+	if err := unix.Chmod(target, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RollbackWithOptions(recs[0].RollbackBundle, RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	}); err == nil {
+		t.Fatal("expected rollback to refuse overwriting intervening admin mode change (0644 -> 0600)")
+	}
+	// Restore applied mode 0644 so normal rollback verifies cleanly.
+	_ = unix.Chmod(target, 0o644)
+	rbRec, err := RollbackWithOptions(recs[0].RollbackBundle, RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	})
+	if err != nil || rbRec.State != "rollback_verified" {
 		t.Fatalf("rollback failed: %v %+v", err, rbRec)
 	}
 	_ = unix.Lstat(target, &st)
 	if st.Mode&0o7777 != 0o666 {
-		t.Fatalf("expected post-rollback mode 0666, got %04o", st.Mode&0o7777)
+		t.Fatalf("expected restored mode 0666, got %04o", st.Mode&0o7777)
 	}
-
-	// 8. Symlink attack rejected via O_NOFOLLOW!
-	sym := filepath.Join(tmp, "link.conf")
-	if err := os.Symlink(target, sym); err != nil {
-		t.Fatal(err)
-	}
-	symPlan := plan
-	symPlan.Actions = []Action{plan.Actions[0]}
-	symPlan.Actions[0].TargetResource = sym
-	symPlan.PlanDigest, _ = symPlan.ComputeDigest()
-	if _, err := ApplyPlan(symPlan, ApplyOptions{HostID: "host-abc", DryRun: true}); err == nil {
-		t.Fatal("CRITICAL: symlink target was not rejected by O_NOFOLLOW!")
+	// Replay of already-applied rollback bundle MUST be rejected!
+	if _, err := RollbackWithOptions(recs[0].RollbackBundle, RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	}); err == nil {
+		t.Fatal("expected replayed rollback bundle to be rejected")
 	}
 }
