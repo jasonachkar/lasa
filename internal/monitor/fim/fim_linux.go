@@ -192,10 +192,41 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 	pollFds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}} // #nosec G115 -- valid open fd
 	knownDropped := 0
 
+	moveExpire := opts.MoveExpireWindow
+	if moveExpire <= 0 {
+		moveExpire = moveCookieTimeout
+	}
+	pruneExpiredMoves := func(now time.Time) {
+		for ck, pm := range pendingMoves {
+			if now.Sub(pm.at) > moveExpire {
+				delete(pendingMoves, ck)
+				if pm.isDir {
+					// Directory moved outside all monitored roots: remove its watch and
+					// all watched descendants so LASA stops monitoring out-of-scope paths!
+					oldPrefix := pm.path + string(os.PathSeparator)
+					var toDrop []int32
+					for wd, wp := range wdToPath {
+						if wp == pm.path || strings.HasPrefix(wp, oldPrefix) {
+							toDrop = append(toDrop, wd)
+						}
+					}
+					for _, wd := range toDrop {
+						wp := wdToPath[wd]
+						_, _ = unix.InotifyRmWatch(fd, uint32(wd)) // #nosec G115 -- valid watch descriptor
+						delete(wdToPath, wd)
+						delete(pathToWD, wp)
+						sum.OutOfScopePruned++
+					}
+				}
+			}
+		}
+	}
+
 	for {
 		if ctx.Err() != nil {
 			break
 		}
+		pruneExpiredMoves(time.Now().UTC())
 		nReady, perr := unix.Poll(pollFds, 100)
 		if perr != nil {
 			if errors.Is(perr, syscall.EINTR) {
@@ -218,14 +249,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 			break
 		}
 		now := time.Now().UTC()
-		// Expire stale unmatched move cookies to keep pendingMoves strictly bounded.
-		if len(pendingMoves) > 0 {
-			for ck, pm := range pendingMoves {
-				if now.Sub(pm.at) > moveCookieTimeout {
-					delete(pendingMoves, ck)
-				}
-			}
-		}
+		pruneExpiredMoves(now)
 
 		off := 0
 		for off+unix.SizeofInotifyEvent <= n {

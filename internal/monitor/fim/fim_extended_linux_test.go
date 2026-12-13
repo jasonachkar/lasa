@@ -148,3 +148,43 @@ func TestRecursiveDynamicDirsRenameCorrelationAndReconciliation(t *testing.T) {
 		t.Fatalf("ScheduleReassessment failed: err=%v called=%v res=%+v", err, called, reRes)
 	}
 }
+
+func TestFIMPrunesWatchesWhenDirectoryMovesOutsideAuthorizedRoot(t *testing.T) {
+	monitored := t.TempDir()
+	outside := t.TempDir()
+	sub := filepath.Join(monitored, "child")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Summary, 1)
+	go func() {
+		sum, _ := Watch(ctx, Options{
+			Paths:            []string{monitored},
+			Duration:         2 * time.Second,
+			Recursive:        true,
+			MoveExpireWindow: 150 * time.Millisecond,
+		})
+		done <- sum
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	movedOut := filepath.Join(outside, "child")
+	if err := os.Rename(sub, movedOut); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(350 * time.Millisecond)
+	cancel()
+
+	sum := <-done
+	if sum.OutOfScopePruned < 1 {
+		t.Fatalf("expected moved-out directory watch to be pruned (OutOfScopePruned >= 1), got %+v", sum)
+	}
+	for _, wp := range sum.WatchedPaths {
+		if wp == sub || wp == movedOut {
+			t.Fatalf("moved-out directory %q must NOT remain in active WatchedPaths: %v", wp, sum.WatchedPaths)
+		}
+	}
+}

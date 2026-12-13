@@ -257,11 +257,14 @@ func shortDigest(s string) string {
 // ReassessmentResult summarizes one bounded event-driven security reassessment
 // triggered by coalesced FIM events (strictly read-only; never auto-remediates).
 type ReassessmentResult struct {
-	TriggeredAt time.Time `json:"triggered_at"`
-	EventCount  int       `json:"event_count"`
-	Domains     []string  `json:"domains"`
-	Controls    []string  `json:"controls"`
-	Detail      string    `json:"detail,omitempty"`
+	TriggeredAt   time.Time           `json:"triggered_at"`
+	EventCount    int                 `json:"event_count"`
+	Domains       []string            `json:"domains"`
+	Controls      []string            `json:"controls"`
+	EvaluatedIDs  []string            `json:"evaluated_control_ids,omitempty"`
+	FailedIDs     []string            `json:"failed_control_ids,omitempty"`
+	UnknownIDs    []string            `json:"unknown_control_ids,omitempty"`
+	Detail        string              `json:"detail,omitempty"`
 }
 
 // ReassessFunc is invoked with coalesced affected domains and controls under a
@@ -315,7 +318,7 @@ func MapPathToControls(p string) (domains []string, controls []string) {
 	case strings.HasPrefix(clean, "/etc/ssh"):
 		return []string{"ssh"}, []string{"LASA-SSH-001", "LASA-SSH-002", "LASA-SSH-003", "LASA-SSH-017", "LASA-SSH-018"}
 	case strings.HasPrefix(clean, "/etc/sudoers"):
-		return []string{"sudo", "filesystem"}, []string{"LASA-SUDO-001", "LASA-SUDO-002", "LASA-FS-003"}
+		return []string{"sudo", "filesystem"}, []string{"LASA-SUDO-001", "LASA-SUDO-002", "LASA-FS-002", "LASA-FS-003"}
 	case clean == "/etc/passwd" || clean == "/etc/shadow" || clean == "/etc/group" || strings.HasPrefix(clean, "/etc/pam.d"):
 		return []string{"auth"}, []string{"LASA-AUTH-001", "LASA-AUTH-013"}
 	case strings.HasPrefix(clean, "/etc/systemd") || strings.HasPrefix(clean, "/etc/init.d"):
@@ -331,7 +334,7 @@ func MapPathToControls(p string) (domains []string, controls []string) {
 	case strings.HasPrefix(clean, "/usr/bin") || strings.HasPrefix(clean, "/usr/sbin"):
 		return []string{"integrity", "filesystem"}, []string{"LASA-INT-001", "LASA-FS-004"}
 	default:
-		return []string{"filesystem"}, []string{"LASA-FS-003"}
+		return []string{"filesystem"}, []string{"LASA-FS-002", "LASA-FS-003"}
 	}
 }
 

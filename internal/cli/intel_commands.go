@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
+	"github.com/jasonachkar/lasa/internal/collector/filesystem"
+	"github.com/jasonachkar/lasa/internal/config"
+	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/monitor/fim"
 	"github.com/jasonachkar/lasa/internal/policy"
 	"github.com/jasonachkar/lasa/internal/remediation"
@@ -281,12 +286,12 @@ func monitorCommand() *cobra.Command {
 	var paths []string
 	var duration, coalesce time.Duration
 	var maxEvents, maxWatches int
-	var recursive, sameDevice bool
+	var recursive, sameDevice, reassess bool
 	var checkpointPath, output string
 	fimCmd := &cobra.Command{
 		Use:     "fim",
-		Short:   "Opt-in bounded Linux inotify file integrity monitoring",
-		Example: "  lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --recursive --duration 30s --checkpoint /var/lib/lasa/fim.cp --output fim.json",
+		Short:   "Opt-in bounded Linux inotify file integrity monitoring (time-bounded session)",
+		Example: "  lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --recursive --reassess --duration 30s --checkpoint /var/lib/lasa/fim.cp --output fim.json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if len(paths) == 0 {
@@ -308,6 +313,65 @@ func monitorCommand() *cobra.Command {
 			if err != nil {
 				return failure("MONITOR_FAILED", "watch", strings.Join(paths, ","), err)
 			}
+			// Bounded event-driven targeted security reassessment (read-only; never runs full-host scan).
+			if reassess && len(sum.Events) > 0 {
+				reRes, rerr := fim.ScheduleReassessment(c.Context(), sum.Events, 10*time.Second, func(rctx context.Context, domains, controls []string) (string, error) {
+					seenRoots := map[string]bool{}
+					var targetRoots []string
+					for _, ev := range sum.Events {
+						if ev.Path != "" && !seenRoots[ev.Path] && len(targetRoots) < 32 {
+							seenRoots[ev.Path] = true
+							targetRoots = append(targetRoots, ev.Path)
+						}
+					}
+					cfg := config.Config{
+						Roots:    targetRoots,
+						MaxFiles: 256,
+						MaxDepth: 1,
+					}
+					hostID := domain.Hash("lasa.fim-reassess/v1", strings.Join(paths, ","))
+					batch := (filesystem.Collector{Config: cfg, HostID: hostID}).Collect(rctx)
+					snap := domain.Snapshot{
+						Host:         domain.Host{ID: hostID, OS: "linux"},
+						Platform:     &domain.PlatformInfo{Environment: "native"},
+						Files:        batch.Files,
+						Observations: batch.Observations,
+						Coverage:     []domain.Coverage{batch.Coverage},
+					}
+					ctrlRes, _, _ := assessment.Evaluate(&snap, assessment.Options{Baseline: "server"})
+					want := map[string]bool{}
+					for _, cid := range controls {
+						want[cid] = true
+					}
+					var evalIDs, failIDs, unkIDs []string
+					for _, cr := range ctrlRes {
+						if !want[cr.ID] {
+							continue
+						}
+						evalIDs = append(evalIDs, cr.ID)
+						switch cr.Status {
+						case domain.ControlFail:
+							failIDs = append(failIDs, cr.ID)
+						case domain.ControlUnknown, domain.ControlError:
+							unkIDs = append(unkIDs, cr.ID)
+						}
+					}
+					sum.Reassessment = &fim.ReassessmentResult{
+						TriggeredAt:  time.Now().UTC(),
+						EventCount:   len(sum.Events),
+						Domains:      domains,
+						Controls:     controls,
+						EvaluatedIDs: evalIDs,
+						FailedIDs:    failIDs,
+						UnknownIDs:   unkIDs,
+						Detail:       fmt.Sprintf("reassessed %d targeted control(s) over %d collected file(s): failed=%d unknown=%d", len(evalIDs), len(batch.Files), len(failIDs), len(unkIDs)),
+					}
+					return sum.Reassessment.Detail, nil
+				})
+				if rerr == nil && sum.Reassessment == nil {
+					sum.Reassessment = &reRes
+				}
+			}
 			raw, merr := json.MarshalIndent(sum, "", "  ")
 			if merr != nil {
 				return merr
@@ -322,6 +386,7 @@ func monitorCommand() *cobra.Command {
 	fimCmd.Flags().IntVar(&maxWatches, "max-watches", fim.DefaultMaxWatches, "maximum inotify watch descriptors before reporting coverage gap")
 	fimCmd.Flags().IntVar(&maxEvents, "max-events", fim.DefaultMaxEvents, "maximum recorded inotify events before flagging backpressure gap")
 	fimCmd.Flags().DurationVar(&coalesce, "coalesce", 0, "optional debounce window to coalesce burst writes to the same path")
+	fimCmd.Flags().BoolVar(&reassess, "reassess", false, "run bounded read-only targeted control reassessment over changed paths when events occur")
 	fimCmd.Flags().StringVar(&checkpointPath, "checkpoint", "", "optional persistent private checkpoint path for restart recovery")
 	fimCmd.Flags().StringVar(&output, "output", "", "private atomic JSON destination")
 	root.AddCommand(fimCmd)

@@ -31,14 +31,15 @@ const (
 
 // Options configures a bounded inotify monitoring session.
 type Options struct {
-	Paths          []string
-	Duration       time.Duration
-	MaxWatches     int
-	MaxEvents      int
-	Recursive      bool          // recursively watch subdirectories and dynamically watch new dirs
-	SameDeviceOnly bool          // do not cross mount boundaries when recursing
-	CoalesceWindow time.Duration // debounce/coalesce repeated events on the same path
-	CheckpointPath string        // optional persistent checkpoint JSON for restart recovery
+	Paths            []string
+	Duration         time.Duration
+	MaxWatches       int
+	MaxEvents        int
+	Recursive        bool          // recursively watch subdirectories and dynamically watch new dirs
+	SameDeviceOnly   bool          // do not cross mount boundaries when recursing
+	CoalesceWindow   time.Duration // debounce/coalesce repeated events on the same path
+	MoveExpireWindow time.Duration // timeout after which unmatched IN_MOVED_FROM dirs are pruned as out-of-scope (default 5s)
+	CheckpointPath   string        // optional persistent checkpoint JSON for restart recovery
 }
 
 // Event records one filesystem integrity event with rename correlation and
@@ -78,17 +79,19 @@ type HealthReport struct {
 
 // Summary captures the bounded monitoring window, events, health, and explicit gap/overflow state.
 type Summary struct {
-	Started          time.Time     `json:"started"`
-	Completed        time.Time     `json:"completed"`
-	WatchedPaths     []string      `json:"watched_paths"`
-	WatchErrors      []string      `json:"watch_errors,omitempty"`
-	Events           []Event       `json:"events"`
-	EventCapHit      bool          `json:"event_cap_hit"`
-	QueueOverflow    bool          `json:"queue_overflow"`
-	GapDetected      bool          `json:"gap_detected"`
-	GapReason        string        `json:"gap_reason,omitempty"`
-	DynamicDirsAdded int           `json:"dynamic_dirs_added,omitempty"`
-	InvalidatedWDs   int           `json:"invalidated_wds,omitempty"`
-	RootReplaced     bool          `json:"root_replaced,omitempty"`
-	Health           *HealthReport `json:"health,omitempty"`
+	Started          time.Time           `json:"started"`
+	Completed        time.Time           `json:"completed"`
+	WatchedPaths     []string            `json:"watched_paths"`
+	WatchErrors      []string            `json:"watch_errors,omitempty"`
+	Events           []Event             `json:"events"`
+	EventCapHit      bool                `json:"event_cap_hit"`
+	QueueOverflow    bool                `json:"queue_overflow"`
+	GapDetected      bool                `json:"gap_detected"`
+	GapReason        string              `json:"gap_reason,omitempty"`
+	DynamicDirsAdded int                 `json:"dynamic_dirs_added,omitempty"`
+	OutOfScopePruned int                 `json:"out_of_scope_pruned,omitempty"`
+	InvalidatedWDs   int                 `json:"invalidated_wds,omitempty"`
+	RootReplaced     bool                `json:"root_replaced,omitempty"`
+	Reassessment     *ReassessmentResult `json:"reassessment,omitempty"`
+	Health           *HealthReport       `json:"health,omitempty"`
 }
