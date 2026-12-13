@@ -30,10 +30,7 @@ func (c Collector) collectDeepExtensions(b *domain.Batch, opts map[string]string
 	}
 	fact("ssh.trusted_user_ca_configured", bool01(get("TrustedUserCAKeys", "none") != "none"), src, domain.Observed)
 	fact("ssh.revoked_keys_configured", bool01(get("RevokedKeys", "none") != "none"), src, domain.Observed)
-	fact("ssh.allow_agent_forwarding", strings.ToLower(get("AllowAgentForwarding", "yes")), src, domain.Observed)
 	fact("ssh.permit_tunnel", strings.ToLower(get("PermitTunnel", "no")), src, domain.Observed)
-	fact("ssh.gateway_ports", strings.ToLower(get("GatewayPorts", "no")), src, domain.Observed)
-	fact("ssh.strict_modes", strings.ToLower(get("StrictModes", "yes")), src, domain.Observed)
 
 	// AuthorizedKeysCommand provenance check (stat only — NEVER execute!)
 	akc := get("AuthorizedKeysCommand", "none")
