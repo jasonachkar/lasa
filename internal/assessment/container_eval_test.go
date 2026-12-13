@@ -345,3 +345,114 @@ func TestContainerControlSemanticsAndAggregateResourceConsistency(t *testing.T) 
 		}
 	}
 }
+
+func TestFileMetadataConsistencyAndLegacyReportLimitation(t *testing.T) {
+	now := time.Now().UTC()
+	dir := domain.File{
+		ID: "f-meta", Path: "/usr/bin", Device: 1, Inode: 42,
+		Mode: 0o040755, UID: 0, GID: 0, ACL: domain.NotObserved,
+	}
+	sock := domain.File{
+		ID: "f-sock", Path: "/run/docker.sock", Kind: "runtime_socket", Device: 1, Inode: 43,
+		Mode: 0o140660, UID: 0, GID: 0, ACL: domain.NotObserved,
+	}
+
+	// Empty, malformed, duplicate, unexpected-key, and incomplete observations MUST NOT validate or produce PASS!
+	invalidObs := []struct {
+		name string
+		val  string
+	}{
+		{"empty", ""},
+		{"whitespace", "   "},
+		{"malformed_no_equals", "040755"},
+		{"malformed_extra_bare_token", "mode=040755 uid=0 gid=0 inode=42 device=1 garbage"},
+		{"malformed_empty_value", "mode= uid=0 gid=0 inode=42 device=1"},
+		{"duplicate_key_same_value", "mode=040755 mode=040755 uid=0 gid=0 inode=42 device=1"},
+		{"duplicate_key_conflicting", "mode=040755 mode=040777 uid=0 gid=0 inode=42 device=1"},
+		{"unexpected_key", "mode=040755 uid=0 gid=0 inode=42 device=1 extra=foo"},
+		{"incomplete_mode_only", "mode=040755"},
+		{"incomplete_missing_gid", "mode=040755 uid=0 inode=42 device=1"},
+		{"incomplete_missing_device", "mode=040755 uid=0 gid=0 inode=42"},
+		{"zero_inode_in_obs", "mode=040755 uid=0 gid=0 inode=0 device=1"},
+	}
+	for _, tc := range invalidObs {
+		obs := domain.Fact(dir.ID, "file.metadata", tc.val, dir.Path, "filesystem", domain.Observed, now)
+		if fileMetadataConsistent(obs, dir) {
+			t.Fatalf("case %s (%q): fileMetadataConsistent must reject invalid/incomplete metadata", tc.name, tc.val)
+		}
+		snap := &domain.Snapshot{
+			Host:         domain.Host{ID: "h-meta"},
+			Platform:     &domain.PlatformInfo{Environment: "native"},
+			Files:        []domain.File{dir},
+			Observations: []domain.Observation{obs},
+			Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+		}
+		res, _, _ := Evaluate(snap, Options{Baseline: "server"})
+		for _, r := range res {
+			if r.ID == "LASA-FS-004" && r.Status != domain.ControlUnknown {
+				t.Fatalf("case %s (%q): LASA-FS-004 must return UNKNOWN, got %+v", tc.name, tc.val, r)
+			}
+		}
+	}
+
+	// Legacy report format (mode/uid/gid without inode/device) MUST return UNKNOWN with explicit legacy_report_limitation!
+	for _, tc := range []struct {
+		ctrlID string
+		file   domain.File
+		obsVal string
+	}{
+		{"LASA-FS-004", dir, "mode=040755 uid=0 gid=0"},
+		{"LASA-FS-006", sock, "mode=0140660 uid=0 gid=0"},
+	} {
+		obs := domain.Fact(tc.file.ID, "file.metadata", tc.obsVal, tc.file.Path, "filesystem", domain.Observed, now)
+		if fileMetadataConsistent(obs, tc.file) {
+			t.Fatalf("%s: legacy metadata missing inode/device must not pass strict consistency", tc.ctrlID)
+		}
+		snap := &domain.Snapshot{
+			Host:         domain.Host{ID: "h-legacy"},
+			Platform:     &domain.PlatformInfo{Environment: "native"},
+			Files:        []domain.File{tc.file},
+			Observations: []domain.Observation{obs},
+			Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+		}
+		res, _, _ := Evaluate(snap, Options{Baseline: "server"})
+		for _, r := range res {
+			if r.ID != tc.ctrlID {
+				continue
+			}
+			if r.Status != domain.ControlUnknown {
+				t.Fatalf("%s: legacy metadata must return UNKNOWN (never PASS), got %+v", tc.ctrlID, r)
+			}
+			hasLim := false
+			for _, lim := range r.Limitations {
+				if strings.Contains(lim, "legacy_report_limitation") {
+					hasLim = true
+				}
+			}
+			if !hasLim || len(r.ResourceOutcomes) != 1 || !strings.Contains(r.ResourceOutcomes[0].Reason, "legacy_report_limitation") {
+				t.Fatalf("%s: expected explicit legacy_report_limitation in control Limitations and ResourceOutcome.Reason, got %+v", tc.ctrlID, r)
+			}
+		}
+	}
+
+	// Complete 5-field metadata observation MUST validate and allow PASS!
+	fullObs := domain.Fact(dir.ID, "file.metadata", "mode=040755 uid=0 gid=0 inode=42 device=1", dir.Path, "filesystem", domain.Observed, now)
+	if !fileMetadataConsistent(fullObs, dir) {
+		t.Fatal("complete 5-field file.metadata observation must validate")
+	}
+	fullSnap := &domain.Snapshot{
+		Host:         domain.Host{ID: "h-full"},
+		Platform:     &domain.PlatformInfo{Environment: "native"},
+		Files:        []domain.File{dir},
+		Observations: []domain.Observation{fullObs},
+		Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
+	}
+	resFull, _, _ := Evaluate(fullSnap, Options{Baseline: "server"})
+	for _, r := range resFull {
+		if r.ID == "LASA-FS-004" {
+			if r.Status != domain.ControlPass || len(r.Limitations) != 0 {
+				t.Fatalf("complete 5-field metadata observation should yield PASS with no legacy limitation, got %+v", r)
+			}
+		}
+	}
+}

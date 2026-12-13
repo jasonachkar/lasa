@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strconv"
@@ -570,29 +571,39 @@ func SimulateCounterfactualWithOptions(snap *domain.Snapshot, action Action, opt
 }
 
 // VerificationResult reports host-bound, chronologically validated,
-// resource-specific post-remediation verification between two snapshots.
+// resource-specific post-remediation posture verification between two snapshots.
+// Snapshot comparison verifies observed posture transitions; it does NOT prove
+// that LASA executed the change (see ExecutionProvenance).
 type VerificationResult struct {
-	ActionID         string               `json:"action_id"`
-	VerificationMode string               `json:"verification_mode,omitempty"` // resource_action or control_aggregate
-	ControlID        string               `json:"control_id,omitempty"`
-	TargetResource   string               `json:"target_resource"`
-	TargetResourceID string               `json:"target_resource_id,omitempty"`
-	HostID           string               `json:"host_id,omitempty"`
-	Status           string               `json:"status"`
-	BeforeStatus     domain.ControlStatus `json:"before_status,omitempty"`
-	AfterStatus      domain.ControlStatus `json:"after_status,omitempty"`
-	VerifiedAt       time.Time            `json:"verified_at"`
-	BeforeScanID     string               `json:"before_scan_id,omitempty"`
-	AfterScanID      string               `json:"after_scan_id,omitempty"`
-	NewFailures      []string             `json:"new_failures,omitempty"`
-	LostAssurance    []string             `json:"lost_assurance,omitempty"`
-	Evidence         []string             `json:"evidence,omitempty"`
-	Detail           string               `json:"detail"`
+	ActionID            string               `json:"action_id"`
+	VerificationMode    string               `json:"verification_mode,omitempty"`    // planned_operation, resource_action, or historical_control_comparison
+	ExecutionProvenance string               `json:"execution_provenance,omitempty"` // unproven_snapshot_comparison
+	PlanDigest          string               `json:"plan_digest,omitempty"`
+	ControlID           string               `json:"control_id,omitempty"`
+	TargetResource      string               `json:"target_resource"`
+	TargetResourceID    string               `json:"target_resource_id,omitempty"`
+	HostID              string               `json:"host_id,omitempty"`
+	Status              string               `json:"status"`
+	BeforeStatus        domain.ControlStatus `json:"before_status,omitempty"`
+	AfterStatus         domain.ControlStatus `json:"after_status,omitempty"`
+	VerifiedAt          time.Time            `json:"verified_at"`
+	BeforeScanID        string               `json:"before_scan_id,omitempty"`
+	AfterScanID         string               `json:"after_scan_id,omitempty"`
+	NewFailures         []string             `json:"new_failures,omitempty"`
+	LostAssurance       []string             `json:"lost_assurance,omitempty"`
+	Evidence            []string             `json:"evidence,omitempty"`
+	Detail              string               `json:"detail"`
 }
 
-// VerifyPlan verifies each action in an approved Plan (or one matching
-// actionFilter when non-empty) against before and after snapshots using each
-// action's exact scoped TargetResourceID, enforcing plan-to-snapshot host match.
+// VerifyPlan verifies actions from an original remediation Plan (or one
+// matching actionFilter when non-empty) against its originating before snapshot
+// and a later after snapshot. Enforces plan-to-snapshot identity (HostID and
+// SnapshotScanID), chronology (before matches plan snapshot time; after follows
+// both plan snapshot and plan creation), execution scope (Profile, OfflineRoot,
+// Baseline, BootID, namespaces), and scoped resource identity consistency.
+//
+// NOTE: Snapshot comparison establishes observed posture transitions only; it
+// never implies LASA executed the observed change.
 func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) ([]VerificationResult, error) {
 	var results []VerificationResult
 	matched := 0
@@ -602,9 +613,12 @@ func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) 
 		}
 		matched++
 		res := Verify(before, after, act)
-		if plan.HostID != "" && before != nil && after != nil && (before.Host.ID != plan.HostID || after.Host.ID != plan.HostID) {
+		res.VerificationMode = "planned_operation"
+		res.PlanDigest = plan.PlanDigest
+		res.ExecutionProvenance = "unproven_snapshot_comparison"
+		if errMsg := validatePlanVerifyScope(before, after, plan, act); errMsg != "" {
 			res.Status = VerifyIncomparable
-			res.Detail = fmt.Sprintf("plan host_id %q does not match before (%q) and after (%q) snapshots", plan.HostID, before.Host.ID, after.Host.ID)
+			res.Detail = errMsg
 		}
 		results = append(results, res)
 	}
@@ -614,22 +628,107 @@ func VerifyPlan(before, after *domain.Snapshot, plan Plan, actionFilter string) 
 	return results, nil
 }
 
+func validatePlanVerifyScope(before, after *domain.Snapshot, plan Plan, act Action) string {
+	if before == nil || after == nil {
+		return ""
+	}
+	if strings.TrimSpace(plan.HostID) == "" {
+		return "remediation plan missing host_id binding; cannot verify planned operation"
+	}
+	if before.Host.ID != plan.HostID || after.Host.ID != plan.HostID {
+		return fmt.Sprintf("plan host_id %q does not match before (%q) and after (%q) snapshots", plan.HostID, before.Host.ID, after.Host.ID)
+	}
+	if strings.TrimSpace(plan.SnapshotScanID) == "" {
+		return "remediation plan missing snapshot_scan_id; cannot bind before snapshot to original plan"
+	}
+	if before.ScanID != plan.SnapshotScanID {
+		return fmt.Sprintf("before snapshot scan_id %q does not match plan snapshot_scan_id %q (not the plan's originating snapshot)", before.ScanID, plan.SnapshotScanID)
+	}
+	if strings.TrimSpace(after.ScanID) == "" {
+		return "after snapshot missing scan_id; cannot verify post-remediation scan identity"
+	}
+	if after.ScanID == before.ScanID {
+		return fmt.Sprintf("after snapshot scan_id %q equals before snapshot scan_id; a distinct subsequent scan is required", after.ScanID)
+	}
+	if !plan.SnapshotCompletedAt.IsZero() && !before.Completed.IsZero() && !before.Completed.Equal(plan.SnapshotCompletedAt) {
+		return fmt.Sprintf("before snapshot timestamp %s does not match plan snapshot_completed_at %s", before.Completed.UTC().Format(time.RFC3339), plan.SnapshotCompletedAt.UTC().Format(time.RFC3339))
+	}
+	if !after.Completed.IsZero() && !plan.SnapshotCompletedAt.IsZero() && after.Completed.Before(plan.SnapshotCompletedAt) {
+		return "after snapshot timestamp precedes plan snapshot_completed_at"
+	}
+	if !after.Completed.IsZero() && !plan.CreatedAt.IsZero() && after.Completed.Before(plan.CreatedAt) {
+		return "after snapshot timestamp precedes remediation plan created_at"
+	}
+	if plan.Profile != "" && (before.Profile != plan.Profile || after.Profile != plan.Profile) {
+		return fmt.Sprintf("snapshot profile mismatch against plan profile %q (before=%q after=%q)", plan.Profile, before.Profile, after.Profile)
+	}
+	if plan.OfflineRoot != "" && (before.Host.Scope != plan.OfflineRoot || after.Host.Scope != plan.OfflineRoot) {
+		return fmt.Sprintf("snapshot scope mismatch against plan offline_root %q (before=%q after=%q)", plan.OfflineRoot, before.Host.Scope, after.Host.Scope)
+	}
+	if plan.Baseline != "" {
+		if before.Assessment != nil && before.Assessment.Baseline != "" && before.Assessment.Baseline != plan.Baseline {
+			return fmt.Sprintf("before snapshot baseline %q does not match plan baseline %q", before.Assessment.Baseline, plan.Baseline)
+		}
+		if after.Assessment != nil && after.Assessment.Baseline != "" && after.Assessment.Baseline != plan.Baseline {
+			return fmt.Sprintf("after snapshot baseline %q does not match plan baseline %q", after.Assessment.Baseline, plan.Baseline)
+		}
+	}
+	if plan.BootID != "" && before.Host.BootID != "" && before.Host.BootID != plan.BootID {
+		return fmt.Sprintf("before snapshot boot_id %q does not match plan boot_id %q", before.Host.BootID, plan.BootID)
+	}
+	if plan.MountNamespace != "" {
+		if before.Host.MountNamespace != "" && before.Host.MountNamespace != plan.MountNamespace {
+			return fmt.Sprintf("before snapshot mount_namespace %q does not match plan mount_namespace %q", before.Host.MountNamespace, plan.MountNamespace)
+		}
+		if after.Host.MountNamespace != "" && after.Host.MountNamespace != plan.MountNamespace {
+			return fmt.Sprintf("after snapshot mount_namespace %q does not match plan mount_namespace %q", after.Host.MountNamespace, plan.MountNamespace)
+		}
+	}
+	if plan.UserNamespace != "" {
+		if before.Host.UserNamespace != "" && before.Host.UserNamespace != plan.UserNamespace {
+			return fmt.Sprintf("before snapshot user_namespace %q does not match plan user_namespace %q", before.Host.UserNamespace, plan.UserNamespace)
+		}
+		if after.Host.UserNamespace != "" && after.Host.UserNamespace != plan.UserNamespace {
+			return fmt.Sprintf("after snapshot user_namespace %q does not match plan user_namespace %q", after.Host.UserNamespace, plan.UserNamespace)
+		}
+	}
+	if plan.PIDNamespace != "" {
+		if before.Host.PIDNamespace != "" && before.Host.PIDNamespace != plan.PIDNamespace {
+			return fmt.Sprintf("before snapshot pid_namespace %q does not match plan pid_namespace %q", before.Host.PIDNamespace, plan.PIDNamespace)
+		}
+		if after.Host.PIDNamespace != "" && after.Host.PIDNamespace != plan.PIDNamespace {
+			return fmt.Sprintf("after snapshot pid_namespace %q does not match plan pid_namespace %q", after.Host.PIDNamespace, plan.PIDNamespace)
+		}
+	}
+	if act.TargetNamespace != "" && plan.MountNamespace != "" && act.TargetNamespace != plan.MountNamespace {
+		return fmt.Sprintf("action %s target_namespace %q does not match plan mount_namespace %q", act.ID, act.TargetNamespace, plan.MountNamespace)
+	}
+	if (act.ResourceType == "file" || act.ResourceType == "directory") && act.HasExpectedDevice && act.HasExpectedInode && act.TargetResource != "" && act.TargetResourceID != "" {
+		wantID := domain.Hash(plan.HostID, "file", act.TargetNamespace, fmt.Sprintf("%d:%d", act.ExpectedDevice, act.ExpectedInode), filepath.Clean(act.TargetResource))
+		if act.TargetResourceID != wantID {
+			return fmt.Sprintf("action %s target_resource_id %q is inconsistent with planned resource identity (%s dev=%d ino=%d ns=%q)", act.ID, act.TargetResourceID, act.TargetResource, act.ExpectedDevice, act.ExpectedInode, act.TargetNamespace)
+		}
+	}
+	return ""
+}
+
 // Verify compares before and after snapshots for a specific remediation action,
 // enforcing same-host binding, compatible profile/scope, chronological ordering,
 // and refusing to report VerifyFixed when evidence was lost or target was
 // already passing before remediation.
 func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
-	mode := "control_aggregate"
+	mode := "historical_control_comparison"
 	if action.TargetResourceID != "" || action.ResourceType == "file" || action.ResourceType == "directory" {
 		mode = "resource_action"
 	}
 	res := VerificationResult{
-		ActionID:         action.ID,
-		VerificationMode: mode,
-		ControlID:        action.ControlID,
-		TargetResource:   action.TargetResource,
-		TargetResourceID: action.TargetResourceID,
-		VerifiedAt:       time.Now().UTC(),
+		ActionID:            action.ID,
+		VerificationMode:    mode,
+		ExecutionProvenance: "unproven_snapshot_comparison",
+		ControlID:           action.ControlID,
+		TargetResource:      action.TargetResource,
+		TargetResourceID:    action.TargetResourceID,
+		VerifiedAt:          time.Now().UTC(),
 	}
 	if before == nil || after == nil {
 		res.Status = VerifyUnknownLostVisibility
@@ -757,11 +856,11 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 				}
 				if ac.Status == domain.ControlPass {
 					res.Status = VerifyFixed
-					res.Detail = fmt.Sprintf("target resource %s and control %s verified transition FAIL -> PASS", action.TargetResourceID, action.ControlID)
+					res.Detail = fmt.Sprintf("target resource %s and control %s transitioned FAIL -> PASS between snapshots (snapshot comparison does not prove LASA executed the change)", action.TargetResourceID, action.ControlID)
 					return res
 				}
 				res.Status = VerifyPartiallyFixed
-				res.Detail = fmt.Sprintf("target resource %s verified fixed, while control %s still fails on other resources", action.TargetResourceID, action.ControlID)
+				res.Detail = fmt.Sprintf("target resource %s transitioned FAIL -> PASS between snapshots while control %s still fails on other resources (snapshot comparison does not prove LASA executed the change)", action.TargetResourceID, action.ControlID)
 				return res
 			}
 			res.Status = VerifyStillFailing
@@ -786,7 +885,7 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 				return res
 			}
 			res.Status = VerifyFixed
-			res.Detail = fmt.Sprintf("control %s verified transition FAIL -> PASS on host %s", action.ControlID, after.Host.ID)
+			res.Detail = fmt.Sprintf("control %s transitioned FAIL -> PASS between historical snapshots on host %s (snapshot comparison does not prove LASA executed the change)", action.ControlID, after.Host.ID)
 			return res
 		}
 		res.Status = VerifyStillFailing

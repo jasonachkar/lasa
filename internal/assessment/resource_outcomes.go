@@ -73,6 +73,10 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 			}
 			aclPermissive, aclUnsupported, aclReason := evaluateACLRestriction(f, 0o2)
 			aclObsConflict := aclObservationConflicts(idx, f)
+			metaValid, metaLegacy, metaReason := false, false, ""
+			if metaOK && !metaConflict {
+				metaValid, metaLegacy, metaReason = validateFileMetadataObservation(metaObs, f)
+			}
 			var ro domain.ResourceOutcome
 			switch {
 			case f.UID != 0 || (mode&0o022 != 0):
@@ -93,17 +97,28 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 					Status: domain.ControlUnknown, Actual: fmt.Sprintf("id=%q dev=%d ino=%d", f.ID, f.Device, f.Inode),
 					Reason: "file record lacks complete resource identity (id, path, device, inode); cannot verify", Namespace: f.MountNamespace, Evidence: ev,
 				}
-			case metaConflict || (metaOK && !fileMetadataConsistent(metaObs, f)):
+			case metaConflict:
 				ro = domain.ResourceOutcome{
 					ResourceID: rid, ResourceType: "directory", ResourceName: clean,
 					Status: domain.ControlUnknown, Actual: "conflicting file.metadata",
-					Reason: "conflicting or inconsistent file.metadata observation for directory", Namespace: f.MountNamespace, Evidence: ev,
+					Reason: "conflicting file.metadata observations for directory", Namespace: f.MountNamespace, Evidence: ev,
 				}
 			case mode == 0 || !metaOK:
 				ro = domain.ResourceOutcome{
 					ResourceID: rid, ResourceType: "directory", ResourceName: clean,
 					Status: domain.ControlUnknown, Actual: fmt.Sprintf("mode=%04o metadata_observed=%t", mode, metaOK),
 					Reason: "positive file.metadata observation is missing; cannot verify safe permissions", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case !metaValid:
+				actual := "invalid file.metadata"
+				if metaLegacy {
+					actual = "legacy file.metadata (missing inode/device)"
+					appendUniqueLimitation(res, "legacy_report_limitation: file.metadata observation omits required inode and device fields; rescan with current LASA to verify resource compliance")
+				}
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "directory", ResourceName: clean,
+					Status: domain.ControlUnknown, Actual: actual,
+					Reason: metaReason, Namespace: f.MountNamespace, Evidence: ev,
 				}
 			case aclObsConflict || aclUnsupported:
 				reason := aclReason
@@ -193,6 +208,10 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 			}
 			aclPermissive, aclUnsupported, aclReason := evaluateACLRestriction(f, 0o6)
 			aclObsConflict := aclObservationConflicts(idx, f)
+			metaValid, metaLegacy, metaReason := false, false, ""
+			if metaOK && !metaConflict {
+				metaValid, metaLegacy, metaReason = validateFileMetadataObservation(metaObs, f)
+			}
 			var ro domain.ResourceOutcome
 			switch {
 			case mode&0o006 != 0:
@@ -213,11 +232,22 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 					Status: domain.ControlUnknown, Actual: fmt.Sprintf("id=%q dev=%d ino=%d", f.ID, f.Device, f.Inode),
 					Reason: "runtime socket record lacks complete resource identity (id, path, device, inode); cannot verify", Namespace: f.MountNamespace, Evidence: ev,
 				}
-			case mode == 0 || !metaOK || metaConflict || !fileMetadataConsistent(metaObs, f):
+			case mode == 0 || !metaOK || metaConflict:
 				ro = domain.ResourceOutcome{
 					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
 					Status: domain.ControlUnknown, Actual: fmt.Sprintf("mode=%04o metadata_observed=%t", mode, metaOK),
-					Reason: "positive file.metadata observation is missing, conflicting, or inconsistent", Namespace: f.MountNamespace, Evidence: ev,
+					Reason: "positive file.metadata observation is missing or conflicting", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case !metaValid:
+				actual := "invalid file.metadata"
+				if metaLegacy {
+					actual = "legacy file.metadata (missing inode/device)"
+					appendUniqueLimitation(res, "legacy_report_limitation: file.metadata observation omits required inode and device fields; rescan with current LASA to verify resource compliance")
+				}
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlUnknown, Actual: actual,
+					Reason: metaReason, Namespace: f.MountNamespace, Evidence: ev,
 				}
 			case aclObsConflict || aclUnsupported:
 				reason := aclReason
@@ -298,49 +328,87 @@ func invalidFileIdentity(f domain.File) bool {
 	return strings.TrimSpace(f.ID) == "" || strings.TrimSpace(f.Path) == "" || f.Inode == 0 || f.Device == 0
 }
 
-// fileMetadataConsistent checks that any key=value tokens present in an
-// observed file.metadata fact agree with the normalized domain.File fields.
+// fileMetadataConsistent returns true ONLY when obs.Value is non-empty,
+// well-formed, free of duplicate or unexpected keys, contains all five
+// essential metadata fields (mode, uid, gid, inode, device), and matches f.
 func fileMetadataConsistent(obs domain.Observation, f domain.File) bool {
-	if strings.TrimSpace(obs.Value) == "" {
-		return true
+	valid, _, _ := validateFileMetadataObservation(obs, f)
+	return valid
+}
+
+// validateFileMetadataObservation strictly parses and validates a file.metadata
+// observation against f. Empty, malformed, duplicate, unexpected-key,
+// conflicting, or incomplete observations never validate as compliant.
+// Legacy reports containing only mode/uid/gid (without inode/device) are
+// explicitly classified with legacy=true so they surface a clear
+// legacy_report_limitation rather than passing or failing ambiguously.
+func validateFileMetadataObservation(obs domain.Observation, f domain.File) (valid bool, legacy bool, reason string) {
+	trimmed := strings.TrimSpace(obs.Value)
+	if trimmed == "" {
+		return false, false, "file.metadata observation value is empty; cannot establish verified compliance"
 	}
-	for _, tok := range strings.Fields(obs.Value) {
+	seen := make(map[string]bool, 5)
+	for _, tok := range strings.Fields(trimmed) {
 		k, v, ok := strings.Cut(tok, "=")
-		if !ok {
-			continue
+		if !ok || k == "" || v == "" {
+			return false, false, fmt.Sprintf("malformed token %q in file.metadata observation", tok)
 		}
+		if seen[k] {
+			return false, false, fmt.Sprintf("duplicate %q field in file.metadata observation", k)
+		}
+		seen[k] = true
 		switch k {
 		case "mode":
 			parsed, err := strconv.ParseUint(v, 0, 32)
 			if err != nil {
-				return false
+				return false, false, fmt.Sprintf("invalid mode value %q in file.metadata observation", v)
 			}
 			if uint32(parsed)&0o7777 != f.Mode&0o7777 {
-				return false
+				return false, false, fmt.Sprintf("file.metadata mode %04o disagrees with file record mode %04o", uint32(parsed)&0o7777, f.Mode&0o7777)
 			}
 		case "uid":
 			parsed, err := strconv.ParseUint(v, 10, 32)
 			if err != nil || uint32(parsed) != f.UID {
-				return false
+				return false, false, fmt.Sprintf("file.metadata uid %q disagrees with file record uid %d", v, f.UID)
 			}
 		case "gid":
 			parsed, err := strconv.ParseUint(v, 10, 32)
 			if err != nil || uint32(parsed) != f.GID {
-				return false
+				return false, false, fmt.Sprintf("file.metadata gid %q disagrees with file record gid %d", v, f.GID)
 			}
 		case "inode":
 			parsed, err := strconv.ParseUint(v, 10, 64)
-			if err != nil || parsed != f.Inode {
-				return false
+			if err != nil || parsed == 0 || parsed != f.Inode {
+				return false, false, fmt.Sprintf("file.metadata inode %q disagrees with file record inode %d", v, f.Inode)
 			}
 		case "device":
 			parsed, err := strconv.ParseUint(v, 10, 64)
-			if err != nil || parsed != f.Device {
-				return false
+			if err != nil || parsed == 0 || parsed != f.Device {
+				return false, false, fmt.Sprintf("file.metadata device %q disagrees with file record device %d", v, f.Device)
 			}
+		default:
+			return false, false, fmt.Sprintf("unexpected field %q in file.metadata observation", k)
 		}
 	}
-	return true
+	if seen["mode"] && seen["uid"] && seen["gid"] && seen["inode"] && seen["device"] {
+		return true, false, ""
+	}
+	if seen["mode"] && seen["uid"] && seen["gid"] && !seen["inode"] && !seen["device"] {
+		return false, true, "legacy_report_limitation: file.metadata observation omits required inode and device identity fields; rescan with current LASA for verified compliance"
+	}
+	return false, false, "incomplete file.metadata observation: requires all essential fields (mode, uid, gid, inode, device)"
+}
+
+func appendUniqueLimitation(res *domain.ControlResult, msg string) {
+	if res == nil || msg == "" {
+		return
+	}
+	for _, existing := range res.Limitations {
+		if existing == msg {
+			return
+		}
+	}
+	res.Limitations = append(res.Limitations, msg)
 }
 
 func aclObservationConflicts(idx subjectObsIndex, f domain.File) bool {

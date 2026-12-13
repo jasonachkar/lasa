@@ -191,10 +191,30 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		return res, nil
 	}
 
-	// 1. Exact resource FAIL -> PASS via --plan -> verified_fixed + verification_mode=resource_action
+	// 1. Exact resource FAIL -> PASS via --plan -> verified_fixed + verification_mode=planned_operation + unproven execution provenance
 	resFixed, err := runVerify("--plan", planPath, "--before", beforePath, "--after", afterFixedPath)
-	if err != nil || len(resFixed) != 1 || resFixed[0].Status != remediation.VerifyFixed || resFixed[0].VerificationMode != "resource_action" || resFixed[0].TargetResourceID != ridTarget {
-		t.Fatalf("expected resource_action verified_fixed, got err=%v res=%+v", err, resFixed)
+	if err != nil || len(resFixed) != 1 || resFixed[0].Status != remediation.VerifyFixed ||
+		resFixed[0].VerificationMode != "planned_operation" ||
+		resFixed[0].ExecutionProvenance != "unproven_snapshot_comparison" ||
+		resFixed[0].PlanDigest != plan.PlanDigest ||
+		resFixed[0].TargetResourceID != ridTarget {
+		t.Fatalf("expected planned_operation verified_fixed with unproven provenance, got err=%v res=%+v", err, resFixed)
+	}
+
+	// 1b. Mismatched before snapshot ScanID against plan's SnapshotScanID -> MUST return incomparable_scope!
+	wrongBeforePath := writeSnap("before-wrong-id.json", domain.Snapshot{
+		Schema: domain.SchemaVersion, ScanID: "scan-different-99", ScannerVersion: "0.7.0", Profile: "deep",
+		Started: t1, Completed: t1, Host: domain.Host{ID: hostID, OS: "linux"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlFail,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: ridTarget, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlFail},
+			},
+		}},
+	})
+	resWrongScan, err := runVerify("--plan", planPath, "--before", wrongBeforePath, "--after", afterFixedPath)
+	if err != nil || len(resWrongScan) != 1 || resWrongScan[0].Status != remediation.VerifyIncomparable {
+		t.Fatalf("expected incomparable_scope when before scan_id does not match plan snapshot_scan_id, got err=%v res=%+v", err, resWrongScan)
 	}
 
 	// 2. Unrelated aggregate PASS while target resource is missing -> MUST return unknown_lost_visibility (NEVER verified_fixed)!
@@ -209,10 +229,10 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		t.Fatalf("expected resource_replaced for replaced directory at same path, got err=%v res=%+v", err, resReplaced)
 	}
 
-	// 4. Backward-compatible control-level verification (without --plan) explicitly reports control_aggregate!
+	// 4. Backward-compatible control-level verification (without --plan) explicitly reports historical_control_comparison!
 	resAgg, err := runVerify("--before", beforePath, "--after", afterMissingPath, "--control", "LASA-FS-004")
-	if err != nil || len(resAgg) != 1 || resAgg[0].VerificationMode != "control_aggregate" {
-		t.Fatalf("expected control_aggregate verification mode without --plan, got err=%v res=%+v", err, resAgg)
+	if err != nil || len(resAgg) != 1 || resAgg[0].VerificationMode != "historical_control_comparison" {
+		t.Fatalf("expected historical_control_comparison verification mode without --plan, got err=%v res=%+v", err, resAgg)
 	}
 
 	// 5. Combining --plan and --control MUST be rejected to avoid conflating verification scopes!

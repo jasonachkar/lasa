@@ -145,8 +145,8 @@ func remediateCommand() *cobra.Command {
 	var beforePath, afterPath, verifyPlanPath, verifyActionID, controlID, verifyOut string
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
-		Short: "Verify exact plan actions or aggregate controls between before and after snapshots (read-only)",
-		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to verify each approved action's exact scoped target_resource_id (resource-specific verification), or omit --plan to run aggregate control-level verification.",
+		Short: "Verify planned remediation operations or run historical control posture comparisons (read-only)",
+		Long:  "Compare pre- and post-remediation LASA JSON snapshots offline. Use --plan to verify an original remediation plan's targeted actions against its originating before snapshot (matching snapshot_scan_id, chronology, execution scope, and target_resource_id), or omit --plan for a general historical control-level posture comparison. Snapshot comparison verifies observed state transitions and does not prove LASA executed the change.",
 		Example: "  lasa remediate verify --plan plan.json --before before.json --after after.json\n" +
 			"  lasa remediate verify --plan plan.json --action REM-DIR-1234abcd --before before.json --after after.json\n" +
 			"  lasa remediate verify --before before.json --after after.json --control LASA-FS-004",

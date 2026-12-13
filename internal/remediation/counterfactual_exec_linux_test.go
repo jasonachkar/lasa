@@ -879,3 +879,101 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		t.Fatalf("expected rollback to reject pid namespace mismatch, got %v", err)
 	}
 }
+
+func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
+	tBefore := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	tPlan := tBefore.Add(1 * time.Minute)
+	tAfter := tBefore.Add(5 * time.Minute)
+	hostID := "host-plan-verify"
+	rid := domain.Hash(hostID, "file", "mnt:[10]", "7:1234", "/usr/local/bin")
+
+	baseBefore := func() *domain.Snapshot {
+		return &domain.Snapshot{
+			ScanID: "scan-orig-01", Profile: "deep", Completed: tBefore,
+			Host: domain.Host{
+				ID: hostID, BootID: "boot-1",
+				MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
+			},
+			Assessment: &domain.BaselineAssessment{Baseline: "server"},
+			ControlResults: []domain.ControlResult{{
+				ID: "LASA-FS-004", Status: domain.ControlFail,
+				ResourceOutcomes: []domain.ResourceOutcome{
+					{ResourceID: rid, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlFail},
+				},
+			}},
+		}
+	}
+	baseAfter := func() *domain.Snapshot {
+		return &domain.Snapshot{
+			ScanID: "scan-after-02", Profile: "deep", Completed: tAfter,
+			Host: domain.Host{
+				ID: hostID, BootID: "boot-1",
+				MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
+			},
+			Assessment: &domain.BaselineAssessment{Baseline: "server"},
+			ControlResults: []domain.ControlResult{{
+				ID: "LASA-FS-004", Status: domain.ControlPass,
+				ResourceOutcomes: []domain.ResourceOutcome{
+					{ResourceID: rid, ResourceType: "directory", ResourceName: "/usr/local/bin", Status: domain.ControlPass},
+				},
+			}},
+		}
+	}
+	basePlan := func() Plan {
+		p := Plan{
+			Schema: PlanSchemaVersion, HostID: hostID, BootID: "boot-1",
+			MountNamespace: "mnt:[10]", UserNamespace: "user:[20]", PIDNamespace: "pid:[30]",
+			Profile: "deep", Baseline: "server",
+			SnapshotScanID: "scan-orig-01", SnapshotCompletedAt: tBefore,
+			CreatedAt: tPlan, ExpiresAt: tPlan.Add(24 * time.Hour),
+			Actions: []Action{{
+				ID: "REM-DIR-1", ControlID: "LASA-FS-004", Domain: "filesystem",
+				TargetResource: "/usr/local/bin", TargetResourceID: rid, TargetNamespace: "mnt:[10]",
+				ResourceType: "directory", Operation: OpChmodDir,
+				HasExpectedDevice: true, ExpectedDevice: 7,
+				HasExpectedInode: true, ExpectedInode: 1234,
+				Platform: "linux",
+			}},
+		}
+		p.PlanDigest, _ = p.ComputeDigest()
+		return p
+	}
+
+	// 1. Valid plan + originating before snapshot + later compatible after snapshot -> VerifyFixed with explicit unproven provenance!
+	resOK, err := VerifyPlan(baseBefore(), baseAfter(), basePlan(), "")
+	if err != nil || len(resOK) != 1 {
+		t.Fatalf("unexpected VerifyPlan error: %v %+v", err, resOK)
+	}
+	if resOK[0].Status != VerifyFixed || resOK[0].VerificationMode != "planned_operation" ||
+		resOK[0].ExecutionProvenance != "unproven_snapshot_comparison" ||
+		resOK[0].PlanDigest == "" || !strings.Contains(resOK[0].Detail, "does not prove LASA executed") {
+		t.Fatalf("unexpected valid VerifyPlan result: %+v", resOK[0])
+	}
+
+	// 2. Every snapshot-identity, chronology, scope, and resource-identity mismatch MUST yield VerifyIncomparable!
+	cases := []struct {
+		name   string
+		mutate func(b, a *domain.Snapshot, p *Plan)
+	}{
+		{"wrong_before_scan_id", func(b, _ *domain.Snapshot, _ *Plan) { b.ScanID = "scan-unrelated-99" }},
+		{"missing_plan_snapshot_scan_id", func(_, _ *domain.Snapshot, p *Plan) { p.SnapshotScanID = "" }},
+		{"same_after_and_before_scan_id", func(b, a *domain.Snapshot, _ *Plan) { a.ScanID = b.ScanID }},
+		{"before_time_mismatch", func(b, _ *domain.Snapshot, _ *Plan) { b.Completed = tBefore.Add(-10 * time.Minute) }},
+		{"after_predates_plan_creation", func(_, a *domain.Snapshot, _ *Plan) { a.Completed = tBefore.Add(10 * time.Second) }},
+		{"profile_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Profile = "standard" }},
+		{"baseline_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Assessment.Baseline = "hardened" }},
+		{"before_boot_id_mismatch", func(b, _ *domain.Snapshot, _ *Plan) { b.Host.BootID = "boot-other" }},
+		{"mount_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.MountNamespace = "mnt:[99]" }},
+		{"user_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.UserNamespace = "user:[99]" }},
+		{"pid_ns_mismatch", func(_, a *domain.Snapshot, _ *Plan) { a.Host.PIDNamespace = "pid:[99]" }},
+		{"inconsistent_target_resource_id", func(_, _ *domain.Snapshot, p *Plan) { p.Actions[0].ExpectedInode = 999999 }},
+	}
+	for _, tc := range cases {
+		b, a, p := baseBefore(), baseAfter(), basePlan()
+		tc.mutate(b, a, &p)
+		got, verr := VerifyPlan(b, a, p, "")
+		if verr != nil || len(got) != 1 || got[0].Status != VerifyIncomparable {
+			t.Fatalf("case %s: expected VerifyIncomparable, got err=%v res=%+v", tc.name, verr, got)
+		}
+	}
+}
