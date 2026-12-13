@@ -48,30 +48,46 @@ type PlatformInfo struct {
 	Limitations        []string `json:"limitations,omitempty"`
 }
 
+// ResourceOutcome records one resource-scoped evaluation result inside a
+// control so one insecure service, listener, identity, file, package, workload,
+// namespace, or storage device is never hidden behind secure peers.
+type ResourceOutcome struct {
+	ResourceID   string        `json:"resource_id"`
+	ResourceType string        `json:"resource_type"` // service, listener, identity, file, package, workload, namespace, storage
+	ResourceName string        `json:"resource_name"`
+	Status       ControlStatus `json:"status"`
+	Actual       string        `json:"actual,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	Namespace    string        `json:"namespace,omitempty"`
+	Evidence     []string      `json:"evidence,omitempty"`
+}
+
 // ControlResult records one evaluated security control with explicit evidence,
-// expected vs actual condition, applicability, and limitations.
+// expected vs actual condition, applicability, resource-level outcomes, and limitations.
 type ControlResult struct {
-	ID           string         `json:"id"`
-	Version      string         `json:"version"`
-	Title        string         `json:"title"`
-	Domain       string         `json:"domain"`
-	Status       ControlStatus  `json:"status"`
-	Severity     string         `json:"severity"`
-	Confidence   string         `json:"confidence"`
-	Assurance    AssuranceLevel `json:"assurance,omitempty"`
-	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
-	Mandatory    bool           `json:"mandatory"`
-	Expected     string         `json:"expected"`
-	Actual       string         `json:"actual,omitempty"`
-	Reason       string         `json:"reason,omitempty"`
-	Affected     []string       `json:"affected,omitempty"`
-	Evidence     []string       `json:"evidence,omitempty"`
-	Explanation  string         `json:"explanation"`
-	Impact       string         `json:"impact"`
-	Remediation  string         `json:"remediation"`
-	Verification string         `json:"verification"`
-	References   []string       `json:"references,omitempty"`
-	Limitations  []string       `json:"limitations,omitempty"`
+	ID                string            `json:"id"`
+	Version           string            `json:"version"`
+	Title             string            `json:"title"`
+	Domain            string            `json:"domain"`
+	Status            ControlStatus     `json:"status"`
+	Severity          string            `json:"severity"`
+	Confidence        string            `json:"confidence"`
+	Assurance         AssuranceLevel    `json:"assurance,omitempty"`
+	RequiredAssurance AssuranceLevel    `json:"required_assurance,omitempty"`
+	ReasonCode        ReasonCode        `json:"reason_code,omitempty"`
+	Mandatory         bool              `json:"mandatory"`
+	Expected          string            `json:"expected"`
+	Actual            string            `json:"actual,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	Affected          []string          `json:"affected,omitempty"`
+	ResourceOutcomes  []ResourceOutcome `json:"resource_outcomes,omitempty"`
+	Evidence          []string          `json:"evidence,omitempty"`
+	Explanation       string            `json:"explanation"`
+	Impact            string            `json:"impact"`
+	Remediation       string            `json:"remediation"`
+	Verification      string            `json:"verification"`
+	References        []string          `json:"references,omitempty"`
+	Limitations       []string          `json:"limitations,omitempty"`
 }
 
 // DomainSummary aggregates control outcomes for a single security domain.
@@ -124,7 +140,8 @@ type Package struct {
 }
 
 // Vulnerability records a distribution-aware vulnerability matched against an
-// installed package using native package version comparison.
+// installed package using native package version comparison, keeping
+// authoritative vendor severity separate from LASA's local runtime context.
 type Vulnerability struct {
 	ID               string   `json:"id"`
 	Package          string   `json:"package"`
@@ -134,10 +151,21 @@ type Vulnerability struct {
 	Ecosystem        string   `json:"ecosystem"`
 	Severity         string   `json:"severity"`
 	SeveritySource   string   `json:"severity_source,omitempty"`
+	CVSSVersion      string   `json:"cvss_version,omitempty"`
 	AdvisorySource   string   `json:"advisory_source"`
 	Summary          string   `json:"summary,omitempty"`
 	References       []string `json:"references,omitempty"`
 	Remediation      string   `json:"remediation,omitempty"`
+	// Local runtime prioritization fields (distinct from authoritative Severity):
+	ContextPriority  int      `json:"context_priority,omitempty"`
+	RuntimeState     string   `json:"runtime_state,omitempty"` // installed, observed_running, potentially_exposed, exposure_unknown, fix_installed_runtime_stale, verified_remediation
+	RunningProcesses []string `json:"running_processes,omitempty"`
+	ExposedListeners []string `json:"exposed_listeners,omitempty"`
+	Confinement      string   `json:"confinement,omitempty"`
+	KnownExploited   bool     `json:"known_exploited,omitempty"`
+	EPSSScore        float64  `json:"epss_score,omitempty"`
+	RestartRequired  bool     `json:"restart_required,omitempty"`
+	ContextReasons   []string `json:"context_reasons,omitempty"`
 }
 
 // VulnDBStatus reports the availability, freshness, provenance, and parse

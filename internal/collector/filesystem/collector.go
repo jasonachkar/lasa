@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/diagnostics"
@@ -173,6 +174,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			switch {
 			case xe == nil && n > 0:
 				f.ACL = domain.Observed
+				if parsed, perr := authz.ParsePOSIXACLXattr(buf[:n], false); perr == nil {
+					for _, e := range parsed {
+						f.ACLEntries = append(f.ACLEntries, domain.ACLEntry{
+							Tag: string(e.Tag), ID: e.ID, Perms: e.Perms, Default: false,
+						})
+					}
+				}
 			case errors.Is(xe, unix.ENODATA), errors.Is(xe, unix.EOPNOTSUPP):
 				f.ACL = domain.NotObserved
 			default:
@@ -181,6 +189,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				}
 				b.Diagnostics = append(b.Diagnostics, diagnostics.New("filesystem", "read_acl_metadata", it.path, xe))
 				b.Coverage.Inconclusive++
+			}
+			if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+				if dn, dxe := unix.Getxattr(fdPath, "system.posix_acl_default", buf); dxe == nil && dn > 0 {
+					if parsed, perr := authz.ParsePOSIXACLXattr(buf[:dn], true); perr == nil {
+						for _, e := range parsed {
+							f.ACLEntries = append(f.ACLEntries, domain.ACLEntry{
+								Tag: string(e.Tag), ID: e.ID, Perms: e.Perms, Default: true,
+							})
+						}
+					}
+				}
 			}
 			n, xe = unix.Getxattr(fdPath, "security.capability", buf)
 			switch {

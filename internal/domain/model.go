@@ -58,21 +58,29 @@ func (d Diagnostic) Error() string {
 }
 
 type Observation struct {
-	ID         string         `json:"id"`
-	Subject    string         `json:"subject"`
-	Key        string         `json:"key"`
-	Value      string         `json:"value,omitempty"`
-	State      State          `json:"state"`
-	Source     string         `json:"source"`
-	Collector  string         `json:"collector"`
-	At         time.Time      `json:"at"`
-	Derived    bool           `json:"derived"`
-	Redacted   bool           `json:"redacted"`
-	ErrorCode  string         `json:"error_code,omitempty"`
-	ReasonCode ReasonCode     `json:"reason_code,omitempty"`
-	Assurance  AssuranceLevel `json:"assurance,omitempty"`
-	Namespace  string         `json:"namespace,omitempty"`
-	Evidence   []string       `json:"evidence,omitempty"`
+	ID           string         `json:"id"`
+	Subject      string         `json:"subject"`
+	ResourceID   string         `json:"resource_id,omitempty"`
+	OSScope      string         `json:"os_scope,omitempty"`
+	Key          string         `json:"key"`
+	Value        string         `json:"value,omitempty"`
+	State        State          `json:"state"`
+	Source       string         `json:"source"`
+	Collector    string         `json:"collector"`
+	At           time.Time      `json:"at"`
+	Freshness    string         `json:"freshness,omitempty"`
+	Privilege    string         `json:"privilege,omitempty"`
+	Completeness string         `json:"completeness,omitempty"`
+	Confidence   string         `json:"confidence,omitempty"`
+	Integrity    string         `json:"integrity,omitempty"`
+	Limitations  []string       `json:"limitations,omitempty"`
+	Derived      bool           `json:"derived"`
+	Redacted     bool           `json:"redacted"`
+	ErrorCode    string         `json:"error_code,omitempty"`
+	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
+	Assurance    AssuranceLevel `json:"assurance,omitempty"`
+	Namespace    string         `json:"namespace,omitempty"`
+	Evidence     []string       `json:"evidence,omitempty"`
 }
 type Coverage struct {
 	Collector    string    `json:"collector"`
@@ -160,18 +168,30 @@ type Mount struct {
 	Source     string   `json:"source"`
 	Namespace  string   `json:"namespace"`
 }
+// ACLEntry stores one parsed POSIX.1e ACL entry collected from kernel xattrs.
+type ACLEntry struct {
+	Tag     string `json:"tag"`
+	ID      uint32 `json:"id,omitempty"`
+	Perms   uint8  `json:"perms"`
+	Default bool   `json:"default,omitempty"`
+}
+
 type File struct {
-	ID           string `json:"id"`
-	Path         string `json:"path"`
-	Inode        uint64 `json:"inode"`
-	Device       uint64 `json:"device"`
-	Mode         uint32 `json:"mode"`
-	UID          uint32 `json:"uid"`
-	GID          uint32 `json:"gid"`
-	Capabilities string `json:"capabilities,omitempty"`
-	ACL          State  `json:"acl"`
-	ReadOnly     State  `json:"read_only"`
-	Kind         string `json:"kind"`
+	ID             string     `json:"id"`
+	Path           string     `json:"path"`
+	Inode          uint64     `json:"inode"`
+	Device         uint64     `json:"device"`
+	Mode           uint32     `json:"mode"`
+	UID            uint32     `json:"uid"`
+	GID            uint32     `json:"gid"`
+	Capabilities   string     `json:"capabilities,omitempty"`
+	ACL            State      `json:"acl"`
+	ACLEntries     []ACLEntry `json:"acl_entries,omitempty"`
+	ReadOnly       State      `json:"read_only"`
+	Immutable      bool       `json:"immutable,omitempty"`
+	AppendOnly     bool       `json:"append_only,omitempty"`
+	MountNamespace string     `json:"mount_namespace,omitempty"`
+	Kind           string     `json:"kind"`
 }
 type Service struct {
 	ID            string `json:"id"`
@@ -200,10 +220,11 @@ type Node struct {
 	Label    string `json:"label"`
 }
 type Edge struct {
-	From     string   `json:"from"`
-	To       string   `json:"to"`
-	Type     string   `json:"type"`
-	Evidence []string `json:"evidence"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Type       string   `json:"type"`
+	Derivation string   `json:"derivation,omitempty"` // observed, derived, conditional, unknown
+	Evidence   []string `json:"evidence"`
 }
 type Graph struct {
 	Nodes []Node `json:"nodes"`
@@ -305,6 +326,16 @@ type Snapshot struct {
 	VulnDB            *VulnDBStatus       `json:"vuln_db,omitempty"`
 	ControlResults    []ControlResult     `json:"control_results,omitempty"`
 	Assessment        *BaselineAssessment `json:"assessment,omitempty"`
+	PolicySummary     *PolicySummary      `json:"policy_summary,omitempty"`
+}
+
+// PolicySummary records the outcome of an optional declarative policy evaluation
+// run during scan analysis without mutating host state.
+type PolicySummary struct {
+	PolicyName   string `json:"policy_name"`
+	Passed       bool   `json:"passed"`
+	FailedCount  int    `json:"failed_count"`
+	Inconclusive int    `json:"inconclusive_count"`
 }
 type Batch struct {
 	RuntimeEvents     []RuntimeEvent

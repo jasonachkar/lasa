@@ -30,6 +30,9 @@ type ControlSpec struct {
 	Verification string
 	References   []string
 	Limitations  []string
+	// RequiredAssurance optionally specifies the minimum evidence assurance level
+	// required for this control to reach PASS.
+	RequiredAssurance domain.AssuranceLevel
 	// MandatoryIn lists the baselines where this control is mandatory when applicable.
 	// Supported names: "general", "workstation", "server", "hardened", "container", "wsl".
 	MandatoryIn []string
@@ -41,12 +44,13 @@ type ControlSpec struct {
 }
 
 type evalOutcome struct {
-	Status     domain.ControlStatus
-	Actual     string
-	Reason     string
-	Confidence string
-	Affected   []string
-	Evidence   []string
+	Status           domain.ControlStatus
+	Actual           string
+	Reason           string
+	Confidence       string
+	Affected         []string
+	ResourceOutcomes []domain.ResourceOutcome
+	Evidence         []string
 }
 
 func (c ControlSpec) IsMandatory(baseline string) bool {

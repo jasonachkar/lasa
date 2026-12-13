@@ -8,16 +8,24 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
 type Index struct {
-	nodes map[string]domain.Node
-	out   map[string][]domain.Edge
-	edges int
+	nodes   map[string]domain.Node
+	out     map[string][]domain.Edge
+	edgeSet map[string]bool
+	edges   int
 }
 
-func New() *Index                      { return &Index{nodes: map[string]domain.Node{}, out: map[string][]domain.Edge{}} }
+func New() *Index {
+	return &Index{
+		nodes:   map[string]domain.Node{},
+		out:     map[string][]domain.Edge{},
+		edgeSet: map[string]bool{},
+	}
+}
 func (g *Index) AddNode(n domain.Node) { g.nodes[n.ID] = n }
 func (g *Index) AddEdge(e domain.Edge, observations map[string]bool) error {
 	if len(e.Evidence) == 0 {
@@ -34,9 +42,18 @@ func (g *Index) AddEdge(e domain.Edge, observations map[string]bool) error {
 			return fmt.Errorf("edge references unknown evidence %s", id)
 		}
 	}
+	// Deterministic edge deduplication by (from, type, to).
+	dedupKey := e.From + "\x00" + e.Type + "\x00" + e.To
+	if g.edgeSet[dedupKey] {
+		return nil
+	}
 	if g.edges >= 200000 {
 		return fmt.Errorf("graph edge budget exceeded")
 	}
+	if e.Derivation == "" {
+		e.Derivation = DerivationObserved
+	}
+	g.edgeSet[dedupKey] = true
 	g.out[e.From] = append(g.out[e.From], e)
 	g.edges++
 	return nil
@@ -140,15 +157,55 @@ func Build(s *domain.Snapshot) (*Index, error) {
 		facts[subject][key] = append(facts[subject][key], o)
 	}
 	edge := func(from, to, kind string, ids []string) error {
-		return g.AddEdge(domain.Edge{From: from, To: to, Type: kind, Evidence: ids}, known)
+		return g.AddEdge(domain.Edge{From: from, To: to, Type: kind, Derivation: DerivationObserved, Evidence: ids}, known)
 	}
+	typedEdge := func(from, to, kind, derivation string, ids []string) error {
+		if len(ids) == 0 {
+			return nil
+		}
+		return g.AddEdge(domain.Edge{From: from, To: to, Type: kind, Derivation: derivation, Evidence: ids}, known)
+	}
+
 	files := map[string]domain.File{}
+	fileMetas := map[string]authz.FileMeta{}
 	for _, f := range s.Files {
-		files[f.Path] = f
-		g.AddNode(domain.Node{ID: f.ID, StableID: domain.Hash(s.Host.ID, f.Path), Kind: "file", Label: f.Path})
+		clean := filepath.Clean(f.Path)
+		files[clean] = f
+		nodeKind := "file"
+		if f.Kind == "directory" || (f.Mode&0o170000 == 0o040000) {
+			nodeKind = "directory"
+		}
+		g.AddNode(domain.Node{ID: f.ID, StableID: domain.Hash(s.Host.ID, clean), Kind: nodeKind, Label: clean})
+		meta := buildAuthzFileMeta(f, s.Mounts)
+		fileMetas[clean] = meta
+		// Record ownedBy edge to the owning UID identity node when file metadata is observed.
+		if fRefs := refs(f.ID, "file.metadata"); len(fRefs) > 0 {
+			ownerID := domain.Hash(s.Host.UserNamespace, strconv.FormatUint(uint64(f.UID), 10))
+			g.AddNode(domain.Node{ID: ownerID, StableID: ownerID, Kind: "identity", Label: "uid " + strconv.FormatUint(uint64(f.UID), 10)})
+			if err := typedEdge(f.ID, ownerID, EdgeOwnedBy, DerivationObserved, fRefs); err != nil {
+				return nil, err
+			}
+			// Record restrictedBy edge when mount restricts this file (ro/nosuid/nodev/noexec).
+			if meta.Mount != nil && (meta.Mount.ReadOnly || meta.Mount.NoExec || meta.Mount.NoSUID || meta.Mount.NoDev) {
+				for _, m := range s.Mounts {
+					if m.Target == meta.Mount.Target && (meta.Mount.Namespace == "" || m.Namespace == meta.Mount.Namespace) {
+						g.AddNode(domain.Node{ID: m.ID, StableID: domain.Hash(s.Host.ID, m.Target, m.Source), Kind: "mount", Label: m.Target})
+						if mRefs := refs(m.ID, "mount.options"); len(mRefs) > 0 {
+							if err := typedEdge(f.ID, m.ID, EdgeRestrictedBy, DerivationObserved, append(fRefs, mRefs...)); err != nil {
+								return nil, err
+							}
+						}
+						break
+					}
+				}
+			}
+		}
 	}
 	for _, sock := range s.Sockets {
 		g.AddNode(domain.Node{ID: sock.ID, StableID: domain.Hash(s.Host.ID, sock.Protocol, sock.Address, strconv.Itoa(int(sock.Port))), Kind: "socket", Label: sock.Protocol + " " + sock.Address + ":" + strconv.Itoa(int(sock.Port))})
+	}
+	for _, iface := range s.Interfaces {
+		g.AddNode(domain.Node{ID: iface.ID, StableID: domain.Hash(s.Host.ID, "iface", iface.Name), Kind: "interface", Label: iface.Name})
 	}
 	for _, m := range s.Mounts {
 		g.AddNode(domain.Node{ID: m.ID, StableID: domain.Hash(s.Host.ID, m.Target, m.Source), Kind: "mount", Label: m.Target})
@@ -162,6 +219,30 @@ func Build(s *domain.Snapshot) (*Index, error) {
 	for _, svc := range s.Services {
 		g.AddNode(domain.Node{ID: svc.ID, StableID: svc.ID, Kind: "service", Label: svc.Name})
 	}
+	// Expand graph with package & vulnerability entities (bounded for large hosts).
+	pkgNodes := map[string]string{}
+	for i, pkg := range s.Packages {
+		if i >= 4096 {
+			break
+		}
+		pid := domain.Hash(s.Host.ID, "package", pkg.Manager, pkg.Name, pkg.Version)
+		pkgNodes[strings.ToLower(pkg.Name)] = pid
+		g.AddNode(domain.Node{ID: pid, StableID: domain.Hash(s.Host.ID, "package", pkg.Name), Kind: "package", Label: pkg.Name + " " + pkg.Version})
+	}
+	pkgEv := refs(s.Host.ID, "pkg.count")
+	for i, v := range s.Vulnerabilities {
+		if i >= 2048 {
+			break
+		}
+		vid := domain.Hash(s.Host.ID, "vuln", v.ID, v.Package)
+		g.AddNode(domain.Node{ID: vid, StableID: vid, Kind: "vulnerability", Label: v.ID + " (" + v.Package + ")"})
+		if pid, ok := pkgNodes[strings.ToLower(v.Package)]; ok && len(pkgEv) > 0 {
+			if err := typedEdge(pid, vid, EdgeVerifiedAgainst, DerivationDerived, pkgEv); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	socketsByOwner := map[string][]domain.Socket{}
 	for _, sock := range s.Sockets {
 		for _, owner := range sock.Owners {
@@ -174,12 +255,34 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			networkComplete = c.Complete
 		}
 	}
+
+	// Collect candidate sensitive/executable files for bounded authz edge derivation.
+	var authzTargets []domain.File
+	for _, f := range s.Files {
+		if f.Kind == "sudoers" || f.Kind == "service_config" || f.Kind == "authorized_keys" || f.Kind == "cron" || f.Kind == "pam" || f.Kind == "runtime_socket" || f.Mode&0o111 != 0 {
+			authzTargets = append(authzTargets, f)
+		}
+		if len(authzTargets) >= 128 {
+			break
+		}
+	}
+	authzEdgesAdded := 0
+	const maxAuthzEdges = 2048
+
 	for _, p := range s.Processes {
 		g.AddNode(domain.Node{ID: p.ID, StableID: p.StableID, Kind: "process", Label: p.Executable})
 		id := domain.Hash(p.Namespaces["user"], strconv.FormatUint(uint64(p.Identity.UID[1]), 10))
 		g.AddNode(domain.Node{ID: id, StableID: id, Kind: "identity", Label: "euid " + strconv.FormatUint(uint64(p.Identity.UID[1]), 10)})
-		if e := edge(p.ID, id, "RUNS_AS", refs(p.ID, "identity.euid")); e != nil {
+		euidRefs := refs(p.ID, "identity.euid")
+		if e := edge(p.ID, id, "RUNS_AS", euidRefs); e != nil {
 			return nil, e
+		}
+		if e := typedEdge(p.ID, id, EdgeRunsAs, DerivationObserved, euidRefs); e != nil {
+			return nil, e
+		}
+		for _, gid := range p.Identity.Groups {
+			gidNode := domain.Hash(p.Namespaces["user"], "group", strconv.FormatUint(uint64(gid), 10))
+			g.AddNode(domain.Node{ID: gidNode, StableID: gidNode, Kind: "group", Label: "gid " + strconv.FormatUint(uint64(gid), 10)})
 		}
 		for ns, val := range p.Namespaces {
 			nid := domain.Hash(ns, val)
@@ -206,6 +309,11 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			}
 			if e := edge(p.ID, sock.ID, kind, ids); e != nil {
 				return nil, e
+			}
+			if sock.Protocol != "unix" {
+				if e := typedEdge(p.ID, sock.ID, EdgeListensOn, DerivationObserved, ids); e != nil {
+					return nil, e
+				}
 			}
 		}
 		st := domain.Observed
@@ -234,7 +342,11 @@ func Build(s *domain.Snapshot) (*Index, error) {
 		if p.Executable != "" && p.ExecutableInode != 0 {
 			xid := domain.Hash(s.Host.ID, "executable", p.Executable, fmt.Sprint(p.ExecutableDevice, p.ExecutableInode))
 			g.AddNode(domain.Node{ID: xid, StableID: domain.Hash(s.Host.ID, p.Executable), Kind: "executable", Label: p.Executable})
-			if e := edge(p.ID, xid, "EXECUTES", refs(p.ID, "process.executable_inode")); e != nil {
+			exeRefs := refs(p.ID, "process.executable_inode")
+			if e := edge(p.ID, xid, "EXECUTES", exeRefs); e != nil {
+				return nil, e
+			}
+			if e := typedEdge(p.ID, xid, EdgeLoadedFrom, DerivationObserved, exeRefs); e != nil {
 				return nil, e
 			}
 		}
@@ -255,9 +367,13 @@ func Build(s *domain.Snapshot) (*Index, error) {
 			enabled bool
 		}{{"isolation.seccomp", p.Seccomp > 0}, {"isolation.no_new_privs", p.NoNewPrivs == 1}} {
 			if control.enabled {
-				id := domain.Hash(p.ID, control.key)
-				g.AddNode(domain.Node{ID: id, StableID: domain.Hash(p.StableID, control.key), Kind: "control", Label: control.key + " configured (effectiveness not proven)"})
-				if e := edge(p.ID, id, "PROTECTED_BY", refs(p.ID, control.key)); e != nil {
+				ctrlID := domain.Hash(p.ID, control.key)
+				g.AddNode(domain.Node{ID: ctrlID, StableID: domain.Hash(p.StableID, control.key), Kind: "control", Label: control.key + " configured (effectiveness not proven)"})
+				cRefs := refs(p.ID, control.key)
+				if e := edge(p.ID, ctrlID, "PROTECTED_BY", cRefs); e != nil {
+					return nil, e
+				}
+				if e := typedEdge(p.ID, ctrlID, EdgeConfinedBy, DerivationObserved, cRefs); e != nil {
 					return nil, e
 				}
 			}
@@ -268,12 +384,67 @@ func Build(s *domain.Snapshot) (*Index, error) {
 				if e := edge(p.ID, f.ID, "EXECUTES", ids); e != nil {
 					return nil, e
 				}
+				if e := typedEdge(p.ID, f.ID, EdgeDependsOn, DerivationObserved, ids); e != nil {
+					return nil, e
+				}
 				priv := false
 				for _, o := range facts[p.ID]["privilege.host_root"] {
 					priv = priv || o.State == domain.Observed && o.Value == "true"
 				}
 				if priv {
 					derived(f.ID, "file.privileged_execution", true, domain.Observed, append(ids, refs(p.ID, "privilege.host_root")...))
+				}
+			}
+		}
+
+		// Derive effective authorization edges (canRead, canWrite, canExecute) via internal/authz.
+		// Never emit a confirmed edge from incomplete metadata!
+		if authzEdgesAdded < maxAuthzEdges && len(authzTargets) > 0 && len(euidRefs) > 0 {
+			subj := buildAuthzSubject(p, s.Host.UserNamespace)
+			for _, tf := range authzTargets {
+				if authzEdgesAdded >= maxAuthzEdges {
+					break
+				}
+				cleanPath := filepath.Clean(tf.Path)
+				meta := fileMetas[cleanPath]
+				ancs := ancestorsForFile(cleanPath, fileMetas)
+				fRefs := refs(tf.ID, "file.metadata")
+				if len(fRefs) == 0 {
+					continue
+				}
+				evIDs := append(append([]string(nil), euidRefs...), fRefs...)
+				wDec := authz.CanWrite(subj, meta, ancs)
+				if wDec.Outcome == authz.OutcomeAllow || wDec.Outcome == authz.OutcomeConditional {
+					deriv := DerivationDerived
+					if wDec.Outcome == authz.OutcomeConditional {
+						deriv = DerivationConditional
+					}
+					if err := typedEdge(p.ID, tf.ID, EdgeCanWrite, deriv, evIDs); err != nil {
+						return nil, err
+					}
+					authzEdgesAdded++
+				}
+				xDec := authz.CanExecute(subj, meta, ancs)
+				if (tf.Mode&0o111 != 0) && (xDec.Outcome == authz.OutcomeAllow || xDec.Outcome == authz.OutcomeConditional) {
+					deriv := DerivationDerived
+					if xDec.Outcome == authz.OutcomeConditional {
+						deriv = DerivationConditional
+					}
+					if err := typedEdge(p.ID, tf.ID, EdgeCanExecute, deriv, evIDs); err != nil {
+						return nil, err
+					}
+					authzEdgesAdded++
+				}
+				rDec := authz.CanRead(subj, meta, ancs)
+				if (tf.Kind == "sudoers" || tf.Kind == "authorized_keys" || tf.Kind == "pam") && (rDec.Outcome == authz.OutcomeAllow || rDec.Outcome == authz.OutcomeConditional) {
+					deriv := DerivationDerived
+					if rDec.Outcome == authz.OutcomeConditional {
+						deriv = DerivationConditional
+					}
+					if err := typedEdge(p.ID, tf.ID, EdgeCanRead, deriv, evIDs); err != nil {
+						return nil, err
+					}
+					authzEdgesAdded++
 				}
 			}
 		}
@@ -313,27 +484,44 @@ func Build(s *domain.Snapshot) (*Index, error) {
 				if e := edge(p.ID, rep.ID, "SHARES_NAMESPACE_WITH", ids); e != nil {
 					return nil, e
 				}
+				if e := typedEdge(p.ID, rep.ID, EdgeSharesNamespaceWith, DerivationObserved, ids); e != nil {
+					return nil, e
+				}
 			} else {
 				representatives[key] = p
 			}
 		}
 	}
 
+	// Evaluate unsafe writable parent directories using authz.NonRootWritableAncestor
+	// instead of raw mode bitmask heuristics.
 	for _, f := range s.Files {
-		writableParent := false
+		clean := filepath.Clean(f.Path)
+		ancs := ancestorsForFile(clean, fileMetas)
+		writableAncs := authz.NonRootWritableAncestor(clean, ancs)
 		var ids []string
-		for path := filepath.Dir(f.Path); path != "/" && path != "."; path = filepath.Dir(path) {
-			if parent, ok := files[path]; ok && (parent.Mode&0002 != 0 || parent.Mode&0020 != 0 && parent.GID != 0) && parent.ReadOnly != domain.Observed {
-				writableParent = true
-				ids = append(ids, refs(parent.ID, "file.metadata")...)
+		for _, ap := range writableAncs {
+			if pf, ok := files[ap]; ok {
+				ids = append(ids, refs(pf.ID, "file.metadata")...)
 			}
 		}
-		derived(f.ID, "file.unsafe_parent", writableParent, func() domain.State {
-			if writableParent {
-				return domain.Observed
+		// Only classify unsafe_parent=false as Observed when ALL ancestor directories were collected!
+		allAncestorsKnown := true
+		for cur := filepath.Dir(clean); cur != "/" && cur != "."; cur = filepath.Dir(cur) {
+			if _, ok := fileMetas[cur]; !ok {
+				allAncestorsKnown = false
+				break
 			}
-			return domain.Unknown
-		}(), ids)
+		}
+		writableParent := len(writableAncs) > 0
+		st := domain.Unknown
+		if writableParent {
+			st = domain.Observed
+		} else if allAncestorsKnown {
+			st = domain.Observed
+			ids = refs(f.ID, "file.metadata")
+		}
+		derived(f.ID, "file.unsafe_parent", writableParent, st, ids)
 	}
 	s.Graph = g.Export()
 	return g, nil

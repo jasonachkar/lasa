@@ -1,0 +1,175 @@
+package assessment
+
+import (
+	"testing"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/domain"
+)
+
+// TestSystematicFalsePassPreventionAcrossAllDomains proves that permission
+// denied, unknown, not-observed, parser error, stale/partial vuln DB, and
+// insufficient assurance NEVER produce a false PASS across any control domain.
+func TestSystematicFalsePassPreventionAcrossAllDomains(t *testing.T) {
+	now := time.Now().UTC()
+	specs := Catalog()
+
+	scenarios := []struct {
+		name string
+		snap *domain.Snapshot
+		opts Options
+	}{
+		{
+			name: "permission_denied_observations",
+			snap: func() *domain.Snapshot {
+				s := &domain.Snapshot{
+					Host:     domain.Host{ID: "h-perm"},
+					Platform: &domain.PlatformInfo{Environment: "native"},
+				}
+				for _, key := range []string{
+					"kernel.randomize_va_space", "ssh.permit_root_login", "sudo.nopasswd_all",
+					"firewall.active", "mac.selinux_mode", "audit.kernel_enabled",
+					"auth.pam_nullok_present", "boot.secure_boot", "storage.swap_unencrypted_count",
+					"cred.unsafe_secret_file_perms", "tls.expired_certs_count", "workload.database_issues_count",
+					"cloud.imdsv1_allowed", "desktop.screen_lock_enabled", "wsl.interop_enabled",
+				} {
+					o := domain.Fact("h-perm", key, "", "/proc/restricted", "test", domain.Unknown, now)
+					o.ErrorCode = "PERMISSION_DENIED"
+					o.ReasonCode = domain.ReasonPermissionDenied
+					s.Observations = append(s.Observations, o)
+				}
+				return s
+			}(),
+			opts: Options{Baseline: "hardened"},
+		},
+		{
+			name: "parser_error_and_incomplete_observations",
+			snap: func() *domain.Snapshot {
+				s := &domain.Snapshot{
+					Host:     domain.Host{ID: "h-err"},
+					Platform: &domain.PlatformInfo{Environment: "native"},
+				}
+				for _, key := range []string{
+					"kernel.kptr_restrict", "ssh.password_auth", "sudo.requiretty",
+					"firewall.default_input_policy", "pkg.count", "svc.writable_unit_files",
+					"fs.tmp_missing_sticky", "elf.no_pie_count", "persist.writable_extended_hooks",
+				} {
+					o := domain.Fact("h-err", key, "", "/etc/corrupt", "test", domain.Unknown, now)
+					o.ErrorCode = "ERROR"
+					o.ReasonCode = domain.ReasonParseError
+					s.Observations = append(s.Observations, o)
+				}
+				return s
+			}(),
+			opts: Options{Baseline: "server"},
+		},
+		{
+			name: "stale_and_partial_vulndb",
+			snap: &domain.Snapshot{
+				Host:     domain.Host{ID: "h-stale"},
+				Platform: &domain.PlatformInfo{Environment: "native"},
+				Packages: []domain.Package{{Name: "openssl", Version: "3.0.0", Manager: "dpkg"}},
+				VulnDB:   &domain.VulnDBStatus{Available: true, Stale: true, Partial: true, DistroCovered: true, AgeHours: 999},
+				Observations: []domain.Observation{
+					domain.Fact("h-stale", "pkg.count", "1", "dpkg", "packages", domain.Observed, now),
+				},
+			},
+			opts: Options{Baseline: "server"},
+		},
+	}
+
+	for _, sc := range scenarios {
+		t.Run(sc.name, func(t *testing.T) {
+			results, assess, _ := Evaluate(sc.snap, sc.opts)
+			if len(results) != len(specs) {
+				t.Fatalf("expected %d control results, got %d", len(specs), len(results))
+			}
+			for _, r := range results {
+				if r.Status == domain.ControlPass {
+					t.Errorf("[%s] FALSE PASS on %s (%s domain): actual=%q reason=%q", sc.name, r.ID, r.Domain, r.Actual, r.Reason)
+				}
+			}
+			if assess.Verdict == domain.VerdictPass {
+				t.Fatalf("[%s] verdict must never be PASS when evidence is incomplete/error/stale: %+v", sc.name, assess)
+			}
+		})
+	}
+}
+
+func TestAssuranceRequirementDowngradesInsufficientEvidence(t *testing.T) {
+	now := time.Now().UTC()
+	// Declared-config observation alone (AssuranceDeclaredConfig = 1) must NOT
+	// satisfy a policy requiring AssuranceKernelEnforced (4).
+	obs := domain.Fact("h-assure", "ssh.permit_root_login", "no", "/etc/ssh/sshd_config", "ssh", domain.Observed, now)
+	obs.Assurance = domain.AssuranceDeclaredConfig
+	snap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-assure"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Observations: []domain.Observation{
+			domain.Fact("h-assure", "ssh.installed", "true", "/etc/ssh/sshd_config", "ssh", domain.Observed, now),
+			obs,
+		},
+	}
+	pf := &PolicyFile{
+		Name:             "strict-assurance",
+		Extends:          "general",
+		ControlAssurance: map[string]string{"LASA-SSH-001": "kernel_enforced"},
+		Require:          []string{"LASA-SSH-001"},
+	}
+	results, assess, _ := Evaluate(snap, Options{Policy: pf})
+	var got domain.ControlResult
+	for _, r := range results {
+		if r.ID == "LASA-SSH-001" {
+			got = r
+			break
+		}
+	}
+	if got.Status != domain.ControlUnknown {
+		t.Fatalf("expected LASA-SSH-001 downgraded to UNKNOWN when assurance %s < required %s, got %s (%s)",
+			got.Assurance, got.RequiredAssurance, got.Status, got.Reason)
+	}
+	if assess.Verdict == domain.VerdictPass {
+		t.Fatalf("verdict must not be PASS when mandatory control failed assurance requirement")
+	}
+}
+
+func TestResourceSpecificOutcomesNeverHideInsecurePeer(t *testing.T) {
+	now := time.Now().UTC()
+	snap := &domain.Snapshot{
+		Host:     domain.Host{ID: "h-res"},
+		Platform: &domain.PlatformInfo{Environment: "native"},
+		Files: []domain.File{
+			{ID: "f-ok", Path: "/usr/bin", Mode: 0o0755, UID: 0, GID: 0},
+			{ID: "f-bad", Path: "/usr/local/bin", Mode: 0o0777, UID: 1000, GID: 1000},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h-res", "fs.tmp_missing_sticky", "0", "/tmp", "filesystem", domain.Observed, now),
+		},
+	}
+	results, _, _ := Evaluate(snap, Options{Baseline: "server"})
+	var fs004 domain.ControlResult
+	for _, r := range results {
+		if r.ID == "LASA-FS-004" {
+			fs004 = r
+			break
+		}
+	}
+	if fs004.Status != domain.ControlFail {
+		t.Fatalf("expected LASA-FS-004 FAIL with one world-writable search dir among two, got %+v", fs004)
+	}
+	if len(fs004.ResourceOutcomes) != 2 {
+		t.Fatalf("expected 2 resource-specific outcomes (1 PASS, 1 FAIL), got %+v", fs004.ResourceOutcomes)
+	}
+	passCount, failCount := 0, 0
+	for _, ro := range fs004.ResourceOutcomes {
+		if ro.Status == domain.ControlPass {
+			passCount++
+		}
+		if ro.Status == domain.ControlFail {
+			failCount++
+		}
+	}
+	if passCount != 1 || failCount != 1 {
+		t.Fatalf("expected 1 PASS + 1 FAIL resource outcome, got pass=%d fail=%d (%+v)", passCount, failCount, fs004.ResourceOutcomes)
+	}
+}

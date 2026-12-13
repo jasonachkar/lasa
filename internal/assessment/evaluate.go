@@ -138,9 +138,24 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.Confidence = "medium"
 		}
 		res.Affected = out.Affected
+		res.ResourceOutcomes = out.ResourceOutcomes
 		res.Evidence = out.Evidence
 		res.Assurance = deriveControlAssurance(res, obsByID(snap.Observations))
+		// Enforce optional minimum required assurance from policy or control spec.
+		reqAssurance := spec.RequiredAssurance
+		if opts.Policy != nil {
+			if pMin := opts.Policy.RequiredAssuranceLevel(spec.ID); pMin > reqAssurance {
+				reqAssurance = pMin
+			}
+		}
+		res.RequiredAssurance = reqAssurance
+		if res.Status == domain.ControlPass && reqAssurance > 0 && res.Assurance < reqAssurance {
+			res.Status = domain.ControlUnknown
+			res.ReasonCode = domain.ReasonIncomplete
+			res.Reason = fmt.Sprintf("observed assurance (%s) is below required assurance (%s): %s", res.Assurance.String(), reqAssurance.String(), res.Reason)
+		}
 		res.ReasonCode = deriveControlReasonCode(res)
+		synthesizeResourceOutcomes(spec, &res, snap)
 		results = append(results, res)
 
 		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {

@@ -17,13 +17,48 @@ import (
 // PolicyFile represents an optional organizational baseline policy loaded via
 // --baseline-file, supporting composable overlays and expiring exceptions.
 type PolicyFile struct {
-	APIVersion string          `yaml:"apiVersion"`
-	Name       string          `yaml:"name"`
-	Extends    string          `yaml:"extends"`
-	Overlays   []string        `yaml:"overlays,omitempty"`
-	Require    []string        `yaml:"require"`
-	Optional   []string        `yaml:"optional"`
-	Exclude    []ExcludedEntry `yaml:"exclude"`
+	APIVersion        string            `yaml:"apiVersion"`
+	Name              string            `yaml:"name"`
+	Extends           string            `yaml:"extends"`
+	Overlays          []string          `yaml:"overlays,omitempty"`
+	MinAssurance      string            `yaml:"min_assurance,omitempty"`
+	ControlAssurance  map[string]string `yaml:"control_assurance,omitempty"`
+	MaxFreshnessHours int               `yaml:"max_freshness_hours,omitempty"`
+	Require           []string          `yaml:"require"`
+	Optional          []string          `yaml:"optional"`
+	Exclude           []ExcludedEntry   `yaml:"exclude"`
+}
+
+// ParseAssuranceLevel maps a canonical assurance level string to AssuranceLevel.
+func ParseAssuranceLevel(raw string) domain.AssuranceLevel {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "declared_config", "1":
+		return domain.AssuranceDeclaredConfig
+	case "runtime_observed", "2":
+		return domain.AssuranceRuntimeObserved
+	case "cross_validated", "3":
+		return domain.AssuranceCrossValidated
+	case "kernel_enforced", "4":
+		return domain.AssuranceKernelEnforced
+	case "trusted_attested", "5":
+		return domain.AssuranceTrustedAttested
+	default:
+		return domain.AssuranceNone
+	}
+}
+
+// RequiredAssuranceLevel returns the minimum required assurance for controlID.
+func (p *PolicyFile) RequiredAssuranceLevel(controlID string) domain.AssuranceLevel {
+	if p == nil {
+		return domain.AssuranceNone
+	}
+	base := ParseAssuranceLevel(p.MinAssurance)
+	if specific, ok := p.ControlAssurance[strings.ToUpper(strings.TrimSpace(controlID))]; ok {
+		if lvl := ParseAssuranceLevel(specific); lvl > base {
+			return lvl
+		}
+	}
+	return base
 }
 
 // ExcludedEntry documents an explicit control exclusion with a required reason
