@@ -431,18 +431,18 @@ func SimulateCounterfactual(snap *domain.Snapshot, action Action) *Counterfactua
 // VerificationResult reports the resource-specific post-remediation check
 // comparing a before-remediation snapshot against an after-remediation snapshot.
 type VerificationResult struct {
-	ActionID         string               `json:"action_id"`
-	ControlID        string               `json:"control_id,omitempty"`
-	TargetResource   string               `json:"target_resource"`
-	Status           string               `json:"status"`
-	BeforeStatus     domain.ControlStatus `json:"before_status,omitempty"`
-	AfterStatus      domain.ControlStatus `json:"after_status,omitempty"`
-	VerifiedAt       time.Time            `json:"verified_at"`
-	BeforeScanID     string               `json:"before_scan_id,omitempty"`
-	AfterScanID      string               `json:"after_scan_id,omitempty"`
-	NewFailures      []string             `json:"new_failures,omitempty"`
-	Evidence         []string             `json:"evidence,omitempty"`
-	Detail           string               `json:"detail"`
+	ActionID       string               `json:"action_id"`
+	ControlID      string               `json:"control_id,omitempty"`
+	TargetResource string               `json:"target_resource"`
+	Status         string               `json:"status"`
+	BeforeStatus   domain.ControlStatus `json:"before_status,omitempty"`
+	AfterStatus    domain.ControlStatus `json:"after_status,omitempty"`
+	VerifiedAt     time.Time            `json:"verified_at"`
+	BeforeScanID   string               `json:"before_scan_id,omitempty"`
+	AfterScanID    string               `json:"after_scan_id,omitempty"`
+	NewFailures    []string             `json:"new_failures,omitempty"`
+	Evidence       []string             `json:"evidence,omitempty"`
+	Detail         string               `json:"detail"`
 }
 
 // Verify compares before and after snapshots for a specific remediation action.

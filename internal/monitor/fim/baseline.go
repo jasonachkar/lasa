@@ -151,21 +151,21 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 			doms, ctrls := MapPathToControls(path)
 			rep.Drifts = append(rep.Drifts, DriftItem{
 				Path: path, Kind: "inode_replaced",
-				Detail: fmt.Sprintf("inode replaced (%d -> %d)", old.Inode, now.Inode),
+				Detail:          fmt.Sprintf("inode replaced (%d -> %d)", old.Inode, now.Inode),
 				ImpactedDomains: doms, ImpactedControls: ctrls,
 			})
 		} else if old.SHA256 != "" && now.SHA256 != "" && old.SHA256 != now.SHA256 {
 			doms, ctrls := MapPathToControls(path)
 			rep.Drifts = append(rep.Drifts, DriftItem{
 				Path: path, Kind: "modified_content",
-				Detail: fmt.Sprintf("sha256 changed (%s -> %s)", old.SHA256[:12], now.SHA256[:12]),
+				Detail:          fmt.Sprintf("sha256 changed (%s -> %s)", old.SHA256[:12], now.SHA256[:12]),
 				ImpactedDomains: doms, ImpactedControls: ctrls,
 			})
 		} else if old.Mode != now.Mode || old.UID != now.UID || old.GID != now.GID {
 			doms, ctrls := MapPathToControls(path)
 			rep.Drifts = append(rep.Drifts, DriftItem{
 				Path: path, Kind: "modified_metadata",
-				Detail: fmt.Sprintf("metadata changed (mode %04o->%04o uid %d->%d gid %d->%d)", old.Mode, now.Mode, old.UID, now.UID, old.GID, now.GID),
+				Detail:          fmt.Sprintf("metadata changed (mode %04o->%04o uid %d->%d gid %d->%d)", old.Mode, now.Mode, old.UID, now.UID, old.GID, now.GID),
 				ImpactedDomains: doms, ImpactedControls: ctrls,
 			})
 		}

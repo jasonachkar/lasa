@@ -18,26 +18,26 @@ const SecureObsExportSchema = "lasa.secureobs-host/v1"
 // never exports password hashes, private keys, credential values, raw argv,
 // process environments, sensitive file contents, or network payloads.
 type SecureObsHostExport struct {
-	Schema           string                     `json:"schema"`
-	ExportedAt       time.Time                  `json:"exported_at"`
-	ScannerVersion   string                     `json:"scanner_version"`
-	ScanID           string                     `json:"scan_id"`
-	OS               string                     `json:"os"` // linux (future: windows, darwin)
-	Architecture     string                     `json:"architecture"`
-	HostID           string                     `json:"host_id"`
-	Distribution     string                     `json:"distribution,omitempty"`
-	Kernel           string                     `json:"kernel,omitempty"`
-	Environment      string                     `json:"environment,omitempty"`
-	Profile          string                     `json:"profile"`
-	ScanComplete     bool                       `json:"scan_complete"`
-	PostureSummary   SecureObsPostureSummary    `json:"posture_summary"`
-	Controls         []domain.ControlResult     `json:"controls,omitempty"`
-	Findings         []domain.Finding           `json:"findings,omitempty"`
-	Vulnerabilities  []domain.Vulnerability     `json:"vulnerabilities,omitempty"`
-	Packages         []domain.Package           `json:"packages,omitempty"`
-	Coverage         []domain.Coverage          `json:"coverage,omitempty"`
-	GraphSummary     SecureObsGraphSummary      `json:"graph_summary"`
-	Limitations      []string                   `json:"limitations,omitempty"`
+	Schema          string                  `json:"schema"`
+	ExportedAt      time.Time               `json:"exported_at"`
+	ScannerVersion  string                  `json:"scanner_version"`
+	ScanID          string                  `json:"scan_id"`
+	OS              string                  `json:"os"` // linux (future: windows, darwin)
+	Architecture    string                  `json:"architecture"`
+	HostID          string                  `json:"host_id"`
+	Distribution    string                  `json:"distribution,omitempty"`
+	Kernel          string                  `json:"kernel,omitempty"`
+	Environment     string                  `json:"environment,omitempty"`
+	Profile         string                  `json:"profile"`
+	ScanComplete    bool                    `json:"scan_complete"`
+	PostureSummary  SecureObsPostureSummary `json:"posture_summary"`
+	Controls        []domain.ControlResult  `json:"controls,omitempty"`
+	Findings        []domain.Finding        `json:"findings,omitempty"`
+	Vulnerabilities []domain.Vulnerability  `json:"vulnerabilities,omitempty"`
+	Packages        []domain.Package        `json:"packages,omitempty"`
+	Coverage        []domain.Coverage       `json:"coverage,omitempty"`
+	GraphSummary    SecureObsGraphSummary   `json:"graph_summary"`
+	Limitations     []string                `json:"limitations,omitempty"`
 }
 
 // SecureObsPostureSummary separates observed posture, completeness, assurance,

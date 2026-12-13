@@ -54,16 +54,16 @@ func TestDeepWorkloadAdaptersIncludesAndRuntimeAttribution(t *testing.T) {
 	}
 
 	want := map[string]string{
-		"workload.nginx.present":                      "1",
-		"workload.nginx.legacy_tls":                   "1",
-		"workload.nginx.autoindex_on":                 "1",
-		"workload.postgresql.present":                 "1",
-		"workload.postgresql.host_trust_auth":         "1",
-		"workload.postgresql.ssl_off":                 "1",
-		"workload.gitlab_runner.privileged_or_sock":   "1",
-		"workload.prometheus.public_unauth":           "1",
-		"workload.github_runner.running_as_root":      "1",
-		"workload.libvirt.insecure_management":        "1",
+		"workload.nginx.present":                    "1",
+		"workload.nginx.legacy_tls":                 "1",
+		"workload.nginx.autoindex_on":               "1",
+		"workload.postgresql.present":               "1",
+		"workload.postgresql.host_trust_auth":       "1",
+		"workload.postgresql.ssl_off":               "1",
+		"workload.gitlab_runner.privileged_or_sock": "1",
+		"workload.prometheus.public_unauth":         "1",
+		"workload.github_runner.running_as_root":    "1",
+		"workload.libvirt.insecure_management":      "1",
 	}
 	for k, w := range want {
 		if got[k] != w {

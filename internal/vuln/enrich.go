@@ -11,12 +11,12 @@ import (
 
 // Explicit runtime vulnerability classification states (Section 41).
 const (
-	RuntimeInstalled              = "installed"
-	RuntimeObservedRunning        = "observed_running"
-	RuntimePotentiallyExposed     = "potentially_exposed"
-	RuntimeExposureUnknown        = "exposure_unknown"
-	RuntimeFixInstalledStale      = "fix_installed_runtime_stale"
-	RuntimeVerifiedRemediation    = "verified_remediation"
+	RuntimeInstalled           = "installed"
+	RuntimeObservedRunning     = "observed_running"
+	RuntimePotentiallyExposed  = "potentially_exposed"
+	RuntimeExposureUnknown     = "exposure_unknown"
+	RuntimeFixInstalledStale   = "fix_installed_runtime_stale"
+	RuntimeVerifiedRemediation = "verified_remediation"
 )
 
 // ThreatIntelCatalog holds optional offline-loaded CISA KEV and FIRST EPSS
@@ -264,13 +264,13 @@ func packageMatchesProcess(pkgLow, procName string) bool {
 		return true
 	}
 	aliases := map[string]string{
-		"sshd":     "openssh",
-		"postgres": "postgresql",
-		"mysqld":   "mysql",
-		"mariadbd": "mariadb",
-		"mongod":   "mongodb",
-		"apache2":  "apache",
-		"httpd":    "apache",
+		"sshd":         "openssh",
+		"postgres":     "postgresql",
+		"mysqld":       "mysql",
+		"mariadbd":     "mariadb",
+		"mongod":       "mongodb",
+		"apache2":      "apache",
+		"httpd":        "apache",
 		"redis-server": "redis",
 	}
 	if token, ok := aliases[procName]; ok && strings.Contains(pkgLow, token) {

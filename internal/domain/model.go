@@ -168,6 +168,7 @@ type Mount struct {
 	Source     string   `json:"source"`
 	Namespace  string   `json:"namespace"`
 }
+
 // ACLEntry stores one parsed POSIX.1e ACL entry collected from kernel xattrs.
 type ACLEntry struct {
 	Tag     string `json:"tag"`

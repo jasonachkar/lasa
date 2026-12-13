@@ -20,13 +20,13 @@ const (
 type TrustSource string
 
 const (
-	TrustCurrentObserved       TrustSource = "current_observed"
-	TrustLocalGenerated        TrustSource = "local_generated"
-	TrustUserApproved          TrustSource = "user_approved"
-	TrustIndependentReference  TrustSource = "independent_reference"
-	TrustPackageDeclared       TrustSource = "package_declared"
-	TrustAuthenticatedPackage  TrustSource = "authenticated_package"
-	TrustRuntimeIntegrity      TrustSource = "runtime_integrity"
+	TrustCurrentObserved      TrustSource = "current_observed"
+	TrustLocalGenerated       TrustSource = "local_generated"
+	TrustUserApproved         TrustSource = "user_approved"
+	TrustIndependentReference TrustSource = "independent_reference"
+	TrustPackageDeclared      TrustSource = "package_declared"
+	TrustAuthenticatedPackage TrustSource = "authenticated_package"
+	TrustRuntimeIntegrity     TrustSource = "runtime_integrity"
 )
 
 // Options configures a bounded inotify monitoring session.
@@ -44,15 +44,15 @@ type Options struct {
 // Event records one filesystem integrity event with rename correlation and
 // affected security-control reassessment targets.
 type Event struct {
-	Timestamp         time.Time `json:"timestamp"`
-	Path              string    `json:"path"`
-	Mask              uint32    `json:"mask"`
-	Actions           []string  `json:"actions"`
-	Cookie            uint32    `json:"cookie,omitempty"`
-	RenamedFrom       string    `json:"renamed_from,omitempty"`
-	CoalescedCount    int       `json:"coalesced_count,omitempty"`
-	ImpactedDomains   []string  `json:"impacted_domains,omitempty"`
-	ImpactedControls  []string  `json:"impacted_controls,omitempty"`
+	Timestamp        time.Time `json:"timestamp"`
+	Path             string    `json:"path"`
+	Mask             uint32    `json:"mask"`
+	Actions          []string  `json:"actions"`
+	Cookie           uint32    `json:"cookie,omitempty"`
+	RenamedFrom      string    `json:"renamed_from,omitempty"`
+	CoalescedCount   int       `json:"coalesced_count,omitempty"`
+	ImpactedDomains  []string  `json:"impacted_domains,omitempty"`
+	ImpactedControls []string  `json:"impacted_controls,omitempty"`
 }
 
 // HealthReport exposes honest monitoring health; a running process with gaps,
@@ -74,17 +74,17 @@ type HealthReport struct {
 
 // Summary captures the bounded monitoring window, events, health, and explicit gap/overflow state.
 type Summary struct {
-	Started          time.Time      `json:"started"`
-	Completed        time.Time      `json:"completed"`
-	WatchedPaths     []string       `json:"watched_paths"`
-	WatchErrors      []string       `json:"watch_errors,omitempty"`
-	Events           []Event        `json:"events"`
-	EventCapHit      bool           `json:"event_cap_hit"`
-	QueueOverflow    bool           `json:"queue_overflow"`
-	GapDetected      bool           `json:"gap_detected"`
-	GapReason        string         `json:"gap_reason,omitempty"`
-	DynamicDirsAdded int            `json:"dynamic_dirs_added,omitempty"`
-	InvalidatedWDs   int            `json:"invalidated_wds,omitempty"`
-	RootReplaced     bool           `json:"root_replaced,omitempty"`
-	Health           *HealthReport  `json:"health,omitempty"`
+	Started          time.Time     `json:"started"`
+	Completed        time.Time     `json:"completed"`
+	WatchedPaths     []string      `json:"watched_paths"`
+	WatchErrors      []string      `json:"watch_errors,omitempty"`
+	Events           []Event       `json:"events"`
+	EventCapHit      bool          `json:"event_cap_hit"`
+	QueueOverflow    bool          `json:"queue_overflow"`
+	GapDetected      bool          `json:"gap_detected"`
+	GapReason        string        `json:"gap_reason,omitempty"`
+	DynamicDirsAdded int           `json:"dynamic_dirs_added,omitempty"`
+	InvalidatedWDs   int           `json:"invalidated_wds,omitempty"`
+	RootReplaced     bool          `json:"root_replaced,omitempty"`
+	Health           *HealthReport `json:"health,omitempty"`
 }

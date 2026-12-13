@@ -14,26 +14,26 @@ const MaxPlanBytes = 2 << 20 // 2 MiB cap for untrusted remediation plans
 // ApplyOptions enforces explicit operator authorization, host binding,
 // plan freshness, and dry-run separation before any controlled mutation.
 type ApplyOptions struct {
-	HostID          string
-	ApprovedDigest  string // Must match Plan.PlanDigest when DryRun == false
-	DryRun          bool
-	RecoveryDir     string // Private directory (0700) for rollback bundles
-	MaxSnapshotAge  time.Duration
-	Now             func() time.Time
+	HostID         string
+	ApprovedDigest string // Must match Plan.PlanDigest when DryRun == false
+	DryRun         bool
+	RecoveryDir    string // Private directory (0700) for rollback bundles
+	MaxSnapshotAge time.Duration
+	Now            func() time.Time
 }
 
 // ExecutionRecord logs the auditable outcome of one controlled remediation step.
 type ExecutionRecord struct {
-	ActionID        string    `json:"action_id"`
-	Operation       string    `json:"operation"`
-	TargetResource  string    `json:"target_resource"`
-	DryRun          bool      `json:"dry_run"`
-	Status          string    `json:"status"` // dry_run_ok, applied_verified, rolled_back, skipped_recommendation_only, rejected
-	BeforeMode      string    `json:"before_mode,omitempty"`
-	AfterMode       string    `json:"after_mode,omitempty"`
-	RollbackBundle  string    `json:"rollback_bundle,omitempty"`
-	Timestamp       time.Time `json:"timestamp"`
-	Detail          string    `json:"detail"`
+	ActionID       string    `json:"action_id"`
+	Operation      string    `json:"operation"`
+	TargetResource string    `json:"target_resource"`
+	DryRun         bool      `json:"dry_run"`
+	Status         string    `json:"status"` // dry_run_ok, applied_verified, rolled_back, skipped_recommendation_only, rejected
+	BeforeMode     string    `json:"before_mode,omitempty"`
+	AfterMode      string    `json:"after_mode,omitempty"`
+	RollbackBundle string    `json:"rollback_bundle,omitempty"`
+	Timestamp      time.Time `json:"timestamp"`
+	Detail         string    `json:"detail"`
 }
 
 // RollbackBundle preserves private recovery metadata for reversible operations.

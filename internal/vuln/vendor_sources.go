@@ -148,11 +148,11 @@ func (UbuntuTrackerAdapter) Name() string   { return "ubuntu-security-tracker" }
 func (UbuntuTrackerAdapter) Distro() string { return "ubuntu" }
 
 var ubuntuCodenameToRelease = map[string]string{
-	"focal":   "20.04",
-	"jammy":   "22.04",
-	"noble":   "24.04",
+	"focal":    "20.04",
+	"jammy":    "22.04",
+	"noble":    "24.04",
 	"oracular": "24.10",
-	"plucky":  "25.04",
+	"plucky":   "25.04",
 }
 
 func (UbuntuTrackerAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
@@ -160,9 +160,9 @@ func (UbuntuTrackerAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		return nil, fmt.Errorf("ubuntu tracker payload exceeds %d byte cap", maxVendorFeedBytes)
 	}
 	var doc struct {
-		ID       string `json:"id"`
-		Title    string `json:"title"`
-		Priority string `json:"priority"`
+		ID       string   `json:"id"`
+		Title    string   `json:"title"`
+		Priority string   `json:"priority"`
 		CVEs     []string `json:"cves"`
 		Releases map[string]struct {
 			Sources map[string]struct {
@@ -247,9 +247,9 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		Vulnerabilities []struct {
 			CVE           string `json:"cve"`
 			ProductStatus struct {
-				Fixed             []string `json:"fixed"`
-				KnownAffected     []string `json:"known_affected"`
-				KnownNotAffected  []string `json:"known_not_affected"`
+				Fixed              []string `json:"fixed"`
+				KnownAffected      []string `json:"known_affected"`
+				KnownNotAffected   []string `json:"known_not_affected"`
 				UnderInvestigation []string `json:"under_investigation"`
 			} `json:"product_status"`
 		} `json:"vulnerabilities"`

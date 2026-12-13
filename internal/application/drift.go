@@ -30,16 +30,16 @@ type Drift struct {
 // ResourceDriftSummary records discrete infrastructure/security posture shifts
 // between two snapshots of the same host.
 type ResourceDriftSummary struct {
-	NewListeners         []string `json:"new_listeners,omitempty"`
-	RemovedListeners     []string `json:"removed_listeners,omitempty"`
-	AddedPackages        []string `json:"added_packages,omitempty"`
-	RemovedPackages      []string `json:"removed_packages,omitempty"`
-	ChangedPackages      []string `json:"changed_packages,omitempty"`
-	NewPrivilegedProcs   []string `json:"new_privileged_procs,omitempty"`
-	BaselineChangedFrom  string   `json:"baseline_changed_from,omitempty"`
-	BaselineChangedTo    string   `json:"baseline_changed_to,omitempty"`
-	AssuranceDowngraded  []string `json:"assurance_downgraded,omitempty"`
-	FirewallChanged      string   `json:"firewall_changed,omitempty"`
+	NewListeners        []string `json:"new_listeners,omitempty"`
+	RemovedListeners    []string `json:"removed_listeners,omitempty"`
+	AddedPackages       []string `json:"added_packages,omitempty"`
+	RemovedPackages     []string `json:"removed_packages,omitempty"`
+	ChangedPackages     []string `json:"changed_packages,omitempty"`
+	NewPrivilegedProcs  []string `json:"new_privileged_procs,omitempty"`
+	BaselineChangedFrom string   `json:"baseline_changed_from,omitempty"`
+	BaselineChangedTo   string   `json:"baseline_changed_to,omitempty"`
+	AssuranceDowngraded []string `json:"assurance_downgraded,omitempty"`
+	FirewallChanged     string   `json:"firewall_changed,omitempty"`
 }
 
 // ControlChange records one control transition between two snapshots.
