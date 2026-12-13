@@ -15,45 +15,189 @@ import (
 
 func remediateCommand() *cobra.Command {
 	var input, format, output string
+	runSim := func(c *cobra.Command, inPath, fmtName, outPath string) error {
+		if fmtName != "terminal" && fmtName != "json" {
+			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("use terminal or json"))
+		}
+		snap, err := readReport(c, inPath)
+		if err != nil {
+			return err
+		}
+		plan := remediation.Simulate(&snap)
+		if fmtName == "json" {
+			raw, merr := json.MarshalIndent(plan, "", "  ")
+			if merr != nil {
+				return merr
+			}
+			return write(c, raw, outPath)
+		}
+		items := make([]report.TerminalItem, 0, len(plan.Actions))
+		for _, a := range plan.Actions {
+			modeLabel := "recommendation-only"
+			if a.Executable {
+				modeLabel = "executable-low-risk"
+			}
+			cfSummary := ""
+			if a.Counterfactual != nil {
+				cfSummary = " · sim=" + a.Counterfactual.Outcome
+			}
+			detail := fmt.Sprintf("impact=%d · risk=%s · %s%s · %s", a.ImpactScore, a.RiskTier, modeLabel, cfSummary, a.RemediationGuidance)
+			items = append(items, report.TerminalItem{Status: "ACTION", Title: a.Title, Detail: detail})
+		}
+		if len(items) == 0 {
+			items = append(items, report.TerminalItem{Status: "PASS", Title: "No failed controls or unsuppressed findings require remediation."})
+		}
+		sec := []report.TerminalSection{{Title: "Prioritized counterfactual remediation actions", Items: items}}
+		b := report.RenderText("Remediation Impact Plan (read-only)", fmt.Sprintf("%d failed control(s) · %d finding(s) · digest=%s", plan.TotalFailures, plan.TotalFindings, plan.PlanDigest[:min(12, len(plan.PlanDigest))]), sec, terminalOptions(c))
+		return write(c, b, outPath)
+	}
+
 	c := &cobra.Command{
 		Use:     "remediate",
-		Short:   "Simulate counterfactual remediation impact from a saved report (read-only)",
-		Long:    "Analyze a saved LASA JSON report offline and rank non-mutating remediation actions by the number of failed controls, mandatory baseline blockers, and findings each action resolves. LASA never modifies the host.",
-		Example: "  lasa remediate --input scan.json\n  lasa remediate --input scan.json --format json",
+		Short:   "Simulate counterfactual remediation impact or run explicitly authorized low-risk remediation",
+		Long:    "Analyze a saved LASA JSON report offline to generate typed counterfactual remediation plans, verify post-remediation snapshots, or apply/rollback explicitly approved low-risk reversible operations. Ordinary scanning remains strictly read-only.",
+		Example: "  lasa remediate --input scan.json\n  lasa remediate plan --input scan.json --output plan.json\n  lasa remediate apply --plan plan.json --dry-run\n  lasa remediate verify --before old.json --after new.json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			if format != "terminal" && format != "json" {
-				return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("use terminal or json"))
+			if strings.TrimSpace(input) == "" {
+				return failure("CONFIG_INVALID", "validate", "--input", fmt.Errorf("specify --input or use a subcommand (plan, simulate, apply, verify, rollback)"))
 			}
-			snap, err := readReport(c, input)
-			if err != nil {
-				return err
-			}
-			plan := remediation.Simulate(&snap)
-			if format == "json" {
-				raw, merr := json.MarshalIndent(plan, "", "  ")
-				if merr != nil {
-					return merr
-				}
-				return write(c, raw, output)
-			}
-			items := make([]report.TerminalItem, 0, len(plan.Actions))
-			for _, a := range plan.Actions {
-				detail := fmt.Sprintf("impact=%d · mandatory=%d · blast=%s · restart=%t · %s", a.ImpactScore, a.MandatoryResolved, a.BlastRadius, a.RestartRequired, a.RemediationGuidance)
-				items = append(items, report.TerminalItem{Status: "ACTION", Title: a.Title, Detail: detail})
-			}
-			if len(items) == 0 {
-				items = append(items, report.TerminalItem{Status: "PASS", Title: "No failed controls or unsuppressed findings require remediation."})
-			}
-			sec := []report.TerminalSection{{Title: "Prioritized non-mutating remediation actions", Items: items}}
-			b := report.RenderText("Remediation Impact Plan (read-only)", fmt.Sprintf("%d failed control(s) · %d finding(s)", plan.TotalFailures, plan.TotalFindings), sec, terminalOptions(c))
-			return write(c, b, output)
+			return runSim(c, input, format, output)
 		},
 	}
 	c.Flags().StringVar(&input, "input", "", "saved JSON report, or - for standard input")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	c.Flags().StringVar(&output, "output", "", "private atomic destination")
-	_ = c.MarkFlagRequired("input")
+
+	// Subcommand: lasa remediate plan
+	var planIn, planOut string
+	planCmd := &cobra.Command{
+		Use:   "plan",
+		Short: "Generate a host-bound, digest-protected remediation plan JSON (read-only)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			return runSim(c, planIn, "json", planOut)
+		},
+	}
+	planCmd.Flags().StringVar(&planIn, "input", "", "saved JSON report")
+	planCmd.Flags().StringVar(&planOut, "output", "", "private atomic JSON destination")
+	_ = planCmd.MarkFlagRequired("input")
+
+	// Subcommand: lasa remediate simulate
+	var simIn, simFmt, simOut string
+	simCmd := &cobra.Command{
+		Use:   "simulate",
+		Short: "Run counterfactual remediation simulation over a saved report (read-only)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			return runSim(c, simIn, simFmt, simOut)
+		},
+	}
+	simCmd.Flags().StringVar(&simIn, "input", "", "saved JSON report")
+	simCmd.Flags().StringVar(&simFmt, "format", "terminal", "terminal or json")
+	simCmd.Flags().StringVar(&simOut, "output", "", "private atomic destination")
+	_ = simCmd.MarkFlagRequired("input")
+
+	// Subcommand: lasa remediate apply
+	var applyPlanPath, approveDigest, hostID, recoveryDir, applyOut string
+	var dryRun bool
+	applyCmd := &cobra.Command{
+		Use:   "apply",
+		Short: "Apply allowlisted low-risk reversible remediation actions from an approved plan",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			opts := remediation.ApplyOptions{
+				HostID:         hostID,
+				ApprovedDigest: approveDigest,
+				DryRun:         dryRun,
+				RecoveryDir:    recoveryDir,
+			}
+			plan, err := remediation.LoadAndValidatePlan(applyPlanPath, opts)
+			if err != nil {
+				return failure("REMEDIATION_REJECTED", "validate_plan", applyPlanPath, err)
+			}
+			recs, err := remediation.ApplyPlan(plan, opts)
+			raw, _ := json.MarshalIndent(recs, "", "  ")
+			if err != nil {
+				return failure("REMEDIATION_FAILED", "apply", applyPlanPath, err)
+			}
+			return write(c, raw, applyOut)
+		},
+	}
+	applyCmd.Flags().StringVar(&applyPlanPath, "plan", "", "path to lasa.remediation-plan/v1 JSON plan")
+	applyCmd.Flags().StringVar(&approveDigest, "approve-digest", "", "explicit SHA-256 plan digest approval required when --dry-run=false")
+	applyCmd.Flags().StringVar(&hostID, "host-id", "", "optional expected host ID override for strict host binding")
+	applyCmd.Flags().StringVar(&recoveryDir, "recovery-dir", "", "private directory for rollback bundles")
+	applyCmd.Flags().BoolVar(&dryRun, "dry-run", true, "verify preconditions without mutating host state (default true)")
+	applyCmd.Flags().StringVar(&applyOut, "output", "", "private atomic JSON destination")
+	_ = applyCmd.MarkFlagRequired("plan")
+
+	// Subcommand: lasa remediate verify
+	var beforePath, afterPath, controlID, verifyOut string
+	verifyCmd := &cobra.Command{
+		Use:   "verify",
+		Short: "Verify remediation outcomes between before and after snapshots (read-only)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			before, err := readReport(c, beforePath)
+			if err != nil {
+				return err
+			}
+			after, err := readReport(c, afterPath)
+			if err != nil {
+				return err
+			}
+			var results []remediation.VerificationResult
+			if controlID != "" {
+				results = append(results, remediation.Verify(&before, &after, remediation.Action{
+					ID: "VERIFY-" + controlID, ControlID: controlID, TargetResource: controlID,
+				}))
+			} else {
+				for _, cr := range before.ControlResults {
+					if cr.Status == "FAIL" {
+						results = append(results, remediation.Verify(&before, &after, remediation.Action{
+							ID: "VERIFY-" + cr.ID, ControlID: cr.ID, TargetResource: cr.ID,
+						}))
+					}
+				}
+			}
+			raw, merr := json.MarshalIndent(results, "", "  ")
+			if merr != nil {
+				return merr
+			}
+			return write(c, raw, verifyOut)
+		},
+	}
+	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
+	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
+	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID to verify")
+	verifyCmd.Flags().StringVar(&verifyOut, "output", "", "private atomic JSON destination")
+	_ = verifyCmd.MarkFlagRequired("before")
+	_ = verifyCmd.MarkFlagRequired("after")
+
+	// Subcommand: lasa remediate rollback
+	var bundlePath, rbOut string
+	rbCmd := &cobra.Command{
+		Use:   "rollback",
+		Short: "Restore an explicitly applied low-risk operation from its private rollback bundle",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			rec, err := remediation.Rollback(bundlePath)
+			if err != nil {
+				return failure("ROLLBACK_FAILED", "rollback", bundlePath, err)
+			}
+			raw, merr := json.MarshalIndent(rec, "", "  ")
+			if merr != nil {
+				return merr
+			}
+			return write(c, raw, rbOut)
+		},
+	}
+	rbCmd.Flags().StringVar(&bundlePath, "bundle", "", "path to lasa.remediation-rollback/v1 JSON bundle")
+	rbCmd.Flags().StringVar(&rbOut, "output", "", "private atomic JSON destination")
+	_ = rbCmd.MarkFlagRequired("bundle")
+
+	c.AddCommand(planCmd, simCmd, applyCmd, verifyCmd, rbCmd)
 	return c
 }
 

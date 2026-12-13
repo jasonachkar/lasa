@@ -19,13 +19,16 @@ func TestCounterfactualRemediationRanking(t *testing.T) {
 	}
 
 	plan := Simulate(snap)
-	if plan.TotalFailures != 3 || len(plan.Actions) != 2 {
-		t.Fatalf("unexpected plan summary: %+v", plan)
+	if plan.TotalFailures != 3 || len(plan.Actions) != 3 {
+		t.Fatalf("expected 3 resource-specific typed actions for 3 failed controls, got %+v", plan)
 	}
-	if plan.Actions[0].Domain != "ssh" || plan.Actions[0].MandatoryResolved != 2 {
-		t.Fatalf("expected ssh to rank first with 2 mandatory controls resolved, got %+v", plan.Actions[0])
+	if plan.Actions[0].ControlID != "LASA-SSH-001" || plan.Actions[0].MandatoryResolved != 1 {
+		t.Fatalf("expected critical mandatory LASA-SSH-001 to rank first, got %+v", plan.Actions[0])
 	}
-	if plan.Actions[0].BlastRadius != "medium" {
-		t.Fatalf("expected ssh blast radius=medium, got %s", plan.Actions[0].BlastRadius)
+	if !plan.Actions[0].RecommendationOnly || plan.Actions[0].Executable || plan.Actions[0].RiskTier != "high" {
+		t.Fatalf("expected SSH action to remain high-risk recommendation-only, got %+v", plan.Actions[0])
+	}
+	if plan.Actions[2].ControlID != "LASA-LOG-001" {
+		t.Fatalf("expected low non-mandatory LASA-LOG-001 to rank last, got %+v", plan.Actions[2])
 	}
 }
