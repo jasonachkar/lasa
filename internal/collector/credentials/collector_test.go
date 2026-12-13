@@ -2,7 +2,11 @@ package credentials
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,10 +17,22 @@ import (
 
 func TestZeroSecretLeakageAndUnsafePermDetection(t *testing.T) {
 	tmp := t.TempDir()
-	// Plant synthetic secret values inside permissive credential files and verify
-	// that LASA detects the unsafe permissions while NEVER leaking any secret bytes!
+	// Generate an ephemeral throwaway key at test runtime so no static PEM
+	// headers exist in source, and plant synthetic secret values inside
+	// permissive credential files to verify LASA detects unsafe permissions
+	// while NEVER leaking any secret bytes.
 	const syntheticSecret = "SYNTHETIC_DO_NOT_EXPORT_TOKEN_987654321"
-	const syntheticKey = "-----BEGIN PRIVATE KEY-----\nSYNTHETIC_KEY_MATERIAL\n-----END PRIVATE KEY-----\n"
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	syntheticKey := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
+	keyBodyLines := strings.Split(strings.TrimSpace(syntheticKey), "\n")
+	keyMarker := keyBodyLines[1]
 
 	mustWrite := func(rel, content string, perm os.FileMode) {
 		full := filepath.Join(tmp, filepath.FromSlash(rel))
@@ -45,7 +61,7 @@ func TestZeroSecretLeakageAndUnsafePermDetection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(rawJSON), syntheticSecret) || strings.Contains(string(rawJSON), "SYNTHETIC_KEY_MATERIAL") {
+	if strings.Contains(string(rawJSON), syntheticSecret) || strings.Contains(string(rawJSON), keyMarker) {
 		t.Fatalf("CRITICAL PRIVACY VIOLATION: secret content leaked into collector output!")
 	}
 

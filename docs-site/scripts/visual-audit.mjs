@@ -1,19 +1,19 @@
 import { chromium, firefox, webkit } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { inspectLayout } from './inspect-layout.mjs';
+import { resolveSafePath, safeMkdir, safeWriteFile } from './safe-fs.mjs';
 
 const [target = 'https://lasa.secureobs.com', destination] = process.argv.slice(2);
 if (!destination) throw Error('Usage: visual-audit.mjs ORIGIN OUTPUT_DIRECTORY');
 const origin = new URL(target).origin;
-const output = resolve(destination);
+const output = resolveSafePath(destination);
 const widths = (process.env.LASA_QA_WIDTHS || '320,375,390,430,768,1024,1280,1440,1920,2560').split(',').map(Number);
 const motions = (process.env.LASA_QA_MOTION || 'reduce,no-preference').split(',');
 const engines = new Map([['chromium', chromium], ['firefox', firefox], ['webkit', webkit]]);
 const browserNames = (process.env.LASA_QA_BROWSERS || 'chromium,firefox,webkit').split(',');
 const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
-await mkdir(output, { recursive: true });
+await safeMkdir(output);
 
 async function fetchSite(path) {
   const response = await fetch(origin + path, { signal: AbortSignal.timeout(15000) });
@@ -86,7 +86,7 @@ await Promise.all(browserNames.map(async name => {
         const { width, colorScheme, reducedMotion } = combo;
         const group = `${name}/${width}-${colorScheme}-${reducedMotion}`;
         const directory = join(output, group);
-        await mkdir(directory, { recursive: true });
+        await safeMkdir(directory, output);
         const context = await browser.newContext({ viewport: { width, height: 920 }, colorScheme, reducedMotion });
         const page = await context.newPage();
         const faults = [];
@@ -137,6 +137,6 @@ await Promise.all(browserNames.map(async name => {
   }
 }));
 const failed = results.filter(row => row.failures.length || row.violations?.length);
-await writeFile(join(output, 'audit.json'), JSON.stringify({ origin, version: version.version, routes: [...routes], errors, results }, null, 2) + '\n');
+await safeWriteFile(join(output, 'audit.json'), JSON.stringify({ origin, version: version.version, routes: [...routes], errors, results }, null, 2) + '\n', output);
 console.log(`Documentation audit: ${results.length} cases, ${failed.length} issues, ${errors.length} browser errors.`);
 if (errors.length || failed.length || results.length !== browserNames.length * combinations.length * routes.size) process.exitCode = 1;

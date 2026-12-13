@@ -1,20 +1,20 @@
 import { chromium } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readdir } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { resolveSafePath, safeMkdir, safeReaddir, safeWriteFile } from './safe-fs.mjs';
 
 const [folder] = process.argv.slice(2);
 if (!folder) throw Error('Usage: report-audit.mjs DIRECTORY_CONTAINING_REPORTS');
-const root = resolve(folder);
+const root = resolveSafePath(folder);
 const output = join(root, 'report-screenshots');
-await mkdir(output, { recursive: true });
+await safeMkdir(output, root);
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH });
 const results = [];
 const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 try {
-  const fixtures = (await readdir(join(root, 'reports'))).filter(name => name.endsWith('.html'));
+  const fixtures = (await safeReaddir(join(root, 'reports'), root)).filter(name => name.endsWith('.html'));
   assert(fixtures.length, 'Render HTML reports before running this audit');
   await Promise.all([320, 390, 768, 1440].flatMap(width => ['light', 'dark'].map(async colorScheme => {
     const ctx = await browser.newContext({ colorScheme, reducedMotion: 'reduce', viewport: { width, height: 940 } });
@@ -57,7 +57,7 @@ try {
     assert.deepEqual(network, []);
     await ctx.close();
   })));
-  await writeFile(join(output, 'audit.json'), JSON.stringify(results, null, 2));
+  await safeWriteFile(join(output, 'audit.json'), JSON.stringify(results, null, 2), root);
   const failures = results.filter(row => row.overflow > 0 || row.violations.length);
   console.log(`HTML report audit: ${results.length} rendered, ${failures.length} need attention, no external requests.`);
   if (failures.length) process.exitCode = 1;

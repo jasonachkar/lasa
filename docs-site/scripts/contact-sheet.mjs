@@ -1,13 +1,14 @@
 import { chromium } from '@playwright/test';
-import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, basename } from 'node:path';
+import { resolveSafePath, safeMkdir, safeReadFile } from './safe-fs.mjs';
 
 const [output, ...paths] = process.argv.slice(2);
 if (!output || !paths.length) throw Error('Usage: contact-sheet.mjs OUTPUT.png SCREENSHOT.png ...');
-await mkdir(dirname(output), { recursive: true });
+const safeOutput = resolveSafePath(output);
+await safeMkdir(dirname(safeOutput));
 const sources = await Promise.all(paths.map(async path => ({
   label: basename(path),
-  url: 'data:image/png;base64,' + (await readFile(path)).toString('base64'),
+  url: 'data:image/png;base64,' + (await safeReadFile(path)).toString('base64'),
 })));
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH });
 try {

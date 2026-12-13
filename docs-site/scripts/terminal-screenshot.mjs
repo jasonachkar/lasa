@@ -1,6 +1,6 @@
 import { chromium } from '@playwright/test';
-import { mkdir, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
+import { resolveSafePath, safeMkdir, safeReadFile } from './safe-fs.mjs';
 
 const [record, width, output, theme = 'dark', offset = '0'] = process.argv.slice(2);
 if (!record || !output) throw Error('Usage: terminal-screenshot.mjs RECORDING COLUMNS OUTPUT.png [light|dark] [SCROLL_OFFSET]');
@@ -26,7 +26,8 @@ const palette = {
   brightCyan: light ? '#126574' : '#72d9df',
 };
 const xterm = process.env.LASA_XTERM_DIR || resolve('.build/ui-tools/node_modules/@xterm/xterm');
-await mkdir(dirname(output), { recursive: true });
+const safeOutput = resolveSafePath(output);
+await safeMkdir(dirname(safeOutput));
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH });
 try {
   const page = await browser.newPage({ viewport: { width: Math.ceil(cols * 9.1 + 56), height: 780 } });
@@ -44,7 +45,7 @@ try {
     terminal.open(document.querySelector('#term'));
     await new Promise(resolve => terminal.write(capture, resolve));
     terminal.scrollToLine(offset);
-  }, { capture: await readFile(record, 'utf8'), cols, palette, offset: Number(offset) });
+  }, { capture: await safeReadFile(record, 'utf8'), cols, palette, offset: Number(offset) });
   await page.screenshot({ path: output, animations: 'disabled' });
 } finally {
   await browser.close();

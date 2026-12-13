@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,10 @@ class TempGitRepo:
         self._td.cleanup()
 
     def _git(self, *args: str) -> str:
-        return subprocess.check_output(["git", "-C", str(self.path), *args], text=True).strip()
+        git_bin = shutil.which("git")
+        if not git_bin:
+            raise RuntimeError("git executable not found on PATH")
+        return subprocess.check_output([git_bin, "-C", str(self.path), *args], text=True).strip()
 
     def write(self, rel: str, content: str) -> None:
         p = self.path / rel
