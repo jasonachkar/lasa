@@ -68,11 +68,13 @@ type ExecutionJournal struct {
 type RollbackBundle struct {
 	Schema         string    `json:"schema"` // lasa.remediation-rollback/v1
 	BundleDigest   string    `json:"bundle_digest,omitempty"`
+	JournalFile    string    `json:"journal_file,omitempty"` // basename of trusted ExecutionJournal in RecoveryDir
 	PlanDigest     string    `json:"plan_digest"`
 	HostID         string    `json:"host_id"`
-	BootID         string    `json:"boot_id,omitempty"`
-	MountNamespace string    `json:"mount_namespace,omitempty"`
+	BootID         string    `json:"boot_id"`
+	MountNamespace string    `json:"mount_namespace"`
 	ActionID       string    `json:"action_id"`
+	ControlID      string    `json:"control_id,omitempty"`
 	Operation      string    `json:"operation"`
 	TargetPath     string    `json:"target_path"`
 	Inode          uint64    `json:"inode"`
@@ -163,6 +165,22 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 	}
 	if p.HostID != opts.LocalHost.HostID {
 		return fmt.Errorf("remediation plan host_id mismatch: plan=%s local_host=%s (cross-host execution refused)", p.HostID, opts.LocalHost.HostID)
+	}
+	hasExecutable := false
+	for _, a := range p.Actions {
+		if a.Executable {
+			hasExecutable = true
+			break
+		}
+	}
+	// BootID and MountNamespace are MANDATORY (cannot be omitted) whenever any executable action is present!
+	if hasExecutable {
+		if strings.TrimSpace(p.BootID) == "" || strings.TrimSpace(opts.LocalHost.BootID) == "" {
+			return fmt.Errorf("executable remediation plan requires non-empty boot_id binding on both plan and local host")
+		}
+		if strings.TrimSpace(p.MountNamespace) == "" || strings.TrimSpace(opts.LocalHost.MountNamespace) == "" {
+			return fmt.Errorf("executable remediation plan requires non-empty mount_namespace binding on both plan and local host")
+		}
 	}
 	if p.BootID != "" && opts.LocalHost.BootID != "" && p.BootID != opts.LocalHost.BootID {
 		return fmt.Errorf("remediation plan boot_id mismatch: plan=%s local_boot=%s (host rebooted since scan)", p.BootID, opts.LocalHost.BootID)
@@ -269,6 +287,9 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			}
 			if a.ExpectedInode == 0 {
 				return fmt.Errorf("action %s missing expected_inode identity binding", a.ID)
+			}
+			if strings.TrimSpace(a.ControlID) == "" {
+				return fmt.Errorf("action %s missing control_id finding binding", a.ID)
 			}
 			if prev, dup := seenTargets[a.TargetResource]; dup {
 				return fmt.Errorf("conflicting executable actions %s and %s target the same resource %q", prev, a.ID, a.TargetResource)

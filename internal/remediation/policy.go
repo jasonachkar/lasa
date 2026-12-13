@@ -89,40 +89,32 @@ func ValidateTargetPathPolicy(pol TrustedOperationPolicy, a Action) error {
 	return ValidateModeTransition(a)
 }
 
-// ValidateModeTransition enforces strictly permission-reducing, non-SUID/SGID,
-// operationally safe mode transitions for low-risk chmod operations.
+// ValidateModeTransition enforces strictly narrow low-risk permission
+// transitions: ONLY removing excessive group/world write bits (0022).
+// Never adds bits, never alters SUID/SGID/sticky, and never removes read,
+// execute, search, or owner-write permissions.
 func ValidateModeTransition(a Action) error {
 	before := a.ExpectedBeforeMode
 	after := a.ProposedMode
 	if before == 0 || before > 0o7777 || after == 0 || after > 0o7777 {
 		return fmt.Errorf("action %s has invalid mode bounds (before=%04o after=%04o)", a.ID, before, after)
 	}
-	// Never touch SUID/SGID files automatically.
 	if before&0o6000 != 0 || after&0o6000 != 0 {
 		return fmt.Errorf("action %s involves SUID/SGID bits (before=%04o after=%04o); automated mutation prohibited", a.ID, before, after)
 	}
-	// Never alter sticky bit unexpectedly.
 	if (before & 0o1000) != (after & 0o1000) {
 		return fmt.Errorf("action %s alters sticky bit (before=%04o after=%04o); prohibited", a.ID, before, after)
 	}
-	// Strictly permission-reducing: NEVER add any permission bit!
 	if (after &^ before) != 0 {
-		return fmt.Errorf("action %s adds permission bits (%04o -> %04o); low-risk remediation may only reduce excessive write bits", a.ID, before, after)
+		return fmt.Errorf("action %s adds permission bits (%04o -> %04o); automated remediation may only remove group/world write bits", a.ID, before, after)
 	}
-	// Must actually change something.
-	if after == before {
+	removed := before &^ after
+	if removed == 0 {
 		return fmt.Errorf("action %s is a no-op mode transition (%04o)", a.ID, before)
 	}
-	// Never strip owner read/write or directory search bits unexpectedly.
-	if a.Operation == OpChmodDir && (after&0o500 != 0o500) {
-		return fmt.Errorf("action %s removes owner read/search bits on directory (%04o)", a.ID, after)
-	}
-	if a.Operation == OpChmodFile && (after&0o400 != 0o400) {
-		return fmt.Errorf("action %s removes owner read bit on file (%04o)", a.ID, after)
-	}
-	// Never strip group read bits automatically (prevents breaking service daemons reading group-owned configs).
-	if (before&0o040 != 0) && (after&0o040 == 0) {
-		return fmt.Errorf("action %s removes group read bit (%04o -> %04o) which may break legitimate service access; keep recommendation-only", a.ID, before, after)
+	// Strictly permit removing ONLY group-write (0020) and/or world-write (0002).
+	if removed&^0o022 != 0 {
+		return fmt.Errorf("action %s removes non-write bits (%04o -> %04o, removed=%04o); automated remediation may only strip group/world write bits (0022)", a.ID, before, after, removed)
 	}
 	return nil
 }

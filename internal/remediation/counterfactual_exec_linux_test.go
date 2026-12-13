@@ -187,6 +187,7 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 
 	validAct := Action{
 		ID:                 "REM-APP-1",
+		ControlID:          "LASA-FS-003",
 		Domain:             "filesystem",
 		TargetResource:     target,
 		ResourceType:       "file",
@@ -362,5 +363,69 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
 	}); err == nil {
 		t.Fatal("expected replayed rollback bundle to be rejected")
+	}
+
+	// 14. Fabricated rollback bundle with self-consistent SHA-256 but NO matching ExecutionJournal entry MUST be rejected!
+	fakeBundle := RollbackBundle{
+		Schema: "lasa.remediation-rollback/v1", JournalFile: "nonexistent-journal.json",
+		PlanDigest: plan.PlanDigest, HostID: host.HostID, BootID: host.BootID, MountNamespace: host.MountNamespace,
+		ActionID: "FAKE-1", ControlID: "LASA-FS-003", Operation: OpChmodFile, TargetPath: target,
+		Inode: st.Ino, Device: uint64(st.Dev), UID: st.Uid, GID: st.Gid,
+		OriginalMode: 0o666, AppliedMode: 0o644, State: "active", CreatedAt: now,
+	}
+	fakeBundle.BundleDigest, _ = fakeBundle.ComputeBundleDigest()
+	fakePath, err := saveSecureRollbackBundle(recoveryDir, fakeBundle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RollbackWithOptions(fakePath, RollbackOptions{
+		LocalHost: host, RecoveryDir: recoveryDir, Policy: pol,
+	}); err == nil {
+		t.Fatal("CRITICAL: fabricated unjournaled rollback bundle was NOT rejected!")
+	}
+
+	// 15. Executable plan missing BootID or MountNamespace MUST be rejected!
+	noBootPlan := plan
+	noBootPlan.BootID = ""
+	noBootPlan.PlanDigest, _ = noBootPlan.ComputeDigest()
+	if err := ValidatePlan(noBootPlan, ApplyOptions{LocalHost: host, DryRun: true, Policy: pol}); err == nil {
+		t.Fatal("executable plan missing boot_id must be rejected")
+	}
+
+	// 16. Narrow write-bit-only transition: removing read or execute bit (0755 -> 0750) MUST be rejected!
+	stripExec := validAct
+	stripExec.ExpectedBeforeMode = 0o755
+	stripExec.ProposedMode = 0o750
+	if err := ValidateModeTransition(stripExec); err == nil {
+		t.Fatal("removing non-write (read/exec) bits must be rejected by narrow write-bit-only policy")
+	}
+
+	// 17. Scoped ResourceID verification: identical path in different namespaces must NOT cross-match!
+	rid1 := domain.Hash("h-scope", "file", "mnt:[1]", "1:100", "/opt/app.conf")
+	rid2 := domain.Hash("h-scope", "file", "mnt:[2]", "2:200", "/opt/app.conf")
+	bSnap := &domain.Snapshot{
+		ScanID: "s1", Profile: "deep", Completed: now.Add(-time.Minute), Host: domain.Host{ID: "h-scope"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Status: domain.ControlFail,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: rid1, ResourceName: "/opt/app.conf", Status: domain.ControlFail},
+				{ResourceID: rid2, ResourceName: "/opt/app.conf", Status: domain.ControlFail},
+			},
+		}},
+	}
+	// Only rid2 passed; rid1 (our target) is still FAIL -> Verify MUST NOT claim VerifyPartiallyFixed!
+	aSnap := &domain.Snapshot{
+		ScanID: "s2", Profile: "deep", Completed: now, Host: domain.Host{ID: "h-scope"},
+		ControlResults: []domain.ControlResult{{
+			ID: "LASA-FS-004", Status: domain.ControlFail,
+			ResourceOutcomes: []domain.ResourceOutcome{
+				{ResourceID: rid1, ResourceName: "/opt/app.conf", Status: domain.ControlFail},
+				{ResourceID: rid2, ResourceName: "/opt/app.conf", Status: domain.ControlPass},
+			},
+		}},
+	}
+	vr := Verify(bSnap, aSnap, Action{ID: "A1", ControlID: "LASA-FS-004", TargetResource: "/opt/app.conf", TargetResourceID: rid1})
+	if vr.Status != VerifyStillFailing {
+		t.Fatalf("unrelated peer with same textual path in another namespace must NOT mark rid1 partially fixed, got %+v", vr)
 	}
 }

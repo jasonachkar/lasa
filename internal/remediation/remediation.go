@@ -109,6 +109,7 @@ type Action struct {
 	Domain               string                `json:"domain"`
 	Title                string                `json:"title"`
 	TargetResource       string                `json:"target_resource"`
+	TargetResourceID     string                `json:"target_resource_id,omitempty"`
 	TargetNamespace      string                `json:"target_namespace,omitempty"`
 	ResourceType         string                `json:"resource_type"` // file, directory, sysctl, config, service, firewall, ssh, pam, package, boot, storage, mac
 	Operation            string                `json:"operation"`     // chmod_file, chmod_dir, recommendation_only
@@ -227,6 +228,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				Domain:               "filesystem",
 				Title:                fmt.Sprintf("Remove group/world write bits on search directory %s (%04o -> %04o)", f.Path, mode, proposed),
 				TargetResource:       f.Path,
+				TargetResourceID:     domain.Hash(snap.Host.ID, "file", f.MountNamespace, fmt.Sprintf("%d:%d", f.Device, f.Inode), f.Path),
 				TargetNamespace:      f.MountNamespace,
 				ResourceType:         "directory",
 				Operation:            OpChmodDir,
@@ -271,6 +273,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 				Domain:               "filesystem",
 				Title:                fmt.Sprintf("Remove group/world write bits on sensitive file %s (%04o -> %04o)", f.Path, mode, proposed),
 				TargetResource:       f.Path,
+				TargetResourceID:     domain.Hash(snap.Host.ID, "file", f.MountNamespace, fmt.Sprintf("%d:%d", f.Device, f.Inode), f.Path),
 				TargetNamespace:      f.MountNamespace,
 				ResourceType:         "file",
 				Operation:            OpChmodFile,
@@ -613,11 +616,11 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 			res.Detail = fmt.Sprintf("control %s verified transition FAIL -> PASS on host %s", action.ControlID, after.Host.ID)
 			return res
 		}
-		// Check whether target resource itself transitioned FAIL -> PASS in ResourceOutcomes!
-		if bc.Status == domain.ControlFail && ac.Status == domain.ControlFail && action.TargetResource != "" {
-			if resourceTransitionedPass(bc.ResourceOutcomes, ac.ResourceOutcomes, action.TargetResource) {
+		// Check whether the exact scoped target resource transitioned FAIL -> PASS!
+		if bc.Status == domain.ControlFail && ac.Status == domain.ControlFail && action.TargetResourceID != "" {
+			if resourceTransitionedPass(bc.ResourceOutcomes, ac.ResourceOutcomes, action.TargetResourceID) {
 				res.Status = VerifyPartiallyFixed
-				res.Detail = fmt.Sprintf("target resource %s verified fixed, while control %s still fails on other resources", action.TargetResource, action.ControlID)
+				res.Detail = fmt.Sprintf("target resource %s (%s) verified fixed, while control %s still fails on other resources", action.TargetResource, action.TargetResourceID, action.ControlID)
 				return res
 			}
 		}
@@ -631,10 +634,15 @@ func Verify(before, after *domain.Snapshot, action Action) VerificationResult {
 	return res
 }
 
-func resourceTransitionedPass(before, after []domain.ResourceOutcome, target string) bool {
+// resourceTransitionedPass requires an EXACT scoped ResourceID match (never
+// loose textual ResourceName matching across namespaces/devices).
+func resourceTransitionedPass(before, after []domain.ResourceOutcome, targetResourceID string) bool {
+	if targetResourceID == "" {
+		return false
+	}
 	wasFail := false
 	for _, ro := range before {
-		if (ro.ResourceName == target || ro.ResourceID == target) && ro.Status == domain.ControlFail {
+		if ro.ResourceID == targetResourceID && ro.Status == domain.ControlFail {
 			wasFail = true
 			break
 		}
@@ -643,16 +651,16 @@ func resourceTransitionedPass(before, after []domain.ResourceOutcome, target str
 		return false
 	}
 	for _, ro := range after {
-		if (ro.ResourceName == target || ro.ResourceID == target) && ro.Status == domain.ControlPass {
+		if ro.ResourceID == targetResourceID && ro.Status == domain.ControlPass {
 			return true
 		}
 	}
 	return false
 }
 
-// applyResourceTransition mutates ONLY the specific target resource in the
-// cloned snapshot and genuinely recomputes derived observations from the
-// remaining resources (never overwriting an aggregate count blindly to zero!).
+// applyResourceTransition mutates ONLY the exact scoped target resource in the
+// cloned snapshot (matching Path, MountNamespace, Device, and Inode when set)
+// and genuinely recomputes derived observations from remaining resources.
 func applyResourceTransition(snap *domain.Snapshot, act Action) (applied bool, remainingInsecure int) {
 	if act.Operation == OpChmodFile || act.Operation == OpChmodDir || (act.ResourceType == "file" || act.ResourceType == "directory") && act.ProposedMode != 0 {
 		for i := range snap.Files {
@@ -660,10 +668,13 @@ func applyResourceTransition(snap *domain.Snapshot, act Action) (applied bool, r
 			if f.Path != act.TargetResource {
 				continue
 			}
-			if act.TargetNamespace != "" && f.MountNamespace != "" && f.MountNamespace != act.TargetNamespace {
+			if act.TargetNamespace != "" && f.MountNamespace != act.TargetNamespace {
 				continue
 			}
-			if act.ExpectedInode != 0 && f.Inode != 0 && f.Inode != act.ExpectedInode {
+			if act.ExpectedInode != 0 && f.Inode != act.ExpectedInode {
+				continue
+			}
+			if act.ExpectedDevice != 0 && f.Device != act.ExpectedDevice {
 				continue
 			}
 			f.Mode = (f.Mode &^ 0o7777) | (act.ProposedMode & 0o7777)

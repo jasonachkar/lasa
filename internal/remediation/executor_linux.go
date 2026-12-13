@@ -20,7 +20,6 @@ import (
 )
 
 // Supported filesystem magic numbers for low-risk permission remediation.
-// Rejects procfs, sysfs, NFS, CIFS, VFAT, FUSE, and unknown pseudo-filesystems.
 var allowedFSMagic = map[int64]bool{
 	0xef53:     true, // EXT2/3/4
 	0x58465342: true, // XFS
@@ -29,9 +28,10 @@ var allowedFSMagic = map[int64]bool{
 	0x794c7630: true, // OVERLAYFS (container rootfs)
 }
 
-// ComputeBundleDigest computes a deterministic SHA-256 digest over a RollbackBundle
-// (excluding BundleDigest, State, and RolledBackAt so immutable identity fields
-// remain tamper-evident across the rollback lifecycle).
+// ComputeBundleDigest computes a deterministic SHA-256 digest over immutable
+// RollbackBundle fields. Note: an unkeyed digest detects accidental corruption
+// only; provenance authentication is enforced via binding to the trusted
+// ExecutionJournal inside the caller-owned 0700 RecoveryDir.
 func (b RollbackBundle) ComputeBundleDigest() (string, error) {
 	c := b
 	c.BundleDigest = ""
@@ -45,15 +45,115 @@ func (b RollbackBundle) ComputeBundleDigest() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// acquireRecoveryLock obtains an exclusive non-blocking flock inside the
+// already-verified 0700 recovery directory to prevent concurrent apply/rollback races.
+func acquireRecoveryLock(recoveryDir string) (*os.File, error) {
+	lockPath := filepath.Join(recoveryDir, ".lasa-remediation.lock")
+	fd, err := unix.Open(lockPath, unix.O_CREAT|unix.O_RDWR|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open recovery lock: %w", err)
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = unix.Close(fd)
+		return nil, fmt.Errorf("recovery directory is locked by another remediation or rollback operation: %w", err)
+	}
+	return os.NewFile(uintptr(fd), lockPath), nil
+}
+
+// validatedTarget holds a pinned O_PATH descriptor and verified stat metadata
+// produced by the shared privileged resource-validation boundary used by BOTH
+// ApplyPlan and RollbackWithOptions.
+type validatedTarget struct {
+	pinned *os.File
+	st     unix.Stat_t
+}
+
+func (v *validatedTarget) Close() {
+	if v != nil && v.pinned != nil {
+		_ = v.pinned.Close()
+	}
+}
+
+// validatePrivilegedTarget is the SINGLE shared security boundary enforced for
+// BOTH apply and rollback operations:
+//   1. Independently trusted target path & write-bit-only transition policy
+//   2. Full-path openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)
+//   3. File type, fstatfs (non-RO + allowed FS magic), inode, device, UID, mode checks
+//   4. POSIX access ACL & security.capability absence checks (never silently clobbers ACL_MASK)
+func validatePrivilegedTarget(pol TrustedOperationPolicy, policyAction Action, expectedMode uint32, checkUID bool, expectedUID uint32) (*validatedTarget, error) {
+	if err := ValidateTargetPathPolicy(pol, policyAction); err != nil {
+		return nil, err
+	}
+	pinned, err := openPinnedTarget(pol, policyAction.TargetResource)
+	if err != nil {
+		return nil, fmt.Errorf("openat2 full-path resolution failed: %w", err)
+	}
+	vt := &validatedTarget{pinned: pinned}
+	if err := unix.Fstat(int(pinned.Fd()), &vt.st); err != nil {
+		vt.Close()
+		return nil, fmt.Errorf("fstat on pinned descriptor failed: %w", err)
+	}
+	fileType := vt.st.Mode & unix.S_IFMT
+	if policyAction.Operation == OpChmodFile && fileType != unix.S_IFREG {
+		vt.Close()
+		return nil, fmt.Errorf("target is not a regular file (special files/devices/sockets/symlinks rejected)")
+	}
+	if policyAction.Operation == OpChmodDir && fileType != unix.S_IFDIR {
+		vt.Close()
+		return nil, fmt.Errorf("target is not a directory")
+	}
+
+	var sfs unix.Statfs_t
+	if err := unix.Fstatfs(int(pinned.Fd()), &sfs); err != nil {
+		vt.Close()
+		return nil, fmt.Errorf("fstatfs failed: %w", err)
+	}
+	if sfs.Flags&unix.ST_RDONLY != 0 {
+		vt.Close()
+		return nil, fmt.Errorf("target resides on a read-only mount")
+	}
+	if !allowedFSMagic[int64(sfs.Type)] {
+		vt.Close()
+		return nil, fmt.Errorf("unsupported filesystem magic 0x%x for automated permission remediation", int64(sfs.Type))
+	}
+
+	if vt.st.Ino != policyAction.ExpectedInode || (policyAction.ExpectedDevice != 0 && uint64(vt.st.Dev) != policyAction.ExpectedDevice) {
+		vt.Close()
+		return nil, fmt.Errorf("resource replacement detected (expected ino=%d dev=%d, actual ino=%d dev=%d)", policyAction.ExpectedInode, policyAction.ExpectedDevice, vt.st.Ino, uint64(vt.st.Dev))
+	}
+	if checkUID && vt.st.Uid != expectedUID {
+		vt.Close()
+		return nil, fmt.Errorf("resource ownership changed (expected uid=%d, actual uid=%d)", expectedUID, vt.st.Uid)
+	}
+	curMode := vt.st.Mode & 0o7777
+	if expectedMode != 0 && curMode != expectedMode {
+		vt.Close()
+		return nil, fmt.Errorf("mode drift detected (expected %04o, actual %04o)", expectedMode, curMode)
+	}
+
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", pinned.Fd())
+	xbuf := make([]byte, 4096)
+	if n, xe := unix.Getxattr(fdPath, "system.posix_acl_access", xbuf); xe == nil && n > 0 {
+		vt.Close()
+		return nil, fmt.Errorf("target carries extended POSIX access ACLs; chmod would overwrite ACL_MASK (refusing automated mutation)")
+	} else if xe != nil && !errors.Is(xe, unix.ENODATA) && !errors.Is(xe, unix.EOPNOTSUPP) {
+		vt.Close()
+		return nil, fmt.Errorf("cannot verify POSIX ACL absence before chmod: %w", xe)
+	}
+	if n, xe := unix.Getxattr(fdPath, "security.capability", xbuf); xe == nil && n > 0 {
+		vt.Close()
+		return nil, fmt.Errorf("target carries Linux file capabilities (security.capability); refusing automated mutation")
+	} else if xe != nil && !errors.Is(xe, unix.ENODATA) && !errors.Is(xe, unix.EOPNOTSUPP) {
+		vt.Close()
+		return nil, fmt.Errorf("cannot verify security.capability absence before chmod: %w", xe)
+	}
+	return vt, nil
+}
+
 // ApplyPlan executes ONLY allowlisted, reversible, openat2-resolved low-risk
-// operations from a validated, locally host-bound, explicitly approved Plan.
-// Persists a durable per-action ExecutionJournal so partial execution results
-// are preserved even when a subsequent action fails.
-//
-// NOTE: Uses openat2 (RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_MAGICLINKS)
-// and descriptor-based fchmod, reducing symlink/ancestor races; a concurrent
-// privileged root actor modifying metadata between check and fchmod remains a
-// documented kernel race (never advertised as "zero TOCTOU").
+// group/world write-bit removals from a validated, locally host-bound,
+// explicitly approved Plan, with durable error-checked journaling and flock
+// concurrency protection.
 func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 	if opts.LocalHost == nil {
 		local, err := ResolveLocalHostIdentity()
@@ -71,6 +171,8 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 	}
 
 	var recoveryState *storage.State
+	var lockFile *os.File
+	journalName := ""
 	if !opts.DryRun {
 		if strings.TrimSpace(opts.RecoveryDir) == "" {
 			return nil, fmt.Errorf("trusted --recovery-dir (owned by caller, mode 0700) is required for non-dry-run remediation")
@@ -81,6 +183,20 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		}
 		defer func() { _ = st.Close() }()
 		recoveryState = st
+
+		lf, err := acquireRecoveryLock(opts.RecoveryDir)
+		if err != nil {
+			return nil, err
+		}
+		defer func() { _ = unix.Flock(int(lf.Fd()), unix.LOCK_UN); _ = lf.Close() }()
+		lockFile = lf
+		_ = lockFile
+
+		tok, err := randomHex(12)
+		if err != nil {
+			return nil, err
+		}
+		journalName = "journal-" + tok + ".json"
 	}
 
 	journal := ExecutionJournal{
@@ -91,28 +207,28 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		DryRun:     opts.DryRun,
 		StartedAt:  nowFn().UTC(),
 	}
-	journalName := ""
-	if recoveryState != nil {
-		tok, err := randomHex(12)
-		if err != nil {
-			return nil, err
-		}
-		journalName = "journal-" + tok + ".json"
-	}
-	flushJournal := func() string {
+
+	flushJournal := func() (string, error) {
 		if recoveryState == nil || journalName == "" {
-			return ""
+			return "", nil
 		}
 		journal.UpdatedAt = nowFn().UTC()
 		raw, err := json.MarshalIndent(journal, "", "  ")
 		if err != nil {
-			return ""
+			return "", err
 		}
 		dest := filepath.Join(opts.RecoveryDir, journalName)
 		if err := storage.Atomic(dest, raw); err != nil {
-			return ""
+			return "", fmt.Errorf("durable journal persistence failed: %w", err)
 		}
-		return dest
+		return dest, nil
+	}
+
+	// Pre-mutation journal write MUST succeed before any host modification!
+	if !opts.DryRun {
+		if _, err := flushJournal(); err != nil {
+			return nil, err
+		}
 	}
 
 	var records []ExecutionRecord
@@ -134,19 +250,30 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 			journal.Records = records
 			continue
 		}
-		rec, err := applyOpenat2Chmod(p, a, opts, now)
-		if jp := flushJournal(); jp != "" {
-			rec.JournalPath = jp
-		}
+		rec, err := applyOpenat2Chmod(p, a, opts, journalName, now)
 		records = append(records, rec)
 		journal.Records = records
 		if err != nil {
 			journal.PartialError = err.Error()
-			_ = flushJournal()
+			if jp, jerr := flushJournal(); jerr != nil {
+				records[len(records)-1].Detail += "; journal persist error: " + jerr.Error()
+			} else if jp != "" {
+				records[len(records)-1].JournalPath = jp
+			}
 			firstErr = err
 			break
 		}
-		_ = flushJournal()
+		jp, jerr := flushJournal()
+		if jerr != nil {
+			records[len(records)-1].State = "recovery_required"
+			records[len(records)-1].Status = "recovery_required"
+			records[len(records)-1].Detail += "; post-mutation journal persistence failed: " + jerr.Error()
+			firstErr = fmt.Errorf("action %s succeeded on disk but durable journal persistence failed: %w", a.ID, jerr)
+			break
+		}
+		if jp != "" {
+			records[len(records)-1].JournalPath = jp
+		}
 	}
 	return records, firstErr
 }
@@ -162,12 +289,10 @@ func openPinnedTarget(pol TrustedOperationPolicy, target string) (*os.File, erro
 	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
 		return nil, fmt.Errorf("target %q is not beneath authorized root %q", target, cleanRoot)
 	}
-	// openat2 with RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS
-	// validates every ancestor component, not only the final path component.
 	return linux.Open(cleanRoot, rel, unix.O_PATH)
 }
 
-func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (ExecutionRecord, error) {
+func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, journalName string, now time.Time) (ExecutionRecord, error) {
 	rec := ExecutionRecord{
 		ActionID:       a.ID,
 		Operation:      a.Operation,
@@ -177,113 +302,19 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 		Timestamp:      now,
 	}
 
-	// Step 1: Pin target via openat2(O_PATH) across the full ancestor chain
-	// BEFORE opening for I/O (avoids blocking on FIFOs/device nodes).
-	pinned, err := openPinnedTarget(opts.Policy, a.TargetResource)
+	vt, err := validatePrivilegedTarget(opts.Policy, a, a.ExpectedBeforeMode, false, 0)
 	if err != nil {
 		rec.State = "mutation_failed"
 		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("openat2 full-path resolution failed: %v", err)
+		rec.Detail = err.Error()
 		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
 	}
-	defer func() { _ = pinned.Close() }()
+	defer vt.Close()
 
-	var st unix.Stat_t
-	if err := unix.Fstat(int(pinned.Fd()), &st); err != nil {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("fstat on pinned descriptor failed: %v", err)
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-
-	// Step 2: Validate exact file type, filesystem type, read-only mount, inode, device, and mode.
-	fileType := st.Mode & unix.S_IFMT
-	if a.Operation == OpChmodFile && fileType != unix.S_IFREG {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = "target is not a regular file (special files/devices/sockets/symlinks rejected)"
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	if a.Operation == OpChmodDir && fileType != unix.S_IFDIR {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = "target is not a directory"
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-
-	var sfs unix.Statfs_t
-	if err := unix.Fstatfs(int(pinned.Fd()), &sfs); err != nil {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("fstatfs failed: %v", err)
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	if sfs.Flags&unix.ST_RDONLY != 0 {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = "target resides on a read-only mount"
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	if !allowedFSMagic[int64(sfs.Type)] {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("unsupported filesystem magic 0x%x for automated permission remediation", int64(sfs.Type))
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-
-	if st.Ino != a.ExpectedInode || (a.ExpectedDevice != 0 && uint64(st.Dev) != a.ExpectedDevice) {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("resource replacement detected (expected ino=%d dev=%d, actual ino=%d dev=%d)", a.ExpectedInode, a.ExpectedDevice, st.Ino, uint64(st.Dev))
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	curMode := st.Mode & 0o7777
+	curMode := vt.st.Mode & 0o7777
 	rec.BeforeMode = fmt.Sprintf("%04o", curMode)
-	if curMode != a.ExpectedBeforeMode {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("before-state drift detected (expected mode %04o, actual %04o)", a.ExpectedBeforeMode, curMode)
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-
-	// Step 3: Inspect extended POSIX ACLs and file capabilities via our pinned
-	// proc-fd reference. Because POSIX chmod overwrites ACL_MASK and alters
-	// effective ACL permissions in ways numeric mode restoration alone cannot
-	// reverse, refuse execution when extended ACLs or file capabilities exist.
-	fdPath := fmt.Sprintf("/proc/self/fd/%d", pinned.Fd())
-	xbuf := make([]byte, 4096)
-	hasACL := false
-	if n, xe := unix.Getxattr(fdPath, "system.posix_acl_access", xbuf); xe == nil && n > 0 {
-		hasACL = true
-	} else if xe != nil && !errors.Is(xe, unix.ENODATA) && !errors.Is(xe, unix.EOPNOTSUPP) {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("cannot verify POSIX ACL absence before chmod: %v", xe)
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	if hasACL {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = "target carries extended POSIX access ACLs; chmod would overwrite ACL_MASK (refusing automated mutation)"
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	hasCaps := false
-	if n, xe := unix.Getxattr(fdPath, "security.capability", xbuf); xe == nil && n > 0 {
-		hasCaps = true
-	} else if xe != nil && !errors.Is(xe, unix.ENODATA) && !errors.Is(xe, unix.EOPNOTSUPP) {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = fmt.Sprintf("cannot verify security.capability absence before chmod: %v", xe)
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-	if hasCaps {
-		rec.State = "mutation_failed"
-		rec.Status = "rejected"
-		rec.Detail = "target carries Linux file capabilities (security.capability); refusing automated mutation"
-		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
-	}
-
 	rec.State = "preconditions_verified"
+
 	if opts.DryRun {
 		rec.Status = "dry_run_ok"
 		rec.AfterMode = fmt.Sprintf("%04o", a.ProposedMode)
@@ -291,8 +322,7 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 		return rec, nil
 	}
 
-	// Step 4: Re-open concrete descriptor from pinned O_PATH via /proc/self/fd
-	// for fchmod, and verify inode/device still match.
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", vt.pinned.Fd())
 	openFlags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK
 	if a.Operation == OpChmodDir {
 		openFlags |= unix.O_DIRECTORY
@@ -306,29 +336,28 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 	}
 	defer func() { _ = unix.Close(targetFD) }()
 	var st2 unix.Stat_t
-	if err := unix.Fstat(targetFD, &st2); err != nil || st2.Ino != st.Ino || st2.Dev != st.Dev {
+	if err := unix.Fstat(targetFD, &st2); err != nil || st2.Ino != vt.st.Ino || st2.Dev != vt.st.Dev {
 		rec.State = "mutation_failed"
 		rec.Status = "rejected"
 		rec.Detail = "descriptor identity changed during reopen"
 		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
 	}
 
-	// Step 5: Persist tamper-evident private rollback bundle using a random
-	// filename (never incorporating untrusted Action.ID) inside the verified
-	// 0700 recovery directory BEFORE mutating the target.
 	bundle := RollbackBundle{
 		Schema:         "lasa.remediation-rollback/v1",
+		JournalFile:    journalName,
 		PlanDigest:     p.PlanDigest,
 		HostID:         opts.LocalHost.HostID,
 		BootID:         opts.LocalHost.BootID,
 		MountNamespace: opts.LocalHost.MountNamespace,
 		ActionID:       a.ID,
+		ControlID:      a.ControlID,
 		Operation:      a.Operation,
 		TargetPath:     a.TargetResource,
-		Inode:          st.Ino,
-		Device:         uint64(st.Dev),
-		UID:            st.Uid,
-		GID:            st.Gid,
+		Inode:          vt.st.Ino,
+		Device:         uint64(vt.st.Dev),
+		UID:            vt.st.Uid,
+		GID:            vt.st.Gid,
 		OriginalMode:   curMode,
 		AppliedMode:    a.ProposedMode,
 		HasExtendedACL: false,
@@ -354,7 +383,6 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 	rec.RollbackBundle = bundlePath
 	rec.State = "recovery_persisted"
 
-	// Step 6: Apply bounded permission change on the pinned descriptor.
 	rec.State = "mutation_attempted"
 	if err := unix.Fchmod(targetFD, a.ProposedMode); err != nil {
 		rec.State = "mutation_failed"
@@ -363,7 +391,6 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
 	}
 
-	// Step 7: Post-mutation verification on the pinned descriptor; roll back on mismatch.
 	var post unix.Stat_t
 	if err := unix.Fstat(targetFD, &post); err != nil || (post.Mode&0o7777) != a.ProposedMode {
 		rec.State = "rollback_attempted"
@@ -393,26 +420,56 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, now time.Time) (Exec
 	return rec, nil
 }
 
-// RollbackOptions governs explicitly authorized, host-bound rollback execution.
+// RollbackOptions governs explicitly authorized, locally host-bound,
+// journal-authenticated rollback execution.
 type RollbackOptions struct {
 	LocalHost   *HostBinding
-	RecoveryDir string                 // Trusted 0700 recovery directory that MUST contain the bundle
-	Policy      TrustedOperationPolicy // Independently trusted target root
+	RecoveryDir string                 // Trusted 0700 recovery directory containing both bundle and journal
+	Policy      TrustedOperationPolicy // Independently trusted target policy
 	Force       bool                   // Explicit opt-in only if intervening admin drift occurred (default false)
 	Now         func() time.Time
 }
 
-// Rollback restores a previously applied low-risk operation from a verified
-// RollbackBundle inside a trusted 0700 recovery directory after enforcing local
-// host identity, bundle digest integrity, replay protection, openat2 path
-// resolution, inode/device/applied-mode checks, and post-rollback verification.
+// Rollback executes RollbackWithOptions using the bundle's parent directory as RecoveryDir.
 func Rollback(bundlePath string) (ExecutionRecord, error) {
 	return RollbackWithOptions(bundlePath, RollbackOptions{
 		RecoveryDir: filepath.Dir(bundlePath),
 	})
 }
 
-// RollbackWithOptions executes hardened rollback with explicit options.
+// verifyJournalProvenance verifies that bundlePath is backed by a matching
+// mutation_verified ExecutionJournal entry inside the same trusted 0700 RecoveryDir
+// (preventing arbitrary/copied/fabricated JSON bundles from authorizing rollback).
+func verifyJournalProvenance(absRecovery, absBundle string, b RollbackBundle) error {
+	if strings.TrimSpace(b.JournalFile) == "" || strings.ContainsAny(b.JournalFile, `/\`) || b.JournalFile == "." || b.JournalFile == ".." {
+		return fmt.Errorf("rollback bundle missing valid trusted journal_file provenance reference")
+	}
+	jPath := filepath.Join(absRecovery, b.JournalFile)
+	jRaw, err := ReadBoundedFile(jPath, 2<<20)
+	if err != nil {
+		return fmt.Errorf("trusted execution journal %q unavailable (refusing unverified rollback bundle): %w", b.JournalFile, err)
+	}
+	var j ExecutionJournal
+	if err := StrictDecodeJSON(jRaw, &j); err != nil {
+		return fmt.Errorf("decode execution journal: %w", err)
+	}
+	if j.Schema != "lasa.remediation-journal/v1" || j.DryRun {
+		return fmt.Errorf("execution journal is invalid or dry-run")
+	}
+	if j.HostID != b.HostID || j.BootID != b.BootID || j.PlanDigest != b.PlanDigest {
+		return fmt.Errorf("execution journal host/boot/plan binding does not match rollback bundle")
+	}
+	for _, r := range j.Records {
+		if r.ActionID == b.ActionID && r.TargetResource == b.TargetPath && r.State == "mutation_verified" && filepath.Clean(r.RollbackBundle) == filepath.Clean(absBundle) {
+			return nil
+		}
+	}
+	return fmt.Errorf("no matching mutation_verified journal entry found for rollback bundle %q (fabricated or copied bundle rejected)", filepath.Base(absBundle))
+}
+
+// RollbackWithOptions enforces the exact same trusted security boundary as
+// ApplyPlan plus mandatory execution-journal provenance verification, flock
+// concurrency protection, and strict persistence error reporting.
 func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionRecord, error) {
 	if opts.LocalHost == nil {
 		local, err := ResolveLocalHostIdentity()
@@ -429,6 +486,12 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		return ExecutionRecord{}, fmt.Errorf("trusted recovery directory check failed: %w", err)
 	}
 	defer func() { _ = stDir.Close() }()
+
+	lockFile, err := acquireRecoveryLock(opts.RecoveryDir)
+	if err != nil {
+		return ExecutionRecord{}, err
+	}
+	defer func() { _ = unix.Flock(int(lockFile.Fd()), unix.LOCK_UN); _ = lockFile.Close() }()
 
 	absRecovery, err := filepath.Abs(opts.RecoveryDir)
 	if err != nil {
@@ -462,35 +525,51 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	if b.Operation != OpChmodFile && b.Operation != OpChmodDir {
 		return ExecutionRecord{}, fmt.Errorf("rollback bundle uses unsupported operation %q", b.Operation)
 	}
+	// Mandatory local HostID, BootID, and MountNamespace verification (cannot be omitted!).
 	if b.HostID == "" || b.HostID != opts.LocalHost.HostID {
 		return ExecutionRecord{}, fmt.Errorf("rollback host_id mismatch: bundle=%s local=%s", b.HostID, opts.LocalHost.HostID)
 	}
-	if b.MountNamespace != "" && opts.LocalHost.MountNamespace != "" && b.MountNamespace != opts.LocalHost.MountNamespace {
-		return ExecutionRecord{}, fmt.Errorf("rollback mount namespace mismatch: bundle=%s local=%s", b.MountNamespace, opts.LocalHost.MountNamespace)
+	if b.BootID == "" || opts.LocalHost.BootID == "" || b.BootID != opts.LocalHost.BootID {
+		return ExecutionRecord{}, fmt.Errorf("rollback boot_id missing or mismatch: bundle=%q local=%q", b.BootID, opts.LocalHost.BootID)
+	}
+	if b.MountNamespace == "" || opts.LocalHost.MountNamespace == "" || b.MountNamespace != opts.LocalHost.MountNamespace {
+		return ExecutionRecord{}, fmt.Errorf("rollback mount namespace missing or mismatch: bundle=%q local=%q", b.MountNamespace, opts.LocalHost.MountNamespace)
 	}
 	wantDigest, err := b.ComputeBundleDigest()
 	if err != nil || !strings.EqualFold(wantDigest, b.BundleDigest) {
 		return ExecutionRecord{}, fmt.Errorf("rollback bundle digest mismatch (tampered recovery artifact)")
 	}
-
-	pinned, err := openPinnedTarget(opts.Policy, b.TargetPath)
-	if err != nil {
-		return ExecutionRecord{}, fmt.Errorf("rollback openat2 %s: %w", b.TargetPath, err)
-	}
-	defer func() { _ = pinned.Close() }()
-	var st unix.Stat_t
-	if err := unix.Fstat(int(pinned.Fd()), &st); err != nil {
+	// Verify trusted local execution journal provenance!
+	if err := verifyJournalProvenance(absRecovery, absBundle, b); err != nil {
 		return ExecutionRecord{}, err
 	}
-	if st.Ino != b.Inode || uint64(st.Dev) != b.Device {
-		return ExecutionRecord{}, fmt.Errorf("rollback refused: target %s inode/device changed", b.TargetPath)
-	}
-	curMode := st.Mode & 0o7777
-	if curMode != b.AppliedMode && !opts.Force {
-		return ExecutionRecord{}, fmt.Errorf("rollback refused: intervening change detected on %s (expected applied mode %04o, actual %04o)", b.TargetPath, b.AppliedMode, curMode)
-	}
 
-	fdPath := fmt.Sprintf("/proc/self/fd/%d", pinned.Fd())
+	// Enforce the EXACT SAME shared privileged target validation boundary as ApplyPlan!
+	// Validates that the original forward transition (OriginalMode -> AppliedMode) was
+	// strictly an allowed write-bit-only transition on an allowed path, no ACLs/caps,
+	// non-RO allowed FS, matching inode/device/UID, and matching current applied mode!
+	forwardAction := Action{
+		ID:                 b.ActionID,
+		ControlID:          b.ControlID,
+		TargetResource:     b.TargetPath,
+		Operation:          b.Operation,
+		ExpectedInode:      b.Inode,
+		ExpectedDevice:     b.Device,
+		ExpectedBeforeMode: b.OriginalMode,
+		ProposedMode:       b.AppliedMode,
+	}
+	wantCurrentMode := b.AppliedMode
+	if opts.Force {
+		wantCurrentMode = 0
+	}
+	vt, err := validatePrivilegedTarget(opts.Policy, forwardAction, wantCurrentMode, true, b.UID)
+	if err != nil {
+		return ExecutionRecord{}, fmt.Errorf("rollback refused: %w", err)
+	}
+	defer vt.Close()
+	curMode := vt.st.Mode & 0o7777
+
+	fdPath := fmt.Sprintf("/proc/self/fd/%d", vt.pinned.Fd())
 	openFlags := unix.O_RDONLY | unix.O_CLOEXEC | unix.O_NONBLOCK
 	if b.Operation == OpChmodDir {
 		openFlags |= unix.O_DIRECTORY
@@ -525,8 +604,19 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	b.State = "rolled_back"
 	b.RolledBackAt = now
 	updated, err := json.MarshalIndent(b, "", "  ")
-	if err == nil {
-		_ = storage.Atomic(absBundle, updated)
+	if err != nil {
+		return ExecutionRecord{
+			ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
+			State: "recovery_required", Status: "recovery_required", RollbackBundle: absBundle,
+			Timestamp: now, Detail: fmt.Sprintf("mode restored to %04o but rollback state encode failed: %v", b.OriginalMode, err),
+		}, fmt.Errorf("encode updated rollback bundle: %w", err)
+	}
+	if err := storage.Atomic(absBundle, updated); err != nil {
+		return ExecutionRecord{
+			ActionID: b.ActionID, Operation: b.Operation, TargetResource: b.TargetPath,
+			State: "recovery_required", Status: "recovery_required", RollbackBundle: absBundle,
+			Timestamp: now, Detail: fmt.Sprintf("mode restored to %04o but replay-protection state persistence failed: %v", b.OriginalMode, err),
+		}, fmt.Errorf("persist rollback lifecycle state: %w", err)
 	}
 	return ExecutionRecord{
 		ActionID:       b.ActionID,
@@ -551,7 +641,6 @@ func saveSecureRollbackBundle(recoveryDir string, bundle RollbackBundle) (string
 	if err != nil {
 		return "", err
 	}
-	// Cryptographically random filename completely independent of untrusted Action.ID.
 	dest := filepath.Join(recoveryDir, "rollback-"+tok+".json")
 	if err := storage.Atomic(dest, raw); err != nil {
 		return "", err
