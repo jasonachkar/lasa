@@ -227,6 +227,7 @@ type Edge struct {
 	Derivation string   `json:"derivation,omitempty"` // observed, derived, conditional, unknown
 	Evidence   []string `json:"evidence"`
 }
+
 // GraphStats explicitly surfaces bounded graph construction completeness and
 // truncation so bounded edge/candidate caps never imply complete coverage.
 type GraphStats struct {
