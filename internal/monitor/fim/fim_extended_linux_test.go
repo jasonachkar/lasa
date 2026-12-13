@@ -1,0 +1,116 @@
+//go:build linux
+
+package fim
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestRecursiveDynamicDirsRenameCorrelationAndReconciliation(t *testing.T) {
+	dir := t.TempDir()
+	cpPath := filepath.Join(t.TempDir(), "fim-checkpoint.json")
+	orig := filepath.Join(dir, "base.conf")
+	if err := os.WriteFile(orig, []byte("v1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Capture trusted user-approved baseline before changes.
+	base, err := CaptureBaseline([]string{dir}, TrustUserApproved, 512)
+	if err != nil {
+		t.Fatalf("CaptureBaseline: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Summary, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		sum, werr := Watch(ctx, Options{
+			Paths:          []string{dir},
+			Duration:       3 * time.Second,
+			Recursive:      true,
+			SameDeviceOnly: true,
+			CoalesceWindow: 10 * time.Millisecond,
+			CheckpointPath: cpPath,
+		})
+		if werr != nil {
+			errCh <- werr
+			return
+		}
+		done <- sum
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	// 1. Dynamically create a subdirectory and write a file inside it!
+	sub := filepath.Join(dir, "subdir")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(120 * time.Millisecond)
+	subFile := filepath.Join(sub, "nested.conf")
+	if err := os.WriteFile(subFile, []byte("nested\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 2. Rename base.conf -> renamed.conf to test cookie correlation!
+	renamed := filepath.Join(dir, "renamed.conf")
+	if err := os.Rename(orig, renamed); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(250 * time.Millisecond)
+	cancel()
+
+	select {
+	case werr := <-errCh:
+		t.Fatalf("Watch failed: %v", werr)
+	case sum := <-done:
+		if sum.DynamicDirsAdded < 1 {
+			t.Errorf("expected >= 1 dynamic subdir added, got %d", sum.DynamicDirsAdded)
+		}
+		if sum.Health == nil || !sum.Health.Healthy {
+			t.Errorf("expected healthy monitoring report, got %+v", sum.Health)
+		}
+		foundRename := false
+		foundNested := false
+		for _, ev := range sum.Events {
+			if ev.Path == renamed && ev.RenamedFrom == orig {
+				foundRename = true
+			}
+			if ev.Path == subFile {
+				foundNested = true
+			}
+		}
+		if !foundRename {
+			t.Errorf("expected rename correlation %s -> %s in events: %+v", orig, renamed, sum.Events)
+		}
+		if !foundNested {
+			t.Errorf("expected event inside dynamically created subdir %s", subFile)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Watch timed out on cancel")
+	}
+
+	// Verify persistent checkpoint was written and loads cleanly.
+	cp, err := LoadCheckpoint(cpPath)
+	if err != nil || cp.EventCount == 0 {
+		t.Fatalf("expected valid checkpoint with events, got err=%v cp=%+v", err, cp)
+	}
+
+	// Verify baseline reconciliation detects removal + additions without modifying base!
+	rep, err := Reconcile(base, 512)
+	if err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if rep.TrustSource != TrustUserApproved || rep.DriftCount < 2 {
+		t.Fatalf("expected >= 2 drifts against user_approved baseline, got %+v", rep)
+	}
+
+	// Verify event-to-control mapping for SSH and systemd paths.
+	doms, ctrls := MapPathToControls("/etc/ssh/sshd_config")
+	if len(doms) == 0 || doms[0] != "ssh" || len(ctrls) == 0 {
+		t.Fatalf("unexpected control mapping for /etc/ssh/sshd_config: %v %v", doms, ctrls)
+	}
+}
