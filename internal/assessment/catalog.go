@@ -2542,5 +2542,6 @@ func baseCatalog() []ControlSpec {
 func Catalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
+	out = append(out, linuxV2Catalog()...)
 	return out
 }

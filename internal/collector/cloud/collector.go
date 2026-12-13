@@ -76,8 +76,24 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			sshPWAuth := strings.Contains(low, "ssh_pwauth: true") || strings.Contains(low, "ssh_pwauth: 1")
 			disableRootFalse := strings.Contains(low, "disable_root: false") || strings.Contains(low, "disable_root: 0")
 			fact("cloud.cloud_init_insecure_ssh", bool01(sshPWAuth || disableRootFalse), "/etc/cloud/cloud.cfg", domain.Observed)
+			nopasswd := strings.Contains(low, "nopasswd:all")
+			fact("cloud.cloud_init_nopasswd_sudo", bool01(nopasswd), "/etc/cloud/cloud.cfg", domain.Observed)
 		} else {
 			b.Coverage.Successful++
+		}
+		// Local Azure Linux Agent (waagent.conf) posture (zero network calls)
+		if raw, err := c.Root.Read("etc/waagent.conf"); err == nil {
+			low := strings.ToLower(string(raw))
+			fact("cloud.waagent_present", "1", "/etc/waagent.conf", domain.Observed)
+			resetSys := strings.Contains(low, "provisioning.allowresetsysuser=y")
+			fact("cloud.waagent_allow_reset_sysuser", bool01(resetSys), "/etc/waagent.conf", domain.Observed)
+		}
+		// Local GCP guest agent posture (instance_configs.cfg)
+		if raw, err := c.Root.Read("etc/default/instance_configs.cfg"); err == nil {
+			low := strings.ToLower(string(raw))
+			fact("cloud.gcp_agent_present", "1", "/etc/default/instance_configs.cfg", domain.Observed)
+			osLoginOff := strings.Contains(low, "enable-oslogin = false")
+			fact("cloud.gcp_oslogin_disabled", bool01(osLoginOff), "/etc/default/instance_configs.cfg", domain.Observed)
 		}
 	}
 

@@ -82,6 +82,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	exposedDaemons := []string{}
+	remoteDesktopDaemons := []string{}
 	for _, p := range c.Processes {
 		base := strings.ToLower(filepath.Base(p.Executable))
 		name := strings.ToLower(p.Name)
@@ -90,10 +91,43 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				exposedDaemons = append(exposedDaemons, target)
 			}
 		}
+		for _, rd := range []string{"xrdp", "x11vnc", "xvnc", "vncserver", "gnome-remote-desktop"} {
+			if name == rd || base == rd {
+				remoteDesktopDaemons = append(remoteDesktopDaemons, rd)
+			}
+		}
 	}
 	fact("desktop.peripheral_daemons_count", strconv.Itoa(len(exposedDaemons)), "/proc", domain.Observed)
 	if len(exposedDaemons) > 0 {
 		fact("desktop.peripheral_daemons_list", strings.Join(exposedDaemons, ","), "/proc", domain.Observed)
+	}
+	fact("desktop.remote_desktop_daemons_count", strconv.Itoa(len(remoteDesktopDaemons)), "/proc", domain.Observed)
+	if len(remoteDesktopDaemons) > 0 {
+		fact("desktop.remote_desktop_daemons_list", strings.Join(remoteDesktopDaemons, ","), "/proc", domain.Observed)
+	}
+	if c.Root != nil {
+		// Check local GNOME dconf lock-screen policy if present.
+		if names, _, err := c.Root.Names("etc/dconf/db/local.d", 32); err == nil && len(names) > 0 {
+			lockEnabled := false
+			automountDisabled := false
+			for _, n := range names {
+				if raw, rerr := c.Root.Read("etc/dconf/db/local.d/" + n); rerr == nil {
+					low := strings.ToLower(string(raw))
+					if strings.Contains(low, "lock-enabled=true") {
+						lockEnabled = true
+					}
+					if strings.Contains(low, "automount=false") && strings.Contains(low, "automount-open=false") {
+						automountDisabled = true
+					}
+				}
+			}
+			fact("desktop.screen_lock_configured", bool01(lockEnabled), "/etc/dconf/db/local.d", domain.Observed)
+			fact("desktop.automount_disabled", bool01(automountDisabled), "/etc/dconf/db/local.d", domain.Observed)
+		}
+		// Check USBGuard policy presence for removable media protection.
+		if _, err := c.Root.Read("etc/usbguard/usbguard-daemon.conf"); err == nil {
+			fact("desktop.usbguard_configured", "1", "/etc/usbguard/usbguard-daemon.conf", domain.Observed)
+		}
 	}
 
 	return b

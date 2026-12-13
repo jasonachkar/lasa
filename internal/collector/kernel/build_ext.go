@@ -66,13 +66,31 @@ func (c Collector) collectHardeningExtensions(b *domain.Batch, at time.Time) {
 		}
 	}
 
-	// 3. Livepatch & IOMMU groups (/sys/kernel/livepatch, /sys/kernel/iommu_groups)
+	// 3. Livepatch, IOMMU groups, and CPU vulnerability mitigations (/sys/devices/system/cpu/vulnerabilities)
 	if c.Sys != nil {
 		if names, _, err := c.Sys.Names("kernel/livepatch", 32); err == nil {
 			fact("kernel.livepatch_active", bool01(len(names) > 0), linux.Source(c.Sys, "kernel/livepatch"), domain.Observed)
 		}
 		if names, _, err := c.Sys.Names("kernel/iommu_groups", 64); err == nil {
 			fact("kernel.iommu_enabled", bool01(len(names) > 0), linux.Source(c.Sys, "kernel/iommu_groups"), domain.Observed)
+		}
+		if vulnNames, _, err := c.Sys.Names("devices/system/cpu/vulnerabilities", 64); err == nil && len(vulnNames) > 0 {
+			sort.Strings(vulnNames)
+			unmitigated := []string{}
+			for _, vn := range vulnNames {
+				if raw, rerr := c.Sys.Read("devices/system/cpu/vulnerabilities/" + vn); rerr == nil {
+					txt := strings.ToLower(strings.TrimSpace(string(raw)))
+					if strings.HasPrefix(txt, "vulnerable") {
+						unmitigated = append(unmitigated, vn)
+					}
+				}
+			}
+			src := linux.Source(c.Sys, "devices/system/cpu/vulnerabilities")
+			fact("kernel.cpu_vulns_checked_count", strconv.Itoa(len(vulnNames)), src, domain.Observed)
+			fact("kernel.cpu_vulns_unmitigated_count", strconv.Itoa(len(unmitigated)), src, domain.Observed)
+			if len(unmitigated) > 0 {
+				fact("kernel.cpu_vulns_unmitigated_detail", strings.Join(unmitigated, ","), src, domain.Observed)
+			}
 		}
 	}
 
@@ -97,8 +115,11 @@ func (c Collector) collectHardeningExtensions(b *domain.Batch, at time.Time) {
 		checkFlag("kernel.build.stackprotector_strong", "CONFIG_STACKPROTECTOR_STRONG", "CONFIG_CC_STACKPROTECTOR_STRONG")
 		checkFlag("kernel.build.hardened_usercopy", "CONFIG_HARDENED_USERCOPY")
 		checkFlag("kernel.build.init_on_alloc", "CONFIG_INIT_ON_ALLOC_DEFAULT_ON")
+		checkFlag("kernel.build.init_on_free", "CONFIG_INIT_ON_FREE_DEFAULT_ON")
+		checkFlag("kernel.build.slab_freelist_hardened", "CONFIG_SLAB_FREELIST_HARDENED")
 		checkFlag("kernel.build.module_sig_force", "CONFIG_MODULE_SIG_FORCE")
 		checkFlag("kernel.build.cfi_or_ibt", "CONFIG_CFI_CLANG", "CONFIG_X86_KERNEL_IBT", "CONFIG_ARM64_BTI_KERNEL")
+		checkFlag("kernel.build.page_table_isolation", "CONFIG_PAGE_TABLE_ISOLATION", "CONFIG_MITIGATION_PAGE_TABLE_ISOLATION", "CONFIG_UNMAP_KERNEL_AT_EL0")
 	}
 }
 
