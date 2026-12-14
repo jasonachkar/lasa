@@ -31,6 +31,9 @@ type VerificationDecision struct {
 	ChronologyVerified         string `json:"chronology_verified"`
 	CurrentStateEstablished    string `json:"current_state_established"`
 	SecurityAssessmentPassed   string `json:"security_assessment_passed"`
+	// SnapshotSignatureTrusted is independent of journal SignatureTrusted.
+	// A signed journal never authenticates otherwise unsigned snapshot contents.
+	SnapshotSignatureTrusted string `json:"snapshot_signature_trusted"`
 }
 
 // VerificationRequirements describes what the selected workflow must establish.
@@ -58,6 +61,7 @@ func emptyDecision() VerificationDecision {
 		ChronologyVerified:         DimUnknown,
 		CurrentStateEstablished:    DimUnknown,
 		SecurityAssessmentPassed:   DimUnknown,
+		SnapshotSignatureTrusted:   DimNotApplicable,
 	}
 }
 
@@ -79,14 +83,16 @@ func finalizeVerification(res VerificationResult, req VerificationRequirements) 
 	authOK := d.SignatureTrusted == DimVerified
 	exactOK := d.ExactPostconditionVerified == DimVerified
 	corrOK := d.ExecutionCorrelated == DimVerified
-	scopeOK := dimOK(d.ScopeComparable)
+	// Mandatory authenticated dimensions require positive DimVerified — DimNotApplicable
+	// cannot satisfy recovery, lifecycle, scope, or identity requirements.
+	scopeOK := d.ScopeComparable == DimVerified
 	policyOK := dimOK(d.PolicyComparable)
 	bindOK := dimOK(d.SnapshotBindingVerified)
-	identOK := dimOK(d.ResourceIdentityVerified)
+	identOK := d.ResourceIdentityVerified == DimVerified
 	beforeOK := dimOK(d.BeforeStateVerified)
-	chronoOK := dimOK(d.ChronologyVerified)
-	lifeOK := dimOK(d.LifecycleVerified)
-	recovOK := dimOK(d.RecoveryBindingVerified)
+	chronoOK := d.ChronologyVerified == DimVerified
+	lifeOK := d.LifecycleVerified == DimVerified
+	recovOK := d.RecoveryBindingVerified == DimVerified
 	secOK := dimOK(d.SecurityAssessmentPassed)
 
 	// Authenticated provenance updates provenance only; it never forces success.
@@ -220,6 +226,18 @@ func enforceMinAssuranceStrict(res VerificationResult, req VerificationRequireme
 	case "authenticated":
 		if res.Decision.SignatureTrusted != DimVerified {
 			return fmt.Errorf("min-assurance authenticated not established")
+		}
+		if res.Decision.LifecycleVerified != DimVerified {
+			return fmt.Errorf("min-assurance authenticated requires verified lifecycle history")
+		}
+		if res.Decision.RecoveryBindingVerified != DimVerified {
+			return fmt.Errorf("min-assurance authenticated requires verified recovery binding")
+		}
+		if res.Decision.ChronologyVerified != DimVerified {
+			return fmt.Errorf("min-assurance authenticated requires verified chronology")
+		}
+		if res.Decision.ExecutionCorrelated != DimVerified {
+			return fmt.Errorf("min-assurance authenticated requires journal correlation")
 		}
 		if res.Status != VerifyAuthenticated {
 			return fmt.Errorf("min-assurance authenticated not satisfied: status=%s", res.Status)

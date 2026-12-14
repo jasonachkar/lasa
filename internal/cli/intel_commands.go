@@ -147,7 +147,7 @@ func remediateCommand() *cobra.Command {
 
 	// Subcommand: lasa remediate verify
 	var beforePath, afterPath, verifyPlanPath, verifyActionID, verifyJournalPath, controlID, verifyOut string
-	var verifyAttemptID, verifyTrustedKey, verifyTrustStore, verifyMinAssurance string
+	var verifyAttemptID, verifyTrustedKey, verifyTrustStore, verifyMinAssurance, verifyRecoveryDir string
 	var verifyRequireAuth bool
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
@@ -202,6 +202,7 @@ func remediateCommand() *cobra.Command {
 					RequireAuthenticated: verifyRequireAuth,
 					TrustedKeyPath:       verifyTrustedKey,
 					TrustStoreDir:        verifyTrustStore,
+					RecoveryDir:          verifyRecoveryDir,
 					MinAssurance:         verifyMinAssurance,
 				})
 				if verr != nil {
@@ -250,6 +251,7 @@ func remediateCommand() *cobra.Command {
 	verifyCmd.Flags().BoolVar(&verifyRequireAuth, "require-authenticated", false, "require a valid Ed25519 journal signature against an independently trusted public key")
 	verifyCmd.Flags().StringVar(&verifyTrustedKey, "trusted-key", "", "path to a lasa.evidence-pubkey/v1 JSON public key trusted for this verification")
 	verifyCmd.Flags().StringVar(&verifyTrustStore, "trust-store-dir", "", "absolute 0700 directory containing trusted_keys.json")
+	verifyCmd.Flags().StringVar(&verifyRecoveryDir, "recovery-dir", "", "trusted 0700 recovery directory for strict recovery-artifact verification (never uses absolute paths from imported journals)")
 	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")

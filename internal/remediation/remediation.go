@@ -367,7 +367,7 @@ func SimulateWithOptions(snap *domain.Snapshot, opts SimulateOptions) Plan {
 			hasMeta := metaObserved[f.ID]
 			act := Action{
 				ID:                   "REM-FILE-" + domain.Hash(f.Path, f.MountNamespace)[:8],
-				ControlID:            "LASA-FS-003",
+				ControlID:            "LASA-FS-002",
 				Domain:               "filesystem",
 				Title:                fmt.Sprintf("Remove group/world write bits on sensitive file %s (%04o -> %04o)", f.Path, mode, proposed),
 				TargetResource:       f.Path,
@@ -622,8 +622,12 @@ type VerifyOptions struct {
 	RequireAuthenticated bool
 	TrustedKeyPath       string // optional single trusted public key JSON
 	TrustStoreDir        string // optional trust-store directory
-	MinAssurance         string // planned_operation | exact_postcondition | journal_correlated | authenticated
-	Now                  func() time.Time
+	// RecoveryDir is the independently configured trusted 0700 recovery
+	// directory used for strict recovery-artifact verification. Absolute
+	// paths from imported journals are never used to select recovery storage.
+	RecoveryDir  string
+	MinAssurance string // planned_operation | exact_postcondition | journal_correlated | authenticated
+	Now          func() time.Time
 }
 
 // VerificationResult reports host-bound, chronologically validated,
@@ -831,6 +835,29 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.Decision.SnapshotBindingVerified = DimVerified
 		}
 
+		// Snapshot signature verification is independent of journal authentication.
+		if before.EvidenceManifest != nil && len(before.EvidenceManifest.EvidenceEnvelope) > 0 {
+			if ts, terr := buildTrustStore(opts); terr != nil {
+				res.Decision.SnapshotSignatureTrusted = DimFailed
+				res.Detail = prependDetail("snapshot manifest trust material unavailable: "+terr.Error(), res.Detail)
+			} else if verr := verifySnapshotEvidenceManifest(before, plan.SnapshotEvidenceDigest, ts); verr != nil {
+				res.Decision.SnapshotSignatureTrusted = DimFailed
+				res.Status = VerifyIncomparable
+				res.Detail = prependDetail("snapshot evidence signature verification failed: "+verr.Error(), res.Detail)
+			} else {
+				res.Decision.SnapshotSignatureTrusted = DimVerified
+			}
+		} else if opts.RequireAuthenticated {
+			// Authenticated operation verification may proceed with unsigned
+			// snapshots when journal provenance is independently established;
+			// expose the absence explicitly rather than claiming journal auth
+			// covers snapshot contents.
+			res.Decision.SnapshotSignatureTrusted = DimUnauthenticated
+			res.Limitations = appendUnique(res.Limitations, "trust_boundary: journal authentication does not authenticate otherwise unsigned snapshot contents")
+		} else {
+			res.Decision.SnapshotSignatureTrusted = DimNotApplicable
+		}
+
 		// Actual resource-state verification is MANDATORY for filesystem-targeted actions.
 		var stateCheck ResourceStateCheck
 		if act.ResourceType == "file" || act.ResourceType == "directory" || act.TargetResourceID != "" {
@@ -986,6 +1013,7 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 				res.Status = VerifyIncomparable
 				res.Detail = fmt.Sprintf("execution journal correlation mismatch: %v", jErr)
 				res.Decision.ExecutionCorrelated = DimFailed
+				res.Decision.ChronologyVerified = DimFailed
 				results = append(results, finalizeVerification(res, reqs))
 				continue
 			}
@@ -997,9 +1025,37 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 				res.ExecutionAttemptID = jRec.ExecutionID
 			}
 			res.Decision.ExecutionCorrelated = DimVerified
-			res.Decision.LifecycleVerified = DimVerified
-			if strings.TrimSpace(jRec.BundleDigest) != "" {
-				res.Decision.RecoveryBindingVerified = DimVerified
+			res.Decision.ChronologyVerified = DimVerified
+			if loadedJournal != nil && len(loadedJournal.Events) > 0 {
+				lifeOpts := LifecycleValidationOptions{RequireAuthenticated: opts.RequireAuthenticated}
+				if opts.RequireAuthenticated {
+					if ts, terr := buildTrustStore(opts); terr == nil {
+						lifeOpts.Trust = ts
+					}
+				}
+				if lerr := ValidateLifecycleHistory(*loadedJournal, lifeOpts); lerr != nil {
+					res.Decision.LifecycleVerified = DimFailed
+					res.Status = VerifyIncomparable
+					res.Detail = prependDetail("lifecycle history invalid: "+lerr.Error(), res.Detail)
+				} else {
+					res.Decision.LifecycleVerified = DimVerified
+				}
+			} else if opts.RequireAuthenticated {
+				res.Decision.LifecycleVerified = DimFailed
+			} else {
+				res.Decision.LifecycleVerified = DimLimited
+			}
+			executableChmod := act.Operation == OpChmodFile || act.Operation == OpChmodDir
+			if executableChmod && !act.RecommendationOnly {
+				if loadedJournal == nil {
+					res.Decision.RecoveryBindingVerified = DimFailed
+				} else if verr := verifyRecoveryArtifactStrict(opts.RecoveryDir, plan, act, jRec, *loadedJournal); verr != nil {
+					res.Decision.RecoveryBindingVerified = DimFailed
+					res.Status = VerifyIncomparable
+					res.Detail = prependDetail("recovery artifact verification failed: "+verr.Error(), res.Detail)
+				} else {
+					res.Decision.RecoveryBindingVerified = DimVerified
+				}
 			} else {
 				res.Decision.RecoveryBindingVerified = DimNotApplicable
 			}

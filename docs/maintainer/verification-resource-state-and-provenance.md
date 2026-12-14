@@ -1,48 +1,81 @@
 # Verification ledger — resource-state verification & authenticated provenance
 
 Branch: `features/linux-production-readiness` ([PR #63](https://github.com/jasonachkar/lasa/pull/63))  
-Independently reviewed baseline: `6014ab8975d0762c3ec33743961dd4affc7d10c5`  
-Prior implementation commits: `c714af4`, `29ed918`  
-This change set completes authenticated lifecycle history, descriptor-pinned key I/O, ACL/capability observation binding, and native collector e2e.
+Independently reviewed baseline (rejected incomplete): `c02d79b64537a7d0df4b55191803b4e0d7bd7d95`
 
-Trust-model boundary: Ed25519 local evidence establishes signer identity against an independently configured trust store. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay without independent freshness/state in the trusted recovery document.
+Trust-model boundary: Ed25519 local evidence establishes signer identity against an independently configured trust store. It does **not** prove the host kernel was uncompromised. Offline signatures alone do not prevent replay without independent freshness/state in trusted recovery storage. Privileged remediation remains experimental. Control catalog size remains 252.
 
-## Critical defect corrections (this change set)
+## P0 corrections after `c02d79b` (this change set)
 
-| Defect | Correction | Location | Regression |
+| # | Requirement | Implementation | Tests |
 | --- | --- | --- | --- |
-| Mutable journal re-signing without transition history | Append-only `ExecutionLifecycleEvent` chain with `PreviousEventDigest` + journal envelope `PreviousDigest` head binding | `lifecycle.go`, `executor_linux.go` | `TestLifecycleEventChainPreviousDigest` |
-| Rollback loaded signing key without authenticating prior journal | `AuthenticateJournal` + trust store / same-key authorization before mutation | `executor_linux.go` | rollback auth path |
-| Pathname Lstat/ReadFile private key I/O | Descriptor-pinned `storage.State` (`OpenExistingState`, `ReadPrivateFile`, `CreateExclusiveFile`) | `keys_linux.go`, `state_ops_linux.go` | evidence key lifecycle tests |
-| Normalized ACL/cap fields without observation binding | Require `file.acl_present` / `file.capability` filesystem facts | `resource_identity.go` | native collector e2e + matrices |
-| Fixture-only verification | Native filesystem collector inventory e2e | `native_collector_e2e_linux_test.go` | `TestNativeCollectorAuthenticatedVerificationE2E` |
+| 1 | No synthesized lifecycle transitions | `appendSignedLifecycleEvent` appends exactly one validated transition; `scrubEventForState` omits later after-state; Apply/Rollback persist each actual stage via `persistStage` | `TestDirectJumpToMutationVerifiedRejected`, `TestLifecycleEventChainPreviousDigest` |
+| 2 | Authoritative lifecycle history | `ValidateLifecycleHistory(opts)` with identities, head equality, envelope seq/prev, signer auth, record equality vs event-derived fields | `TestAuthenticatedLifecycleJournalRoundTrip`, auth journal path |
+| 3 | Real native Apply/Verify/Rollback e2e | `TestNativeAuthenticatedRemediationE2E`; fixture test renamed `TestNativeCollectorBackedFixtureAuthenticatedVerification` | Docker `golang:1.27-bookworm` + seeded `/etc/machine-id` |
+| 4 | Actual recovery artifact verification | `verifyRecoveryArtifactStrict` via trusted `RecoveryDir` + v2 bundle bindings; nonempty digest alone is not verified | `TestVerifyRecoveryArtifactStrictFailures` |
+| 5 | Mutation chronology | `observationAfterExecution(..., MutationVerifiedAt)`; `nowFnSafe` uses live `Now` | `mutation_verified_after_observation_rejected` |
+| 6 | Local lifecycle freshness | Independent `LifecycleCheckpoint` + `ClassifyLifecycleFreshness` (historical / current / superseded / stale / unavailable) | Native e2e freshness after rollback |
+| 7 | Signer continuation | Same `key_id` required; else explicit `ValidateSuccessorAuthorization` | `TestSignerContinuationRejectedWithoutSuccessorAuth` |
+| 8 | Atomic key rotation | Stage then activate under lock; no unlink-before-replace; reject inconsistent metadata | `TestAtomicKeyRotationPreservesUsableIdentity`, `TestLoadSigningIdentityRejectsInconsistentPublicKey` |
+| 9 | Integer-preserving signing | Typed `signJournalEnvelope` / `CanonicalDigest` (UseNumber); no `json.Unmarshal` into `any` before sign | `TestJournalSignPreservesLargeIntegers` |
+| 10 | Snapshot evidence digest v2 | ACL entries, started, platform, duplicate rejection; `CanonicalDigest` | digest consumers via plan verify |
+| 11 | Opt-in signed snapshot manifests | `evidence.SignSnapshotManifest`; `scan --signing-key-dir`; independent `SnapshotSignatureTrusted` | unit + CLI path wired |
+| 12 | Strict decision enforcement | Authenticated path requires `DimVerified` for scope/identity/lifecycle/recovery/chronology; N/A insufficient | `TestFinalizeVerificationRequiresEachAuthenticatedDimension` |
 
 ## Requirement → implementation → verification
 
-| Requirement | Implementation | Call path | Test | Classification |
-| --- | --- | --- | --- | --- |
-| Authoritative journal authentication | `AuthenticateJournal`, `CanonicalJournalBody` | verify `--journal` / `--require-authenticated` | `TestJournalCorrelationMatrix` | Implemented and fixture-verified |
-| Authenticated lifecycle history | `appendSignedLifecycleEvent`, transition table, head checkpoint fields | apply / rollback flush | `TestLifecycleTransitionMatrix`, chain + round-trip | Implemented and fixture-verified |
-| Independent verification dimensions | `VerificationDecision`, `finalizeVerification` | `VerifyPlanWithOptions` | override + auth tests | Implemented and fixture-verified |
-| Exact resource postcondition | `VerifyPlannedResourceState` | plan verify | `TestResourceStateVerificationMatrix` | Implemented and fixture-verified |
-| Descriptor-pinned key storage | `storage.OpenExistingState` + private-file policy | `lasa keys` / signing | `TestKeyLifecyclePermissionsAndOverwrite` | Implemented and fixture-verified |
-| Native collector-driven e2e | filesystem collector → verify + auth journal | remediation e2e | `TestNativeCollectorAuthenticatedVerificationE2E` | Verified against native collector behavior |
-| CLI assurance exit status | verify command post-write checks | `lasa remediate verify` | CLI tests | Implemented and fixture-verified |
+| Requirement | Location | Test | Result |
+| --- | --- | --- | --- |
+| One actual lifecycle transition | `internal/remediation/lifecycle.go` | `TestDirectJumpToMutationVerifiedRejected` | PASS |
+| Stage-by-stage Apply persist | `internal/remediation/executor_linux.go` `persistStage` / `applyOpenat2Chmod` | `TestNativeAuthenticatedRemediationE2E` | PASS |
+| Authoritative lifecycle history | `ValidateLifecycleHistory` | auth journal / native e2e | PASS |
+| Recovery binding verification | `recovery_verify.go`, `remediation.go` | `TestVerifyRecoveryArtifactStrictFailures` | PASS |
+| MutationVerifiedAt chronology | `journal_correlate.go` | `mutation_verified_after_observation_rejected` | PASS |
+| Independent freshness checkpoint | `persistLifecycleCheckpoint`, `ClassifyLifecycleFreshness` | Native e2e | PASS |
+| Original-signer continuation | `RollbackWithOptions` | `TestSignerContinuationRejectedWithoutSuccessorAuth` | PASS |
+| Atomic key rotation | `internal/evidence/keys_linux.go` | `TestAtomicKeyRotationPreservesUsableIdentity`, `TestLoadSigningIdentityRejectsInconsistentPublicKey` | PASS |
+| Integer precision | `journal_sign.go`, `ComputeBundleDigest` | `TestJournalSignPreservesLargeIntegers` | PASS |
+| Snapshot digest v2 | `snapshot_digest.go` | plan verify matrices | PASS |
+| Signed snapshot opt-in | `cli.go` `attachSignedSnapshotManifest`, `snapshot_manifest.go` | CLI package tests | PASS |
+| Strict authenticated dimensions | `verification_decision.go` | `TestFinalizeVerificationRequiresEachAuthenticatedDimension` | PASS |
+| Native authenticated e2e | `native_authenticated_e2e_linux_test.go` | Apply→Verify→Rollback | PASS (Docker + machine-id) |
 
-## Remaining honest limitations
+## Remaining honest trust-model limitations
 
 | Area | Status |
 | --- | --- |
-| Authenticated local evidence ≠ kernel trustworthiness | Documented trust boundary |
-| Post-reboot continuity | Reassessment-only |
+| Compromised kernel / forged local evidence | Out of scope; documented |
+| Independent timestamp authority | Not claimed |
+| Hardware-backed attestation | Externally blocked |
+| Offline global freshness / anti-replay | Local checkpoint only; not global |
 | Privileged mutation | Experimental |
-| Signed snapshot manifests in scan orchestration | Opt-in design preserved; not fully wired |
-| Full-repo gosec in constrained container | May OOM on install; scoped staticcheck used |
+| Native e2e without `/etc/machine-id` | Skipped; reproducible Docker harness documents blocker |
 
 ## Executed verification
 
-```text
-go test -count=1 -race ./internal/evidence/ ./internal/storage/ ./internal/remediation/ ./internal/cli/
-```
+Harness: Docker `golang:1.27-bookworm` (linux/arm64), seeded `/etc/machine-id`, `--tmpfs /tmp:size=2g`, `GOTOOLCHAIN=local`, Go 1.27.5.
 
-Results: **PASS** on `golang:1.27-bookworm`.
+| Command | Result |
+| --- | --- |
+| `gofmt` clean (`make fmt`) | PASS |
+| `go vet ./...` | PASS |
+| `sh scripts/check-dependencies.sh` (`make deps`) | PASS |
+| `make build` | PASS |
+| `go test -count=1 ./...` | PASS |
+| `CGO_ENABLED=1 go test -race -count=1 ./...` | PASS |
+| `make coverage` (atomic, min 73%) | PASS — **74.2%** |
+| `staticcheck ./...` (v0.8.2) | PASS — 0 warnings |
+| `gosec -severity high -confidence medium -exclude-generated ./...` (v2.30.0 prebuilt) | PASS — 0 high issues |
+| `govulncheck ./...` (v1.9.0) | PASS — no vulnerabilities found |
+| `VERSION=0.1.0-dev sh scripts/reproducible-build.sh` | PASS — linux/amd64 and linux/arm64 repeated build bytes match |
+| `make fuzz FUZZTIME=3s` (all Makefile fuzz targets) | PASS |
+| Remediation fuzz `FuzzStrictDecodePlanAndBundle`, `FuzzLifecycleTransition` | PASS |
+| `bash test/scan-boundaries.sh` | PASS — no external connections, subprocess calls, or fixture reads |
+| Focused: `TestNativeAuthenticatedRemediationE2E`, recovery/decision/sign/keys/signer tests | PASS |
+
+`make check` composition (`build fmt vet test race lint deps vuln`) was executed as the equivalent discrete commands above (all PASS). Host macOS `go vet ./...` without Docker fails on linux-only `unix.Openat2` / `O_PATH` symbols; Linux Docker results are authoritative for this branch.
+
+Notes:
+
+- First full `go test ./...` without sized tmpfs failed `TestStandaloneEndToEndUpdateAndRollback` (0 bytes available in `/tmp`). Re-run with `--tmpfs /tmp:size=2g` PASS.
+- Building `gosec` from source OOM-killed compiling optional LLM SDK deps; used official `gosec_2.30.0_linux_arm64` release binary (same v2.30.0 as CI).

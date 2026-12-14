@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
@@ -343,6 +344,25 @@ type Snapshot struct {
 	ControlResults    []ControlResult     `json:"control_results,omitempty"`
 	Assessment        *BaselineAssessment `json:"assessment,omitempty"`
 	PolicySummary     *PolicySummary      `json:"policy_summary,omitempty"`
+	// EvidenceManifest is an optional signed attestation over the snapshot's
+	// canonical evidence digest. Ordinary scans leave this unset.
+	EvidenceManifest *EvidenceManifest `json:"evidence_manifest,omitempty"`
+}
+
+// EvidenceManifest is a signed binding of a completed snapshot's evidence digest.
+// Envelope bytes are opaque to domain consumers; verification lives in evidence/.
+type EvidenceManifest struct {
+	Schema                string          `json:"schema"`
+	EvidenceDigest        string          `json:"evidence_digest"`
+	EvidenceDigestSchema  string          `json:"evidence_digest_schema"`
+	ScanID                string          `json:"scan_id"`
+	HostID                string          `json:"host_id"`
+	BootID                string          `json:"boot_id,omitempty"`
+	PolicyFingerprint     string          `json:"policy_fingerprint,omitempty"`
+	PolicyFingerprintVers string          `json:"policy_fingerprint_version,omitempty"`
+	CollectionOrigin      string          `json:"collection_origin"`
+	SignedAt              time.Time       `json:"signed_at"`
+	EvidenceEnvelope      json.RawMessage `json:"evidence_envelope,omitempty"`
 }
 
 // PolicySummary records the outcome of an optional declarative policy evaluation

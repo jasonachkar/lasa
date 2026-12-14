@@ -20,12 +20,15 @@ import (
 )
 
 const (
-	PrivateKeyFileName = "signing.key"
-	PublicKeyFileName  = "signing.pub.json"
-	TrustStoreFileName = "trusted_keys.json"
-	maxPrivateKeyBytes = 512
-	maxPublicKeyBytes  = 1 << 16
-	maxTrustStoreBytes = 1 << 20
+	PrivateKeyFileName    = "signing.key"
+	PublicKeyFileName     = "signing.pub.json"
+	PrivateKeyStagingName = "signing.key.staging"
+	PublicKeyStagingName  = "signing.pub.json.staging"
+	ActiveGenerationFile  = "signing.active"
+	TrustStoreFileName    = "trusted_keys.json"
+	maxPrivateKeyBytes    = 512
+	maxPublicKeyBytes     = 1 << 16
+	maxTrustStoreBytes    = 1 << 20
 )
 
 // PublicKeyRecord is an exportable Ed25519 public key with a stable fingerprint.
@@ -81,9 +84,9 @@ func GenerateKeyPair(comment string, now time.Time) (*KeyPair, error) {
 }
 
 // InitSigningIdentity creates a private 0700 key directory and writes a new
-// signing identity using descriptor-pinned exclusive creation. Refuses to
-// overwrite an existing private key unless force is set (force rotates by
-// removing the prior regular file under lock, never through a symlink).
+// signing identity using descriptor-pinned exclusive creation. Rotation
+// (force=true) never unlinks the active private key until a complete
+// replacement identity has been durably staged and validated under lock.
 func InitSigningIdentity(dir string, comment string, force bool, now time.Time) (*KeyPair, error) {
 	clean, err := ensureKeyDir(dir)
 	if err != nil {
@@ -106,32 +109,188 @@ func InitSigningIdentity(dir string, comment string, force bool, now time.Time) 
 	if exists && !force {
 		return nil, fmt.Errorf("signing identity already exists at %s (pass force to rotate)", filepath.Join(clean, PrivateKeyFileName))
 	}
-	if exists && force {
-		if err := st.UnlinkRegularFile(PrivateKeyFileName); err != nil {
-			return nil, fmt.Errorf("rotate private key: %w", err)
-		}
-	}
 
 	kp, err := GenerateKeyPair(comment, now)
 	if err != nil {
 		return nil, err
 	}
-	hexKey := hex.EncodeToString(kp.Private) + "\n"
-	if err := st.CreateExclusiveFile(PrivateKeyFileName, []byte(hexKey), 0o600); err != nil {
-		return nil, fmt.Errorf("exclusive private key create failed: %w", err)
+	if err := validateKeyPairConsistency(kp); err != nil {
+		return nil, err
 	}
+	hexKey := hex.EncodeToString(kp.Private) + "\n"
 	pubRaw, err := json.Marshal(kp.Record)
 	if err != nil {
 		return nil, err
 	}
+
+	if !exists {
+		if err := st.CreateExclusiveFile(PrivateKeyFileName, []byte(hexKey), 0o600); err != nil {
+			return nil, fmt.Errorf("exclusive private key create failed: %w", err)
+		}
+		if err := st.AtomicFile(PublicKeyFileName, pubRaw); err != nil {
+			return nil, fmt.Errorf("public key persistence failed: %w", err)
+		}
+		if err := st.AtomicFile(ActiveGenerationFile, []byte("1\n")); err != nil {
+			return nil, fmt.Errorf("active generation persistence failed: %w", err)
+		}
+		return kp, nil
+	}
+
+	// Rotation: stage complete new identity first; only then activate.
+	_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+	_ = st.UnlinkRegularFile(PublicKeyStagingName)
+	if err := st.CreateExclusiveFile(PrivateKeyStagingName, []byte(hexKey), 0o600); err != nil {
+		return nil, fmt.Errorf("stage private key failed: %w", err)
+	}
+	if err := st.AtomicFile(PublicKeyStagingName, pubRaw); err != nil {
+		_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+		return nil, fmt.Errorf("stage public key failed: %w", err)
+	}
+	staged, err := loadKeyPairFromFiles(st, PrivateKeyStagingName, PublicKeyStagingName)
+	if err != nil {
+		_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+		_ = st.UnlinkRegularFile(PublicKeyStagingName)
+		return nil, fmt.Errorf("staged signing identity validation failed (active identity preserved): %w", err)
+	}
+	if err := validateKeyPairConsistency(staged); err != nil {
+		_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+		_ = st.UnlinkRegularFile(PublicKeyStagingName)
+		return nil, fmt.Errorf("staged signing identity inconsistent (active identity preserved): %w", err)
+	}
+
+	// Activate: write active private then public via AtomicFile so readers never
+	// observe a missing private key. Old active remains until both writes succeed.
+	if err := st.AtomicFile(PrivateKeyFileName, []byte(hexKey)); err != nil {
+		_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+		_ = st.UnlinkRegularFile(PublicKeyStagingName)
+		return nil, fmt.Errorf("activate private key failed (active identity preserved if prior write incomplete): %w", err)
+	}
 	if err := st.AtomicFile(PublicKeyFileName, pubRaw); err != nil {
+		return nil, fmt.Errorf("activate public key failed after private activation: %w", err)
+	}
+	if err := st.AtomicFile(ActiveGenerationFile, []byte("rotated\n")); err != nil {
+		return nil, fmt.Errorf("active generation marker failed after key activation: %w", err)
+	}
+	_ = st.UnlinkRegularFile(PrivateKeyStagingName)
+	_ = st.UnlinkRegularFile(PublicKeyStagingName)
+	return staged, nil
+}
+
+func validateKeyPairConsistency(kp *KeyPair) error {
+	if kp == nil {
+		return fmt.Errorf("signing identity unavailable")
+	}
+	if len(kp.Private) != ed25519.PrivateKeySize {
+		return fmt.Errorf("invalid ed25519 private key size")
+	}
+	seed := kp.Private.Seed()
+	derived := ed25519.NewKeyFromSeed(seed)
+	if !bytesEqual(derived, kp.Private) {
+		return fmt.Errorf("ed25519 private key seed reconstruction mismatch")
+	}
+	pub := derived.Public().(ed25519.PublicKey)
+	if !bytesEqual(pub, kp.Public) {
+		return fmt.Errorf("ed25519 public key does not match private key")
+	}
+	wantID := FingerprintPublicKey(pub)
+	if kp.Record.KeyID != wantID {
+		return fmt.Errorf("public key_id %q does not match fingerprint %s", kp.Record.KeyID, wantID)
+	}
+	if kp.Record.Algorithm != AlgEd25519 {
+		return fmt.Errorf("unsupported public key algorithm %q", kp.Record.Algorithm)
+	}
+	if kp.Record.Schema != "" && kp.Record.Schema != "lasa.evidence-pubkey/v1" {
+		return fmt.Errorf("unsupported public key schema %q", kp.Record.Schema)
+	}
+	storedPub, err := decodePublicKeyHex(kp.Record.PublicKey)
+	if err != nil {
+		return err
+	}
+	if !bytesEqual(storedPub, pub) {
+		return fmt.Errorf("stored public key bytes do not match private key")
+	}
+	return nil
+}
+
+func bytesEqual(a, b []byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func loadKeyPairFromFiles(st *storage.State, privName, pubName string) (*KeyPair, error) {
+	raw, err := st.ReadPrivateFile(privName, maxPrivateKeyBytes, storage.PrivateFilePolicy{
+		MaxModeBits:      0o600,
+		RequireOwnerEUID: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read private key %s: %w", privName, err)
+	}
+	hexKey := strings.TrimSpace(string(raw))
+	b, err := hex.DecodeString(hexKey)
+	if err != nil || len(b) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("invalid private key encoding")
+	}
+	priv := ed25519.PrivateKey(b)
+	seed := priv.Seed()
+	derived := ed25519.NewKeyFromSeed(seed)
+	if !bytesEqual(derived, priv) {
+		return nil, fmt.Errorf("ed25519 private key seed reconstruction mismatch")
+	}
+	pub := derived.Public().(ed25519.PublicKey)
+
+	pubRaw, err := st.ReadPrivateFile(pubName, maxPublicKeyBytes, storage.PrivateFilePolicy{
+		MaxModeBits:      0o600,
+		RequireOwnerEUID: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("read public key %s: %w", pubName, err)
+	}
+	var rec PublicKeyRecord
+	if err := strictDecodeJSONBytes(pubRaw, &rec); err != nil {
+		return nil, fmt.Errorf("decode public key record: %w", err)
+	}
+	if rec.Schema != "lasa.evidence-pubkey/v1" {
+		return nil, fmt.Errorf("unsupported public key schema %q", rec.Schema)
+	}
+	if rec.Algorithm != AlgEd25519 {
+		return nil, fmt.Errorf("unsupported public key algorithm %q", rec.Algorithm)
+	}
+	storedPub, err := decodePublicKeyHex(rec.PublicKey)
+	if err != nil {
 		return nil, err
 	}
-	return kp, nil
+	if !bytesEqual(storedPub, pub) {
+		return nil, fmt.Errorf("public key record does not match private key")
+	}
+	wantID := FingerprintPublicKey(pub)
+	if rec.KeyID != wantID {
+		return nil, fmt.Errorf("public key_id %q does not match fingerprint %s", rec.KeyID, wantID)
+	}
+	return &KeyPair{Private: priv, Public: pub, Record: rec}, nil
+}
+
+func strictDecodeJSONBytes(raw []byte, dst any) error {
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return err
+	}
+	if dec.More() {
+		return fmt.Errorf("trailing JSON content")
+	}
+	return nil
 }
 
 // LoadSigningIdentity loads a private key via descriptor-pinned private-file
-// reads. It never creates directories or key material.
+// reads. It never creates directories or key material and never silently repairs
+// inconsistent stored public-key metadata.
 func LoadSigningIdentity(dir string) (*KeyPair, error) {
 	clean, err := requireExistingKeyDir(dir)
 	if err != nil {
@@ -143,41 +302,14 @@ func LoadSigningIdentity(dir string) (*KeyPair, error) {
 	}
 	defer func() { _ = st.Close() }()
 
-	raw, err := st.ReadPrivateFile(PrivateKeyFileName, maxPrivateKeyBytes, storage.PrivateFilePolicy{
-		MaxModeBits:      0o600,
-		RequireOwnerEUID: true,
-	})
+	kp, err := loadKeyPairFromFiles(st, PrivateKeyFileName, PublicKeyFileName)
 	if err != nil {
-		return nil, fmt.Errorf("read private key: %w", err)
+		return nil, err
 	}
-	hexKey := strings.TrimSpace(string(raw))
-	b, err := hex.DecodeString(hexKey)
-	if err != nil || len(b) != ed25519.PrivateKeySize {
-		return nil, fmt.Errorf("invalid private key encoding")
+	if err := validateKeyPairConsistency(kp); err != nil {
+		return nil, err
 	}
-	priv := ed25519.PrivateKey(b)
-	pub := priv.Public().(ed25519.PublicKey)
-	rec := PublicKeyRecord{
-		Schema:    "lasa.evidence-pubkey/v1",
-		KeyID:     FingerprintPublicKey(pub),
-		Algorithm: AlgEd25519,
-		PublicKey: hex.EncodeToString(pub),
-	}
-	if pubRaw, rerr := st.ReadPrivateFile(PublicKeyFileName, maxPublicKeyBytes, storage.PrivateFilePolicy{
-		MaxModeBits:      0o600,
-		RequireOwnerEUID: true,
-	}); rerr == nil {
-		var stored PublicKeyRecord
-		if json.Unmarshal(pubRaw, &stored) == nil && stored.KeyID != "" {
-			rec = stored
-		}
-	}
-	if FingerprintPublicKey(pub) != rec.KeyID && rec.KeyID != "" {
-		// Prefer fingerprint of loaded private key; stored record comment/created may remain.
-		rec.KeyID = FingerprintPublicKey(pub)
-		rec.PublicKey = hex.EncodeToString(pub)
-	}
-	return &KeyPair{Private: priv, Public: pub, Record: rec}, nil
+	return kp, nil
 }
 
 // ExportPublicKey writes the public key record to path (0600) using pathname

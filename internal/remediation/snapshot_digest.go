@@ -1,18 +1,19 @@
 package remediation
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/evidence"
 )
 
-const SnapshotEvidenceDigestVersion = "lasa.snapshot-evidence-digest/v1"
+const (
+	SnapshotEvidenceDigestVersion   = "lasa.snapshot-evidence-digest/v2"
+	SnapshotEvidenceDigestVersionV1 = "lasa.snapshot-evidence-digest/v1"
+)
 
 // snapshotEvidenceCanon is the deterministic, versioned representation of the
 // immutable report fields relevant to remediation verification. It establishes
@@ -22,6 +23,7 @@ type snapshotEvidenceCanon struct {
 	Schema            string                       `json:"schema"`
 	ScanID            string                       `json:"scan_id"`
 	Profile           string                       `json:"profile"`
+	Started           string                       `json:"started,omitempty"`
 	Completed         string                       `json:"completed"`
 	HostID            string                       `json:"host_id"`
 	BootID            string                       `json:"boot_id"`
@@ -30,6 +32,8 @@ type snapshotEvidenceCanon struct {
 	MountNamespace    string                       `json:"mount_namespace"`
 	UserNamespace     string                       `json:"user_namespace"`
 	PIDNamespace      string                       `json:"pid_namespace"`
+	PlatformEnv       string                       `json:"platform_environment,omitempty"`
+	PlatformDistro    string                       `json:"platform_distro,omitempty"`
 	Baseline          string                       `json:"baseline,omitempty"`
 	PolicyFingerprint string                       `json:"policy_fingerprint,omitempty"`
 	PolicyFPVersion   string                       `json:"policy_fingerprint_version,omitempty"`
@@ -47,20 +51,28 @@ type snapshotCoverageCanon struct {
 	Scope      string `json:"scope,omitempty"`
 }
 
+type snapshotACLEntryCanon struct {
+	Tag     string `json:"tag"`
+	ID      uint32 `json:"id,omitempty"`
+	Perms   uint8  `json:"perms"`
+	Default bool   `json:"default,omitempty"`
+}
+
 type snapshotFileCanon struct {
-	ID             string `json:"id"`
-	Path           string `json:"path"`
-	Inode          uint64 `json:"inode"`
-	Device         uint64 `json:"device"`
-	Mode           uint32 `json:"mode"`
-	UID            uint32 `json:"uid"`
-	GID            uint32 `json:"gid"`
-	ACL            string `json:"acl"`
-	Capabilities   string `json:"capabilities,omitempty"`
-	MountNamespace string `json:"mount_namespace,omitempty"`
-	FSType         int64  `json:"fs_type,omitempty"`
-	MountID        uint64 `json:"mount_id,omitempty"`
-	Kind           string `json:"kind"`
+	ID             string                  `json:"id"`
+	Path           string                  `json:"path"`
+	Inode          uint64                  `json:"inode"`
+	Device         uint64                  `json:"device"`
+	Mode           uint32                  `json:"mode"`
+	UID            uint32                  `json:"uid"`
+	GID            uint32                  `json:"gid"`
+	ACL            string                  `json:"acl"`
+	ACLEntries     []snapshotACLEntryCanon `json:"acl_entries,omitempty"`
+	Capabilities   string                  `json:"capabilities,omitempty"`
+	MountNamespace string                  `json:"mount_namespace,omitempty"`
+	FSType         int64                   `json:"fs_type,omitempty"`
+	MountID        uint64                  `json:"mount_id,omitempty"`
+	Kind           string                  `json:"kind"`
 }
 
 type snapshotObservationCanon struct {
@@ -86,14 +98,24 @@ type snapshotResourceOutCanon struct {
 }
 
 // ComputeSnapshotEvidenceDigest produces a deterministic SHA-256 digest over the
-// immutable remediation-relevant fields of snap. Presentation metadata is excluded.
-// The digest establishes content binding, not independent authenticity.
+// immutable remediation-relevant fields of snap (v2 schema). Presentation
+// metadata is excluded. The digest establishes content binding, not independent
+// authenticity.
 func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
+	return computeSnapshotEvidenceDigestVersion(snap, SnapshotEvidenceDigestVersion)
+}
+
+func computeSnapshotEvidenceDigestVersion(snap *domain.Snapshot, schema string) (string, error) {
 	if snap == nil {
 		return "", fmt.Errorf("snapshot unavailable for evidence digest")
 	}
+	switch schema {
+	case SnapshotEvidenceDigestVersion, SnapshotEvidenceDigestVersionV1:
+	default:
+		return "", fmt.Errorf("unsupported snapshot evidence digest schema %q", schema)
+	}
 	canon := snapshotEvidenceCanon{
-		Schema:         SnapshotEvidenceDigestVersion,
+		Schema:         schema,
 		ScanID:         snap.ScanID,
 		Profile:        snap.Profile,
 		Completed:      formatCanonTime(snap.Completed),
@@ -104,6 +126,13 @@ func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
 		MountNamespace: snap.Host.MountNamespace,
 		UserNamespace:  snap.Host.UserNamespace,
 		PIDNamespace:   snap.Host.PIDNamespace,
+	}
+	if schema == SnapshotEvidenceDigestVersion {
+		canon.Started = formatCanonTime(snap.Started)
+		if snap.Platform != nil {
+			canon.PlatformEnv = snap.Platform.Environment
+			canon.PlatformDistro = snap.Platform.DistroID
+		}
 	}
 	if snap.Assessment != nil {
 		canon.Baseline = snap.Assessment.Baseline
@@ -122,13 +151,36 @@ func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
 		}
 		return canon.Coverage[i].Scope < canon.Coverage[j].Scope
 	})
+	seenFileKeys := map[string]struct{}{}
 	for _, f := range snap.Files {
-		canon.Files = append(canon.Files, snapshotFileCanon{
+		fileKey := fmt.Sprintf("%s|%s|%d|%d", f.Path, f.MountNamespace, f.Device, f.Inode)
+		if _, dup := seenFileKeys[fileKey]; dup {
+			return "", fmt.Errorf("ambiguous duplicate file records for path %q (device=%d inode=%d)", f.Path, f.Device, f.Inode)
+		}
+		seenFileKeys[fileKey] = struct{}{}
+		entry := snapshotFileCanon{
 			ID: f.ID, Path: f.Path, Inode: f.Inode, Device: f.Device,
 			Mode: f.Mode, UID: f.UID, GID: f.GID, ACL: string(f.ACL),
 			Capabilities: f.Capabilities, MountNamespace: f.MountNamespace,
 			FSType: f.FSType, MountID: f.MountID, Kind: f.Kind,
-		})
+		}
+		if schema == SnapshotEvidenceDigestVersion {
+			for _, ae := range f.ACLEntries {
+				entry.ACLEntries = append(entry.ACLEntries, snapshotACLEntryCanon{
+					Tag: ae.Tag, ID: ae.ID, Perms: ae.Perms, Default: ae.Default,
+				})
+			}
+			sort.Slice(entry.ACLEntries, func(i, j int) bool {
+				if entry.ACLEntries[i].Default != entry.ACLEntries[j].Default {
+					return !entry.ACLEntries[i].Default && entry.ACLEntries[j].Default
+				}
+				if entry.ACLEntries[i].Tag != entry.ACLEntries[j].Tag {
+					return entry.ACLEntries[i].Tag < entry.ACLEntries[j].Tag
+				}
+				return entry.ACLEntries[i].ID < entry.ACLEntries[j].ID
+			})
+		}
+		canon.Files = append(canon.Files, entry)
 	}
 	sort.Slice(canon.Files, func(i, j int) bool {
 		if canon.Files[i].Path != canon.Files[j].Path {
@@ -159,6 +211,9 @@ func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
 		if canon.Observations[i].Key != canon.Observations[j].Key {
 			return canon.Observations[i].Key < canon.Observations[j].Key
 		}
+		if canon.Observations[i].At != canon.Observations[j].At {
+			return canon.Observations[i].At < canon.Observations[j].At
+		}
 		return canon.Observations[i].Value < canon.Observations[j].Value
 	})
 	for _, cr := range snap.ControlResults {
@@ -178,12 +233,8 @@ func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
 		return canon.ControlResults[i].ID < canon.ControlResults[j].ID
 	})
 
-	raw, err := json.Marshal(canon)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
+	digest, _, err := evidence.CanonicalDigest(canon)
+	return digest, err
 }
 
 func formatCanonTime(t time.Time) string {

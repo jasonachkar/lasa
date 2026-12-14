@@ -23,6 +23,7 @@ const (
 	PayloadRollback         = "remediation_rollback_bundle"
 	PayloadSnapshotManifest = "snapshot_evidence_manifest"
 	PayloadPlan             = "remediation_plan"
+	PayloadSuccessorAuth    = "remediation_successor_authorization"
 )
 
 // CanonicalDigest computes a deterministic SHA-256 hex digest over the

@@ -110,34 +110,54 @@ var _ = json.RawMessage(nil)
 
 // RollbackBundle preserves verified, tamper-evident private recovery metadata
 // for reversible operations inside a trusted 0700 recovery directory.
+// Schema lasa.remediation-rollback/v2 adds execution/attempt/journal/snapshot binding.
 type RollbackBundle struct {
-	Schema           string    `json:"schema"` // lasa.remediation-rollback/v1
-	BundleDigest     string    `json:"bundle_digest,omitempty"`
-	JournalFile      string    `json:"journal_file,omitempty"` // basename of trusted ExecutionJournal in RecoveryDir
-	PlanDigest       string    `json:"plan_digest"`
-	HostID           string    `json:"host_id"`
-	BootID           string    `json:"boot_id"`
-	MountNamespace   string    `json:"mount_namespace"`
-	UserNamespace    string    `json:"user_namespace"`
-	PIDNamespace     string    `json:"pid_namespace"`
-	ActionID         string    `json:"action_id"`
-	ControlID        string    `json:"control_id,omitempty"`
-	ResourceCategory string    `json:"resource_category,omitempty"`
-	Operation        string    `json:"operation"`
-	TargetPath       string    `json:"target_path"`
-	Inode            uint64    `json:"inode"`
-	Device           uint64    `json:"device"`
-	FSMagic          int64     `json:"fs_magic"`
-	MountID          uint64    `json:"mount_id"`
-	UID              uint32    `json:"uid"`
-	GID              uint32    `json:"gid"`
-	OriginalMode     uint32    `json:"original_mode"`
-	AppliedMode      uint32    `json:"applied_mode"`
-	HasExtendedACL   bool      `json:"has_extended_acl"`
-	HasFileCaps      bool      `json:"has_file_caps"`
-	State            string    `json:"state"` // active, rolled_back, rollback_failed
-	CreatedAt        time.Time `json:"created_at"`
-	RolledBackAt     time.Time `json:"rolled_back_at,omitempty"`
+	Schema                 string    `json:"schema"` // lasa.remediation-rollback/v1 or /v2
+	BundleDigest           string    `json:"bundle_digest,omitempty"`
+	JournalFile            string    `json:"journal_file,omitempty"` // basename of trusted ExecutionJournal in RecoveryDir
+	JournalID              string    `json:"journal_id,omitempty"`
+	PlanDigest             string    `json:"plan_digest"`
+	SnapshotEvidenceDigest string    `json:"snapshot_evidence_digest,omitempty"`
+	HostID                 string    `json:"host_id"`
+	BootID                 string    `json:"boot_id"`
+	MountNamespace         string    `json:"mount_namespace"`
+	UserNamespace          string    `json:"user_namespace"`
+	PIDNamespace           string    `json:"pid_namespace"`
+	ActionID               string    `json:"action_id"`
+	ExecutionID            string    `json:"execution_id,omitempty"`
+	AttemptID              string    `json:"attempt_id,omitempty"`
+	ControlID              string    `json:"control_id,omitempty"`
+	ResourceCategory       string    `json:"resource_category,omitempty"`
+	Operation              string    `json:"operation"`
+	TargetPath             string    `json:"target_path"`
+	Inode                  uint64    `json:"inode"`
+	Device                 uint64    `json:"device"`
+	FSMagic                int64     `json:"fs_magic"`
+	MountID                uint64    `json:"mount_id"`
+	UID                    uint32    `json:"uid"`
+	GID                    uint32    `json:"gid"`
+	OriginalMode           uint32    `json:"original_mode"`
+	AppliedMode            uint32    `json:"applied_mode"`
+	HasExtendedACL         bool      `json:"has_extended_acl"`
+	HasFileCaps            bool      `json:"has_file_caps"`
+	State                  string    `json:"state"` // active, rolled_back, rollback_failed
+	CreatedAt              time.Time `json:"created_at"`
+	RolledBackAt           time.Time `json:"rolled_back_at,omitempty"`
+}
+
+const RollbackBundleSchemaV2 = "lasa.remediation-rollback/v2"
+
+// ComputeBundleDigest computes a deterministic SHA-256 digest over immutable
+// RollbackBundle fields using integer-preserving canonical JSON.
+// Provenance is authenticated by binding this exact digest inside the durable
+// ExecutionJournal in the caller-owned 0700 RecoveryDir.
+func (b RollbackBundle) ComputeBundleDigest() (string, error) {
+	c := b
+	c.BundleDigest = ""
+	c.State = ""
+	c.RolledBackAt = time.Time{}
+	digest, _, err := evidence.CanonicalDigest(c)
+	return digest, err
 }
 
 // ReadBoundedFile reads up to limit bytes before refusing oversized inputs.

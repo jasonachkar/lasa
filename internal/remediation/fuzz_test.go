@@ -13,7 +13,7 @@ func FuzzStrictDecodePlanAndBundle(f *testing.F) {
 		_ = StrictDecodeJSON(data, &b)
 		var j ExecutionJournal
 		_ = StrictDecodeJSON(data, &j)
-		_ = ValidateLifecycleHistory(j)
+		_ = ValidateLifecycleHistory(j, LifecycleValidationOptions{})
 	})
 }
 
@@ -23,6 +23,5 @@ func FuzzLifecycleTransition(f *testing.F) {
 	f.Add("", "rollback_verified")
 	f.Fuzz(func(t *testing.T, from, to string) {
 		_ = ValidateLifecycleTransition(from, to)
-		_, _ = lifecyclePath(from, to)
 	})
 }

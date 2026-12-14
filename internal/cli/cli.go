@@ -18,6 +18,8 @@ import (
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/diagnostics"
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/evidence"
+	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/rules"
 	"github.com/jasonachkar/lasa/internal/storage"
@@ -351,9 +353,9 @@ func readReport(c *cobra.Command, path string) (domain.Snapshot, error) {
 }
 func scanCommand() *cobra.Command {
 	cfg := config.Default()
-	var format, output, custom, policy, threshold string
+	var format, output, custom, policy, threshold, scanSigningKeyDir string
 	var strict, enforceBaseline, interactiveUI bool
-	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s\n  lasa scan --format json --output scan.json --signing-key-dir ~/.lasa/keys", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		resolveProfileConfig(c, &cfg)
 		if !validFormat(format) {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal, json, html or sarif", format))
@@ -389,6 +391,11 @@ func scanCommand() *cobra.Command {
 			return failure("SCAN_FAILED", "scan", "local host", e)
 		}
 		application.ApplyPolicy(&s, p, time.Now().UTC())
+		if strings.TrimSpace(scanSigningKeyDir) != "" {
+			if e := attachSignedSnapshotManifest(&s, scanSigningKeyDir); e != nil {
+				return failure("EVIDENCE_SIGN_FAILED", "sign_snapshot", scanSigningKeyDir, e)
+			}
+		}
 		if interactiveUI {
 			if e := tui.Run(c.Context(), s, tuiOptions(c), c.InOrStdin(), c.OutOrStdout()); e != nil && !errors.Is(e, context.Canceled) {
 				return failure("RENDER_FAILED", "interactive", "explorer", e)
@@ -428,7 +435,61 @@ func scanCommand() *cobra.Command {
 	c.Flags().StringVar(&threshold, "fail-on", "", "exit 1 for an unsuppressed finding at or above severity")
 	c.Flags().BoolVar(&strict, "strict", false, "exit 3 if collection is incomplete, after writing report")
 	c.Flags().BoolVar(&enforceBaseline, "enforce-baseline", false, "exit 4 if the security baseline verdict is FAIL or INCONCLUSIVE, after writing report")
+	c.Flags().StringVar(&scanSigningKeyDir, "signing-key-dir", "", "optional absolute 0700 directory with a LASA Ed25519 signing identity; when set, signs the completed snapshot evidence digest (scan remains read-only)")
 	return c
+}
+
+// attachSignedSnapshotManifest optionally signs the completed snapshot's
+// canonical evidence digest. Ordinary scans leave EvidenceManifest unset.
+func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
+	if s == nil {
+		return fmt.Errorf("snapshot unavailable")
+	}
+	kp, err := evidence.LoadSigningIdentity(keyDir)
+	if err != nil {
+		return err
+	}
+	digest, err := remediation.ComputeSnapshotEvidenceDigest(s)
+	if err != nil {
+		return err
+	}
+	policyFP, policyVer := "", ""
+	if s.Assessment != nil {
+		policyFP = s.Assessment.PolicyFingerprint
+		policyVer = s.Assessment.PolicyFingerprintVersion
+	}
+	manifest, err := evidence.SignSnapshotManifest(kp, evidence.SnapshotEvidenceManifest{
+		Schema:                evidence.SnapshotManifestSchemaV1,
+		EvidenceDigest:        digest,
+		EvidenceDigestSchema:  remediation.SnapshotEvidenceDigestVersion,
+		ScanID:                s.ScanID,
+		HostID:                s.Host.ID,
+		BootID:                s.Host.BootID,
+		PolicyFingerprint:     policyFP,
+		PolicyFingerprintVers: policyVer,
+		CollectionOrigin:      evidence.OriginLocallyCollectedSigned,
+	}, time.Now().UTC())
+	if err != nil {
+		return err
+	}
+	envRaw, err := json.Marshal(manifest.EvidenceEnvelope)
+	if err != nil {
+		return err
+	}
+	s.EvidenceManifest = &domain.EvidenceManifest{
+		Schema:                manifest.Schema,
+		EvidenceDigest:        manifest.EvidenceDigest,
+		EvidenceDigestSchema:  manifest.EvidenceDigestSchema,
+		ScanID:                manifest.ScanID,
+		HostID:                manifest.HostID,
+		BootID:                manifest.BootID,
+		PolicyFingerprint:     manifest.PolicyFingerprint,
+		PolicyFingerprintVers: manifest.PolicyFingerprintVers,
+		CollectionOrigin:      manifest.CollectionOrigin,
+		SignedAt:              manifest.SignedAt,
+		EvidenceEnvelope:      envRaw,
+	}
+	return nil
 }
 
 func validateInteractiveExplorer(c *cobra.Command, enabled bool, format, output string) error {

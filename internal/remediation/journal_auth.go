@@ -88,19 +88,14 @@ func AuthenticateJournal(outer ExecutionJournal, trust evidence.TrustStore) (Exe
 			signedJournal.Events[i].EvidenceEnvelope = outer.Events[i].EvidenceEnvelope
 		}
 	}
-	if err := ValidateLifecycleHistory(signedJournal); err != nil {
+	if err := ValidateLifecycleHistory(signedJournal, LifecycleValidationOptions{
+		RequireAuthenticated: true,
+		Trust:                trust,
+	}); err != nil {
 		vr.Status = evidence.SigInvalid
 		vr.Detail = "authenticated journal lifecycle history invalid: " + err.Error()
 		vr.Trusted = false
 		return ExecutionJournal{}, vr, fmt.Errorf("lifecycle history invalid: %w", err)
-	}
-	if len(signedJournal.Events) > 0 {
-		if err := AuthenticateLifecycleEvents(signedJournal.Events, trust); err != nil {
-			vr.Status = evidence.SigInvalid
-			vr.Detail = "authenticated lifecycle event chain failed: " + err.Error()
-			vr.Trusted = false
-			return ExecutionJournal{}, vr, fmt.Errorf("lifecycle event authentication failed: %w", err)
-		}
 	}
 	return signedJournal, vr, nil
 }

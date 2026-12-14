@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -230,17 +231,36 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 			t.Fatalf("expected missing bundle digest rejection, got %+v", res)
 		}
 	})
-	t.Run("authenticated_trusted_signature", func(t *testing.T) {
+	t.Run("mutation_verified_after_observation_rejected", func(t *testing.T) {
+		// General execution timestamp precedes after observation, but the actual
+		// mutation_verified_at follows the after observation — must fail.
+		rec := baseRec
+		rec.Timestamp = tAfter.Add(-30 * time.Second)
+		rec.MutationAttemptedAt = tAfter.Add(-30 * time.Second)
+		rec.MutationVerifiedAt = tAfter.Add(30 * time.Second)
+		path := writeJournal(t, ExecutionJournal{
+			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
+			DryRun: false, StartedAt: rec.Timestamp, UpdatedAt: rec.MutationVerifiedAt, Records: []ExecutionRecord{rec},
+		})
+		res, _ := VerifyPlanWithOptions(before, after, plan, VerifyOptions{JournalPath: path, Now: opts.Now})
+		if len(res) != 1 || res[0].Status != VerifyIncomparable {
+			t.Fatalf("expected mutation_verified_at after observation rejection, got %+v", res)
+		}
+	})
+	t.Run("authenticated_requires_lifecycle_history", func(t *testing.T) {
+		// Signed journals without authoritative lifecycle event history must not
+		// satisfy RequireAuthenticated. Full Apply/Verify/Rollback success is
+		// covered by TestNativeAuthenticatedRemediationE2E.
 		kp, err := evidence.GenerateKeyPair("jnl-test", tNow)
 		if err != nil {
 			t.Fatal(err)
 		}
 		j := ExecutionJournal{
-			Schema: "lasa.remediation-journal/v1", PlanDigest: plan.PlanDigest,
-			SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
+			Schema: "lasa.remediation-journal/v1", JournalID: "journal-auth-1",
+			PlanDigest: plan.PlanDigest, SnapshotEvidenceDigest: dig, HostID: hostID, BootID: "boot-1",
 			DryRun: false, StartedAt: tExec, UpdatedAt: tExec, Records: []ExecutionRecord{baseRec},
 		}
-		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, j, hostID, tExec, 1, "")
+		env, err := signJournalEnvelope(kp, j, hostID, tExec, 0, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -253,10 +273,11 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 		res, err := VerifyPlanWithOptions(before, after, plan, VerifyOptions{
 			JournalPath: path, RequireAuthenticated: true, TrustedKeyPath: pubPath, Now: opts.Now,
 		})
-		if err != nil || len(res) != 1 || res[0].VerificationMode != ModeAuthenticatedProvenance ||
-			res[0].ExecutionProvenance != ProvenanceAuthenticated || res[0].Status != VerifyAuthenticated ||
-			res[0].Decision.SignatureTrusted != DimVerified {
-			t.Fatalf("expected authenticated provenance, got err=%v res=%+v", err, res)
+		if err != nil || len(res) != 1 || res[0].Status == VerifyAuthenticated {
+			t.Fatalf("expected authenticated rejection without lifecycle history, got err=%v res=%+v", err, res)
+		}
+		if !strings.Contains(res[0].Detail, "lifecycle") && res[0].Decision.SignatureTrusted != DimFailed {
+			t.Fatalf("expected lifecycle/signature failure detail, got %+v", res[0])
 		}
 	})
 	t.Run("outer_journal_tamper_rejected", func(t *testing.T) {

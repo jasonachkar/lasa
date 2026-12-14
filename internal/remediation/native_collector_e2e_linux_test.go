@@ -4,7 +4,6 @@ package remediation
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,9 +17,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// TestNativeCollectorAuthenticatedVerificationE2E drives verification from a
-// real filesystem collector inventory (not hand-built observation fixtures).
-func TestNativeCollectorAuthenticatedVerificationE2E(t *testing.T) {
+// TestNativeCollectorBackedFixtureAuthenticatedVerification drives verification
+// from a real filesystem collector inventory with a manually constructed
+// execution journal. This is NOT a native ApplyPlan/Verify/Rollback end-to-end
+// acceptance test; see TestNativeAuthenticatedRemediationE2E for that path.
+func TestNativeCollectorBackedFixtureAuthenticatedVerification(t *testing.T) {
 	root := t.TempDir()
 	target := filepath.Join(root, "world-writable.conf")
 	if err := os.WriteFile(target, []byte("fixture\n"), 0o666); err != nil {
@@ -126,36 +127,37 @@ func TestNativeCollectorAuthenticatedVerificationE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scope := HostBinding{
+		HostID: hostID, BootID: bootID, MountNamespace: mntNS,
+		UserNamespace: "user:[native]", PIDNamespace: "pid:[native]",
+	}
 	j := ExecutionJournal{
 		Schema: "lasa.remediation-journal/v1", JournalID: "journal-native",
-		PlanDigest: "native-plan", HostID: hostID, BootID: bootID,
+		PlanDigest: "native-plan", SnapshotEvidenceDigest: "native-snap",
+		HostID: hostID, BootID: bootID,
 		StartedAt: now.Add(-time.Minute), UpdatedAt: now,
-		Records: []ExecutionRecord{{
-			ActionID: act.ID, ExecutionID: "exec-native", AttemptID: "exec-native",
-			Operation: act.Operation, TargetResource: act.TargetResource, ResourceType: "file",
-			State: "mutation_verified", Status: "applied_verified",
-			BeforeMode: fmt.Sprintf("%04o", act.ExpectedBeforeMode),
-			AfterMode:  fmt.Sprintf("%04o", act.ProposedMode),
-			Timestamp:  now.Add(-30 * time.Second),
-			HasDevice:  true, Device: f.Device, HasInode: true, Inode: f.Inode,
-			HasMountID: f.MountID != 0, MountID: f.MountID,
-			HasFSMagic: f.FSType != 0, FSMagic: f.FSType,
-			HasUID: true, UID: f.UID, HasGID: true, GID: f.GID,
-			MutationAttemptedAt: now.Add(-30 * time.Second), MutationVerifiedAt: now.Add(-30 * time.Second),
-		}},
 	}
-	if err := appendSignedLifecycleEvent(&j, j.Records[0], kp, now); err != nil {
-		t.Fatal(err)
+	rec := ExecutionRecord{
+		ActionID: act.ID, ExecutionID: "exec-native", AttemptID: "exec-native",
+		Operation: act.Operation, TargetResource: act.TargetResource, ResourceType: "file",
+		Status:     "applied_verified",
+		BeforeMode: fmt.Sprintf("%04o", act.ExpectedBeforeMode),
+		AfterMode:  fmt.Sprintf("%04o", act.ProposedMode),
+		Timestamp:  now.Add(-30 * time.Second),
+		HasDevice:  true, Device: f.Device, HasInode: true, Inode: f.Inode,
+		HasMountID: f.MountID != 0, MountID: f.MountID,
+		HasFSMagic: f.FSType != 0, FSMagic: f.FSType,
+		HasUID: true, UID: f.UID, HasGID: true, GID: f.GID,
+		MutationAttemptedAt: now.Add(-30 * time.Second), MutationVerifiedAt: now.Add(-30 * time.Second),
 	}
-	body, err := CanonicalJournalBody(j)
-	if err != nil {
-		t.Fatal(err)
+	for _, st := range []string{"pending", "preconditions_verified", "recovery_persisted", "mutation_intent", "mutation_attempted", "mutation_verified"} {
+		rec.State = st
+		if err := appendSignedLifecycleEvent(&j, rec, kp, now.Add(time.Duration(len(j.Events))*time.Second), scope); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var bodyObj any
-	if err := json.Unmarshal(body, &bodyObj); err != nil {
-		t.Fatal(err)
-	}
-	env, err := evidence.SignPayload(kp, evidence.PayloadJournal, bodyObj, hostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
+	j.Records = []ExecutionRecord{rec}
+	env, err := signJournalEnvelope(kp, j, hostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
 	if err != nil {
 		t.Fatal(err)
 	}

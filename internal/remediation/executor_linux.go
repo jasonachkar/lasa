@@ -4,7 +4,6 @@ package remediation
 
 import (
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -28,22 +27,6 @@ var allowedFSMagic = map[int64]bool{
 	0x9123683e: true, // BTRFS
 	0x01021994: true, // TMPFS (for disposable sandboxes)
 	0x794c7630: true, // OVERLAYFS (container rootfs)
-}
-
-// ComputeBundleDigest computes a deterministic SHA-256 digest over immutable
-// RollbackBundle fields. Provenance is authenticated by binding this exact
-// digest inside the durable ExecutionJournal in the caller-owned 0700 RecoveryDir.
-func (b RollbackBundle) ComputeBundleDigest() (string, error) {
-	c := b
-	c.BundleDigest = ""
-	c.State = ""
-	c.RolledBackAt = time.Time{}
-	raw, err := json.Marshal(c)
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	return hex.EncodeToString(sum[:]), nil
 }
 
 // Test-only fault-injection hooks (always nil in production builds/runs).
@@ -259,34 +242,13 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		signingKP = kp
 	}
 
-	flushJournal := func() (string, error) {
+	persistJournalDurable := func() (string, error) {
 		if recoveryState == nil || journalName == "" {
 			return "", nil
 		}
 		journal.UpdatedAt = nowFn().UTC()
-		// Advance authenticated lifecycle history for every derived record state.
-		for _, rec := range journal.Records {
-			if strings.TrimSpace(rec.State) == "" || strings.TrimSpace(rec.State) == "pending" {
-				continue
-			}
-			if err := appendSignedLifecycleEvent(&journal, rec, signingKP, journal.UpdatedAt); err != nil {
-				return "", fmt.Errorf("lifecycle event append failed: %w", err)
-			}
-		}
 		if signingKP != nil {
-			unsigned := journal
-			unsigned.EvidenceEnvelope = nil
-			body, berr := CanonicalJournalBody(unsigned)
-			if berr != nil {
-				return "", fmt.Errorf("canonical journal body failed: %w", berr)
-			}
-			var bodyObj any
-			if err := json.Unmarshal(body, &bodyObj); err != nil {
-				return "", fmt.Errorf("canonical journal reparse failed: %w", err)
-			}
-			prev := journal.LifecycleHeadDigest
-			seq := journal.LifecycleHeadSequence
-			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, bodyObj, opts.LocalHost.HostID, journal.UpdatedAt, seq, prev)
+			env, serr := signJournalEnvelope(signingKP, journal, opts.LocalHost.HostID, journal.UpdatedAt, journal.LifecycleHeadSequence, journal.LifecycleHeadDigest)
 			if serr != nil {
 				return "", fmt.Errorf("authenticated journal signing failed (refusing to persist unsigned authenticated journal): %w", serr)
 			}
@@ -294,8 +256,6 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		} else if opts.RequireAuthenticatedEvidence {
 			return "", fmt.Errorf("authenticated evidence required but signing identity is unavailable")
 		}
-		// Compact JSON only: MarshalIndent rewrites nested evidence envelope
-		// payload RawMessage bytes and invalidates Ed25519 payload digests.
 		raw, err := json.Marshal(journal)
 		if err != nil {
 			return "", err
@@ -303,13 +263,37 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		if err := recoveryState.AtomicFile(journalName, raw); err != nil {
 			return "", fmt.Errorf("durable journal persistence failed: %w", err)
 		}
+		if err := persistLifecycleCheckpoint(recoveryState, journal, journalName, signingKP); err != nil {
+			return "", fmt.Errorf("lifecycle checkpoint persistence failed: %w", err)
+		}
 		return filepath.Join(opts.RecoveryDir, journalName), nil
 	}
 
-	if !opts.DryRun {
-		if _, err := flushJournal(); err != nil {
-			return nil, err
+	persistStage := func(idx int, stageRec ExecutionRecord) error {
+		if recoveryState == nil {
+			return nil
 		}
+		records := journal.Records
+		if idx >= 0 && idx < len(records) {
+			records[idx] = stageRec
+			journal.Records = records
+		}
+		scope := HostBinding{}
+		if opts.LocalHost != nil {
+			scope = *opts.LocalHost
+		}
+		at := nowFn().UTC()
+		if err := appendSignedLifecycleEvent(&journal, stageRec, signingKP, at, scope); err != nil {
+			return fmt.Errorf("lifecycle event append failed: %w", err)
+		}
+		jp, err := persistJournalDurable()
+		if err != nil {
+			return err
+		}
+		if idx >= 0 && idx < len(journal.Records) {
+			journal.Records[idx].JournalPath = jp
+		}
+		return nil
 	}
 
 	var records []ExecutionRecord
@@ -318,62 +302,120 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		now := nowFn().UTC()
 		if !a.Executable || a.RecommendationOnly || a.Operation == OpRecommendationOnly {
 			rec := ExecutionRecord{
-				ActionID:       a.ID,
-				Operation:      a.Operation,
-				TargetResource: a.TargetResource,
-				DryRun:         opts.DryRun,
-				State:          "skipped_recommendation_only",
-				Status:         "skipped_recommendation_only",
-				Timestamp:      now,
-				Detail:         "operation is recommendation-only and never auto-mutated by LASA",
+				ActionID: a.ID, Operation: a.Operation, TargetResource: a.TargetResource,
+				DryRun: opts.DryRun, State: "skipped_recommendation_only",
+				Status: "skipped_recommendation_only", Timestamp: now,
+				Detail: "operation is recommendation-only and never auto-mutated by LASA",
 			}
+			// Recommendation-only uses action id as stable identity (not a mutation attempt).
+			rec.ExecutionID = "rec-" + a.ID
+			rec.AttemptID = rec.ExecutionID
 			records = append(records, rec)
 			journal.Records = records
+			if !opts.DryRun {
+				if err := persistStage(len(records)-1, rec); err != nil {
+					return records, err
+				}
+				records = journal.Records
+			}
 			continue
 		}
 
+		tok, terr := randomHex(8)
+		if terr != nil {
+			return records, terr
+		}
+		execID := "exec-" + tok
 		idx := len(records)
-		records = append(records, ExecutionRecord{
+		pending := ExecutionRecord{
 			ActionID: a.ID, Operation: a.Operation, TargetResource: a.TargetResource,
 			DryRun: opts.DryRun, State: "pending", Timestamp: now,
-		})
-		persistIntent := func(intentRec ExecutionRecord) error {
-			records[idx] = intentRec
-			journal.Records = records
-			jp, err := flushJournal()
-			if err != nil {
-				return err
+			ExecutionID: execID, AttemptID: execID,
+			SnapshotEvidenceDigest: p.SnapshotEvidenceDigest,
+		}
+		records = append(records, pending)
+		journal.Records = records
+		if !opts.DryRun {
+			if err := persistStage(idx, pending); err != nil {
+				return records, err
 			}
-			records[idx].JournalPath = jp
-			return nil
+			records = journal.Records
 		}
 
-		rec, err := applyOpenat2Chmod(p, a, opts, recoveryState, journalName, persistIntent, now)
+		persistIntent := func(intentRec ExecutionRecord) error {
+			intentRec.ExecutionID = execID
+			intentRec.AttemptID = execID
+			records[idx] = intentRec
+			journal.Records = records
+			return persistStage(idx, intentRec)
+		}
+
+		rec, err := applyOpenat2Chmod(p, a, opts, recoveryState, journalName, journal.JournalID, execID, persistIntent, now)
+		rec.ExecutionID = execID
+		rec.AttemptID = execID
 		records[idx] = rec
 		journal.Records = records
 		if err != nil {
 			journal.PartialError = err.Error()
-			if jp, jerr := flushJournal(); jerr != nil {
-				records[idx].Detail += "; journal persist error: " + jerr.Error()
-			} else if jp != "" {
-				records[idx].JournalPath = jp
+			// Persist the failure/rollback terminal state if not already persisted.
+			if !opts.DryRun {
+				_ = persistStage(idx, rec)
+				records = journal.Records
 			}
 			firstErr = err
 			break
 		}
-		jp, jerr := flushJournal()
-		if jerr != nil {
-			records[idx].State = "recovery_required"
-			records[idx].Status = "recovery_required"
-			records[idx].Detail += "; post-mutation journal persistence failed: " + jerr.Error()
-			firstErr = fmt.Errorf("action %s succeeded on disk but durable journal persistence failed: %w", a.ID, jerr)
-			break
-		}
-		if jp != "" {
-			records[idx].JournalPath = jp
+		if !opts.DryRun {
+			if perr := persistStage(idx, rec); perr != nil {
+				// Retain uncertainty: do not fabricate a recovery_required lifecycle
+				// event if mutation_verified could not be durably recorded.
+				records[idx].Detail += "; post-mutation journal persistence failed: " + perr.Error()
+				journal.Records = records
+				firstErr = fmt.Errorf("action %s succeeded on disk but durable journal persistence failed: %w", a.ID, perr)
+				break
+			}
+			records = journal.Records
 		}
 	}
 	return records, firstErr
+}
+
+func persistLifecycleCheckpoint(st *storage.State, j ExecutionJournal, journalFile string, kp *evidence.KeyPair) error {
+	if st == nil || strings.TrimSpace(j.JournalID) == "" || j.LifecycleHeadSequence == 0 {
+		return nil
+	}
+	keyID := ""
+	if kp != nil {
+		keyID = kp.Record.KeyID
+	} else if j.EvidenceEnvelope != nil {
+		keyID = j.EvidenceEnvelope.KeyID
+	}
+	attemptID := ""
+	execID := ""
+	status := ""
+	if len(j.Events) > 0 {
+		last := j.Events[len(j.Events)-1]
+		attemptID = last.AttemptID
+		execID = last.ExecutionID
+		status = last.State
+	}
+	cp := LifecycleCheckpoint{
+		Schema:            LifecycleCheckpointSchema,
+		JournalID:         j.JournalID,
+		JournalFile:       journalFile,
+		ExecutionID:       execID,
+		AttemptID:         attemptID,
+		LatestSequence:    j.LifecycleHeadSequence,
+		LatestEventDigest: j.LifecycleHeadDigest,
+		LifecycleStatus:   status,
+		SigningKeyID:      keyID,
+		UpdatedAt:         j.UpdatedAt,
+	}
+	raw, err := json.Marshal(cp)
+	if err != nil {
+		return err
+	}
+	return st.AtomicFile(CheckpointFileName(j.JournalID), raw)
 }
 
 func openPinnedTarget(pol TrustedOperationPolicy, target string) (*os.File, error) {
@@ -390,14 +432,12 @@ func openPinnedTarget(pol TrustedOperationPolicy, target string) (*os.File, erro
 	return linux.Open(cleanRoot, rel, unix.O_PATH)
 }
 
-func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *storage.State, journalName string, persistIntent func(ExecutionRecord) error, now time.Time) (ExecutionRecord, error) {
+func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *storage.State, journalName, journalID, execID string, persistIntent func(ExecutionRecord) error, now time.Time) (ExecutionRecord, error) {
 	rec := ExecutionRecord{
-		ActionID:       a.ID,
-		Operation:      a.Operation,
-		TargetResource: a.TargetResource,
-		DryRun:         opts.DryRun,
-		State:          "pending",
-		Timestamp:      now,
+		ActionID: a.ID, Operation: a.Operation, TargetResource: a.TargetResource,
+		DryRun: opts.DryRun, State: "pending", Timestamp: now,
+		ExecutionID: execID, AttemptID: execID,
+		SnapshotEvidenceDigest: p.SnapshotEvidenceDigest,
 	}
 
 	vt, err := validatePrivilegedTarget(opts.Policy, a, a.ExpectedBeforeMode, true)
@@ -424,14 +464,15 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	rec.UID = vt.st.Uid
 	rec.HasGID = true
 	rec.GID = vt.st.Gid
-	rec.SnapshotEvidenceDigest = p.SnapshotEvidenceDigest
-	if rec.ExecutionID == "" {
-		if tok, err := randomHex(8); err == nil {
-			rec.ExecutionID = "exec-" + tok
-			rec.AttemptID = rec.ExecutionID
+	rec.State = "preconditions_verified"
+	if !opts.DryRun {
+		if err := persistIntent(rec); err != nil {
+			rec.State = "mutation_failed"
+			rec.Status = "rejected"
+			rec.Detail = fmt.Sprintf("preconditions lifecycle persist failed: %v", err)
+			return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
 		}
 	}
-	rec.State = "preconditions_verified"
 
 	if opts.DryRun {
 		rec.Status = "dry_run_ok"
@@ -462,31 +503,35 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	}
 
 	bundle := RollbackBundle{
-		Schema:           "lasa.remediation-rollback/v1",
-		JournalFile:      journalName,
-		PlanDigest:       p.PlanDigest,
-		HostID:           opts.LocalHost.HostID,
-		BootID:           opts.LocalHost.BootID,
-		MountNamespace:   opts.LocalHost.MountNamespace,
-		UserNamespace:    opts.LocalHost.UserNamespace,
-		PIDNamespace:     opts.LocalHost.PIDNamespace,
-		ActionID:         a.ID,
-		ControlID:        a.ControlID,
-		ResourceCategory: a.ResourceCategory,
-		Operation:        a.Operation,
-		TargetPath:       a.TargetResource,
-		Inode:            vt.st.Ino,
-		Device:           uint64(vt.st.Dev),
-		FSMagic:          vt.fsMagic,
-		MountID:          vt.mountID,
-		UID:              vt.st.Uid,
-		GID:              vt.st.Gid,
-		OriginalMode:     curMode,
-		AppliedMode:      a.ProposedMode,
-		HasExtendedACL:   false,
-		HasFileCaps:      false,
-		State:            "active",
-		CreatedAt:        now,
+		Schema:                 RollbackBundleSchemaV2,
+		JournalFile:            journalName,
+		JournalID:              journalID,
+		PlanDigest:             p.PlanDigest,
+		SnapshotEvidenceDigest: p.SnapshotEvidenceDigest,
+		HostID:                 opts.LocalHost.HostID,
+		BootID:                 opts.LocalHost.BootID,
+		MountNamespace:         opts.LocalHost.MountNamespace,
+		UserNamespace:          opts.LocalHost.UserNamespace,
+		PIDNamespace:           opts.LocalHost.PIDNamespace,
+		ActionID:               a.ID,
+		ExecutionID:            execID,
+		AttemptID:              execID,
+		ControlID:              a.ControlID,
+		ResourceCategory:       a.ResourceCategory,
+		Operation:              a.Operation,
+		TargetPath:             a.TargetResource,
+		Inode:                  vt.st.Ino,
+		Device:                 uint64(vt.st.Dev),
+		FSMagic:                vt.fsMagic,
+		MountID:                vt.mountID,
+		UID:                    vt.st.Uid,
+		GID:                    vt.st.Gid,
+		OriginalMode:           curMode,
+		AppliedMode:            a.ProposedMode,
+		HasExtendedACL:         false,
+		HasFileCaps:            false,
+		State:                  "active",
+		CreatedAt:              nowFnSafe(opts.Now),
 	}
 	bd, err := bundle.ComputeBundleDigest()
 	if err != nil {
@@ -507,8 +552,14 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	rec.RollbackBundle = bundlePath
 	rec.BundleDigest = bd
 	rec.State = "recovery_persisted"
+	if err := persistIntent(rec); err != nil {
+		rec.State = "mutation_failed"
+		rec.Status = "rejected"
+		rec.Detail = fmt.Sprintf("recovery_persisted lifecycle persist failed: %v", err)
+		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
+	}
 
-	// Durably journal `mutation_intent` + exact BundleDigest BEFORE fchmod!
+	// Write-ahead mutation_intent BEFORE fchmod.
 	rec.State = "mutation_intent"
 	if err := persistIntent(rec); err != nil {
 		rec.State = "mutation_failed"
@@ -518,7 +569,14 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	}
 
 	rec.State = "mutation_attempted"
-	rec.MutationAttemptedAt = now
+	rec.MutationAttemptedAt = nowFnSafe(opts.Now)
+	if err := persistIntent(rec); err != nil {
+		rec.State = "mutation_failed"
+		rec.Status = "rejected"
+		rec.Detail = fmt.Sprintf("mutation_attempted lifecycle persist failed (mutation aborted safely): %v", err)
+		return rec, fmt.Errorf("action %s: %s", a.ID, rec.Detail)
+	}
+
 	if err := unix.Fchmod(targetFD, a.ProposedMode); err != nil {
 		rec.State = "mutation_failed"
 		rec.Status = "rejected"
@@ -529,6 +587,7 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	var post unix.Stat_t
 	if err := unix.Fstat(targetFD, &post); err != nil || (post.Mode&0o7777) != a.ProposedMode {
 		rec.State = "rollback_attempted"
+		_ = persistIntent(rec)
 		if rbErr := unix.Fchmod(targetFD, curMode); rbErr != nil {
 			rec.State = "rollback_failed"
 			rec.Status = "recovery_required"
@@ -550,17 +609,21 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 
 	rec.State = "mutation_verified"
 	rec.Status = "applied_verified"
-	rec.MutationVerifiedAt = nowFnSafe(opts.Now, now)
+	rec.MutationVerifiedAt = nowFnSafe(opts.Now)
 	rec.AfterMode = fmt.Sprintf("%04o", post.Mode&0o7777)
 	rec.Detail = fmt.Sprintf("verified fchmod %s (%04o -> %04o); private rollback saved at %s", a.TargetResource, curMode, a.ProposedMode, bundlePath)
 	return rec, nil
 }
 
-func nowFnSafe(fn func() time.Time, fallback time.Time) time.Time {
+func nowFnSafe(fn func() time.Time) time.Time {
 	if fn == nil {
-		return fallback
+		return time.Now().UTC()
 	}
-	return fn().UTC()
+	t := fn()
+	if t.IsZero() {
+		return time.Now().UTC()
+	}
+	return t.UTC()
 }
 
 // RollbackOptions governs explicitly authorized, locally host-bound,
@@ -579,6 +642,12 @@ type RollbackOptions struct {
 	// it matches the journal's existing key_id (no silent key substitution).
 	TrustStoreDir  string
 	TrustedKeyPath string
+	// SuccessorAuthorizationPath is an optional authenticated successor
+	// authorization artifact bound to the original signing identity, the
+	// permitted successor key_id, and the applicable lifecycle scope. General
+	// trust-store membership alone does not authorize continuing another
+	// signer's history.
+	SuccessorAuthorizationPath string
 	// AllowEmergencyUnauthenticatedRecovery explicitly opts into recovery when
 	// authenticated continuity cannot be established. It records loss of
 	// authenticated continuity and never re-authenticates unverified history.
@@ -627,7 +696,7 @@ func verifyJournalProvenanceState(st *storage.State, bundleBase string, b Rollba
 	return ExecutionJournal{}, -1, "", fmt.Errorf("recovery_artifact_invalid: no matching lifecycle journal entry found for rollback bundle %q (fabricated bundle rejected)", bundleBase)
 }
 
-func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j *ExecutionJournal, recIdx int, state, status, detail string, now time.Time, kp *evidence.KeyPair) error {
+func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j *ExecutionJournal, recIdx int, state, status, detail string, now time.Time, kp *evidence.KeyPair, scope HostBinding) error {
 	if j == nil || recIdx < 0 || recIdx >= len(j.Records) {
 		return nil
 	}
@@ -642,21 +711,30 @@ func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j 
 		}
 		j.JournalID = "journal-" + tok
 	}
-	if err := appendSignedLifecycleEvent(j, j.Records[recIdx], kp, now); err != nil {
-		return fmt.Errorf("rollback lifecycle event append failed: %w", err)
+	if strings.TrimSpace(j.Records[recIdx].ExecutionID) == "" || strings.TrimSpace(j.Records[recIdx].AttemptID) == "" {
+		tok, err := randomHex(8)
+		if err != nil {
+			return err
+		}
+		id := "exec-" + tok
+		if j.Records[recIdx].ExecutionID == "" {
+			j.Records[recIdx].ExecutionID = id
+		}
+		if j.Records[recIdx].AttemptID == "" {
+			j.Records[recIdx].AttemptID = j.Records[recIdx].ExecutionID
+		}
+	}
+	// Legacy journals without lifecycle history remain limited historical evidence.
+	// Do not synthesize a reconstructed path after restart; only append when an
+	// authoritative event chain already exists (or when starting a signed chain
+	// for a brand-new authenticated attempt that already carries identities).
+	if len(j.Events) > 0 || (kp != nil && strings.TrimSpace(j.Records[recIdx].AttemptID) != "" && strings.TrimSpace(j.JournalID) != "") {
+		if err := appendSignedLifecycleEvent(j, j.Records[recIdx], kp, now, scope); err != nil {
+			return fmt.Errorf("rollback lifecycle event append failed: %w", err)
+		}
 	}
 	if kp != nil {
-		unsigned := *j
-		unsigned.EvidenceEnvelope = nil
-		body, berr := CanonicalJournalBody(unsigned)
-		if berr != nil {
-			return fmt.Errorf("canonical journal body failed: %w", berr)
-		}
-		var bodyObj any
-		if err := json.Unmarshal(body, &bodyObj); err != nil {
-			return fmt.Errorf("canonical journal reparse failed: %w", err)
-		}
-		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, bodyObj, j.HostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
+		env, err := signJournalEnvelope(kp, *j, j.HostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
 		if err != nil {
 			return fmt.Errorf("re-signing authenticated journal after lifecycle update failed: %w", err)
 		}
@@ -668,7 +746,10 @@ func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j 
 	if err != nil {
 		return err
 	}
-	return st.AtomicFile(journalFile, raw)
+	if err := st.AtomicFile(journalFile, raw); err != nil {
+		return err
+	}
+	return persistLifecycleCheckpoint(st, *j, journalFile, kp)
 }
 
 // RollbackWithOptions performs descriptor-pinned, journal-authenticated
@@ -715,7 +796,11 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	if err := StrictDecodeJSON(raw, &b); err != nil {
 		return ExecutionRecord{}, fmt.Errorf("recovery_artifact_invalid: decode rollback bundle: %w", err)
 	}
-	if b.Schema != "lasa.remediation-rollback/v1" {
+	switch b.Schema {
+	case "lasa.remediation-rollback/v1", RollbackBundleSchemaV2:
+		// v1 accepted for rollback mutation; authenticated recovery verification
+		// separately requires v2 complete bindings.
+	default:
 		return ExecutionRecord{}, fmt.Errorf("recovery_artifact_invalid: unsupported rollback bundle schema %q", b.Schema)
 	}
 	if b.Operation != OpChmodFile && b.Operation != OpChmodDir {
@@ -764,7 +849,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			return ExecutionRecord{}, fmt.Errorf("prior journal signature is not trusted (%s)", vr.Status)
 		}
 		journal = authJ
-		if err := ValidateLifecycleHistory(journal); err != nil {
+		if err := ValidateLifecycleHistory(journal, LifecycleValidationOptions{RequireAuthenticated: true, Trust: ts}); err != nil {
 			return ExecutionRecord{}, fmt.Errorf("prior journal lifecycle history invalid: %w", err)
 		}
 		if strings.TrimSpace(opts.SigningKeyDir) == "" {
@@ -774,21 +859,23 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		if kerr != nil {
 			return ExecutionRecord{}, fmt.Errorf("authenticated journal signing identity unavailable for rollback: %w", kerr)
 		}
-		// Signer authorization: the active signing identity must be the original
-		// journal key_id or an independently trusted successor already present
-		// in the trust store. A different local private key cannot rewrite history.
+		// Default: only the original signing identity may continue this lifecycle.
+		// A different trusted key requires an explicit authenticated successor
+		// authorization bound to the original signer, successor, and scope.
 		priorKeyID := ""
 		if journal.EvidenceEnvelope != nil {
 			priorKeyID = journal.EvidenceEnvelope.KeyID
 		}
 		if priorKeyID != "" && kp.Record.KeyID != priorKeyID {
-			rec, status := evidence.LookupTrustedKey(ts, kp.Record.KeyID)
-			if status != "trusted" || rec.KeyID != kp.Record.KeyID {
-				return ExecutionRecord{}, fmt.Errorf("signing identity %q is not authorized to continue lifecycle signed by %q (key substitution refused)", kp.Record.KeyID, priorKeyID)
+			if strings.TrimSpace(opts.SuccessorAuthorizationPath) == "" {
+				return ExecutionRecord{}, fmt.Errorf("signing identity %q cannot continue lifecycle signed by %q without explicit successor authorization (trust-store membership alone is insufficient)", kp.Record.KeyID, priorKeyID)
 			}
-			// Successor must also trust/recognize the prior key.
-			if _, priorStatus := evidence.LookupTrustedKey(ts, priorKeyID); priorStatus != "trusted" && priorStatus != "revoked" {
-				return ExecutionRecord{}, fmt.Errorf("prior journal key %q is not present in the rollback trust store; refusing key substitution", priorKeyID)
+			scope := HostBinding{}
+			if opts.LocalHost != nil {
+				scope = *opts.LocalHost
+			}
+			if err := ValidateSuccessorAuthorization(opts.SuccessorAuthorizationPath, priorKeyID, kp.Record.KeyID, journal, scope, ts); err != nil {
+				return ExecutionRecord{}, fmt.Errorf("successor authorization rejected: %w", err)
 			}
 		}
 		rollbackKP = kp
@@ -796,7 +883,11 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		// Explicit emergency path: unsigned journal only; record continuity loss later.
 	}
 	persistJournal := func(state, status, detail string, at time.Time) error {
-		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail, at, rollbackKP)
+		scope := HostBinding{}
+		if opts.LocalHost != nil {
+			scope = *opts.LocalHost
+		}
+		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail, at, rollbackKP, scope)
 	}
 
 	// Reconcile finalized vs interrupted-finalization lifecycle states BEFORE
@@ -979,6 +1070,14 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		return ExecutionRecord{}, fmt.Errorf("rollback reopen %s: %w", b.TargetPath, err)
 	}
 	defer func() { _ = unix.Close(targetFD) }()
+
+	// Legal path from mutation_intent requires recovery_required before rollback.
+	if jState == "mutation_intent" {
+		if jerr := persistJournal("recovery_required", "recovery_required", fmt.Sprintf("interrupted mutation_intent on %s requires recovery before rollback", b.TargetPath), now); jerr != nil {
+			return ExecutionRecord{}, fmt.Errorf("persist journal recovery_required state: %w", jerr)
+		}
+		jState = "recovery_required"
+	}
 
 	// Durably record rollback_attempted in the pinned journal BEFORE fchmod!
 	if jerr := persistJournal("rollback_attempted", "rollback_attempted", fmt.Sprintf("attempting restore of %s from %04o to %04o", b.TargetPath, curMode, b.OriginalMode), now); jerr != nil {

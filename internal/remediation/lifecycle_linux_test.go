@@ -15,7 +15,7 @@ import (
 func TestLifecycleTransitionMatrix(t *testing.T) {
 	allowed := [][2]string{
 		{"", "pending"},
-		{"", "preconditions_verified"},
+		{"", "skipped_recommendation_only"},
 		{"pending", "preconditions_verified"},
 		{"preconditions_verified", "recovery_persisted"},
 		{"recovery_persisted", "mutation_intent"},
@@ -26,7 +26,10 @@ func TestLifecycleTransitionMatrix(t *testing.T) {
 		{"rollback_attempted", "rollback_failed"},
 		{"rollback_failed", "rollback_attempted"},
 		{"mutation_intent", "mutation_never_occurred"},
+		{"mutation_intent", "recovery_required"},
 		{"mutation_attempted", "mutation_failed"},
+		{"mutation_attempted", "recovery_required"},
+		{"recovery_required", "rollback_attempted"},
 	}
 	for _, tc := range allowed {
 		if err := ValidateLifecycleTransition(tc[0], tc[1]); err != nil {
@@ -39,12 +42,46 @@ func TestLifecycleTransitionMatrix(t *testing.T) {
 		{"mutation_failed", "mutation_verified"},
 		{"", "mutation_verified"},
 		{"pending", "mutation_verified"},
+		{"preconditions_verified", "mutation_verified"},
+		{"recovery_persisted", "mutation_verified"},
+		{"mutation_intent", "mutation_verified"},
 		{"rollback_verified", "rollback_attempted"},
+		{"", "preconditions_verified"},
 	}
 	for _, tc := range forbidden {
 		if err := ValidateLifecycleTransition(tc[0], tc[1]); err == nil {
 			t.Fatalf("expected forbid %q -> %q", tc[0], tc[1])
 		}
+	}
+}
+
+func TestDirectJumpToMutationVerifiedRejected(t *testing.T) {
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	kp, err := evidence.GenerateKeyPair("life", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := HostBinding{HostID: "host-1", BootID: "boot-1", MountNamespace: "mnt:[1]"}
+	j := ExecutionJournal{
+		Schema:                 "lasa.remediation-journal/v1",
+		JournalID:              "journal-test-1",
+		PlanDigest:             "abc",
+		SnapshotEvidenceDigest: "snap-abc",
+		HostID:                 "host-1",
+		BootID:                 "boot-1",
+		StartedAt:              now,
+	}
+	rec := ExecutionRecord{
+		ActionID: "A1", ExecutionID: "exec-1", AttemptID: "exec-1",
+		Operation: OpChmodFile, TargetResource: "/tmp/x", ResourceType: "file",
+		State: "mutation_verified", Timestamp: now,
+		HasDevice: true, Device: 1, HasInode: true, Inode: 2,
+	}
+	if err := appendSignedLifecycleEvent(&j, rec, kp, now, scope); err == nil {
+		t.Fatal("expected direct transition to mutation_verified to be rejected")
+	}
+	if len(j.Events) != 0 {
+		t.Fatalf("expected no synthesized events, got %d", len(j.Events))
 	}
 }
 
@@ -54,28 +91,45 @@ func TestLifecycleEventChainPreviousDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scope := HostBinding{HostID: "host-1", BootID: "boot-1", MountNamespace: "mnt:[1]"}
 	j := ExecutionJournal{
-		Schema:     "lasa.remediation-journal/v1",
-		JournalID:  "journal-test-1",
-		PlanDigest: "abc",
-		HostID:     "host-1",
-		BootID:     "boot-1",
-		StartedAt:  now,
+		Schema:                 "lasa.remediation-journal/v1",
+		JournalID:              "journal-test-1",
+		PlanDigest:             "abc",
+		SnapshotEvidenceDigest: "snap-abc",
+		HostID:                 "host-1",
+		BootID:                 "boot-1",
+		StartedAt:              now,
+	}
+	stages := []string{
+		"pending",
+		"preconditions_verified",
+		"recovery_persisted",
+		"mutation_intent",
+		"mutation_attempted",
+		"mutation_verified",
 	}
 	rec := ExecutionRecord{
 		ActionID: "A1", ExecutionID: "exec-1", AttemptID: "exec-1",
 		Operation: OpChmodFile, TargetResource: "/tmp/x", ResourceType: "file",
-		State: "mutation_verified", Timestamp: now,
-		HasDevice: true, Device: 1, HasInode: true, Inode: 2,
+		Timestamp: now, HasDevice: true, Device: 1, HasInode: true, Inode: 2,
+		BeforeMode: "0666", AfterMode: "0644", BundleDigest: "bd1",
 	}
-	if err := appendSignedLifecycleEvent(&j, rec, kp, now); err != nil {
-		t.Fatal(err)
+	for _, st := range stages {
+		rec.State = st
+		at := now.Add(time.Duration(len(j.Events)) * time.Second)
+		if err := appendSignedLifecycleEvent(&j, rec, kp, at, scope); err != nil {
+			t.Fatalf("append %s: %v", st, err)
+		}
 	}
-	if len(j.Events) < 2 {
-		t.Fatalf("expected reconstructed path with multiple events, got %d", len(j.Events))
+	if len(j.Events) != len(stages) {
+		t.Fatalf("expected %d actual events, got %d", len(stages), len(j.Events))
 	}
 	if j.Events[0].Sequence != 1 || j.Events[0].PreviousEventDigest != "" {
 		t.Fatalf("first event malformed: %+v", j.Events[0])
+	}
+	if j.Events[0].AfterMode != "" || j.Events[0].BundleDigest != "" {
+		t.Fatalf("pending event must not carry later after-state: %+v", j.Events[0])
 	}
 	for i := 1; i < len(j.Events); i++ {
 		want, err := LifecycleEventDigest(j.Events[i-1])
@@ -89,16 +143,16 @@ func TestLifecycleEventChainPreviousDigest(t *testing.T) {
 			t.Fatalf("event[%d] envelope previous digest not bound", i)
 		}
 	}
-	if err := ValidateLifecycleHistory(j); err != nil {
-		t.Fatal(err)
-	}
-	ts := evidence.TrustStore{Schema: "lasa.evidence-trust-store/v1", Keys: []evidence.PublicKeyRecord{kp.Record}}
-	if err := AuthenticateLifecycleEvents(j.Events, ts); err != nil {
+	opts := LifecycleValidationOptions{RequireAuthenticated: true, Trust: evidence.TrustStore{
+		Schema: "lasa.evidence-trust-store/v1", Keys: []evidence.PublicKeyRecord{kp.Record},
+	}}
+	j.Records = []ExecutionRecord{rec}
+	if err := ValidateLifecycleHistory(j, opts); err != nil {
 		t.Fatal(err)
 	}
 
 	j.Events[1].PreviousEventDigest = "deadbeef"
-	if err := ValidateLifecycleHistory(j); err == nil {
+	if err := ValidateLifecycleHistory(j, LifecycleValidationOptions{}); err == nil {
 		t.Fatal("expected previous digest tamper detection")
 	}
 }
@@ -113,37 +167,34 @@ func TestAuthenticatedLifecycleJournalRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	scope := HostBinding{HostID: "host-e2e", BootID: "boot-e2e", MountNamespace: "mnt:[e2e]"}
 	j := ExecutionJournal{
 		Schema: "lasa.remediation-journal/v1", JournalID: "journal-e2e",
-		PlanDigest: "plan-digest", HostID: "host-e2e", BootID: "boot-e2e",
+		PlanDigest: "plan-digest", SnapshotEvidenceDigest: "snap-digest",
+		HostID: "host-e2e", BootID: "boot-e2e",
 		StartedAt: now, UpdatedAt: now,
-		Records: []ExecutionRecord{{
-			ActionID: "REM-E2E-1", ExecutionID: "exec-e2e", AttemptID: "exec-e2e",
-			Operation: OpChmodFile, TargetResource: "/tmp/e2e", ResourceType: "file",
-			State: "mutation_verified", Status: "applied_verified",
-			BeforeMode: "0666", AfterMode: "0644", Timestamp: now,
-			HasDevice: true, Device: 1, HasInode: true, Inode: 2,
-			MutationAttemptedAt: now, MutationVerifiedAt: now,
-		}},
 	}
-	if err := appendSignedLifecycleEvent(&j, j.Records[0], kp, now); err != nil {
-		t.Fatal(err)
+	rec := ExecutionRecord{
+		ActionID: "REM-E2E-1", ExecutionID: "exec-e2e", AttemptID: "exec-e2e",
+		Operation: OpChmodFile, TargetResource: "/tmp/e2e", ResourceType: "file",
+		BeforeMode: "0666", AfterMode: "0644", Timestamp: now,
+		HasDevice: true, Device: 1, HasInode: true, Inode: 2,
+		MutationAttemptedAt: now, MutationVerifiedAt: now,
 	}
-	body, err := CanonicalJournalBody(j)
-	if err != nil {
-		t.Fatal(err)
+	for _, st := range []string{"pending", "preconditions_verified", "recovery_persisted", "mutation_intent", "mutation_attempted", "mutation_verified"} {
+		rec.State = st
+		rec.Status = "applied_verified"
+		if err := appendSignedLifecycleEvent(&j, rec, kp, now.Add(time.Duration(len(j.Events))*time.Second), scope); err != nil {
+			t.Fatal(err)
+		}
 	}
-	var bodyObj any
-	if err := json.Unmarshal(body, &bodyObj); err != nil {
-		t.Fatal(err)
-	}
-	env, err := evidence.SignPayload(kp, evidence.PayloadJournal, bodyObj, j.HostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
+	j.Records = []ExecutionRecord{rec}
+	env, err := signJournalEnvelope(kp, j, j.HostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	j.EvidenceEnvelope = &env
 
-	// Persist and reload via compact JSON to ensure envelope payloads survive.
 	raw, err := json.Marshal(j)
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +219,7 @@ func TestAuthenticatedLifecycleJournalRoundTrip(t *testing.T) {
 	if len(auth.Events) == 0 || auth.LifecycleHeadDigest == "" {
 		t.Fatalf("expected authenticated lifecycle head, got events=%d head=%q", len(auth.Events), auth.LifecycleHeadDigest)
 	}
-	if err := ValidateLifecycleHistory(auth); err != nil {
+	if err := ValidateLifecycleHistory(auth, LifecycleValidationOptions{RequireAuthenticated: true, Trust: ts}); err != nil {
 		t.Fatal(err)
 	}
 }

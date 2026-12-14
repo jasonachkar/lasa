@@ -236,11 +236,15 @@ func correlateExecutionJournalStrict(j ExecutionJournal, plan Plan, act Action, 
 	if r.Timestamp.Before(before.Completed) {
 		return ExecutionRecord{}, fmt.Errorf("journal execution timestamp %s precedes before snapshot %s", r.Timestamp.UTC().Format(time.RFC3339), before.Completed.UTC().Format(time.RFC3339))
 	}
-	if !after.Completed.After(r.Timestamp) {
-		return ExecutionRecord{}, fmt.Errorf("after snapshot %s must be strictly after journal execution timestamp %s", after.Completed.UTC().Format(time.RFC3339), r.Timestamp.UTC().Format(time.RFC3339))
+	mutationAnchor := r.MutationVerifiedAt
+	if mutationAnchor.IsZero() {
+		mutationAnchor = r.Timestamp
+	}
+	if !after.Completed.After(mutationAnchor) {
+		return ExecutionRecord{}, fmt.Errorf("after snapshot %s must be strictly after mutation_verified_at %s", after.Completed.UTC().Format(time.RFC3339), mutationAnchor.UTC().Format(time.RFC3339))
 	}
 	if stateCheck.AfterResolution.Status == ResourceFound {
-		if err := observationAfterExecution(stateCheck.AfterResolution, r.Timestamp); err != nil {
+		if err := observationAfterExecution(stateCheck.AfterResolution, mutationAnchor); err != nil {
 			return ExecutionRecord{}, err
 		}
 	}
