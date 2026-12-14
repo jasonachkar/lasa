@@ -1047,44 +1047,6 @@ func validateVerifyOptions(opts VerifyOptions) error {
 	return nil
 }
 
-func enforceMinAssurance(res VerificationResult, min string) error {
-	min = strings.TrimSpace(strings.ToLower(min))
-	if min == "" {
-		return nil
-	}
-	rank := func(mode string) int {
-		switch mode {
-		case ModeAuthenticatedProvenance:
-			return 4
-		case ModeJournalCorrelated:
-			return 3
-		case ModeExactPlannedPostcondition:
-			return 2
-		case ModePlannedOperation, ModePostRebootReassessment, ModeLegacyLimitedAssurance:
-			return 1
-		default:
-			return 0
-		}
-	}
-	need := 0
-	switch min {
-	case "planned_operation":
-		need = 1
-	case "exact_postcondition", "exact_planned_postcondition":
-		need = 2
-	case "journal_correlated":
-		need = 3
-	case "authenticated":
-		need = 4
-	default:
-		return fmt.Errorf("unsupported --min-assurance %q", min)
-	}
-	if rank(res.VerificationMode) < need {
-		return fmt.Errorf("verification mode %q does not meet required minimum assurance %q", res.VerificationMode, min)
-	}
-	return nil
-}
-
 func validatePlanVerifyScope(before, after *domain.Snapshot, plan Plan, act Action, now time.Time) (statusOverride string, detail string, postReboot bool, legacyPolicy bool, limitations []string) {
 	if before == nil || after == nil {
 		return VerifyUnknownLostVisibility, "both before and after snapshots are required for remediation verification", false, false, nil

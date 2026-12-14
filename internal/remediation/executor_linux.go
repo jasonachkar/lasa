@@ -231,8 +231,13 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 		journalName = "journal-" + tok + ".json"
 	}
 
+	jTok, jerr := randomHex(8)
+	if jerr != nil {
+		return nil, jerr
+	}
 	journal := ExecutionJournal{
 		Schema:                 "lasa.remediation-journal/v1",
+		JournalID:              "journal-" + jTok,
 		PlanDigest:             p.PlanDigest,
 		SnapshotEvidenceDigest: p.SnapshotEvidenceDigest,
 		HostID:                 opts.LocalHost.HostID,
@@ -259,9 +264,16 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 			return "", nil
 		}
 		journal.UpdatedAt = nowFn().UTC()
+		// Advance authenticated lifecycle history for every derived record state.
+		for _, rec := range journal.Records {
+			if strings.TrimSpace(rec.State) == "" || strings.TrimSpace(rec.State) == "pending" {
+				continue
+			}
+			if err := appendSignedLifecycleEvent(&journal, rec, signingKP, journal.UpdatedAt); err != nil {
+				return "", fmt.Errorf("lifecycle event append failed: %w", err)
+			}
+		}
 		if signingKP != nil {
-			// Sign the canonical journal body (envelope excluded). Sequence is a
-			// persistence counter, not yet a full lifecycle event chain.
 			unsigned := journal
 			unsigned.EvidenceEnvelope = nil
 			body, berr := CanonicalJournalBody(unsigned)
@@ -272,7 +284,9 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 			if err := json.Unmarshal(body, &bodyObj); err != nil {
 				return "", fmt.Errorf("canonical journal reparse failed: %w", err)
 			}
-			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, bodyObj, opts.LocalHost.HostID, journal.UpdatedAt, uint64(len(journal.Records)), "")
+			prev := journal.LifecycleHeadDigest
+			seq := journal.LifecycleHeadSequence
+			env, serr := evidence.SignPayload(signingKP, evidence.PayloadJournal, bodyObj, opts.LocalHost.HostID, journal.UpdatedAt, seq, prev)
 			if serr != nil {
 				return "", fmt.Errorf("authenticated journal signing failed (refusing to persist unsigned authenticated journal): %w", serr)
 			}
@@ -560,6 +574,15 @@ type RollbackOptions struct {
 	// SigningKeyDir re-signs authenticated journals after lifecycle updates.
 	// Required when the loaded journal already carries an EvidenceEnvelope.
 	SigningKeyDir string
+	// TrustStoreDir / TrustedKeyPath authenticate the prior journal before
+	// mutation. When unset, the signing identity's public key is used only if
+	// it matches the journal's existing key_id (no silent key substitution).
+	TrustStoreDir  string
+	TrustedKeyPath string
+	// AllowEmergencyUnauthenticatedRecovery explicitly opts into recovery when
+	// authenticated continuity cannot be established. It records loss of
+	// authenticated continuity and never re-authenticates unverified history.
+	AllowEmergencyUnauthenticatedRecovery bool
 }
 
 func Rollback(bundlePath string) (ExecutionRecord, error) {
@@ -612,10 +635,28 @@ func persistJournalRollbackStateSigned(st *storage.State, journalFile string, j 
 	j.Records[recIdx].Status = status
 	j.Records[recIdx].Detail = detail
 	j.UpdatedAt = now
+	if strings.TrimSpace(j.JournalID) == "" {
+		tok, err := randomHex(8)
+		if err != nil {
+			return err
+		}
+		j.JournalID = "journal-" + tok
+	}
+	if err := appendSignedLifecycleEvent(j, j.Records[recIdx], kp, now); err != nil {
+		return fmt.Errorf("rollback lifecycle event append failed: %w", err)
+	}
 	if kp != nil {
 		unsigned := *j
 		unsigned.EvidenceEnvelope = nil
-		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, unsigned, j.HostID, now, uint64(len(j.Records)), "")
+		body, berr := CanonicalJournalBody(unsigned)
+		if berr != nil {
+			return fmt.Errorf("canonical journal body failed: %w", berr)
+		}
+		var bodyObj any
+		if err := json.Unmarshal(body, &bodyObj); err != nil {
+			return fmt.Errorf("canonical journal reparse failed: %w", err)
+		}
+		env, err := evidence.SignPayload(kp, evidence.PayloadJournal, bodyObj, j.HostID, now, j.LifecycleHeadSequence, j.LifecycleHeadDigest)
 		if err != nil {
 			return fmt.Errorf("re-signing authenticated journal after lifecycle update failed: %w", err)
 		}
@@ -703,8 +744,29 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	if err != nil {
 		return ExecutionRecord{}, err
 	}
+	buildRollbackTrustStore := func(ro RollbackOptions) (evidence.TrustStore, error) {
+		return mergeTrustSources(ro.TrustStoreDir, ro.TrustedKeyPath, ro.SigningKeyDir)
+	}
 	var rollbackKP *evidence.KeyPair
 	if journal.EvidenceEnvelope != nil {
+		if opts.AllowEmergencyUnauthenticatedRecovery {
+			return ExecutionRecord{}, fmt.Errorf("emergency unauthenticated recovery cannot proceed against a journal that still carries an evidence envelope (refusing silent authentication downgrade)")
+		}
+		ts, terr := buildRollbackTrustStore(opts)
+		if terr != nil {
+			return ExecutionRecord{}, terr
+		}
+		authJ, vr, aerr := AuthenticateJournal(journal, ts)
+		if aerr != nil {
+			return ExecutionRecord{}, fmt.Errorf("prior journal authentication failed before rollback (refusing to re-sign unverified history): %w", aerr)
+		}
+		if !vr.Trusted {
+			return ExecutionRecord{}, fmt.Errorf("prior journal signature is not trusted (%s)", vr.Status)
+		}
+		journal = authJ
+		if err := ValidateLifecycleHistory(journal); err != nil {
+			return ExecutionRecord{}, fmt.Errorf("prior journal lifecycle history invalid: %w", err)
+		}
 		if strings.TrimSpace(opts.SigningKeyDir) == "" {
 			return ExecutionRecord{}, fmt.Errorf("authenticated journal requires signing-key-dir for rollback lifecycle updates (refusing silent signature downgrade)")
 		}
@@ -712,7 +774,26 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		if kerr != nil {
 			return ExecutionRecord{}, fmt.Errorf("authenticated journal signing identity unavailable for rollback: %w", kerr)
 		}
+		// Signer authorization: the active signing identity must be the original
+		// journal key_id or an independently trusted successor already present
+		// in the trust store. A different local private key cannot rewrite history.
+		priorKeyID := ""
+		if journal.EvidenceEnvelope != nil {
+			priorKeyID = journal.EvidenceEnvelope.KeyID
+		}
+		if priorKeyID != "" && kp.Record.KeyID != priorKeyID {
+			rec, status := evidence.LookupTrustedKey(ts, kp.Record.KeyID)
+			if status != "trusted" || rec.KeyID != kp.Record.KeyID {
+				return ExecutionRecord{}, fmt.Errorf("signing identity %q is not authorized to continue lifecycle signed by %q (key substitution refused)", kp.Record.KeyID, priorKeyID)
+			}
+			// Successor must also trust/recognize the prior key.
+			if _, priorStatus := evidence.LookupTrustedKey(ts, priorKeyID); priorStatus != "trusted" && priorStatus != "revoked" {
+				return ExecutionRecord{}, fmt.Errorf("prior journal key %q is not present in the rollback trust store; refusing key substitution", priorKeyID)
+			}
+		}
 		rollbackKP = kp
+	} else if opts.AllowEmergencyUnauthenticatedRecovery {
+		// Explicit emergency path: unsigned journal only; record continuity loss later.
 	}
 	persistJournal := func(state, status, detail string, at time.Time) error {
 		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail, at, rollbackKP)

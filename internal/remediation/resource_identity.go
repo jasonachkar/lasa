@@ -291,12 +291,49 @@ func ResolveTargetResource(snap *domain.Snapshot, act Action, requireCompleteIde
 		id.ObservedAt = obs.At.UTC()
 		id.HasObservedAt = true
 	}
+	// Positive ACL / capability observation binding: normalized File fields alone
+	// are insufficient for strict verification without matching filesystem facts.
+	if err := requireACLCapabilityObservations(snap, f); err != nil {
+		res.Status = ResourceEvidenceIncomplete
+		res.Detail = err.Error()
+		res.Identity = id
+		res.File = f
+		res.Observation = obs
+		return res
+	}
 	res.Status = ResourceFound
 	res.Identity = id
 	res.File = f
 	res.Observation = obs
 	res.Detail = fmt.Sprintf("resolved %s %s (dev=%d ino=%d mount_id=%d)", wantType, act.TargetResource, f.Device, f.Inode, f.MountID)
 	return res
+}
+
+// requireACLCapabilityObservations requires unique positively observed
+// file.acl_present and file.capability facts that agree with normalized File fields.
+func requireACLCapabilityObservations(snap *domain.Snapshot, f *domain.File) error {
+	aclObs, err := requireObservedFilesystemFact(snap, f, "file.acl_present")
+	if err != nil {
+		return fmt.Errorf("file.acl_present binding: %w", err)
+	}
+	wantACLPresent := f.ACL == domain.Observed
+	gotACLPresent := strings.EqualFold(strings.TrimSpace(aclObs.Value), "true")
+	if wantACLPresent != gotACLPresent {
+		return fmt.Errorf("file.acl_present observation %q disagrees with normalized ACL state %q", aclObs.Value, f.ACL)
+	}
+	if aclObs.State == domain.Unknown {
+		return fmt.Errorf("file.acl_present observation state is unknown")
+	}
+	capObs, err := requireObservedFilesystemFact(snap, f, "file.capability")
+	if err != nil {
+		return fmt.Errorf("file.capability binding: %w", err)
+	}
+	capEnabled := strings.TrimSpace(f.Capabilities) != ""
+	gotCap := strings.EqualFold(strings.TrimSpace(capObs.Value), "true")
+	if capEnabled != gotCap {
+		return fmt.Errorf("file.capability observation %q disagrees with normalized capabilities %q", capObs.Value, f.Capabilities)
+	}
+	return nil
 }
 
 func identityFromFile(snap *domain.Snapshot, f *domain.File, resourceType string) LinuxFileIdentity {
@@ -687,13 +724,6 @@ func bitsOnlyRemovedWrite(before, after uint32) bool {
 	}
 	removed := before &^ after
 	return removed != 0 && removed&^0o022 == 0
-}
-
-func isStrictlyMoreRestrictive(before, after uint32) bool {
-	if (after &^ before) != 0 {
-		return false
-	}
-	return (before &^ after) != 0
 }
 
 // observationAfterExecution reports whether the resolved after observation was

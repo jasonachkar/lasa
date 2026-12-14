@@ -259,15 +259,19 @@ func remediateCommand() *cobra.Command {
 	_ = verifyCmd.MarkFlagRequired("after")
 
 	// Subcommand: lasa remediate rollback
-	var bundlePath, rbOut, rbSigningKeyDir string
+	var bundlePath, rbOut, rbSigningKeyDir, rbTrustStoreDir, rbTrustedKey string
+	var rbEmergency bool
 	rbCmd := &cobra.Command{
 		Use:   "rollback",
 		Short: "Restore an explicitly applied low-risk operation from its private rollback bundle",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			rec, err := remediation.RollbackWithOptions(bundlePath, remediation.RollbackOptions{
-				RecoveryDir:   filepath.Dir(bundlePath),
-				SigningKeyDir: rbSigningKeyDir,
+				RecoveryDir:                           filepath.Dir(bundlePath),
+				SigningKeyDir:                         rbSigningKeyDir,
+				TrustStoreDir:                         rbTrustStoreDir,
+				TrustedKeyPath:                        rbTrustedKey,
+				AllowEmergencyUnauthenticatedRecovery: rbEmergency,
 			})
 			if err != nil {
 				return failure("ROLLBACK_FAILED", "rollback", bundlePath, err)
@@ -284,6 +288,9 @@ func remediateCommand() *cobra.Command {
 	}
 	rbCmd.Flags().StringVar(&bundlePath, "bundle", "", "path to lasa.remediation-rollback/v1 JSON bundle")
 	rbCmd.Flags().StringVar(&rbSigningKeyDir, "signing-key-dir", "", "required when the journal carries an authenticated evidence envelope")
+	rbCmd.Flags().StringVar(&rbTrustStoreDir, "trust-store-dir", "", "optional trust-store directory used to authenticate the prior journal before rollback")
+	rbCmd.Flags().StringVar(&rbTrustedKey, "trusted-key", "", "optional trusted public-key JSON used to authenticate the prior journal before rollback")
+	rbCmd.Flags().BoolVar(&rbEmergency, "emergency-unauthenticated-recovery", false, "explicit opt-in for unsigned journals only; never downgrades an authenticated journal")
 	rbCmd.Flags().StringVar(&rbOut, "output", "", "private atomic JSON destination")
 	_ = rbCmd.MarkFlagRequired("bundle")
 

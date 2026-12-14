@@ -82,18 +82,27 @@ type ExecutionRecord struct {
 
 // ExecutionJournal durably records per-action execution state so partial
 // execution outcomes are never lost when a later step fails.
+//
+// When Lifecycle Events are present they are the authoritative transition
+// history. Records are a derived summary that must agree with the latest
+// event per attempt. LifecycleHead* fields are the local freshness checkpoint
+// for the trusted recovery document (not an independent dual-write store).
 type ExecutionJournal struct {
-	Schema                 string             `json:"schema"` // lasa.remediation-journal/v1
-	PlanDigest             string             `json:"plan_digest"`
-	SnapshotEvidenceDigest string             `json:"snapshot_evidence_digest,omitempty"`
-	HostID                 string             `json:"host_id"`
-	BootID                 string             `json:"boot_id,omitempty"`
-	DryRun                 bool               `json:"dry_run"`
-	StartedAt              time.Time          `json:"started_at"`
-	UpdatedAt              time.Time          `json:"updated_at"`
-	Records                []ExecutionRecord  `json:"records"`
-	PartialError           string             `json:"partial_error,omitempty"`
-	EvidenceEnvelope       *evidence.Envelope `json:"evidence_envelope,omitempty"`
+	Schema                 string                    `json:"schema"` // lasa.remediation-journal/v1
+	JournalID              string                    `json:"journal_id,omitempty"`
+	PlanDigest             string                    `json:"plan_digest"`
+	SnapshotEvidenceDigest string                    `json:"snapshot_evidence_digest,omitempty"`
+	HostID                 string                    `json:"host_id"`
+	BootID                 string                    `json:"boot_id,omitempty"`
+	DryRun                 bool                      `json:"dry_run"`
+	StartedAt              time.Time                 `json:"started_at"`
+	UpdatedAt              time.Time                 `json:"updated_at"`
+	Records                []ExecutionRecord         `json:"records"`
+	Events                 []ExecutionLifecycleEvent `json:"lifecycle_events,omitempty"`
+	LifecycleHeadSequence  uint64                    `json:"lifecycle_head_sequence,omitempty"`
+	LifecycleHeadDigest    string                    `json:"lifecycle_head_digest,omitempty"`
+	PartialError           string                    `json:"partial_error,omitempty"`
+	EvidenceEnvelope       *evidence.Envelope        `json:"evidence_envelope,omitempty"`
 }
 
 // Ensure encoding/json is referenced for RawMessage payloads inside envelopes.

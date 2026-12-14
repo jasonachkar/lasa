@@ -48,6 +48,8 @@ func TestJournalCorrelationMatrix(t *testing.T) {
 			Files:    []domain.File{dir(mode)},
 			Observations: []domain.Observation{
 				domain.Fact(fileID, "file.metadata", meta(mode), "/tmp/lasa-jnl-dir", "filesystem", domain.Observed, completed),
+				domain.Fact(fileID, "file.acl_present", "false", "/tmp/lasa-jnl-dir", "filesystem", domain.Observed, completed),
+				domain.Fact(fileID, "file.capability", "false", "/tmp/lasa-jnl-dir", "filesystem", domain.Observed, completed),
 			},
 			Assessment: &domain.BaselineAssessment{
 				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,

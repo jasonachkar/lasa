@@ -130,6 +130,16 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 			"mode="+fmt.Sprintf("%04o", mode)+" uid=0 gid=0 inode="+fmt.Sprintf("%d", inode)+" device=1",
 			path, "filesystem", domain.Observed, at)
 	}
+	aclCapObs := func(id, path string, at time.Time) []domain.Observation {
+		return []domain.Observation{
+			domain.Fact(id, "file.acl_present", "false", path, "filesystem", domain.Observed, at),
+			domain.Fact(id, "file.capability", "false", path, "filesystem", domain.Observed, at),
+		}
+	}
+	fileObs := func(id string, mode uint32, inode uint64, path string, at time.Time) []domain.Observation {
+		out := []domain.Observation{metaObs(id, mode, inode, path, at)}
+		return append(out, aclCapObs(id, path, at)...)
+	}
 
 	writeSnap := func(name string, s domain.Snapshot) string {
 		t.Helper()
@@ -148,11 +158,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Schema: domain.SchemaVersion, ScanID: "scan-b", ScannerVersion: "0.7.0", Profile: "deep",
 		Started: t1, Completed: t1, Host: mkHost("boot-1", "mnt:[1]"),
 		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictFail),
-		Files: []domain.File{targetFile(0o777, 100), otherFile},
-		Observations: []domain.Observation{
-			metaObs("f-target", 0o777, 100, "/usr/local/bin", t1),
-			metaObs("f-other", 0o755, 200, "/usr/bin", t1),
-		},
+		Files:        []domain.File{targetFile(0o777, 100), otherFile},
+		Observations: append(fileObs("f-target", 0o777, 100, "/usr/local/bin", t1), fileObs("f-other", 0o755, 200, "/usr/bin", t1)...),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlFail,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -166,11 +173,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Schema: domain.SchemaVersion, ScanID: "scan-a1", ScannerVersion: "0.7.0", Profile: "deep",
 		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
 		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
-		Files: []domain.File{targetFile(0o755, 100), otherFile},
-		Observations: []domain.Observation{
-			metaObs("f-target", 0o755, 100, "/usr/local/bin", t2),
-			metaObs("f-other", 0o755, 200, "/usr/bin", t2),
-		},
+		Files:        []domain.File{targetFile(0o755, 100), otherFile},
+		Observations: append(fileObs("f-target", 0o755, 100, "/usr/local/bin", t2), fileObs("f-other", 0o755, 200, "/usr/bin", t2)...),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -184,7 +188,7 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
 		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
 		Files:        []domain.File{otherFile},
-		Observations: []domain.Observation{metaObs("f-other", 0o755, 200, "/usr/bin", t2)},
+		Observations: fileObs("f-other", 0o755, 200, "/usr/bin", t2),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -196,11 +200,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Schema: domain.SchemaVersion, ScanID: "scan-a3", ScannerVersion: "0.7.0", Profile: "deep",
 		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
 		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
-		Files: []domain.File{targetFile(0o755, 999), otherFile},
-		Observations: []domain.Observation{
-			metaObs("f-target", 0o755, 999, "/usr/local/bin", t2),
-			metaObs("f-other", 0o755, 200, "/usr/bin", t2),
-		},
+		Files:        []domain.File{targetFile(0o755, 999), otherFile},
+		Observations: append(fileObs("f-target", 0o755, 999, "/usr/local/bin", t2), fileObs("f-other", 0o755, 200, "/usr/bin", t2)...),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -213,11 +214,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Schema: domain.SchemaVersion, ScanID: "scan-a4", ScannerVersion: "0.7.0", Profile: "deep",
 		Started: t2, Completed: t2, Host: mkHost("boot-2-rebooted", "mnt:[99]"),
 		Coverage: baseCov, Assessment: mkAssess(policyFP, domain.VerdictPass),
-		Files: []domain.File{targetFile(0o755, 100), otherFile},
-		Observations: []domain.Observation{
-			metaObs("f-target", 0o755, 100, "/usr/local/bin", t2),
-			metaObs("f-other", 0o755, 200, "/usr/bin", t2),
-		},
+		Files:        []domain.File{targetFile(0o755, 100), otherFile},
+		Observations: append(fileObs("f-target", 0o755, 100, "/usr/local/bin", t2), fileObs("f-other", 0o755, 200, "/usr/bin", t2)...),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{
@@ -230,11 +228,8 @@ func TestRemediateVerifyPlanCLIAndApplyOutputErrors(t *testing.T) {
 		Schema: domain.SchemaVersion, ScanID: "scan-a5", ScannerVersion: "0.7.0", Profile: "deep",
 		Started: t2, Completed: t2, Host: mkHost("boot-1", "mnt:[1]"),
 		Coverage: baseCov, Assessment: mkAssess("different-policy-fingerprint-0000", domain.VerdictPass),
-		Files: []domain.File{targetFile(0o755, 100), otherFile},
-		Observations: []domain.Observation{
-			metaObs("f-target", 0o755, 100, "/usr/local/bin", t2),
-			metaObs("f-other", 0o755, 200, "/usr/bin", t2),
-		},
+		Files:        []domain.File{targetFile(0o755, 100), otherFile},
+		Observations: append(fileObs("f-target", 0o755, 100, "/usr/local/bin", t2), fileObs("f-other", 0o755, 200, "/usr/bin", t2)...),
 		ControlResults: []domain.ControlResult{{
 			ID: "LASA-FS-004", Domain: "filesystem", Status: domain.ControlPass,
 			ResourceOutcomes: []domain.ResourceOutcome{

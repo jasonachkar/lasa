@@ -44,7 +44,11 @@ func TestCounterfactualTenInsecureFilesFixOneLeavesNine(t *testing.T) {
 		},
 		Observations: []domain.Observation{
 			domain.Fact("f-root", "file.metadata", "mode=0755", "/", "filesystem", domain.Observed, now),
+			domain.Fact("f-root", "file.acl_present", "false", "/", "filesystem", domain.Observed, now),
+			domain.Fact("f-root", "file.capability", "false", "/", "filesystem", domain.Observed, now),
 			domain.Fact("f-opt", "file.metadata", "mode=0755", "/opt", "filesystem", domain.Observed, now),
+			domain.Fact("f-opt", "file.acl_present", "false", "/opt", "filesystem", domain.Observed, now),
+			domain.Fact("f-opt", "file.capability", "false", "/opt", "filesystem", domain.Observed, now),
 			domain.Fact(hostID, "fs.writable_sensitive_count", "10", "scoped roots", "filesystem", domain.Observed, now),
 		},
 		Coverage: []domain.Coverage{
@@ -58,7 +62,11 @@ func TestCounterfactualTenInsecureFilesFixOneLeavesNine(t *testing.T) {
 			ID: id, Path: p, Inode: uint64(2000 + i), Device: 1,
 			Mode: 0o100666, UID: 0, GID: 0, Kind: "service_config", ACL: domain.NotObserved,
 		})
-		snap.Observations = append(snap.Observations, domain.Fact(id, "file.metadata", "mode=0666", p, "filesystem", domain.Observed, now))
+		snap.Observations = append(snap.Observations,
+			domain.Fact(id, "file.metadata", "mode=0666", p, "filesystem", domain.Observed, now),
+			domain.Fact(id, "file.acl_present", "false", p, "filesystem", domain.Observed, now),
+			domain.Fact(id, "file.capability", "false", p, "filesystem", domain.Observed, now),
+		)
 	}
 
 	act := Action{
@@ -567,6 +575,8 @@ func TestHardenedPlanValidationHostBindingAllowlistOpenat2ACLAndRollback(t *test
 		}},
 		Observations: []domain.Observation{
 			domain.Fact("f-inc", "file.metadata", "mode=040777 uid=0 gid=0 inode=10 device=1", "/usr/local/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f-inc", "file.acl_present", "false", "/usr/local/bin", "filesystem", domain.Observed, now),
+			domain.Fact("f-inc", "file.capability", "false", "/usr/local/bin", "filesystem", domain.Observed, now),
 		},
 		Coverage: []domain.Coverage{{Collector: "filesystem", Complete: true}},
 	}
@@ -923,6 +933,8 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 			Files:    []domain.File{f},
 			Observations: []domain.Observation{
 				domain.Fact(fileID, "file.metadata", metaVal(0o777), "/usr/local/bin", "filesystem", domain.Observed, tBefore),
+				domain.Fact(fileID, "file.acl_present", "false", "/usr/local/bin", "filesystem", domain.Observed, tBefore),
+				domain.Fact(fileID, "file.capability", "false", "/usr/local/bin", "filesystem", domain.Observed, tBefore),
 			},
 			Assessment: &domain.BaselineAssessment{
 				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,
@@ -948,6 +960,8 @@ func TestVerifyPlanIdentityChronologyScopeAndProvenance(t *testing.T) {
 			Files:    []domain.File{f},
 			Observations: []domain.Observation{
 				domain.Fact(fileID, "file.metadata", metaVal(0o755), "/usr/local/bin", "filesystem", domain.Observed, tAfter),
+				domain.Fact(fileID, "file.acl_present", "false", "/usr/local/bin", "filesystem", domain.Observed, tAfter),
+				domain.Fact(fileID, "file.capability", "false", "/usr/local/bin", "filesystem", domain.Observed, tAfter),
 			},
 			Assessment: &domain.BaselineAssessment{
 				Baseline: "server", PolicyFingerprint: policyFP, PolicyFingerprintVersion: assessment.PolicyFingerprintVersion,

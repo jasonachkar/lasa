@@ -19,7 +19,7 @@ Supporting ledger: [`verification-resource-state-and-provenance.md`](verificatio
 | **Detached signed payload** | `AuthenticateJournal` requires canonical outer/signed body equality; correlation uses authenticated body | `journal_auth.go` | `outer_journal_tamper_rejected` | `Verified through fixtures` |
 | **Auth success override** | `VerificationDecision` + `finalizeVerification`; trusted signature never erases security failures | `verification_decision.go` | `auth_success_does_not_override_resource_failure` | `Verified through fixtures` |
 
-Honest residual limitations: authenticated local evidence ≠ kernel trustworthiness; full lifecycle event chains and descriptor-pinned key I/O remain partial; post-reboot continuity is reassessment-only; privileged mutation remains experimental.
+Honest residual limitations: authenticated local evidence ≠ kernel trustworthiness; post-reboot continuity is reassessment-only; privileged mutation remains experimental. Authenticated lifecycle event chains, descriptor-pinned key I/O, ACL/capability observation binding, and native collector e2e are implemented on this branch (see verification ledger).
 
 Verification tiers used in this ledger:
 - `Implemented` — Code is present in tree, without standalone runtime/fixture proof for that specific claim.

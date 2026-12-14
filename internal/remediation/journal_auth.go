@@ -9,11 +9,19 @@ import (
 )
 
 // CanonicalJournalBody returns the deterministic JSON representation of a journal
-// excluding its own signature envelope. This is the single authoritative
-// representation used for signing, authentication, verification, and recovery.
+// excluding its own signature envelope and nested lifecycle-event envelopes.
+// Nested signatures are never included inside signed bodies.
 func CanonicalJournalBody(journal ExecutionJournal) ([]byte, error) {
 	body := journal
 	body.EvidenceEnvelope = nil
+	if len(body.Events) > 0 {
+		stripped := make([]ExecutionLifecycleEvent, len(body.Events))
+		copy(stripped, body.Events)
+		for i := range stripped {
+			stripped[i].EvidenceEnvelope = nil
+		}
+		body.Events = stripped
+	}
 	return evidence.CanonicalJSON(body)
 }
 
@@ -73,30 +81,67 @@ func AuthenticateJournal(outer ExecutionJournal, trust evidence.TrustStore) (Exe
 	}
 	// Preserve the verified envelope on the authoritative body for reporting.
 	signedJournal.EvidenceEnvelope = outer.EvidenceEnvelope
+	// Restore per-event envelopes from the outer journal (stripped during
+	// canonical comparison) then authenticate the lifecycle chain.
+	if len(outer.Events) == len(signedJournal.Events) {
+		for i := range signedJournal.Events {
+			signedJournal.Events[i].EvidenceEnvelope = outer.Events[i].EvidenceEnvelope
+		}
+	}
+	if err := ValidateLifecycleHistory(signedJournal); err != nil {
+		vr.Status = evidence.SigInvalid
+		vr.Detail = "authenticated journal lifecycle history invalid: " + err.Error()
+		vr.Trusted = false
+		return ExecutionJournal{}, vr, fmt.Errorf("lifecycle history invalid: %w", err)
+	}
+	if len(signedJournal.Events) > 0 {
+		if err := AuthenticateLifecycleEvents(signedJournal.Events, trust); err != nil {
+			vr.Status = evidence.SigInvalid
+			vr.Detail = "authenticated lifecycle event chain failed: " + err.Error()
+			vr.Trusted = false
+			return ExecutionJournal{}, vr, fmt.Errorf("lifecycle event authentication failed: %w", err)
+		}
+	}
 	return signedJournal, vr, nil
 }
 
 func buildTrustStore(opts VerifyOptions) (evidence.TrustStore, error) {
+	return mergeTrustSources(opts.TrustStoreDir, opts.TrustedKeyPath, "")
+}
+
+func mergeTrustSources(trustStoreDir, trustedKeyPath, signingKeyDir string) (evidence.TrustStore, error) {
 	ts := evidence.TrustStore{Schema: "lasa.evidence-trust-store/v1"}
-	if strings.TrimSpace(opts.TrustStoreDir) != "" {
-		store, err := evidence.LoadTrustStore(opts.TrustStoreDir)
+	if strings.TrimSpace(trustStoreDir) != "" {
+		store, err := evidence.LoadTrustStore(trustStoreDir)
 		if err != nil {
 			return evidence.TrustStore{}, err
 		}
 		ts = store
 	}
-	if strings.TrimSpace(opts.TrustedKeyPath) != "" {
-		rec, err := evidence.LoadPublicKeyRecord(opts.TrustedKeyPath)
+	if strings.TrimSpace(trustedKeyPath) != "" {
+		rec, err := evidence.LoadPublicKeyRecord(trustedKeyPath)
 		if err != nil {
 			return evidence.TrustStore{}, err
 		}
-		// A separately supplied key must not resurrect a revoked trust-store entry.
 		for _, existing := range ts.Keys {
 			if existing.KeyID == rec.KeyID && existing.Revoked {
 				return evidence.TrustStore{}, fmt.Errorf("trusted key %q is revoked in trust store and cannot be re-trusted via --trusted-key", rec.KeyID)
 			}
 		}
 		ts.Keys = append(ts.Keys, rec)
+	}
+	// When no independent trust material is configured, the signing identity's
+	// public key may authenticate a journal that was signed by that same key_id.
+	// This never invents trust for a different key.
+	if len(ts.Keys) == 0 && strings.TrimSpace(signingKeyDir) != "" {
+		kp, err := evidence.LoadSigningIdentity(signingKeyDir)
+		if err != nil {
+			return evidence.TrustStore{}, fmt.Errorf("load signing identity for trust bootstrap: %w", err)
+		}
+		ts.Keys = append(ts.Keys, kp.Record)
+	}
+	if len(ts.Keys) == 0 {
+		return evidence.TrustStore{}, fmt.Errorf("no trusted public keys configured for journal authentication")
 	}
 	return ts, nil
 }
