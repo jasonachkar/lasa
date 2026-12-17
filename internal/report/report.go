@@ -66,8 +66,10 @@ func Render(s domain.Snapshot, format string) ([]byte, error) {
 		return sarif(s)
 	case "cyclonedx":
 		return RenderCycloneDX(s)
+	case "secureobs":
+		return RenderSecureObsJSON(s)
 	default:
-		return nil, fmt.Errorf("unsupported format %q; choose terminal, json, html or sarif", format)
+		return nil, fmt.Errorf("unsupported format %q; choose terminal, json, html, sarif, cyclonedx or secureobs", format)
 	}
 }
 func Decode(raw []byte) (domain.Snapshot, error) {

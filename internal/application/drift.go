@@ -22,6 +22,31 @@ type Drift struct {
 	// ControlDrift tracks explicit control-level posture changes while separating
 	// genuine security improvements from lost collector visibility.
 	ControlDrift *ControlDriftSummary `json:"control_drift,omitempty"`
+	// ResourceDrift tracks temporal changes across listeners, packages,
+	// privileged processes, baseline selection, and evidence assurance.
+	ResourceDrift *ResourceDriftSummary `json:"resource_drift,omitempty"`
+}
+
+// ResourceDriftSummary records coverage-aware infrastructure and security
+// posture shifts between two snapshots of the same host. Missing resources are
+// reported as Removed ONLY when the supplying collector completed in the
+// current snapshot under a compatible profile; otherwise they are recorded as
+// VisibilityLost so incomplete scans never look like removals.
+type ResourceDriftSummary struct {
+	IncomparableScope       bool     `json:"incomparable_scope,omitempty"`
+	IncomparableReason      string   `json:"incomparable_reason,omitempty"`
+	NewListeners            []string `json:"new_listeners,omitempty"`
+	RemovedListeners        []string `json:"removed_listeners,omitempty"`
+	VisibilityLostListeners []string `json:"visibility_lost_listeners,omitempty"`
+	AddedPackages           []string `json:"added_packages,omitempty"`
+	RemovedPackages         []string `json:"removed_packages,omitempty"`
+	VisibilityLostPackages  []string `json:"visibility_lost_packages,omitempty"`
+	ChangedPackages         []string `json:"changed_packages,omitempty"`
+	NewPrivilegedProcs      []string `json:"new_privileged_procs,omitempty"`
+	BaselineChangedFrom     string   `json:"baseline_changed_from,omitempty"`
+	BaselineChangedTo       string   `json:"baseline_changed_to,omitempty"`
+	AssuranceDowngraded     []string `json:"assurance_downgraded,omitempty"`
+	FirewallChanged         string   `json:"firewall_changed,omitempty"`
 }
 
 // ControlChange records one control transition between two snapshots.
@@ -99,7 +124,161 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
 	d.ControlDrift = computeControlDrift(old.ControlResults, now.ControlResults)
+	d.ResourceDrift = computeResourceDrift(old, now)
 	return d, nil
+}
+
+func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
+	rd := &ResourceDriftSummary{}
+	if old.Profile != "" && now.Profile != "" && old.Profile != now.Profile {
+		rd.IncomparableScope = true
+		rd.IncomparableReason = fmt.Sprintf("scan profile changed (%s -> %s); removals cannot be established across incompatible visibility scopes", old.Profile, now.Profile)
+		return rd
+	}
+
+	// Determine per-collector completeness in the current snapshot so incomplete
+	// or failed collectors NEVER produce false removals.
+	collectorComplete := func(name string) bool {
+		seen := false
+		for _, c := range now.Coverage {
+			if c.Collector == name {
+				seen = true
+				if !c.Complete {
+					return false
+				}
+			}
+		}
+		if seen {
+			return true
+		}
+		// If Coverage list was omitted (e.g. minimal fixture), fall back to now.Complete.
+		return now.Complete
+	}
+	netComplete := collectorComplete("network")
+	pkgComplete := collectorComplete("packages")
+
+	// 1. Listeners keyed by (network_namespace, protocol, address, port)
+	listenerKey := func(s domain.Socket) string {
+		ep := fmt.Sprintf("%s://%s:%d", s.Protocol, s.Address, s.Port)
+		if s.Namespace != "" {
+			return s.Namespace + "|" + ep
+		}
+		return ep
+	}
+	oldL := map[string]bool{}
+	for _, s := range old.Sockets {
+		oldL[listenerKey(s)] = true
+	}
+	nowL := map[string]bool{}
+	for _, s := range now.Sockets {
+		ep := listenerKey(s)
+		nowL[ep] = true
+		if !oldL[ep] {
+			rd.NewListeners = append(rd.NewListeners, ep)
+		}
+	}
+	for ep := range oldL {
+		if !nowL[ep] {
+			if netComplete {
+				rd.RemovedListeners = append(rd.RemovedListeners, ep)
+			} else {
+				rd.VisibilityLostListeners = append(rd.VisibilityLostListeners, ep)
+			}
+		}
+	}
+
+	// 2. Packages keyed by (manager, arch, name)
+	pkgKey := func(p domain.Package) string {
+		if p.Arch != "" {
+			return p.Manager + ":" + p.Arch + ":" + p.Name
+		}
+		return p.Manager + ":" + p.Name
+	}
+	oldP := map[string]string{}
+	for _, p := range old.Packages {
+		oldP[pkgKey(p)] = p.Version
+	}
+	nowP := map[string]string{}
+	for _, p := range now.Packages {
+		k := pkgKey(p)
+		nowP[k] = p.Version
+		if ov, ok := oldP[k]; !ok {
+			rd.AddedPackages = append(rd.AddedPackages, k+"@"+p.Version)
+		} else if ov != p.Version {
+			rd.ChangedPackages = append(rd.ChangedPackages, fmt.Sprintf("%s (%s -> %s)", k, ov, p.Version))
+		}
+	}
+	for k, ov := range oldP {
+		if _, ok := nowP[k]; !ok {
+			if pkgComplete {
+				rd.RemovedPackages = append(rd.RemovedPackages, k+"@"+ov)
+			} else {
+				rd.VisibilityLostPackages = append(rd.VisibilityLostPackages, k+"@"+ov)
+			}
+		}
+	}
+
+	// 3. New privileged processes scoped by (pid_namespace, executable)
+	procKey := func(p domain.Process) string {
+		if ns := p.Namespaces["pid"]; ns != "" {
+			return ns + "|" + p.Executable
+		}
+		return p.Executable
+	}
+	oldPriv := map[string]bool{}
+	for _, p := range old.Processes {
+		if p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0 {
+			oldPriv[procKey(p)] = true
+		}
+	}
+	for _, p := range now.Processes {
+		k := procKey(p)
+		if (p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0) && p.Executable != "" && !oldPriv[k] {
+			rd.NewPrivilegedProcs = append(rd.NewPrivilegedProcs, k)
+			oldPriv[k] = true
+		}
+	}
+	// 4. Baseline and assurance drift
+	if old.Assessment != nil && now.Assessment != nil && old.Assessment.Baseline != now.Assessment.Baseline {
+		rd.BaselineChangedFrom = old.Assessment.Baseline
+		rd.BaselineChangedTo = now.Assessment.Baseline
+	}
+	oldAssure := map[string]domain.AssuranceLevel{}
+	for _, c := range old.ControlResults {
+		oldAssure[c.ID] = c.Assurance
+	}
+	for _, c := range now.ControlResults {
+		if prev, ok := oldAssure[c.ID]; ok && c.Assurance < prev {
+			rd.AssuranceDowngraded = append(rd.AssuranceDowngraded, fmt.Sprintf("%s (%s -> %s)", c.ID, prev.String(), c.Assurance.String()))
+		}
+	}
+	// 5. Firewall posture transition
+	findObs := func(s domain.Snapshot, key string) string {
+		for _, o := range s.Observations {
+			if o.Key == key && o.State == domain.Observed {
+				return o.Value
+			}
+		}
+		return ""
+	}
+	oldFW, nowFW := findObs(old, "firewall.active"), findObs(now, "firewall.active")
+	if oldFW != "" && nowFW != "" && oldFW != nowFW {
+		rd.FirewallChanged = fmt.Sprintf("firewall.active: %s -> %s", oldFW, nowFW)
+	}
+
+	sort.Strings(rd.NewListeners)
+	sort.Strings(rd.RemovedListeners)
+	sort.Strings(rd.VisibilityLostListeners)
+	sort.Strings(rd.AddedPackages)
+	sort.Strings(rd.RemovedPackages)
+	sort.Strings(rd.VisibilityLostPackages)
+	sort.Strings(rd.ChangedPackages)
+	sort.Strings(rd.NewPrivilegedProcs)
+	sort.Strings(rd.AssuranceDowngraded)
+	if len(rd.NewListeners)+len(rd.RemovedListeners)+len(rd.VisibilityLostListeners)+len(rd.AddedPackages)+len(rd.RemovedPackages)+len(rd.VisibilityLostPackages)+len(rd.ChangedPackages)+len(rd.NewPrivilegedProcs)+len(rd.AssuranceDowngraded) == 0 && rd.BaselineChangedFrom == "" && rd.FirewallChanged == "" {
+		return nil
+	}
+	return rd
 }
 
 func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary {

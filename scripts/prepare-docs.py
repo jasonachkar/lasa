@@ -127,7 +127,10 @@ for directory in (site / "src", site / "plugins", public):
             digest.update(name.encode() + b"\0" + file.read_bytes())
 for file in (site / "astro.config.mjs", site / "package-lock.json"):
     digest.update(file.name.encode() + b"\0" + file.read_bytes())
-revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+git_bin = shutil.which("git")
+if not git_bin:
+    raise SystemExit("git executable not found on PATH")
+revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], cwd=root, text=True).strip()
 (public / "build-info.json").write_text(
     json.dumps({
         "source_revision": revision,

@@ -48,30 +48,59 @@ type PlatformInfo struct {
 	Limitations        []string `json:"limitations,omitempty"`
 }
 
+// ResourceOutcome records one resource-scoped evaluation result inside a
+// control so one insecure service, listener, identity, file, package, workload,
+// namespace, or storage device is never hidden behind secure peers.
+type ResourceOutcome struct {
+	ResourceID   string        `json:"resource_id"`
+	ResourceType string        `json:"resource_type"` // service, listener, identity, file, package, workload, namespace, storage
+	ResourceName string        `json:"resource_name"`
+	Status       ControlStatus `json:"status"`
+	Actual       string        `json:"actual,omitempty"`
+	Reason       string        `json:"reason,omitempty"`
+	Namespace    string        `json:"namespace,omitempty"`
+	Evidence     []string      `json:"evidence,omitempty"`
+}
+
+// ResourceCoverage explicitly reports resource discovery, applicability,
+// evaluation, and truncation counts so bounded lists never imply omitted
+// resources passed.
+type ResourceCoverage struct {
+	Discovered       int    `json:"discovered"`
+	Applicable       int    `json:"applicable"`
+	Evaluated        int    `json:"evaluated"`
+	Omitted          int    `json:"omitted,omitempty"`
+	Truncated        bool   `json:"truncated,omitempty"`
+	TruncationReason string `json:"truncation_reason,omitempty"`
+}
+
 // ControlResult records one evaluated security control with explicit evidence,
-// expected vs actual condition, applicability, and limitations.
+// expected vs actual condition, applicability, resource-level outcomes, and limitations.
 type ControlResult struct {
-	ID           string         `json:"id"`
-	Version      string         `json:"version"`
-	Title        string         `json:"title"`
-	Domain       string         `json:"domain"`
-	Status       ControlStatus  `json:"status"`
-	Severity     string         `json:"severity"`
-	Confidence   string         `json:"confidence"`
-	Assurance    AssuranceLevel `json:"assurance,omitempty"`
-	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
-	Mandatory    bool           `json:"mandatory"`
-	Expected     string         `json:"expected"`
-	Actual       string         `json:"actual,omitempty"`
-	Reason       string         `json:"reason,omitempty"`
-	Affected     []string       `json:"affected,omitempty"`
-	Evidence     []string       `json:"evidence,omitempty"`
-	Explanation  string         `json:"explanation"`
-	Impact       string         `json:"impact"`
-	Remediation  string         `json:"remediation"`
-	Verification string         `json:"verification"`
-	References   []string       `json:"references,omitempty"`
-	Limitations  []string       `json:"limitations,omitempty"`
+	ID                string            `json:"id"`
+	Version           string            `json:"version"`
+	Title             string            `json:"title"`
+	Domain            string            `json:"domain"`
+	Status            ControlStatus     `json:"status"`
+	Severity          string            `json:"severity"`
+	Confidence        string            `json:"confidence"`
+	Assurance         AssuranceLevel    `json:"assurance,omitempty"`
+	RequiredAssurance AssuranceLevel    `json:"required_assurance,omitempty"`
+	ReasonCode        ReasonCode        `json:"reason_code,omitempty"`
+	Mandatory         bool              `json:"mandatory"`
+	Expected          string            `json:"expected"`
+	Actual            string            `json:"actual,omitempty"`
+	Reason            string            `json:"reason,omitempty"`
+	Affected          []string          `json:"affected,omitempty"`
+	ResourceOutcomes  []ResourceOutcome `json:"resource_outcomes,omitempty"`
+	ResourceCoverage  *ResourceCoverage `json:"resource_coverage,omitempty"`
+	Evidence          []string          `json:"evidence,omitempty"`
+	Explanation       string            `json:"explanation"`
+	Impact            string            `json:"impact"`
+	Remediation       string            `json:"remediation"`
+	Verification      string            `json:"verification"`
+	References        []string          `json:"references,omitempty"`
+	Limitations       []string          `json:"limitations,omitempty"`
 }
 
 // DomainSummary aggregates control outcomes for a single security domain.
@@ -89,23 +118,25 @@ type DomainSummary struct {
 // BaselineAssessment records the active security baseline, aggregate counts,
 // and strict security verdict.
 type BaselineAssessment struct {
-	Baseline          string            `json:"baseline"`
-	AutoDetected      bool              `json:"auto_detected"`
-	Verdict           Verdict           `json:"verdict"`
-	VerdictReason     string            `json:"verdict_reason"`
-	TotalControls     int               `json:"total_controls"`
-	MandatoryControls int               `json:"mandatory_controls"`
-	Passed            int               `json:"passed"`
-	Failed            int               `json:"failed"`
-	Unknown           int               `json:"unknown"`
-	NotApplicable     int               `json:"not_applicable"`
-	Errors            int               `json:"errors"`
-	NotAssessed       int               `json:"not_assessed"`
-	MandatoryFailed   int               `json:"mandatory_failed"`
-	MandatoryUnknown  int               `json:"mandatory_unknown"`
-	MandatoryErrors   int               `json:"mandatory_errors"`
-	DomainSummary     []DomainSummary   `json:"domain_summary,omitempty"`
-	AssuranceMetrics  *AssuranceMetrics `json:"assurance_metrics,omitempty"`
+	Baseline                 string            `json:"baseline"`
+	PolicyFingerprint        string            `json:"policy_fingerprint,omitempty"`
+	PolicyFingerprintVersion string            `json:"policy_fingerprint_version,omitempty"`
+	AutoDetected             bool              `json:"auto_detected"`
+	Verdict                  Verdict           `json:"verdict"`
+	VerdictReason            string            `json:"verdict_reason"`
+	TotalControls            int               `json:"total_controls"`
+	MandatoryControls        int               `json:"mandatory_controls"`
+	Passed                   int               `json:"passed"`
+	Failed                   int               `json:"failed"`
+	Unknown                  int               `json:"unknown"`
+	NotApplicable            int               `json:"not_applicable"`
+	Errors                   int               `json:"errors"`
+	NotAssessed              int               `json:"not_assessed"`
+	MandatoryFailed          int               `json:"mandatory_failed"`
+	MandatoryUnknown         int               `json:"mandatory_unknown"`
+	MandatoryErrors          int               `json:"mandatory_errors"`
+	DomainSummary            []DomainSummary   `json:"domain_summary,omitempty"`
+	AssuranceMetrics         *AssuranceMetrics `json:"assurance_metrics,omitempty"`
 }
 
 // Package represents one installed OS package collected via a read-only native
@@ -124,7 +155,8 @@ type Package struct {
 }
 
 // Vulnerability records a distribution-aware vulnerability matched against an
-// installed package using native package version comparison.
+// installed package using native package version comparison, keeping
+// authoritative vendor severity separate from LASA's local runtime context.
 type Vulnerability struct {
 	ID               string   `json:"id"`
 	Package          string   `json:"package"`
@@ -134,10 +166,21 @@ type Vulnerability struct {
 	Ecosystem        string   `json:"ecosystem"`
 	Severity         string   `json:"severity"`
 	SeveritySource   string   `json:"severity_source,omitempty"`
+	CVSSVersion      string   `json:"cvss_version,omitempty"`
 	AdvisorySource   string   `json:"advisory_source"`
 	Summary          string   `json:"summary,omitempty"`
 	References       []string `json:"references,omitempty"`
 	Remediation      string   `json:"remediation,omitempty"`
+	// Local runtime prioritization fields (distinct from authoritative Severity):
+	ContextPriority  int      `json:"context_priority,omitempty"`
+	RuntimeState     string   `json:"runtime_state,omitempty"` // installed, observed_running, potentially_exposed, exposure_unknown, fix_installed_runtime_stale, verified_remediation
+	RunningProcesses []string `json:"running_processes,omitempty"`
+	ExposedListeners []string `json:"exposed_listeners,omitempty"`
+	Confinement      string   `json:"confinement,omitempty"`
+	KnownExploited   bool     `json:"known_exploited,omitempty"`
+	EPSSScore        float64  `json:"epss_score,omitempty"`
+	RestartRequired  bool     `json:"restart_required,omitempty"`
+	ContextReasons   []string `json:"context_reasons,omitempty"`
 }
 
 // VulnDBStatus reports the availability, freshness, provenance, and parse

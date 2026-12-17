@@ -35,6 +35,23 @@ case "$*" in
     echo "${CODEQL_RUN-43}";;
   'api repos/example/lasa/actions/runs/43 --jq '*)
     echo "example/lasa $GITHUB_SHA main push ${CODEQL_RESULT-success} .github/workflows/codeql.yml";;
+  'api --method GET repos/example/lasa/actions/workflows/security.yml/runs -f event=push -f branch=main -f head_sha='"$GITHUB_SHA"' -F per_page=20 --jq '*)
+    if [[ -n ${SEC_POLL_FILE:-} ]]; then
+      count=$(cat "$SEC_POLL_FILE" 2>/dev/null || echo 0)
+      count=$((count + 1))
+      printf '%s\n' "$count" > "$SEC_POLL_FILE"
+      if (( count < 2 )); then
+        echo "${SEC_POLL_INITIAL:-running}"
+      else
+        echo "${SEC_POLL_FINAL:-completed}"
+      fi
+    else
+      echo "${SEC_RUN-44}"
+    fi;;
+  'api repos/example/lasa/actions/runs/44 --jq '*)
+    echo "${SEC_REPO:-example/lasa} ${SEC_SHA:-$GITHUB_SHA} ${SEC_BRANCH:-main} ${SEC_EVENT:-push} ${SEC_STATUS:-completed} ${SEC_RESULT:-success} ${SEC_PATH:-.github/workflows/security.yml}";;
+  'api repos/example/lasa/actions/runs/44/jobs?filter=latest&per_page=100 --jq '*)
+    echo "${SEC_JOB_RESULT-success}";;
   'api repos/example/lasa/actions/runs/55')
     printf '{"head_repository":{"full_name":"example/lasa"},"head_sha":"%s","head_branch":"%s","path":".github/workflows/release.yml","event":"push","status":"%s"}\n' "$GITHUB_SHA" "${APPROVAL_BRANCH:-main}" "${APPROVAL_RUN_STATUS:-waiting}";;
   'api repos/example/lasa/actions/runs/55/jobs?filter=all&per_page=100 --jq '*)
@@ -104,6 +121,25 @@ GITHUB_EVENT_NAME=workflow_run \
   WORKFLOW_RUN_HEAD_SHA=0000000000000000000000000000000000000000 reject verify v1.2.3
 CODEQL_RUN='' reject verify v1.2.3
 CODEQL_RESULT=failure reject verify v1.2.3
+# SecureObs mandatory security gate enforcement on the exact release commit.
+SEC_RUN='' reject verify v1.2.3
+SEC_RESULT=failure reject verify v1.2.3
+SEC_RESULT=cancelled reject verify v1.2.3
+SEC_STATUS=in_progress reject verify v1.2.3
+SEC_SHA=0000000000000000000000000000000000000000 reject verify v1.2.3
+SEC_REPO=attacker/lasa reject verify v1.2.3
+SEC_BRANCH=feature reject verify v1.2.3
+SEC_EVENT=workflow_dispatch reject verify v1.2.3
+SEC_PATH=.github/workflows/other.yml reject verify v1.2.3
+SEC_JOB_RESULT=failure reject verify v1.2.3
+SEC_JOB_RESULT=cancelled reject verify v1.2.3
+SEC_JOB_RESULT='' reject verify v1.2.3
+# Bounded waiting for delayed SecureObs runs: succeeds once completed, rejects timeout.
+SEC_POLL_FILE="$temp/sec-poll" SEC_POLL_INITIAL=running SEC_POLL_FINAL=completed \
+  bash "$root/scripts/release/wait-for-security.sh" "$GITHUB_SHA" 1 0
+rm -f "$temp/sec-poll"
+SEC_POLL_FILE="$temp/sec-poll-timeout" SEC_POLL_INITIAL=missing SEC_POLL_FINAL=missing \
+  reject bash "$root/scripts/release/wait-for-security.sh" "$GITHUB_SHA" 0 0
 GITHUB_REF=refs/heads/feature reject verify v1.2.3
 GITHUB_EVENT_NAME=pull_request reject verify v1.2.3
 # Automated releases verify before the tag exists; a missing tag is otherwise fatal.

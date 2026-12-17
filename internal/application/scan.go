@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"slices"
 	"sort"
 	"sync"
@@ -225,12 +226,29 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 	}
 	correlation.Evaluate(s, e.Rules)
 	if e.AssessControls {
-		// 1. Offline package vulnerability matching (strictly zero network calls).
+		// 1. Offline package vulnerability matching (strictly zero network calls)
+		// followed by runtime exposure and privilege context enrichment.
 		dbPath := c.VulnDBPath
 		if dbPath == "" {
 			dbPath = vuln.DefaultDBPath()
 		}
-		db, loadErr := vuln.LoadDB(dbPath)
+		var db *vuln.AdvisoryDB
+		var loadErr error
+		pubKeyHex := c.VulnPubKey
+		if pubKeyHex == "" {
+			pubKeyHex = os.Getenv("LASA_VULN_PUBKEY")
+		}
+		if pubKeyHex != "" {
+			pubKey, kerr := vuln.ParseTrustedEd25519KeyHex(pubKeyHex)
+			if kerr != nil {
+				loadErr = kerr
+			} else {
+				// Strictly enforces Ed25519 signed manifest with ZERO fallback to unsigned DB!
+				db, loadErr = vuln.LoadDBWithTrust(dbPath, pubKey)
+			}
+		} else {
+			db, loadErr = vuln.LoadDB(dbPath)
+		}
 		distro, release := "", ""
 		if s.Platform != nil {
 			distro = s.Platform.DistroID
@@ -239,8 +257,21 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 		vulns, dbStatus := vuln.Match(s.Packages, distro, release, db, loadErr, time.Now().UTC(), vuln.DefaultMaxAge)
 		s.Vulnerabilities = vulns
 		s.VulnDB = &dbStatus
+		intel := vuln.LoadThreatIntelCatalog(dbPath)
+		vuln.EnrichSnapshot(s, intel)
 
-		// 2. Cross-domain risk correlation (listeners + firewall + MAC + CVEs).
+		// Normalize evidence assurance metadata across observations so downstream
+		// controls, policy checks, and reports share one authoritative model.
+		for i := range s.Observations {
+			if s.Observations[i].Assurance == 0 {
+				s.Observations[i].Assurance = domain.ClassifyObservationAssurance(s.Observations[i])
+			}
+			if s.Observations[i].OSScope == "" {
+				s.Observations[i].OSScope = s.Host.OS
+			}
+		}
+
+		// 2. Cross-domain risk correlation (listeners + firewall + MAC + CVEs + second-order).
 		correlation.EvaluateCrossDomain(s)
 
 		// 3. Explicit security control catalog & baseline verdict.

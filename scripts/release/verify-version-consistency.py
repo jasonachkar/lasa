@@ -9,6 +9,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -49,18 +50,20 @@ def check_assets(assets: Path, version: str) -> None:
             fail(f"lasa-{arch}.cdx.json version is {got!r}, want v{version!r}")
 
     # 3. DEB Version field (when dpkg-deb is present).
-    if subprocess.run(["which", "dpkg-deb"], capture_output=True).returncode == 0:
+    dpkg_deb = shutil.which("dpkg-deb")
+    if dpkg_deb:
         for arch in ("amd64", "arm64"):
             deb = assets / f"lasa_{version}_{arch}.deb"
-            got = subprocess.check_output(["dpkg-deb", "-f", str(deb), "Version"], text=True).strip()
+            got = subprocess.check_output([dpkg_deb, "-f", str(deb), "Version"], text=True).strip()
             if got != version:
                 fail(f"{deb.name} Version={got!r}, want {version!r}")
 
     # 4. RPM Version field (when rpm is present).
-    if subprocess.run(["which", "rpm"], capture_output=True).returncode == 0:
+    rpm_bin = shutil.which("rpm")
+    if rpm_bin:
         for linux_arch in ("x86_64", "aarch64"):
             rpm_file = assets / f"lasa-{version}-1.{linux_arch}.rpm"
-            got = subprocess.check_output(["rpm", "-qp", "--qf", "%{VERSION}", str(rpm_file)], text=True).strip()
+            got = subprocess.check_output([rpm_bin, "-qp", "--qf", "%{VERSION}", str(rpm_file)], text=True).strip()
             if got != version:
                 fail(f"{rpm_file.name} VERSION={got!r}, want {version!r}")
 

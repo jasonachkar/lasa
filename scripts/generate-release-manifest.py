@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -47,7 +48,10 @@ def main() -> None:
 
     revision = args.source_revision.strip()
     if not revision:
-        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+        git_bin = shutil.which("git")
+        if not git_bin:
+            sys.exit("git executable not found on PATH")
+        revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], text=True).strip()
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         sys.exit(f"Invalid source revision: {revision}")
 

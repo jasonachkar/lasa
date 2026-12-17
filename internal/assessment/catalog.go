@@ -30,6 +30,9 @@ type ControlSpec struct {
 	Verification string
 	References   []string
 	Limitations  []string
+	// RequiredAssurance optionally specifies the minimum evidence assurance level
+	// required for this control to reach PASS.
+	RequiredAssurance domain.AssuranceLevel
 	// MandatoryIn lists the baselines where this control is mandatory when applicable.
 	// Supported names: "general", "workstation", "server", "hardened", "container", "wsl".
 	MandatoryIn []string
@@ -41,12 +44,14 @@ type ControlSpec struct {
 }
 
 type evalOutcome struct {
-	Status     domain.ControlStatus
-	Actual     string
-	Reason     string
-	Confidence string
-	Affected   []string
-	Evidence   []string
+	Status           domain.ControlStatus
+	Actual           string
+	Reason           string
+	Confidence       string
+	Affected         []string
+	ResourceOutcomes []domain.ResourceOutcome
+	ResourceCoverage *domain.ResourceCoverage
+	Evidence         []string
 }
 
 func (c ControlSpec) IsMandatory(baseline string) bool {
@@ -2047,35 +2052,14 @@ func baseCatalog() []ControlSpec {
 		{
 			ID: "LASA-CTR-001", Version: "1", Domain: "container", Severity: "high",
 			Title:        "Container workload does not run with full host root capabilities (privileged)",
-			Expected:     "No container processes with CAP_SYS_ADMIN / full capability sets",
+			Expected:     "No container processes with CAP_SYS_ADMIN / CAP_SYS_MODULE / CAP_SYS_PTRACE",
 			Explanation:  "Checks running processes inside a container for excessive effective Linux capabilities indicating --privileged execution.",
 			Impact:       "Privileged containers can trivially escape to the underlying host kernel and filesystem.",
 			Remediation:  "Remove --privileged, drop ALL capabilities, and grant only required minimal capabilities.",
 			Verification: "grep CapEff /proc/self/status",
 			References:   []string{"https://man7.org/linux/man-pages/man7/capabilities.7.html"},
 			MandatoryIn:  containerOnly, Applicable: appContainerOnly,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				if len(ctx.Snapshot.Processes) == 0 {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 processes", Reason: "process inventory unavailable", Confidence: "low"}
-				}
-				var priv []string
-				const (
-					capSysModule uint64 = 1 << 16
-					capSysAdmin  uint64 = 1 << 21
-				)
-				for _, p := range ctx.Snapshot.Processes {
-					eff := p.Capabilities["eff"]
-					if eff&capSysAdmin != 0 {
-						priv = append(priv, fmt.Sprintf("%s(pid=%d):CAP_SYS_ADMIN", p.Name, p.PID))
-					} else if eff&capSysModule != 0 {
-						priv = append(priv, fmt.Sprintf("%s(pid=%d):CAP_SYS_MODULE", p.Name, p.PID))
-					}
-				}
-				if len(priv) == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "0 privileged container processes", Reason: "no processes hold CAP_SYS_ADMIN or CAP_SYS_MODULE", Confidence: "high"}
-				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d privileged process(es)", len(priv)), Reason: "container process holds host-escape capabilities", Confidence: "high", Affected: priv}
-			},
+			Evaluate: evalCTR001Capabilities,
 		},
 		{
 			ID: "LASA-CTR-002", Version: "1", Domain: "container", Severity: "high",
@@ -2087,21 +2071,7 @@ func baseCatalog() []ControlSpec {
 			Verification: "grep -E '^(NoNewPrivs|Seccomp):' /proc/1/status",
 			References:   []string{"https://docs.kernel.org/userspace-api/no_new_privs.html"},
 			MandatoryIn:  containerOnly, Applicable: appContainerOnly,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				if len(ctx.Snapshot.Processes) == 0 {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 processes", Reason: "process inventory unavailable", Confidence: "low"}
-				}
-				var weak []string
-				for _, p := range ctx.Snapshot.Processes {
-					if p.PID == 1 && p.Seccomp == 0 {
-						weak = append(weak, fmt.Sprintf("%s(pid=%d seccomp=%d)", p.Name, p.PID, p.Seccomp))
-					}
-				}
-				if len(weak) == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "seccomp active on PID 1", Reason: "container entrypoint is not running with seccomp disabled", Confidence: "medium"}
-				}
-				return evalOutcome{Status: domain.ControlFail, Actual: strings.Join(weak, ", "), Reason: "container PID 1 is running with seccomp disabled", Confidence: "high", Affected: weak}
-			},
+			Evaluate: evalCTR002NoNewPrivsSeccomp,
 		},
 		{
 			ID: "LASA-CTR-003", Version: "1", Domain: "container", Severity: "medium",
@@ -2113,21 +2083,7 @@ func baseCatalog() []ControlSpec {
 			Verification: "id",
 			References:   []string{"https://docs.docker.com/engine/security/rootless/"},
 			MandatoryIn:  containerOnly, Applicable: appContainerOnly,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				if ctx.env() == "rootless-container" {
-					return evalOutcome{Status: domain.ControlPass, Actual: "rootless-container", Reason: "container runs inside a non-host-root user namespace", Confidence: "high"}
-				}
-				for _, p := range ctx.Snapshot.Processes {
-					if p.PID == 1 {
-						euid := p.Identity.UID[1]
-						if euid != 0 {
-							return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("uid=%d", euid), Reason: "container PID 1 runs as non-root", Confidence: "high"}
-						}
-						return evalOutcome{Status: domain.ControlFail, Actual: "uid=0 (host-mapped)", Reason: "container PID 1 runs as UID 0 without userns remapping", Confidence: "high", Affected: []string{p.Name}}
-					}
-				}
-				return evalOutcome{Status: domain.ControlUnknown, Actual: "PID 1 not observed", Reason: "container PID 1 process not found", Confidence: "low"}
-			},
+			Evaluate: evalCTR003NonRoot,
 		},
 		{
 			ID: "LASA-CTR-004", Version: "1", Domain: "container", Severity: "critical",
@@ -2538,5 +2494,6 @@ func baseCatalog() []ControlSpec {
 func Catalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
+	out = append(out, linuxV2Catalog()...)
 	return out
 }

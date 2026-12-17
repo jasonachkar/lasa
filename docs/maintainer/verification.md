@@ -2,7 +2,33 @@
 
 [Maintainer index](README.md)
 
-Verification date: **2026-10-18**. Scanner version: **0.1.0**. This records executed work, not a claim that every production environment is supported.
+## Current Linux production-readiness verification (2026-12-13)
+
+Branch: `features/linux-production-readiness` (branched from `4ba58b1b082c1b825a2471c0f2225fb0a636ca1c` / `v0.7.0`).
+Toolchain: Go `1.27.5` (`linux/arm64` inside Docker container + `darwin/arm64` portable offline verification).
+
+| Check | Outcome | Evidence |
+| --- | --- | --- |
+| `make fmt vet deps` | PASS | Formatting, `go vet`, module checksums, and allowlist clean |
+| `staticcheck ./...` (v0.8.2) | PASS | Zero warnings across all packages |
+| `make race` (`CGO_ENABLED=1 go test -race ./...`) | PASS | All 45+ test packages pass cleanly under `-race` on Linux |
+| `make coverage` | PASS | **75.5%** statement coverage (minimum `73%`) |
+| Native Linux kernel authz oracle (`TestNativeKernelAuthorizationOracle`) | PASS | Zero discrepancies vs live Linux kernel `open`/`unlink`/`rename` + `setfsuid`/`setfsgid` + `system.posix_acl_access` xattrs + sticky bit |
+| Recursive inotify FIM & baseline reconciliation (`internal/monitor/fim`) | PASS | Dynamic subdirectory discovery, rename cookie correlation, checkpoints, baseline drift reconciliation, health reporting |
+| Controlled low-risk remediation (`internal/remediation`) | PASS | Counterfactual simulation, plan digest/host-ID/expiry/allowlist enforcement, `O_NOFOLLOW` symlink rejection, `fchmod` + verification + private rollback verified on Linux |
+| Read-only scan boundary (`test/scan-boundaries.sh` under `strace`) | PASS | Zero subprocess calls, zero external connections, zero host mutations |
+| `FUZZTIME=2s make fuzz` (15 fuzz targets incl. `FuzzParsePOSIXACLXattr`) | PASS | All 15 fuzz targets passed without crashes |
+| `VERSION=0.0.0 make reproducible release-binaries` | PASS | Byte-identical `linux/amd64` and `linux/arm64` CGO-free builds |
+| Portable non-Linux offline tests (`darwin/arm64`) | PASS | `domain`, `platform`, `authz`, `graph`, `assessment`, `policy`, `remediation`, `report`, `vuln` pass natively on macOS |
+| Release governance (`bash test/release-security.sh`, `python3 test/release-planner.py`) | PASS | Exact-SHA SecureObs (`security.yml` + `secureobs` job), CodeQL, and CI gate verified |
+| Offline SecureObs scanners (`docker.io/secureobs/scanner`) | PASS | Gitleaks: **0** (was 1 blocking), ESLint security: **0** (was 12 MEDIUM), Bandit: 28 LOW (was 57; all B101/B607 eliminated) |
+| Privileged eBPF attachment / bare-metal Secure Boot / TPM / WSL2 host tests | BLOCKED_EXTERNALLY | Unprivileged Docker container lacks `CAP_BPF`/`CAP_PERFMON`/tracefs/UEFI/TPM/WSL2 host; capability prober (`ProbeCapabilities`) verified honest diagnostics |
+
+---
+
+## Historical verification record (v0.1.0 — 2026-10-18)
+
+Verification date: **2026-10-18**. Scanner version: **0.1.0** (historical baseline preserved for reference). This records executed work, not a claim that every production environment is supported.
 
 ## Implemented deliverable
 

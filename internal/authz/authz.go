@@ -2,15 +2,17 @@
 // effective Linux filesystem and resource authorization.
 //
 // It evaluates real/effective/saved/fs UIDs and GIDs, supplementary groups,
-// Unix mode bits, POSIX ACLs (including mask and default ACLs), parent
-// directory traversal (+x), sticky bit, SUID/SGID, process and file Linux
-// capabilities, user-namespace UID/GID mappings, mount restrictions
-// (ro/nosuid/nodev/noexec), immutable/append-only file attributes, and MAC
-// confinement state.
+// Unix mode bits, POSIX ACLs (including mask and default ACL inheritance),
+// parent directory traversal (+x), sticky bit, SUID/SGID, process and file
+// Linux capabilities scoped to user namespaces, user-namespace UID/GID
+// mappings, mount namespaces, idmapped mounts, mount restrictions
+// (ro/nosuid/nodev/noexec), filesystem-specific remote policies, immutable and
+// append-only file attributes, directory entry create/unlink/rename/replace
+// semantics, and MAC confinement state.
 //
 // It never mutates host state and explicitly reports Unknown or Conditional
-// when required evidence (such as parent directories or opaque MAC policy) is
-// unavailable.
+// when required evidence (such as parent directories, user-namespace mappings,
+// idmapped mount maps, extended ACLs, or opaque MAC policy) is unavailable.
 package authz
 
 import (
@@ -37,6 +39,9 @@ const (
 	CapAuditControl  uint = 30
 	CapBPF           uint = 39
 )
+
+// OverflowID is the Linux kernel fallback UID/GID for unmapped namespace IDs.
+const OverflowID uint32 = 65534
 
 // Outcome is the conservative result of an authorization query.
 type Outcome string
@@ -70,12 +75,12 @@ func (m AccessMode) String() string {
 	}
 }
 
-// IDMapping represents one line of /proc/<pid>/uid_map or gid_map:
+// IDMapping represents one line of /proc/<pid>/uid_map, gid_map, or an idmapped mount map:
 // inside_id outside_id length.
 type IDMapping struct {
-	InsideID  uint32
-	OutsideID uint32
-	Length    uint32
+	InsideID  uint32 `json:"inside_id"`
+	OutsideID uint32 `json:"outside_id"`
+	Length    uint32 `json:"length"`
 }
 
 // Subject describes the Linux actor whose effective access is evaluated.
@@ -98,12 +103,14 @@ type Subject struct {
 	CapPermitted uint64
 	CapBounding  uint64
 
-	UserNamespace string
-	UIDMap        []IDMapping
-	GIDMap        []IDMapping
+	UserNamespace  string
+	InitialUserNS  string
+	MountNamespace string
+	UIDMap         []IDMapping
+	GIDMap         []IDMapping
 
 	// MACState: "unconfined", "complain", "enforcing", "permissive", or ""/"unknown".
-	MACSystem string // "apparmor", "selinux", "none", ""
+	MACSystem string // "apparmor", "selinux", "landlock", "smack", "tomoyo", "none", ""
 	MACState  string
 	MACLabel  string
 }
@@ -130,9 +137,11 @@ func (s Subject) HasCap(c uint) bool {
 	return (s.CapEffective & (uint64(1) << c)) != 0
 }
 
-// InGroup reports whether gid matches effective/fs GID or any supplementary group.
+// InGroup reports whether gid matches the subject's Linux filesystem GID
+// (fsgid, falling back to egid only when HasFSGID is false) or any
+// supplementary group, matching Linux kernel in_group_p() VFS semantics.
 func (s Subject) InGroup(gid uint32) bool {
-	if s.fsgid() == gid || s.EffectiveGID == gid {
+	if s.fsgid() == gid {
 		return true
 	}
 	for _, g := range s.SupplementaryGIDs {
@@ -143,21 +152,106 @@ func (s Subject) InGroup(gid uint32) bool {
 	return false
 }
 
-// IsInitialNSRoot reports whether the subject has UID 0 mapped to host UID 0
-// (or no user-namespace remapping was observed and UID is 0).
+// MapUIDToHost translates an in-namespace UID to its outside/host UID using UIDMap.
+// Returns (hostUID, true) if mapped, or (OverflowID, false) if unmapped or UIDMap is absent.
+func (s Subject) MapUIDToHost(insideUID uint32) (uint32, bool) {
+	return TranslateID(insideUID, s.UIDMap)
+}
+
+// TranslateID maps an inside ID through a slice of IDMappings.
+func TranslateID(id uint32, mappings []IDMapping) (uint32, bool) {
+	for _, m := range mappings {
+		if m.Length == 0 {
+			continue
+		}
+		if id >= m.InsideID && uint64(id-m.InsideID) < uint64(m.Length) {
+			return m.OutsideID + (id - m.InsideID), true
+		}
+	}
+	return OverflowID, false
+}
+
+// InitialNSRootStatus evaluates whether the subject has verified UID 0 authority
+// in the initial user namespace. Missing UID mapping evidence NEVER establishes
+// initial-user-namespace root; it returns (false, OutcomeUnknown).
+func (s Subject) InitialNSRootStatus() (bool, Outcome) {
+	if s.fsuid() != 0 {
+		return false, OutcomeDeny
+	}
+	if s.InitialUserNS != "" && s.UserNamespace != "" && s.UserNamespace != s.InitialUserNS {
+		return false, OutcomeDeny
+	}
+	if len(s.UIDMap) == 0 {
+		return false, OutcomeUnknown
+	}
+	hostUID, ok := s.MapUIDToHost(0)
+	if !ok {
+		return false, OutcomeDeny
+	}
+	if hostUID == 0 {
+		return true, OutcomeAllow
+	}
+	return false, OutcomeDeny
+}
+
+// IsInitialNSRoot reports whether the subject has positively verified UID 0 mapped
+// to host UID 0 in the initial user namespace. Missing UIDMap returns false.
 func (s Subject) IsInitialNSRoot() bool {
+	ok, outcome := s.InitialNSRootStatus()
+	return ok && outcome == OutcomeAllow
+}
+
+// InUserNamespaceRoot reports whether the subject is UID 0 inside a non-initial
+// (remapped) user namespace rather than host UID 0.
+func (s Subject) InUserNamespaceRoot() bool {
 	if s.fsuid() != 0 {
 		return false
 	}
-	if len(s.UIDMap) == 0 {
+	if s.InitialUserNS != "" && s.UserNamespace != "" && s.UserNamespace != s.InitialUserNS {
 		return true
 	}
-	for _, m := range s.UIDMap {
-		if m.InsideID == 0 && m.Length > 0 {
-			return m.OutsideID == 0
+	if len(s.UIDMap) == 0 {
+		return false
+	}
+	hostUID, ok := s.MapUIDToHost(0)
+	return !ok || hostUID != 0
+}
+
+// HasCapabilityForResource conservatively determines whether capability c held
+// by subject s applies to a resource owned by resourceUserNS.
+//
+// Empty namespace identifiers NEVER establish initial-user-namespace authority.
+// An observed 0->0 UID mapping alone is insufficient without matching the
+// verified initial user namespace identity.
+func (s Subject) HasCapabilityForResource(c uint, resourceUserNS string) Outcome {
+	if !s.HasCap(c) {
+		return OutcomeDeny
+	}
+	// Exact same verified user namespace: capability applies within its own namespace.
+	if resourceUserNS != "" && s.UserNamespace != "" && resourceUserNS == s.UserNamespace {
+		return OutcomeAllow
+	}
+	// Positively verified initial user namespace root: applies across host and child namespaces.
+	if s.UserNamespace != "" && s.InitialUserNS != "" && s.UserNamespace == s.InitialUserNS && s.IsInitialNSRoot() {
+		return OutcomeAllow
+	}
+	// Positively remapped user namespace targeting host/initial resource -> DENY.
+	if s.InUserNamespaceRoot() {
+		if resourceUserNS == "" {
+			return OutcomeDeny
+		}
+		return OutcomeUnknown
+	}
+	if len(s.UIDMap) > 0 {
+		if hostZero, ok := s.MapUIDToHost(0); !ok || hostZero != 0 {
+			if resourceUserNS == "" {
+				return OutcomeDeny
+			}
+			return OutcomeUnknown
 		}
 	}
-	return false
+	// Missing namespace identity, missing initial userns anchor, or unverified nested ancestry -> UNKNOWN.
+	return OutcomeUnknown
 }
 
 // ACLTag enumerates POSIX.1e ACL entry types.
@@ -174,33 +268,39 @@ const (
 
 // ACLEntry represents one POSIX ACL entry.
 type ACLEntry struct {
-	Tag     ACLTag
-	ID      uint32 // used for ACLUser and ACLGroup
-	Perms   uint8  // r=4, w=2, x=1
-	Default bool
+	Tag     ACLTag `json:"tag"`
+	ID      uint32 `json:"id,omitempty"` // used for ACLUser and ACLGroup
+	Perms   uint8  `json:"perms"`        // r=4, w=2, x=1
+	Default bool   `json:"default,omitempty"`
 }
 
 // MountInfo describes security-relevant mount flags governing a path.
 type MountInfo struct {
-	Target   string
-	ReadOnly bool
-	NoSUID   bool
-	NoDev    bool
-	NoExec   bool
+	Target     string      `json:"target"`
+	Namespace  string      `json:"namespace,omitempty"`
+	Filesystem string      `json:"filesystem,omitempty"`
+	ReadOnly   bool        `json:"read_only"`
+	NoSUID     bool        `json:"nosuid"`
+	NoDev      bool        `json:"nodev"`
+	NoExec     bool        `json:"noexec"`
+	IDMapped   bool        `json:"idmapped,omitempty"`
+	IDMap      []IDMapping `json:"id_map,omitempty"`
 }
 
 // FileMeta describes a file or directory node evaluated by the authz engine.
 type FileMeta struct {
-	Path      string
-	IsDir     bool
-	IsSymlink bool
-	Mode      uint32 // full mode bits including 07777 (SUID/SGID/sticky/rwx)
-	UID       uint32
-	GID       uint32
+	Path        string
+	IsDir       bool
+	IsSymlink   bool
+	IsDevice    bool
+	Mode        uint32 // full mode bits including 07777 (SUID/SGID/sticky/rwx)
+	UID         uint32
+	GID         uint32
+	OwnerUserNS string // owning user namespace inode if known; "" implies initial user namespace
 
 	// ACLKnown should be true when ACL absence or presence was verified.
 	// If ACLKnown is false and ExtendedACLPresent is true, POSIX ACL grant/deny
-	// cannot be fully determined and may yield Conditional/Unknown.
+	// cannot be fully determined and may yield Unknown.
 	ACLKnown           bool
 	ExtendedACLPresent bool
 	ACL                []ACLEntry
@@ -225,6 +325,57 @@ type Decision struct {
 	RestrictingMechanisms []string `json:"restricting_mechanisms,omitempty"`
 	MissingEvidence       []string `json:"missing_evidence,omitempty"`
 	NamespaceScope        string   `json:"namespace_scope,omitempty"`
+}
+
+// EffectiveNewObjectACL computes the POSIX access ACL and resulting mode bits
+// inherited by a newly created file or directory inside parentDir.
+// When parentDir carries Default ACL entries, umask is ignored per POSIX.1e
+// and createMode intersects USER_OBJ, MASK (or GROUP_OBJ), and OTHER.
+func EffectiveNewObjectACL(parentDir FileMeta, createMode uint32, umask uint32) ([]ACLEntry, uint32) {
+	var defaults []ACLEntry
+	for _, e := range parentDir.ACL {
+		if e.Default {
+			defaults = append(defaults, e)
+		}
+	}
+	if len(defaults) == 0 {
+		return nil, createMode &^ umask & 0o777
+	}
+	hasMask := false
+	for _, e := range defaults {
+		if e.Tag == ACLMask {
+			hasMask = true
+			break
+		}
+	}
+	uBits := uint8((createMode >> 6) & 0o7)
+	gBits := uint8((createMode >> 3) & 0o7)
+	oBits := uint8(createMode & 0o7)
+
+	out := make([]ACLEntry, 0, len(defaults))
+	var resU, resG, resO uint8
+	for _, e := range defaults {
+		entry := ACLEntry{Tag: e.Tag, ID: e.ID, Perms: e.Perms & 0o7, Default: false}
+		switch e.Tag {
+		case ACLUserObj:
+			entry.Perms &= uBits
+			resU = entry.Perms
+		case ACLMask:
+			entry.Perms &= gBits
+			resG = entry.Perms
+		case ACLGroupObj:
+			if !hasMask {
+				entry.Perms &= gBits
+				resG = entry.Perms
+			}
+		case ACLOther:
+			entry.Perms &= oBits
+			resO = entry.Perms
+		}
+		out = append(out, entry)
+	}
+	effMode := (uint32(resU) << 6) | (uint32(resG) << 3) | uint32(resO)
+	return out, effMode
 }
 
 // CanTraverse evaluates whether subject s can traverse every ancestor directory
@@ -292,7 +443,7 @@ func CanRead(s Subject, target FileMeta, ancestors []FileMeta) Decision {
 	return evaluateAccess(s, target, ancestors, AccessRead)
 }
 
-// CanWrite evaluates effective write permission on target given its ancestor directories.
+// CanWrite evaluates effective write permission on target file contents given its ancestor directories.
 func CanWrite(s Subject, target FileMeta, ancestors []FileMeta) Decision {
 	return evaluateAccess(s, target, ancestors, AccessWrite)
 }
@@ -302,25 +453,177 @@ func CanExecute(s Subject, target FileMeta, ancestors []FileMeta) Decision {
 	return evaluateAccess(s, target, ancestors, AccessExecute)
 }
 
-// CanUnlinkInDir evaluates whether subject s can unlink or rename an entry
-// owned by entryUID inside parentDir (modeling the POSIX sticky bit 01000).
+// CanCreateInDir evaluates whether subject s can create a new directory entry
+// inside parentDir (requiring both write and search/execute permission on parentDir).
+func CanCreateInDir(s Subject, parentDir FileMeta, ancestors []FileMeta) Decision {
+	if !parentDir.IsDir {
+		return Decision{
+			Outcome:               OutcomeDeny,
+			Action:                "create",
+			Path:                  path.Clean(parentDir.Path),
+			RestrictingMechanisms: []string{"target_not_directory"},
+			Reason:                "cannot create directory entry in non-directory",
+			NamespaceScope:        s.UserNamespace,
+		}
+	}
+	wDec := evaluateAccess(s, parentDir, ancestors, AccessWrite)
+	wDec.Action = "create"
+	if wDec.Outcome == OutcomeDeny || wDec.Outcome == OutcomeUnknown {
+		return wDec
+	}
+	xDec := evaluateAccess(s, parentDir, ancestors, AccessExecute)
+	if xDec.Outcome == OutcomeDeny {
+		xDec.Action = "create"
+		xDec.Reason = "directory search permission (+x) required to create entries: " + xDec.Reason
+		return xDec
+	}
+	if xDec.Outcome == OutcomeUnknown {
+		xDec.Action = "create"
+		return xDec
+	}
+	if xDec.Outcome == OutcomeConditional && wDec.Outcome == OutcomeAllow {
+		wDec.Outcome = OutcomeConditional
+		wDec.RestrictingMechanisms = append(wDec.RestrictingMechanisms, xDec.RestrictingMechanisms...)
+	}
+	// Note: FS_APPEND_FL on a directory permits creating entries (unlike unlink).
+	if parentDir.AppendOnly && wDec.Outcome == OutcomeConditional {
+		// Append-only directory allows entry creation if no other conditional blocker exists.
+		onlyAppend := true
+		for _, r := range wDec.RestrictingMechanisms {
+			if r != "fs_append_only" {
+				onlyAppend = false
+				break
+			}
+		}
+		if onlyAppend {
+			wDec.Outcome = OutcomeAllow
+			wDec.Reason = "directory permits entry creation (FS_APPEND_FL allows adding entries)"
+		}
+	}
+	return wDec
+}
+
+// CanUnlinkInDir evaluates whether subject s can unlink an entry owned by
+// entryUID inside parentDir (modeling write+search on parentDir, FS_IMMUTABLE_FL,
+// FS_APPEND_FL, and the POSIX sticky bit 01000).
 func CanUnlinkInDir(s Subject, parentDir FileMeta, entryUID uint32, ancestors []FileMeta) Decision {
+	if !parentDir.IsDir {
+		return Decision{
+			Outcome:               OutcomeDeny,
+			Action:                "unlink",
+			Path:                  path.Clean(parentDir.Path),
+			RestrictingMechanisms: []string{"target_not_directory"},
+			Reason:                "cannot unlink entry from non-directory",
+			NamespaceScope:        s.UserNamespace,
+		}
+	}
+	// Append-only directory strictly forbids unlinking or renaming entries.
+	if parentDir.AppendOnly {
+		return Decision{
+			Outcome:               OutcomeDeny,
+			Action:                "unlink",
+			Path:                  path.Clean(parentDir.Path),
+			RestrictingMechanisms: []string{"fs_append_only_dir"},
+			Reason:                fmt.Sprintf("parent directory %s has FS_APPEND_FL set, preventing entry removal", parentDir.Path),
+			NamespaceScope:        s.UserNamespace,
+		}
+	}
 	dec := evaluateAccess(s, parentDir, ancestors, AccessWrite)
 	dec.Action = "unlink"
 	if dec.Outcome == OutcomeDeny || dec.Outcome == OutcomeUnknown {
 		return dec
 	}
+	xDec := evaluateAccess(s, parentDir, ancestors, AccessExecute)
+	if xDec.Outcome == OutcomeDeny {
+		xDec.Action = "unlink"
+		xDec.Reason = "directory search permission (+x) required to unlink entries: " + xDec.Reason
+		return xDec
+	}
+	if xDec.Outcome == OutcomeUnknown {
+		xDec.Action = "unlink"
+		return xDec
+	}
 	if parentDir.Mode&0o1000 != 0 {
-		// Sticky bit set: only file owner, dir owner, or CAP_FOWNER/host-root may unlink.
-		if s.fsuid() != entryUID && s.fsuid() != parentDir.UID && !s.HasCap(CapFOwner) && !s.IsInitialNSRoot() {
+		// Sticky bit set: only file owner, dir owner, or CAP_FOWNER in the owning userns may unlink.
+		dirUID := effectiveOwnerUID(parentDir)
+		capFowner := s.HasCapabilityForResource(CapFOwner, parentDir.OwnerUserNS)
+		if s.fsuid() != entryUID && s.fsuid() != dirUID && capFowner != OutcomeAllow {
+			if capFowner == OutcomeUnknown {
+				dec.Outcome = OutcomeUnknown
+				dec.MissingEvidence = append(dec.MissingEvidence, "sticky_cap_fowner_namespace_unknown")
+				dec.Reason = "cannot confirm CAP_FOWNER namespace scope for sticky directory"
+				return dec
+			}
 			dec.Outcome = OutcomeDeny
 			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "sticky_bit")
-			dec.Reason = fmt.Sprintf("parent directory %s has sticky bit set and subject uid=%d owns neither entry (uid=%d) nor directory (uid=%d)", parentDir.Path, s.fsuid(), entryUID, parentDir.UID)
+			dec.Reason = fmt.Sprintf("parent directory %s has sticky bit set and subject uid=%d owns neither entry (uid=%d) nor directory (uid=%d)", parentDir.Path, s.fsuid(), entryUID, dirUID)
 			return dec
 		}
 		dec.GrantingMechanisms = append(dec.GrantingMechanisms, "sticky_bit_satisfied")
 	}
 	return dec
+}
+
+// CanReplaceEntry explicitly evaluates whether subject s can replace target by
+// unlinking and recreating its directory entry in parentDir, distinct from
+// modifying target's file contents directly via CanWrite.
+func CanReplaceEntry(s Subject, parentDir FileMeta, target FileMeta, ancestors []FileMeta) Decision {
+	if target.Immutable || target.AppendOnly {
+		return Decision{
+			Outcome:               OutcomeDeny,
+			Action:                "replace_entry",
+			Path:                  path.Clean(target.Path),
+			RestrictingMechanisms: []string{"target_immutable_or_append_only"},
+			Reason:                "target file has FS_IMMUTABLE_FL or FS_APPEND_FL set, preventing unlink/replacement",
+			NamespaceScope:        s.UserNamespace,
+		}
+	}
+	unlinkDec := CanUnlinkInDir(s, parentDir, effectiveOwnerUID(target), ancestors)
+	unlinkDec.Action = "replace_entry"
+	unlinkDec.Path = path.Clean(target.Path)
+	if unlinkDec.Outcome == OutcomeDeny || unlinkDec.Outcome == OutcomeUnknown {
+		return unlinkDec
+	}
+	createDec := CanCreateInDir(s, parentDir, ancestors)
+	if createDec.Outcome == OutcomeDeny {
+		createDec.Action = "replace_entry"
+		createDec.Path = path.Clean(target.Path)
+		return createDec
+	}
+	if createDec.Outcome == OutcomeUnknown {
+		createDec.Action = "replace_entry"
+		createDec.Path = path.Clean(target.Path)
+		return createDec
+	}
+	unlinkDec.GrantingMechanisms = append(unlinkDec.GrantingMechanisms, "directory_entry_replacement")
+	unlinkDec.Reason = fmt.Sprintf("subject can unlink and recreate directory entry %s in %s (distinct from in-place content write)", target.Path, parentDir.Path)
+	return unlinkDec
+}
+
+// CanRename evaluates whether subject s can rename an entry owned by srcEntryUID
+// from srcDir to dstDir (optionally overwriting an existing entry owned by dstEntryUID).
+func CanRename(s Subject, srcDir FileMeta, srcEntryUID uint32, dstDir FileMeta, dstExists bool, dstEntryUID uint32, srcAncestors, dstAncestors []FileMeta) Decision {
+	srcDec := CanUnlinkInDir(s, srcDir, srcEntryUID, srcAncestors)
+	srcDec.Action = "rename"
+	if srcDec.Outcome == OutcomeDeny || srcDec.Outcome == OutcomeUnknown {
+		return srcDec
+	}
+	var dstDec Decision
+	if dstExists {
+		dstDec = CanUnlinkInDir(s, dstDir, dstEntryUID, dstAncestors)
+	} else {
+		dstDec = CanCreateInDir(s, dstDir, dstAncestors)
+	}
+	if dstDec.Outcome == OutcomeDeny || dstDec.Outcome == OutcomeUnknown {
+		dstDec.Action = "rename"
+		return dstDec
+	}
+	if dstDec.Outcome == OutcomeConditional && srcDec.Outcome == OutcomeAllow {
+		srcDec.Outcome = OutcomeConditional
+		srcDec.RestrictingMechanisms = append(srcDec.RestrictingMechanisms, dstDec.RestrictingMechanisms...)
+	}
+	srcDec.Reason = fmt.Sprintf("rename permitted from %s to %s", srcDir.Path, dstDir.Path)
+	return srcDec
 }
 
 // EffectiveExecPrivilege summarizes privilege elevation that occurs if s executes target.
@@ -342,7 +645,7 @@ func EvaluateExecPrivilege(s Subject, target FileMeta, ancestors []FileMeta) Eff
 		TargetGID: s.EffectiveGID,
 	}
 	execDec := CanExecute(s, target, ancestors)
-	if execDec.Outcome == OutcomeDeny {
+	if execDec.Outcome == OutcomeDeny || execDec.Outcome == OutcomeUnknown {
 		if target.Mount != nil && target.Mount.NoExec {
 			res.BlockedByMountFlags = append(res.BlockedByMountFlags, "noexec")
 		}
@@ -355,18 +658,47 @@ func EvaluateExecPrivilege(s Subject, target FileMeta, ancestors []FileMeta) Eff
 		}
 		return res
 	}
-	if target.Mode&0o4000 != 0 && target.UID != s.EffectiveUID {
+	effUID := effectiveOwnerUID(target)
+	effGID := effectiveOwnerGID(target)
+	if target.Mode&0o4000 != 0 && effUID != s.EffectiveUID {
 		res.ElevatesUID = true
-		res.TargetUID = target.UID
+		res.TargetUID = effUID
 	}
-	if target.Mode&0o2000 != 0 && target.GID != s.EffectiveGID {
+	if target.Mode&0o2000 != 0 && effGID != s.EffectiveGID {
 		res.ElevatesGID = true
-		res.TargetGID = target.GID
+		res.TargetGID = effGID
 	}
 	if target.FileCapPermitted != 0 {
 		res.GrantsFileCaps = true
 	}
 	return res
+}
+
+func effectiveOwnerUID(target FileMeta) uint32 {
+	if target.Mount != nil && target.Mount.IDMapped && len(target.Mount.IDMap) > 0 {
+		mapped, ok := TranslateID(target.UID, target.Mount.IDMap)
+		if ok {
+			return mapped
+		}
+		return OverflowID
+	}
+	return target.UID
+}
+
+func effectiveOwnerGID(target FileMeta) uint32 {
+	if target.Mount != nil && target.Mount.IDMapped && len(target.Mount.IDMap) > 0 {
+		mapped, ok := TranslateID(target.GID, target.Mount.IDMap)
+		if ok {
+			return mapped
+		}
+		return OverflowID
+	}
+	return target.GID
+}
+
+func isRemoteOrFUSEFilesystem(fs string) bool {
+	low := strings.ToLower(strings.TrimSpace(fs))
+	return low == "nfs" || low == "nfs4" || low == "cifs" || low == "smb3" || strings.HasPrefix(low, "fuse")
 }
 
 func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode AccessMode) Decision {
@@ -377,8 +709,27 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		NamespaceScope: s.UserNamespace,
 	}
 
-	// 1. Mount restrictions (hard kernel enforcement that even root/CAP_DAC_OVERRIDE cannot bypass)
+	// 1. Mount namespace scoping and mount restrictions
 	if target.Mount != nil {
+		// Never apply mount restrictions from an unrelated OR unverified mount namespace!
+		if target.Mount.Namespace != "" && s.MountNamespace != "" && target.Mount.Namespace != s.MountNamespace {
+			dec.Outcome = OutcomeUnknown
+			dec.MissingEvidence = append(dec.MissingEvidence, "mount_namespace_mismatch:"+target.Mount.Namespace)
+			dec.Reason = fmt.Sprintf("mount metadata namespace %s differs from subject mount namespace %s", target.Mount.Namespace, s.MountNamespace)
+			return dec
+		}
+		if (target.Mount.Namespace != "" && s.MountNamespace == "") || (target.Mount.Namespace == "" && s.MountNamespace != "") {
+			dec.Outcome = OutcomeUnknown
+			dec.MissingEvidence = append(dec.MissingEvidence, "mount_namespace_scope_unverified")
+			dec.Reason = "mount namespace identity missing on subject or mount; cannot confirm mount applies to subject"
+			return dec
+		}
+		if target.Mount.IDMapped && len(target.Mount.IDMap) == 0 {
+			dec.Outcome = OutcomeUnknown
+			dec.MissingEvidence = append(dec.MissingEvidence, "idmapped_mount_map_missing:"+target.Mount.Target)
+			dec.Reason = fmt.Sprintf("mount %s is idmapped but its ID mapping table was not collected", target.Mount.Target)
+			return dec
+		}
 		if mode == AccessWrite && target.Mount.ReadOnly {
 			dec.Outcome = OutcomeDeny
 			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mount_ro")
@@ -389,6 +740,12 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 			dec.Outcome = OutcomeDeny
 			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mount_noexec")
 			dec.Reason = fmt.Sprintf("mount %s has noexec flag", target.Mount.Target)
+			return dec
+		}
+		if target.IsDevice && target.Mount.NoDev {
+			dec.Outcome = OutcomeDeny
+			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mount_nodev")
+			dec.Reason = fmt.Sprintf("mount %s has nodev flag blocking device node access", target.Mount.Target)
 			return dec
 		}
 	}
@@ -413,7 +770,7 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		dec.MissingEvidence = append(dec.MissingEvidence, trav.MissingEvidence...)
 	}
 
-	// 4. Target DAC + POSIX ACL + capability evaluation
+	// 4. Target DAC + POSIX ACL + scoped capability evaluation
 	dac := evalDACAndACL(s, target, mode)
 	dec.GrantingMechanisms = append(dec.GrantingMechanisms, dac.GrantingMechanisms...)
 	dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, dac.RestrictingMechanisms...)
@@ -433,17 +790,25 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		return dec
 	}
 
-	// 6. Incomplete ancestor or ACL evidence cannot become an unconditional Allow
+	// 6. Incomplete ancestor, idmap, or ACL evidence cannot become an unconditional Allow
 	if len(dec.MissingEvidence) > 0 || dac.Outcome == OutcomeUnknown {
 		dec.Outcome = OutcomeUnknown
-		dec.Reason = "required traversal or POSIX ACL metadata is missing"
+		dec.Reason = "required traversal, namespace, or POSIX ACL metadata is missing"
 		return dec
 	}
 
-	// 7. MAC confinement: enforcing AppArmor/SELinux can deny access even when DAC permits it.
-	// Without parsing the full binary MAC policy for this exact path, an enforcing MAC profile
-	// makes DAC-permitted access Conditional rather than guaranteed Allow.
-	if strings.EqualFold(s.MACState, "enforcing") {
+	// 7. Remote/FUSE filesystem server-side restrictions (e.g. NFS root_squash, SMB ACLs)
+	if target.Mount != nil && isRemoteOrFUSEFilesystem(target.Mount.Filesystem) {
+		dec.Outcome = OutcomeConditional
+		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "fs_remote_policy:"+target.Mount.Filesystem)
+		dec.Reason = fmt.Sprintf("local DAC permits %s (%s), subject to %s server/daemon policy", mode.String(), dac.Reason, target.Mount.Filesystem)
+		return dec
+	}
+
+	// 8. MAC confinement: enforcing AppArmor/SELinux/Landlock/Smack/TOMOYO — OR
+	// explicitly unknown MAC confinement state — makes DAC-permitted access
+	// Conditional rather than claiming unconditional effective access!
+	if strings.EqualFold(s.MACState, "enforcing") || strings.EqualFold(s.MACState, "unknown") {
 		dec.Outcome = OutcomeConditional
 		macDesc := s.MACSystem
 		if macDesc == "" {
@@ -452,8 +817,13 @@ func evaluateAccess(s Subject, target FileMeta, ancestors []FileMeta, mode Acces
 		if s.MACLabel != "" {
 			macDesc += ":" + s.MACLabel
 		}
-		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_enforcing:"+macDesc)
-		dec.Reason = fmt.Sprintf("DAC permits %s (%s), subject to enforcing MAC policy (%s)", mode.String(), dac.Reason, macDesc)
+		if strings.EqualFold(s.MACState, "unknown") {
+			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_state_unknown:"+macDesc)
+			dec.Reason = fmt.Sprintf("DAC permits %s (%s), but MAC confinement state is unknown (cannot infer unconfined)", mode.String(), dac.Reason)
+		} else {
+			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "mac_enforcing:"+macDesc)
+			dec.Reason = fmt.Sprintf("DAC permits %s (%s), subject to enforcing MAC policy (%s)", mode.String(), dac.Reason, macDesc)
+		}
 		return dec
 	}
 
@@ -466,40 +836,47 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	dec := Decision{Action: mode.String(), Path: target.Path}
 	need := uint8(mode)
 	fsuid := s.fsuid()
+	ownerUID := effectiveOwnerUID(target)
+	ownerGID := effectiveOwnerGID(target)
 
-	// Capability overrides (Linux kernel generic_permission semantics):
-	// - CAP_DAC_OVERRIDE bypasses read/write on all files and execute on directories,
-	//   and bypasses execute on regular files only if at least one execute bit (0111) is set.
-	// - CAP_DAC_READ_SEARCH bypasses read on files and read+execute on directories.
-	if s.HasCap(CapDACOverride) {
+	// Capability overrides (Linux kernel generic_permission semantics),
+	// scoped to the resource's owning user namespace!
+	if capScope := s.HasCapabilityForResource(CapDACOverride, target.OwnerUserNS); capScope == OutcomeAllow {
 		if mode != AccessExecute || target.IsDir || (target.Mode&0o111) != 0 {
 			dec.Outcome = OutcomeAllow
 			dec.GrantingMechanisms = append(dec.GrantingMechanisms, "CAP_DAC_OVERRIDE")
-			dec.Reason = "permitted via CAP_DAC_OVERRIDE"
+			dec.Reason = "permitted via scoped CAP_DAC_OVERRIDE"
 			return dec
 		}
 		dec.Outcome = OutcomeDeny
 		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "no_execute_bit_for_dac_override")
 		dec.Reason = "CAP_DAC_OVERRIDE requires at least one execute bit (0111) on regular files"
 		return dec
+	} else if capScope == OutcomeUnknown {
+		dec.MissingEvidence = append(dec.MissingEvidence, "capability_userns_scope_unknown")
 	}
-	if s.HasCap(CapDACReadSearch) {
+
+	if capScope := s.HasCapabilityForResource(CapDACReadSearch, target.OwnerUserNS); capScope == OutcomeAllow {
 		if mode == AccessRead || (mode == AccessExecute && target.IsDir) {
 			dec.Outcome = OutcomeAllow
 			dec.GrantingMechanisms = append(dec.GrantingMechanisms, "CAP_DAC_READ_SEARCH")
-			dec.Reason = "permitted via CAP_DAC_READ_SEARCH"
+			dec.Reason = "permitted via scoped CAP_DAC_READ_SEARCH"
 			return dec
 		}
+	} else if capScope == OutcomeUnknown {
+		dec.MissingEvidence = append(dec.MissingEvidence, "capability_userns_scope_unknown")
 	}
 
-	// Host root without explicit capability drop defaults to CAP_DAC_OVERRIDE only when
-	// CapEffective is explicitly populated; if CapEffective == 0 we do NOT assume root bypass!
-	// (Callers modeling UID 0 with full caps set CapEffective appropriately.)
-
-	// POSIX.1e ACL evaluation precedence:
+	// POSIX.1e ACL evaluation precedence (strictly ignoring Default:true entries!):
 	// 1. Owner match (ACL_USER_OBJ / owner mode bits) - NOT masked by ACL_MASK
-	if fsuid == target.UID {
+	if fsuid == ownerUID {
 		perms := uint8((target.Mode >> 6) & 0o7)
+		for _, e := range target.ACL {
+			if !e.Default && e.Tag == ACLUserObj {
+				perms = e.Perms & 0o7
+				break
+			}
+		}
 		if perms&need == need {
 			dec.Outcome = OutcomeAllow
 			dec.GrantingMechanisms = append(dec.GrantingMechanisms, fmt.Sprintf("owner_mode:%04o", target.Mode&0o7777))
@@ -512,16 +889,22 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		return dec
 	}
 
-	// If extended ACLs exist on the file but were not collected, we cannot rule out a
-	// named-user or named-group ACL grant/restriction -> Unknown.
-	if target.ExtendedACLPresent && !target.ACLKnown {
+	// If ACL presence itself is unknown (e.g. getxattr error / EACCES) OR extended
+	// ACLs exist but were not collected, we cannot establish non-owner access from
+	// mode bits alone -> Unknown (never silently fall back to mode bits!).
+	if !target.ACLKnown {
 		dec.Outcome = OutcomeUnknown
-		dec.MissingEvidence = append(dec.MissingEvidence, "extended_posix_acl_uncollected:"+target.Path)
-		dec.Reason = "extended POSIX ACL is present on target but entries were not collected"
+		if target.ExtendedACLPresent {
+			dec.MissingEvidence = append(dec.MissingEvidence, "extended_posix_acl_uncollected:"+target.Path)
+			dec.Reason = "extended POSIX ACL is present on target but entries were not collected"
+		} else {
+			dec.MissingEvidence = append(dec.MissingEvidence, "posix_acl_presence_unknown:"+target.Path)
+			dec.Reason = "POSIX ACL presence on target was not verified (collection incomplete or denied)"
+		}
 		return dec
 	}
 
-	// Determine ACL mask (if extended ACL entries are supplied)
+	// Determine ACL mask (if non-default extended ACL entries are supplied)
 	hasMask := false
 	var maskPerms uint8 = 0o7
 	for _, e := range target.ACL {
@@ -555,7 +938,7 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	// 3. Group matching (ACL_GROUP_OBJ + all matching ACL_GROUP entries; union of matching group perms, masked by ACL_MASK)
 	groupMatched := false
 	var groupUnion uint8
-	if s.InGroup(target.GID) {
+	if s.InGroup(ownerGID) {
 		groupMatched = true
 		gPerms := uint8((target.Mode >> 3) & 0o7)
 		// When an extended ACL with a mask is present, the mode group bits reflect the mask,
@@ -594,8 +977,14 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		return dec
 	}
 
-	// 4. Other (world) permission bits
+	// 4. Other (world) permission bits (NOT masked by ACL_MASK)
 	otherPerms := uint8(target.Mode & 0o7)
+	for _, e := range target.ACL {
+		if !e.Default && e.Tag == ACLOther {
+			otherPerms = e.Perms & 0o7
+			break
+		}
+	}
 	if otherPerms&need == need {
 		dec.Outcome = OutcomeAllow
 		dec.GrantingMechanisms = append(dec.GrantingMechanisms, fmt.Sprintf("other_mode:%04o", target.Mode&0o7777))
@@ -608,25 +997,55 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	return dec
 }
 
-// ParseIDMap parses /proc/<pid>/uid_map or gid_map text into structured IDMappings.
-func ParseIDMap(raw string) []IDMapping {
+// ParseIDMapStrict parses and validates /proc/<pid>/uid_map or gid_map text,
+// rejecting malformed lines, zero-length extents, uint32 range overflows, and
+// overlapping inside ID ranges.
+func ParseIDMapStrict(raw string) ([]IDMapping, error) {
 	var out []IDMapping
 	for _, line := range strings.Split(raw, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 3 {
+		s := strings.TrimSpace(line)
+		if s == "" {
 			continue
 		}
-		var in, outID, length uint32
-		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &in, &outID, &length); err == nil {
-			out = append(out, IDMapping{InsideID: in, OutsideID: outID, Length: length})
+		fields := strings.Fields(s)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("malformed id_map line %q", s)
 		}
+		var in, outID, length uint64
+		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &in, &outID, &length); err != nil {
+			return nil, fmt.Errorf("invalid numeric id_map line %q: %w", s, err)
+		}
+		const maxU32 = uint64(^uint32(0))
+		if length == 0 || in > maxU32 || outID > maxU32 || length > maxU32+1 || in+length > maxU32+1 || outID+length > maxU32+1 {
+			return nil, fmt.Errorf("id_map range overflow or zero length in %q", s)
+		}
+		m := IDMapping{InsideID: uint32(in), OutsideID: uint32(outID), Length: uint32(length)}
+		// Check for overlapping inside ranges.
+		for _, prev := range out {
+			pStart, pEnd := uint64(prev.InsideID), uint64(prev.InsideID)+uint64(prev.Length)
+			cStart, cEnd := uint64(m.InsideID), uint64(m.InsideID)+uint64(m.Length)
+			if pStart < cEnd && cStart < pEnd {
+				return nil, fmt.Errorf("overlapping id_map inside ranges: %+v vs %+v", prev, m)
+			}
+		}
+		out = append(out, m)
 	}
-	return out
+	return out, nil
+}
+
+// ParseIDMap parses /proc/<pid>/uid_map or gid_map text into structured IDMappings,
+// returning nil if the mapping is malformed or invalid.
+func ParseIDMap(raw string) []IDMapping {
+	m, err := ParseIDMapStrict(raw)
+	if err != nil {
+		return nil
+	}
+	return m
 }
 
 // NonRootWritableAncestor checks whether any ancestor directory of targetPath is
 // writable by an unprivileged subject (uid=65534, gid=65534, no caps), which
-// enables binary/config replacement even if the target file itself is root-owned 0600!
+// enables binary/config replacement even if the target file itself is root-owned 0600.
 func NonRootWritableAncestor(targetPath string, ancestors []FileMeta) []string {
 	unpriv := Subject{
 		RealUID: 65534, EffectiveUID: 65534, SavedUID: 65534, FSUID: 65534, HasFSUID: true,
@@ -644,7 +1063,7 @@ func NonRootWritableAncestor(targetPath string, ancestors []FileMeta) []string {
 		}
 		// Skip world-writable sticky directories like /tmp only if sticky bit is set and owner is root
 		dec := evalDACAndACL(unpriv, meta, AccessWrite)
-		if dec.Outcome == OutcomeAllow && !(meta.Mode&0o1000 != 0 && meta.UID == 0) {
+		if dec.Outcome == OutcomeAllow && !(meta.Mode&0o1000 != 0 && effectiveOwnerUID(meta) == 0) {
 			writable = append(writable, p)
 		}
 	}

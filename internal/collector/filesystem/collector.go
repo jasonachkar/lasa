@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jasonachkar/lasa/internal/authz"
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/diagnostics"
@@ -53,6 +55,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	seen := map[string]bool{}
 	at := time.Now().UTC()
+	procFS := linux.FS{Root: "/proc", Limit: 4096}
+	selfPID := strconv.Itoa(os.Getpid())
+	selfMountNS, _ := procFS.Readlink(selfPID + "/ns/mnt")
 
 	// Check sticky bit on conventional world-writable temporary directories (/tmp, /var/tmp, /dev/shm)
 	missingSticky := []string{}
@@ -150,15 +155,26 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			b.Coverage.Unsupported++
 			continue
 		}
-		f := domain.File{ID: domain.Hash(c.HostID, it.path), Path: it.path, Inode: st.Ino, Device: uint64(st.Dev), Mode: st.Mode, UID: st.Uid, GID: st.Gid, ACL: domain.Unknown, ReadOnly: domain.Unknown, Kind: kind(it.path, st.Mode)}
+		f := domain.File{ID: domain.Hash(c.HostID, it.path), Path: it.path, Inode: st.Ino, Device: uint64(st.Dev), Mode: st.Mode, UID: st.Uid, GID: st.Gid, ACL: domain.Unknown, ReadOnly: domain.Unknown, MountNamespace: selfMountNS, Kind: kind(it.path, st.Mode)}
 		var mountStat unix.Statfs_t
 		if e := unix.Fstatfs(int(h.Fd()), &mountStat); e != nil {
 			b.Diagnostics = append(b.Diagnostics, diagnostics.New("filesystem", "statfs", it.path, e))
 			b.Coverage.Inconclusive++
 		} else {
+			f.FSType = int64(mountStat.Type)
 			f.ReadOnly = domain.NotObserved
 			if mountStat.Flags&unix.ST_RDONLY != 0 {
 				f.ReadOnly = domain.Observed
+			}
+		}
+		if fdInfo, ferr := procFS.Read(fmt.Sprintf("%s/fdinfo/%d", selfPID, h.Fd())); ferr == nil {
+			for _, line := range strings.Split(string(fdInfo), "\n") {
+				if v, ok := strings.CutPrefix(line, "mnt_id:"); ok {
+					if mid, perr := strconv.ParseUint(strings.TrimSpace(v), 10, 64); perr == nil && mid > 0 {
+						f.MountID = mid
+					}
+					break
+				}
 			}
 		}
 
@@ -173,6 +189,13 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			switch {
 			case xe == nil && n > 0:
 				f.ACL = domain.Observed
+				if parsed, perr := authz.ParsePOSIXACLXattr(buf[:n], false); perr == nil {
+					for _, e := range parsed {
+						f.ACLEntries = append(f.ACLEntries, domain.ACLEntry{
+							Tag: string(e.Tag), ID: e.ID, Perms: e.Perms, Default: false,
+						})
+					}
+				}
 			case errors.Is(xe, unix.ENODATA), errors.Is(xe, unix.EOPNOTSUPP):
 				f.ACL = domain.NotObserved
 			default:
@@ -181,6 +204,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				}
 				b.Diagnostics = append(b.Diagnostics, diagnostics.New("filesystem", "read_acl_metadata", it.path, xe))
 				b.Coverage.Inconclusive++
+			}
+			if st.Mode&unix.S_IFMT == unix.S_IFDIR {
+				if dn, dxe := unix.Getxattr(fdPath, "system.posix_acl_default", buf); dxe == nil && dn > 0 {
+					if parsed, perr := authz.ParsePOSIXACLXattr(buf[:dn], true); perr == nil {
+						for _, e := range parsed {
+							f.ACLEntries = append(f.ACLEntries, domain.ACLEntry{
+								Tag: string(e.Tag), ID: e.ID, Perms: e.Perms, Default: true,
+							})
+						}
+					}
+				}
 			}
 			n, xe = unix.Getxattr(fdPath, "security.capability", buf)
 			switch {

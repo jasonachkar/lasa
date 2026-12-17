@@ -10,6 +10,7 @@ with the APT_SIGNING_SUBKEY secret the setup script uploaded.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,18 @@ from pathlib import Path
 
 STATE = Path(os.environ["GH_MOCK_STATE"])
 REPOS = Path(os.environ["GH_MOCK_REPOS"])
+
+
+def _tool(name):
+    resolved = shutil.which(name)
+    if not resolved:
+        fail(f"required tool not found on PATH: {name}")
+    return resolved
+
+
+def _require(condition, message="assertion failed"):
+    if not condition:
+        raise AssertionError(message)
 
 
 def load():
@@ -33,7 +46,7 @@ def log(entry):
 
 
 def git(*args, cwd=None, capture=True):
-    result = subprocess.run(["git", *args], cwd=cwd, check=True, text=True,
+    result = subprocess.run([_tool("git"), *args], cwd=cwd, check=True, text=True,
                             capture_output=capture)
     return result.stdout.strip() if capture else ""
 
@@ -43,14 +56,14 @@ def bare(repo):
 
 
 def read_file(repo, ref, path):
-    return subprocess.run(["git", "--git-dir", str(bare(repo)), "show", f"{ref}:{path}"],
+    return subprocess.run([_tool("git"), "--git-dir", str(bare(repo)), "show", f"{ref}:{path}"],
                           check=True, capture_output=True).stdout
 
 
 def jq(data, expression):
     if expression is None:
         return json.dumps(data) if not isinstance(data, str) else data
-    out = subprocess.run(["jq", "-r", expression], input=json.dumps(data), text=True,
+    out = subprocess.run([_tool("jq"), "-r", expression], input=json.dumps(data), text=True,
                          capture_output=True)
     if out.returncode:
         sys.stderr.write(out.stderr)
@@ -103,7 +116,8 @@ def publish_release(state, run_id):
     run = state["runs"][run_id]
     version, sha = run["version"], run["sha"]
     source = state["vars"]["DISTRIBUTION_REPOSITORY"]
-    assert git("--git-dir", str(bare("jasonachkar/lasa")), "rev-parse", f"refs/tags/v{version}^{{commit}}") == sha
+    _require(git("--git-dir", str(bare("jasonachkar/lasa")), "rev-parse", f"refs/tags/v{version}^{{commit}}") == sha,
+             "tag commit mismatch")
     secret = state["secrets"].get("APT_SIGNING_SUBKEY")
     subkey = state["vars"].get("APT_SIGNING_SUBKEY_FINGERPRINT")
     if not secret or not subkey or state["vars"].get("PUBLISHING_PROVIDER") != "github-actions":
@@ -112,7 +126,8 @@ def publish_release(state, run_id):
     with tempfile.TemporaryDirectory() as work:
         home = Path(work) / "gnupg"
         home.mkdir(mode=0o700)
-        subprocess.run(["gpg", "--homedir", str(home), "--batch", "--import"], input=secret,
+        gpg_bin = _tool("gpg")
+        subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--import"], input=secret,
                        text=True, check=True, capture_output=True)
         site = Path(work) / "site"
         git("clone", "-q", str(bare(source)), str(site))
@@ -124,14 +139,14 @@ def publish_release(state, run_id):
         for args in (["--clearsign", "--output", str(stable / "InRelease")],
                      ["--armor", "--detach-sign", "--output", str(stable / "Release.gpg")]):
             # --pinentry-mode error: fails if the uploaded subkey needs a passphrase.
-            subprocess.run(["gpg", "--homedir", str(home), "--batch", "--yes", "--pinentry-mode", "error",
+            subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--yes", "--pinentry-mode", "error",
                             "--local-user", subkey + "!", *args, str(stable / "Release")],
                            check=True, capture_output=True)
         git("add", "-A", cwd=site)
         git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-q", "-m",
             f"Publish v{version}", cwd=site)
         git("push", "-q", "origin", "HEAD:main", cwd=site)
-        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], capture_output=True)
+        subprocess.run([_tool("gpgconf"), "--homedir", str(home), "--kill", "all"], capture_output=True)
     run.update(status="completed", conclusion="success")
     log(f"published v{version}")
 
@@ -166,7 +181,7 @@ def api(state, args):
             data = read_file(match[1], ref, match[2])
         except subprocess.CalledProcessError:
             fail("HTTP 404: Not Found")
-        assert raw, "contents must be requested raw"
+        _require(raw, "contents must be requested raw")
         sys.stdout.buffer.write(data)
         return
     match = re.fullmatch(r"repos/([^/]+/[^/]+)/git/matching-refs/tags/(.*)", path)
@@ -179,7 +194,7 @@ def api(state, args):
         sha = git("--git-dir", str(bare(match[1])), "rev-parse", f"refs/tags/{match[2]}^{{commit}}")
         return emit(jq({"sha": sha}, expression))
     if path == "repos/jasonachkar/lasa/git/refs" and method == "POST":
-        assert state["login"] == "jasonachkar"
+        _require(state["login"] == "jasonachkar", "expected owner login")
         tag = fields["ref"][0].removeprefix("refs/tags/")
         sha = fields["sha"][0]
         git("--git-dir", str(bare("jasonachkar/lasa")), "tag", tag, sha)
@@ -207,9 +222,9 @@ def api(state, args):
             return emit(jq([{"id": r["id"], "name": r["name"]} for r in rulesets], expression))
         ruleset = next(r for r in rulesets if str(r["id"]) == match[2])
         if method == "PUT":
-            assert match[1] == "jasonachkar/homebrew-lasa", "source rulesets must not be changed by setup"
+            _require(match[1] == "jasonachkar/homebrew-lasa", "source rulesets must not be changed by setup")
             body = json.loads(sys.stdin.read())
-            assert set(body) == {"name", "target", "enforcement", "conditions", "rules", "bypass_actors"}, body
+            _require(set(body) == {"name", "target", "enforcement", "conditions", "rules", "bypass_actors"}, str(body))
             ruleset.update(body)
             log(f"updated ruleset {ruleset['name']}")
         return emit(jq(ruleset, expression))
@@ -220,8 +235,8 @@ def api(state, args):
             return emit(jq({"jobs": [{"name": "build", "id": 1, "conclusion": "success"}]}, expression))
         if match[3] == "/pending_deployments":
             if method == "POST":
-                assert fields["state"] == ["approved"] and fields["environment_ids[]"] == ["7"]
-                assert run["pending"]
+                _require(fields["state"] == ["approved"] and fields["environment_ids[]"] == ["7"], "unexpected deployment approval payload")
+                _require(run["pending"], "run is not pending deployment")
                 log(f"approved run {match[2]}")
                 run.update(status="in_progress", pending=False)
                 publish_release(state, match[2])
@@ -254,10 +269,10 @@ def main():
     elif command == ["variable", "set"]:
         state["vars"][args[2]] = option(args, "--body")
     elif command == ["secret", "list"]:
-        assert option(args, "--env") == "release"
+        _require(option(args, "--env") == "release", "expected release env")
         emit(jq([{"name": n} for n in state["secrets"]], option(args, "--jq")))
     elif command == ["secret", "set"]:
-        assert option(args, "--env") == "release"
+        _require(option(args, "--env") == "release", "expected release env")
         state["secrets"][args[2]] = sys.stdin.read()
         state["secret_writes"] += 1
     elif command == ["repo", "edit"]:
@@ -276,7 +291,7 @@ def main():
                                 "title": option(args, "--title"), "state": "OPEN"}
         print(f"https://github.com/{option(args, '--repo')}/pull/{number}")
     elif command == ["pr", "merge"]:
-        assert "--auto" in args and "--squash" in args and state["auto_merge"]
+        _require("--auto" in args and "--squash" in args and state["auto_merge"], "expected auto squash merge")
         squash_merge(state, args[2])
     elif command == ["pr", "view"]:
         pr = state["prs"][args[2]]

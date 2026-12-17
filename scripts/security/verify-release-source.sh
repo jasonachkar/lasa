@@ -80,3 +80,23 @@ if [[ ${REQUIRE_CODEQL:-true} == true ]]; then
     exit 1
   }
 fi
+
+# Require a completed successful SecureObs Security Scan push run on the exact
+# main commit, verifying workflow identity, repository, branch, event, SHA, and
+# the latest `secureobs` gate job conclusion. If the latest run on this SHA
+# failed, was cancelled, or is still running, do not fall back to an earlier run.
+if [[ ${REQUIRE_SECUREOBS:-true} == true ]]; then
+  sec_query='[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .head_sha == "'"$GITHUB_SHA"'")] | if length == 0 then empty else .[0] | select(.status == "completed" and .conclusion == "success") | .id // empty end'
+  sec_run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/security.yml/runs" \
+    -f event=push -f branch=main -f head_sha="$GITHUB_SHA" -F per_page=20 --jq "$sec_query")
+  [[ $sec_run =~ ^[0-9]+$ ]] || { echo 'No successful SecureObs Security Scan run for this main commit.' >&2; exit 1; }
+  sec_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$sec_run" \
+    --jq '[.head_repository.full_name,.head_sha,.head_branch,.event,.status,.conclusion,.path] | join(" ")')
+  [[ $sec_state == "$GITHUB_REPOSITORY $GITHUB_SHA main push completed success .github/workflows/security.yml" ]] || {
+    echo 'SecureObs Security Scan run metadata does not match the release source.' >&2
+    exit 1
+  }
+  sec_job=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$sec_run/jobs?filter=latest&per_page=100" \
+    --jq '[.jobs[] | select(.name == "secureobs") | .conclusion] | join(" ")')
+  [[ $sec_job == success ]] || { echo 'The SecureObs security gate job did not succeed.' >&2; exit 1; }
+fi

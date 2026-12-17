@@ -127,9 +127,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	parseSudoers(c.Root, "etc/sudoers", string(raw), 0, st)
 
 	src := linux.Source(c.Root, "etc/sudoers")
-	fact("sudo.nopasswd_all", strconv.Itoa(len(st.nopasswdAll)), src, domain.Observed)
-	if len(st.nopasswdAll) > 0 {
-		fact("sudo.nopasswd_all_detail", strings.Join(st.nopasswdAll[:min(10, len(st.nopasswdAll))], "; "), src, domain.Observed)
+	fact("sudo.nopasswd_all", strconv.Itoa(len(st.unrestrictedAll)), src, domain.Observed)
+	if len(st.unrestrictedAll) > 0 {
+		fact("sudo.nopasswd_all_detail", strings.Join(st.unrestrictedAll[:min(10, len(st.unrestrictedAll))], "; "), src, domain.Observed)
 	}
 	fact("sudo.no_authenticate", strconv.FormatBool(st.noAuthenticate), src, domain.Observed)
 	fact("sudo.use_pty", strconv.FormatBool(st.usePTY), src, domain.Observed)
@@ -145,7 +145,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 }
 
 type sudoPolicyState struct {
-	nopasswdAll      []string
+	unrestrictedAll  []string
 	noAuthenticate   bool
 	usePTY           bool
 	logfile          string
@@ -210,7 +210,7 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 		upper := strings.ToUpper(line)
 		if strings.Contains(upper, "NOPASSWD:") && strings.Contains(upper, "ALL") {
 			who := strings.Fields(line)[0]
-			st.nopasswdAll = append(st.nopasswdAll, fmt.Sprintf("%s (%s)", who, relPath))
+			st.unrestrictedAll = append(st.unrestrictedAll, fmt.Sprintf("%s (%s)", who, relPath))
 		}
 	}
 }

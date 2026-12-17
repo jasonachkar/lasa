@@ -26,7 +26,7 @@ func (c Collector) collectPrivilegeExtensions(b *domain.Batch, statFn func(strin
 	if raw, err := c.Root.Read("etc/doas.conf"); err == nil {
 		src := linux.Source(c.Root, "etc/doas.conf")
 		fact("priv.doas_installed", "1", src, domain.Observed)
-		nopassRoot := 0
+		unrestrictedRoot := 0
 		for _, line := range strings.Split(string(raw), "\n") {
 			s := strings.TrimSpace(line)
 			if s == "" || strings.HasPrefix(s, "#") {
@@ -34,10 +34,10 @@ func (c Collector) collectPrivilegeExtensions(b *domain.Batch, statFn func(strin
 			}
 			low := strings.ToLower(s)
 			if strings.HasPrefix(low, "permit ") && strings.Contains(low, "nopass") && !strings.Contains(low, " cmd ") {
-				nopassRoot++
+				unrestrictedRoot++
 			}
 		}
-		fact("priv.doas_nopass_unrestricted", strconv.Itoa(nopassRoot), src, domain.Observed)
+		fact("priv.doas_nopass_unrestricted", strconv.Itoa(unrestrictedRoot), src, domain.Observed)
 	}
 
 	// 2. Polkit rules provenance & static unconditional Result.YES detection (NEVER execute JS!)

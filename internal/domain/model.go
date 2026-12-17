@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"time"
@@ -58,21 +59,29 @@ func (d Diagnostic) Error() string {
 }
 
 type Observation struct {
-	ID         string         `json:"id"`
-	Subject    string         `json:"subject"`
-	Key        string         `json:"key"`
-	Value      string         `json:"value,omitempty"`
-	State      State          `json:"state"`
-	Source     string         `json:"source"`
-	Collector  string         `json:"collector"`
-	At         time.Time      `json:"at"`
-	Derived    bool           `json:"derived"`
-	Redacted   bool           `json:"redacted"`
-	ErrorCode  string         `json:"error_code,omitempty"`
-	ReasonCode ReasonCode     `json:"reason_code,omitempty"`
-	Assurance  AssuranceLevel `json:"assurance,omitempty"`
-	Namespace  string         `json:"namespace,omitempty"`
-	Evidence   []string       `json:"evidence,omitempty"`
+	ID           string         `json:"id"`
+	Subject      string         `json:"subject"`
+	ResourceID   string         `json:"resource_id,omitempty"`
+	OSScope      string         `json:"os_scope,omitempty"`
+	Key          string         `json:"key"`
+	Value        string         `json:"value,omitempty"`
+	State        State          `json:"state"`
+	Source       string         `json:"source"`
+	Collector    string         `json:"collector"`
+	At           time.Time      `json:"at"`
+	Freshness    string         `json:"freshness,omitempty"`
+	Privilege    string         `json:"privilege,omitempty"`
+	Completeness string         `json:"completeness,omitempty"`
+	Confidence   string         `json:"confidence,omitempty"`
+	Integrity    string         `json:"integrity,omitempty"`
+	Limitations  []string       `json:"limitations,omitempty"`
+	Derived      bool           `json:"derived"`
+	Redacted     bool           `json:"redacted"`
+	ErrorCode    string         `json:"error_code,omitempty"`
+	ReasonCode   ReasonCode     `json:"reason_code,omitempty"`
+	Assurance    AssuranceLevel `json:"assurance,omitempty"`
+	Namespace    string         `json:"namespace,omitempty"`
+	Evidence     []string       `json:"evidence,omitempty"`
 }
 type Coverage struct {
 	Collector    string    `json:"collector"`
@@ -98,6 +107,7 @@ type Host struct {
 	PIDNamespace     string `json:"pid_namespace"`
 	UserNamespace    string `json:"user_namespace"`
 	NetworkNamespace string `json:"network_namespace"`
+	MountNamespace   string `json:"mount_namespace,omitempty"`
 }
 type Credentials struct {
 	UID    [4]uint32 `json:"uid"`
@@ -160,18 +170,33 @@ type Mount struct {
 	Source     string   `json:"source"`
 	Namespace  string   `json:"namespace"`
 }
+
+// ACLEntry stores one parsed POSIX.1e ACL entry collected from kernel xattrs.
+type ACLEntry struct {
+	Tag     string `json:"tag"`
+	ID      uint32 `json:"id,omitempty"`
+	Perms   uint8  `json:"perms"`
+	Default bool   `json:"default,omitempty"`
+}
+
 type File struct {
-	ID           string `json:"id"`
-	Path         string `json:"path"`
-	Inode        uint64 `json:"inode"`
-	Device       uint64 `json:"device"`
-	Mode         uint32 `json:"mode"`
-	UID          uint32 `json:"uid"`
-	GID          uint32 `json:"gid"`
-	Capabilities string `json:"capabilities,omitempty"`
-	ACL          State  `json:"acl"`
-	ReadOnly     State  `json:"read_only"`
-	Kind         string `json:"kind"`
+	ID             string     `json:"id"`
+	Path           string     `json:"path"`
+	Inode          uint64     `json:"inode"`
+	Device         uint64     `json:"device"`
+	Mode           uint32     `json:"mode"`
+	UID            uint32     `json:"uid"`
+	GID            uint32     `json:"gid"`
+	Capabilities   string     `json:"capabilities,omitempty"`
+	ACL            State      `json:"acl"`
+	ACLEntries     []ACLEntry `json:"acl_entries,omitempty"`
+	ReadOnly       State      `json:"read_only"`
+	Immutable      bool       `json:"immutable,omitempty"`
+	AppendOnly     bool       `json:"append_only,omitempty"`
+	MountNamespace string     `json:"mount_namespace,omitempty"`
+	FSType         int64      `json:"fs_type,omitempty"`
+	MountID        uint64     `json:"mount_id,omitempty"`
+	Kind           string     `json:"kind"`
 }
 type Service struct {
 	ID            string `json:"id"`
@@ -200,14 +225,27 @@ type Node struct {
 	Label    string `json:"label"`
 }
 type Edge struct {
-	From     string   `json:"from"`
-	To       string   `json:"to"`
-	Type     string   `json:"type"`
-	Evidence []string `json:"evidence"`
+	From       string   `json:"from"`
+	To         string   `json:"to"`
+	Type       string   `json:"type"`
+	Derivation string   `json:"derivation,omitempty"` // observed, derived, conditional, unknown
+	Evidence   []string `json:"evidence"`
 }
+
+// GraphStats explicitly surfaces bounded graph construction completeness and
+// truncation so bounded edge/candidate caps never imply complete coverage.
+type GraphStats struct {
+	AuthzCandidates     int  `json:"authz_candidates"`
+	AuthzEvaluated      int  `json:"authz_evaluated"`
+	AuthzOmitted        int  `json:"authz_omitted,omitempty"`
+	AuthzEdgesTruncated bool `json:"authz_edges_truncated,omitempty"`
+	Cancelled           bool `json:"cancelled,omitempty"`
+}
+
 type Graph struct {
-	Nodes []Node `json:"nodes"`
-	Edges []Edge `json:"edges"`
+	Nodes []Node      `json:"nodes"`
+	Edges []Edge      `json:"edges"`
+	Stats *GraphStats `json:"stats,omitempty"`
 }
 type Factor struct {
 	Name         string `json:"name"`
@@ -305,6 +343,35 @@ type Snapshot struct {
 	VulnDB            *VulnDBStatus       `json:"vuln_db,omitempty"`
 	ControlResults    []ControlResult     `json:"control_results,omitempty"`
 	Assessment        *BaselineAssessment `json:"assessment,omitempty"`
+	PolicySummary     *PolicySummary      `json:"policy_summary,omitempty"`
+	// EvidenceManifest is an optional signed attestation over the snapshot's
+	// canonical evidence digest. Ordinary scans leave this unset.
+	EvidenceManifest *EvidenceManifest `json:"evidence_manifest,omitempty"`
+}
+
+// EvidenceManifest is a signed binding of a completed snapshot's evidence digest.
+// Envelope bytes are opaque to domain consumers; verification lives in evidence/.
+type EvidenceManifest struct {
+	Schema                string          `json:"schema"`
+	EvidenceDigest        string          `json:"evidence_digest"`
+	EvidenceDigestSchema  string          `json:"evidence_digest_schema"`
+	ScanID                string          `json:"scan_id"`
+	HostID                string          `json:"host_id"`
+	BootID                string          `json:"boot_id,omitempty"`
+	PolicyFingerprint     string          `json:"policy_fingerprint,omitempty"`
+	PolicyFingerprintVers string          `json:"policy_fingerprint_version,omitempty"`
+	CollectionOrigin      string          `json:"collection_origin"`
+	SignedAt              time.Time       `json:"signed_at"`
+	EvidenceEnvelope      json.RawMessage `json:"evidence_envelope,omitempty"`
+}
+
+// PolicySummary records the outcome of an optional declarative policy evaluation
+// run during scan analysis without mutating host state.
+type PolicySummary struct {
+	PolicyName   string `json:"policy_name"`
+	Passed       bool   `json:"passed"`
+	FailedCount  int    `json:"failed_count"`
+	Inconclusive int    `json:"inconclusive_count"`
 }
 type Batch struct {
 	RuntimeEvents     []RuntimeEvent

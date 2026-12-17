@@ -1,6 +1,7 @@
 package vuln
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -48,6 +49,7 @@ type Advisory struct {
 	Ecosystem      string          `json:"ecosystem"`               // e.g. "Ubuntu:24.04", "Debian:12", "Alpine:v3.20", "Red Hat", "Rocky Linux:9"
 	Distro         string          `json:"distro"`                  // normalized lowercase distro id: ubuntu, debian, alpine, rhel, rocky, almalinux, fedora, suse, opensuse, arch, amazon
 	Release        string          `json:"release,omitempty"`       // optional release match, e.g. "24.04", "12", "3.20", "9"
+	Arch           string          `json:"arch,omitempty"`          // optional architecture restriction (e.g. amd64/x86_64, arm64/aarch64)
 	Package        string          `json:"package"`                 // package or source package name
 	Ranges         []AffectedRange `json:"ranges,omitempty"`        // version intervals
 	Versions       []string        `json:"versions,omitempty"`      // explicit OSV affected version list
@@ -86,9 +88,18 @@ func DefaultDBPath() string {
 // LoadDB reads and validates a local advisory database file. If a `.sha256`
 // integrity sidecar exists alongside the file, its digest must match.
 func LoadDB(path string) (*AdvisoryDB, error) {
+	return LoadDBWithTrust(path, nil)
+}
+
+// LoadDBWithTrust loads a local AdvisoryDB and, when trustedPubKey is provided
+// and a `.manifest.json` exists alongside the DB, cryptographically verifies
+// publisher authenticity via Ed25519 (setting TrustModel = "signed_manifest").
+// Never trusts a public key embedded inside an untrusted database directory.
+func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB, error) {
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
+	path = filepath.Clean(path)
 	f, err := os.Open(path) // #nosec G304 -- user-configured or standard local cache path
 	if err != nil {
 		return nil, err
@@ -122,6 +133,21 @@ func LoadDB(path string) (*AdvisoryDB, error) {
 	if db.SchemaVersion != DBSchemaVersion {
 		return nil, fmt.Errorf("unsupported vulnerability database schema %q", db.SchemaVersion)
 	}
+
+	if len(trustedPubKey) > 0 {
+		mRaw, merr := os.ReadFile(path + ".manifest.json") // #nosec G304 -- companion signed manifest
+		if merr != nil {
+			return nil, fmt.Errorf("trusted publisher key configured but signed manifest missing: %w", merr)
+		}
+		var m SignedAdvisoryManifest
+		if err := json.Unmarshal(mRaw, &m); err != nil {
+			return nil, fmt.Errorf("decode signed advisory manifest: %w", err)
+		}
+		if err := VerifySignedAdvisoryManifest(raw, m, trustedPubKey); err != nil {
+			return nil, err
+		}
+		db.TrustModel = "signed_manifest"
+	}
 	return &db, nil
 }
 
@@ -135,6 +161,7 @@ func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 	if strings.TrimSpace(path) == "" {
 		path = DefaultDBPath()
 	}
+	path = filepath.Clean(path)
 	if db.SchemaVersion == "" {
 		db.SchemaVersion = DBSchemaVersion
 	}
@@ -210,6 +237,30 @@ func saveDBAtomic(path string, db *AdvisoryDB, allowRollback bool) error {
 		return err
 	}
 
+	// Preserve last-known-good copy atomically before replacing the active database file.
+	if st, serr := os.Lstat(path); serr == nil && st.Mode().IsRegular() && st.Size() > 0 && st.Size() <= maxDBBytes {
+		if prevBytes, perr := os.ReadFile(path); perr == nil && len(prevBytes) > 0 { // #nosec G304 -- local cache path verified regular file
+			if lkgTmp, lerr := os.CreateTemp(filepath.Dir(path), ".vulndb-lkg-*.tmp"); lerr == nil {
+				lkgTmpPath := lkgTmp.Name()
+				lkgOK := false
+				if cerr := lkgTmp.Chmod(0o600); cerr == nil {
+					if _, werr := lkgTmp.Write(prevBytes); werr == nil {
+						if syerr := lkgTmp.Sync(); syerr == nil {
+							if clerr := lkgTmp.Close(); clerr == nil {
+								if rerr := os.Rename(lkgTmpPath, path+".lkg"); rerr == nil {
+									lkgOK = true
+								}
+							}
+						}
+					}
+				}
+				if !lkgOK {
+					_ = lkgTmp.Close()
+					_ = os.Remove(lkgTmpPath)
+				}
+			}
+		}
+	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return err
 	}
@@ -313,6 +364,15 @@ func Match(packages []domain.Package, distro, release string, db *AdvisoryDB, lo
 	var matches []domain.Vulnerability
 
 	for _, pkg := range packages {
+		// Never match secondary non-OS ecosystems (pip, npm, snap, flatpak) against
+		// native Linux OS distribution advisories!
+		switch strings.ToLower(strings.TrimSpace(pkg.Manager)) {
+		case "pip", "npm", "snap", "flatpak", "cargo", "gomod", "dotnet", "jar":
+			continue
+		}
+		if pkg.Version == "" || strings.EqualFold(pkg.Version, "unknown") {
+			continue
+		}
 		// Check both binary package name and source package name (Debian/Ubuntu/RPM advisories
 		// frequently index by source package while dpkg/rpm report binary packages).
 		candidates := []struct {
@@ -333,6 +393,9 @@ func Match(packages []domain.Package, distro, release string, db *AdvisoryDB, lo
 		for _, cand := range candidates {
 			advs := byPkg[cand.name]
 			for _, adv := range advs {
+				if adv.Arch != "" && pkg.Arch != "" && !archMatches(adv.Arch, pkg.Arch) {
+					continue
+				}
 				fixed, affected := isVersionAffected(adv, cand.ver, normDistro)
 				if !affected {
 					continue
@@ -502,6 +565,35 @@ func normalizeDistro(d string) string {
 	default:
 		return d
 	}
+}
+
+// ParseTrustedEd25519KeyHex decodes a 64-character hex Ed25519 public key.
+func ParseTrustedEd25519KeyHex(raw string) (ed25519.PublicKey, error) {
+	b, err := hex.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, fmt.Errorf("invalid hex Ed25519 public key: %w", err)
+	}
+	if len(b) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("invalid Ed25519 public key length %d (expected %d bytes)", len(b), ed25519.PublicKeySize)
+	}
+	return ed25519.PublicKey(b), nil
+}
+
+func archMatches(a, b string) bool {
+	norm := func(s string) string {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "x86_64", "amd64":
+			return "amd64"
+		case "aarch64", "arm64":
+			return "arm64"
+		case "all", "noarch", "any":
+			return "any"
+		default:
+			return strings.ToLower(strings.TrimSpace(s))
+		}
+	}
+	na, nb := norm(a), norm(b)
+	return na == "any" || nb == "any" || na == nb
 }
 
 func normalizeRelease(distro, rel string) string {

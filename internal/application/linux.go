@@ -193,7 +193,7 @@ func hostInfo(proc linux.Reader, profile string) (domain.Host, []domain.Diagnost
 	for _, ns := range []struct {
 		name string
 		dest *string
-	}{{"pid", &h.PIDNamespace}, {"user", &h.UserNamespace}, {"net", &h.NetworkNamespace}} {
+	}{{"pid", &h.PIDNamespace}, {"user", &h.UserNamespace}, {"net", &h.NetworkNamespace}, {"mnt", &h.MountNamespace}} {
 		s, e := proc.Readlink(strconv.Itoa(os.Getpid()) + "/ns/" + ns.name)
 		if e != nil {
 			ds = append(ds, diagnostics.New("host", "read_namespace", ns.name, e))

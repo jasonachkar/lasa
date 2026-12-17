@@ -1,14 +1,15 @@
 import { chromium } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { resolveSafePath, safeMkdir, safeWriteFile } from './safe-fs.mjs';
 
-const [origin, output] = process.argv.slice(2);
-if (!origin || !output) throw Error('Usage: capture-interactions.mjs ORIGIN OUTPUT_DIRECTORY');
+const [origin, outputArg] = process.argv.slice(2);
+if (!origin || !outputArg) throw Error('Usage: capture-interactions.mjs ORIGIN OUTPUT_DIRECTORY');
+const output = resolveSafePath(outputArg);
 const response = await fetch(new URL('/versions.json', origin));
 if (!response.ok) throw Error(`Version manifest returned HTTP ${response.status}`);
 const version = (await response.json()).find(entry => entry.aliases.includes('latest')).version;
 const root = new URL(`/${version}/`, origin).href;
-await mkdir(output, { recursive: true });
+await safeMkdir(output);
 
 const browser = await chromium.launch({ executablePath: process.env.PLAYWRIGHT_CHROMIUM_PATH });
 const timings = [];
@@ -103,7 +104,7 @@ try {
       }
     }
   }
-  await writeFile(join(output, 'interactive-timings.json'), JSON.stringify(timings, null, 2) + '\n');
+  await safeWriteFile(join(output, 'interactive-timings.json'), JSON.stringify(timings, null, 2) + '\n', output);
 } finally {
   await browser.close();
 }

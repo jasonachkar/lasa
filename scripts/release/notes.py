@@ -16,6 +16,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -57,8 +58,11 @@ def sanitize_line(raw: str) -> str:
 
 
 def git(repo: Path, *args: str) -> str:
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return ""
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [git_bin, "-C", str(repo), *args],
         capture_output=True,
         text=True,
         check=False,

@@ -37,11 +37,20 @@ var SupportedOSVEcosystems = []string{
 	"openSUSE",
 }
 
+// VendorFeedConfig configures an authoritative vendor advisory feed fetched
+// during explicit `lasa db update` runs and merged with vendor precedence.
+type VendorFeedConfig struct {
+	AdapterName string
+	URL         string
+}
+
 // FetchOptions configures explicit `lasa db update` downloads.
 type FetchOptions struct {
 	BaseURL        string
 	DestPath       string
 	Ecosystems     []string
+	SkipOSV        bool
+	VendorFeeds    []VendorFeedConfig
 	Client         *http.Client
 	Now            func() time.Time
 	AllowRollback  bool
@@ -75,12 +84,25 @@ func UpdateDB(ctx context.Context, opts FetchOptions) (*AdvisoryDB, error) {
 		return nil, fmt.Errorf("vulnerability database feed URL must use HTTPS: %q", baseURL)
 	}
 	ecos := opts.Ecosystems
-	if len(ecos) == 0 {
+	if opts.SkipOSV {
+		ecos = nil
+	} else if len(ecos) == 0 {
 		ecos = SupportedOSVEcosystems
 	}
 	client := opts.Client
 	if client == nil {
-		client = &http.Client{Timeout: 60 * time.Second}
+		client = &http.Client{
+			Timeout: 60 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("too many HTTP redirects")
+				}
+				if req.URL.Scheme != "https" && req.URL.Hostname() != "127.0.0.1" && req.URL.Hostname() != "localhost" {
+					return fmt.Errorf("refusing redirect to non-HTTPS URL %q", req.URL.String())
+				}
+				return nil
+			},
+		}
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
@@ -140,6 +162,79 @@ func UpdateDB(ctx context.Context, opts FetchOptions) (*AdvisoryDB, error) {
 		db.Ecosystems = append(db.Ecosystems, e)
 	}
 	sort.Strings(db.Ecosystems)
+
+	// Fetch and merge explicitly configured distribution-native vendor feeds with
+	// vendor precedence over generic OSV advisories.
+	if len(opts.VendorFeeds) > 0 {
+		adaptersByName := map[string]SourceAdapter{}
+		for _, ad := range RegisteredVendorAdapters() {
+			adaptersByName[ad.Name()] = ad
+		}
+		var vendorRecs []VendorAdvisoryRecord
+		for _, vf := range opts.VendorFeeds {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			ad, ok := adaptersByName[vf.AdapterName]
+			if !ok {
+				if !opts.AllowPartial {
+					return nil, fmt.Errorf("unknown vendor advisory adapter %q", vf.AdapterName)
+				}
+				db.FeedErrors = append(db.FeedErrors, fmt.Sprintf("unknown adapter %s", vf.AdapterName))
+				continue
+			}
+			vu, perr := url.Parse(vf.URL)
+			if perr != nil || (vu.Scheme != "https" && vu.Hostname() != "127.0.0.1" && vu.Hostname() != "localhost") {
+				return nil, fmt.Errorf("vendor advisory URL must use HTTPS: %q", vf.URL)
+			}
+			req, rerr := http.NewRequestWithContext(ctx, http.MethodGet, vf.URL, nil)
+			if rerr != nil {
+				return nil, rerr
+			}
+			req.Header.Set("User-Agent", "lasa-vulndb-updater")
+			resp, derr := client.Do(req)
+			if derr != nil {
+				if !opts.AllowPartial {
+					return nil, fmt.Errorf("fetch vendor feed %s: %w", vf.AdapterName, derr)
+				}
+				db.FeedErrors = append(db.FeedErrors, fmt.Sprintf("%s: %v", vf.AdapterName, derr))
+				continue
+			}
+			body, rerr2 := io.ReadAll(io.LimitReader(resp.Body, maxVendorFeedBytes+1))
+			_ = resp.Body.Close()
+			if resp.StatusCode != http.StatusOK || rerr2 != nil || len(body) > maxVendorFeedBytes {
+				if !opts.AllowPartial {
+					return nil, fmt.Errorf("vendor feed %s HTTP %d (readErr=%v)", vf.AdapterName, resp.StatusCode, rerr2)
+				}
+				db.FeedErrors = append(db.FeedErrors, fmt.Sprintf("%s: HTTP %d", vf.AdapterName, resp.StatusCode))
+				continue
+			}
+			recs, parseErr := ad.Parse(body)
+			if parseErr != nil {
+				if !opts.AllowPartial {
+					return nil, fmt.Errorf("parse vendor feed %s: %w", vf.AdapterName, parseErr)
+				}
+				db.FeedErrors = append(db.FeedErrors, fmt.Sprintf("%s: %v", vf.AdapterName, parseErr))
+				continue
+			}
+			vendorRecs = append(vendorRecs, recs...)
+			db.EcosystemUpdatedAt[vf.AdapterName] = now
+			ecoSet[ad.Distro()] = struct{}{}
+			for _, vr := range recs {
+				if vr.Release != "" {
+					ecoSet[strings.ToUpper(vr.Distro[:1])+vr.Distro[1:]+":"+vr.Release] = struct{}{}
+				}
+			}
+		}
+		if len(vendorRecs) > 0 {
+			db.Advisories = MergeVendorPrecedence(db.Advisories, vendorRecs)
+		}
+		db.Ecosystems = nil
+		for e := range ecoSet {
+			db.Ecosystems = append(db.Ecosystems, e)
+		}
+		sort.Strings(db.Ecosystems)
+	}
 
 	if opts.DestPath != "" {
 		if err := saveDBAtomic(opts.DestPath, db, opts.AllowRollback); err != nil {

@@ -22,11 +22,17 @@ func TestEffectiveLinuxAuthorizationMatrix(t *testing.T) {
 	}
 	capDAC := Subject{
 		RealUID: 0, EffectiveUID: 0, FSUID: 0, HasFSUID: true,
-		CapEffective: uint64(1) << CapDACOverride,
+		UserNamespace: "user:[4026531837]",
+		InitialUserNS: "user:[4026531837]",
+		UIDMap:        ParseIDMap("0 0 4294967295\n"),
+		CapEffective:  uint64(1) << CapDACOverride,
 	}
 	capReadSearch := Subject{
 		RealUID: 1000, EffectiveUID: 1000, FSUID: 1000, HasFSUID: true,
-		CapEffective: uint64(1) << CapDACReadSearch,
+		UserNamespace: "user:[4026531837]",
+		InitialUserNS: "user:[4026531837]",
+		UIDMap:        ParseIDMap("0 0 4294967295\n"),
+		CapEffective:  uint64(1) << CapDACReadSearch,
 	}
 	rootDroppedCaps := Subject{
 		RealUID: 0, EffectiveUID: 0, FSUID: 0, HasFSUID: true,
@@ -92,8 +98,17 @@ func TestEffectiveLinuxAuthorizationMatrix(t *testing.T) {
 	if d := CanExecute(capDAC, noExecReg, []FileMeta{dirRoot, dirEtc}); d.Outcome != OutcomeDeny {
 		t.Fatalf("CAP_DAC_OVERRIDE must DENY exec when no 0111 bit is set on regular file, got %+v", d)
 	}
-	if d := CanRead(capReadSearch, hiddenFile, []FileMeta{dirRoot, dirEtc, dirPrivate}); d.Outcome != OutcomeAllow {
-		t.Fatalf("CAP_DAC_READ_SEARCH must traverse dir and read 0644 file, got %+v", d)
+	// Same-namespace non-root subject with CAP_DAC_READ_SEARCH
+	hiddenFileSameNS := hiddenFile
+	hiddenFileSameNS.OwnerUserNS = "user:[4026531837]"
+	dirRootNS := dirRoot
+	dirRootNS.OwnerUserNS = "user:[4026531837]"
+	dirEtcNS := dirEtc
+	dirEtcNS.OwnerUserNS = "user:[4026531837]"
+	dirPrivNS := dirPrivate
+	dirPrivNS.OwnerUserNS = "user:[4026531837]"
+	if d := CanRead(capReadSearch, hiddenFileSameNS, []FileMeta{dirRootNS, dirEtcNS, dirPrivNS}); d.Outcome != OutcomeAllow {
+		t.Fatalf("CAP_DAC_READ_SEARCH in matching userns must traverse dir and read 0644 file, got %+v", d)
 	}
 	if d := CanWrite(rootDroppedCaps, noExecReg, []FileMeta{dirRoot, dirEtc}); d.Outcome != OutcomeDeny {
 		t.Fatalf("root with CapEffective=0 must NOT bypass DAC on uid 1000 file, got %+v", d)

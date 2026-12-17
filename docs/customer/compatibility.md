@@ -37,20 +37,21 @@ Container tests verify native repository trust, package installation, `lasa doct
 
 | Capability | Current behavior |
 | --- | --- |
-| Real process/identity/namespace metadata | Implemented, bounded and permission-aware |
+| Real process/identity/namespace metadata | Implemented, bounded, and permission-aware across visible namespaces |
 | TCP/UDP IPv4/IPv6 and UNIX endpoints | Implemented for enumerated process network namespaces |
-| Interface addresses and routing | Scanner network namespace; no upstream topology guarantee |
-| Scoped file metadata, ACL presence, file capability xattrs | Implemented; effective access evaluation is conservative |
-| Cgroup runtime and service association | Heuristic association, not a runtime API inventory |
-| Kernel hardening metadata | Selected allowlist; not a complete kernel or LSM policy audit |
-| Evidence-linked local correlations | Implemented; conditional compromise remains explicit |
-| 15 builtin rule definitions | Tested; confirmed-exposure rule requires evidence static scans intentionally never fabricate |
-| Active external exposure validation | Not implemented; no active port scanning |
-| Continuous runtime monitoring | Not implemented; optional bounded observation windows are supported |
-| Optional eBPF | Compiled CO-RE object and feature-detecting loader; runtime support requires target-host validation |
-| Effective write access for arbitrary identities | Not asserted; permission candidates retain ACL/mount/identity uncertainty |
-| Remote/cloud host inventory | Not implemented or required |
-| SecureObs upload | No built-in upload; local versioned ingestion contract provided |
+| Native Netlink nftables & legacy iptables inspection | Implemented with namespace isolation, IPv4/IPv6 symmetry, and config/runtime drift checks |
+| Scoped file metadata, binary POSIX ACL xattrs, file capability xattrs | Implemented (`openat2`, `O_NOFOLLOW`, `fstatfs`, native binary `system.posix_acl_access`/`default` parsing) |
+| Effective Linux authorization engine (`internal/authz`) | Implemented and kernel-oracle verified (UID/GID/fsuid/groups, POSIX ACLs + masks + default ACL inheritance, ancestor traversal, sticky bit, directory replacement vs content write, user/mount namespaces, idmapped mounts, mount flags, MAC conditional awareness) |
+| Provenance-backed security trust graph | Implemented (`canRead`, `canWrite`, `canExecute`, `runsAs`, `confinedBy`, `dependsOn`, `listensOn`, `restrictedBy`, `ownedBy`, `loadedFrom`, `sharesNamespaceWith`, `protectedBy`, `verifiedAgainst`) with cycle-safe bounded traversal |
+| 252 security controls across 21 domains + 15 builtin rules | Implemented with systematic false-PASS prevention, 5-level evidence assurance, resource-specific outcomes, and 12 composable baseline overlays |
+| 31 application & workload adapters | Implemented (Nginx, Apache, Caddy, HAProxy, Traefik, PostgreSQL, MySQL/MariaDB, MongoDB, Redis, Memcached, Elasticsearch, OpenSearch, RabbitMQ, Kafka, Mosquitto, Samba, NFS, vsftpd, BIND, Unbound, dnsmasq, Postfix, Dovecot, Exim, Prometheus, Grafana, Jenkins, GitLab Runner, GitHub Actions Runner, Azure DevOps Agent, libvirt/QEMU) |
+| Offline vulnerability intelligence & runtime prioritization | Implemented (OSV + distribution-native vendor adapters for Debian, Ubuntu, RHEL/Fedora/Rocky/Alma/SUSE/Amazon CSAF/VEX, Alpine SecDB, Arch; native dpkg/RPM/APK/Pacman comparators; Ed25519 signed manifest verification; runtime process/listener/confinement context) |
+| Counterfactual remediation & optional controlled execution | Counterfactual simulation clones snapshots and re-evaluates graph + controls; ordinary `lasa scan` is strictly read-only; explicit `lasa remediate apply --approve-digest` supports only allowlisted reversible low-risk descriptor-safe (`O_NOFOLLOW`/`fchmod`) operations with private rollback bundles |
+| Opt-in File Integrity Monitoring (`lasa monitor fim`) | Implemented (opt-in Linux inotify, recursive watches, dynamic subdir discovery, rename correlation, checkpoints, baseline reconciliation, event-to-control mapping, health reporting) |
+| Optional eBPF runtime sensor (`--profile sensor`) | Compiled CO-RE object, kernel/BTF/tracefs capability prober, and bounded ringbuf collector; privileged attachment requires authorized target host |
+| Active external exposure validation / active EDR blocking | Not implemented; LASA never port-scans externally or blocks syscalls (`lasa.runtime-policy/v1` is strictly `observe_only`) |
+| Standalone operation & SecureObs export | Fully standalone and offline-capable; optional privacy-safe `lasa.secureobs-host/v1` export (`--format secureobs`) |
+| Portable offline report viewing (macOS / Windows) | Offline report rendering, validation, diffing, policy checking, and simulation work cross-platform; native host scanning is **Linux only** |
 
 ## Namespace and container boundaries
 

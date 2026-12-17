@@ -216,7 +216,7 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Wait for canonical CI (workflow_dispatch) and CodeQL
+      - name: Wait for canonical CI (workflow_dispatch), CodeQL, and SecureObs
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -224,7 +224,8 @@ jobs:
             bash scripts/release/wait-for-ci.sh "$GITHUB_SHA"
           fi
           bash scripts/release/wait-for-codeql.sh "$GITHUB_SHA"
-      - name: Verify exact main source, CI gate, and CodeQL
+          bash scripts/release/wait-for-security.sh "$GITHUB_SHA"
+      - name: Verify exact main source, CI gate, CodeQL, and SecureObs
         env:
           GH_TOKEN: ${{ github.token }}
           WORKFLOW_RUN_REPO: ${{ env.WR_REPO }}

@@ -17,6 +17,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -91,9 +92,16 @@ def format_semver(ver: tuple[int, int, int]) -> str:
     return f"{ver[0]}.{ver[1]}.{ver[2]}"
 
 
+def _git_bin() -> str:
+    path = shutil.which("git")
+    if not path:
+        raise PlanError("git executable not found on PATH")
+    return path
+
+
 def git(repo: Path, *args: str, check: bool = True) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [_git_bin(), "-C", str(repo), *args],
         capture_output=True,
         text=True,
         check=False,
@@ -112,7 +120,7 @@ def resolve_commit(repo: Path, ref: str) -> str:
 
 def is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
     proc = subprocess.run(
-        ["git", "-C", str(repo), "merge-base", "--is-ancestor", ancestor, descendant],
+        [_git_bin(), "-C", str(repo), "merge-base", "--is-ancestor", ancestor, descendant],
         capture_output=True,
         check=False,
     )
@@ -145,7 +153,7 @@ def list_version_tags(repo: Path) -> dict[tuple[int, int, int], str]:
 
 def changelog_newest_version(repo: Path, commit: str) -> tuple[int, int, int] | None:
     proc = subprocess.run(
-        ["git", "-C", str(repo), "show", f"{commit}:CHANGELOG.md"],
+        [_git_bin(), "-C", str(repo), "show", f"{commit}:CHANGELOG.md"],
         capture_output=True,
         text=True,
         check=False,
