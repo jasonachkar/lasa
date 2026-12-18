@@ -222,6 +222,9 @@ func LoadPlanForVerify(path string) (Plan, error) {
 	if p.PlanDigest == "" || !strings.EqualFold(p.PlanDigest, computed) {
 		return Plan{}, fmt.Errorf("remediation plan digest mismatch (plan tampered or unsigned)")
 	}
+	if len(p.Actions) > MaxPlanActions {
+		return Plan{}, fmt.Errorf("remediation plan action count %d exceeds cap %d", len(p.Actions), MaxPlanActions)
+	}
 	return p, nil
 }
 

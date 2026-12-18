@@ -231,9 +231,14 @@ func (s Subject) HasCapabilityForResource(c uint, resourceUserNS string) Outcome
 	if resourceUserNS != "" && s.UserNamespace != "" && resourceUserNS == s.UserNamespace {
 		return OutcomeAllow
 	}
-	// Positively verified initial user namespace root: applies across host and child namespaces.
-	if s.UserNamespace != "" && s.InitialUserNS != "" && s.UserNamespace == s.InitialUserNS && s.IsInitialNSRoot() {
-		return OutcomeAllow
+	// Positively verified initial user namespace: capability applies across host
+	// and child namespaces regardless of fsuid (e.g. non-root service with
+	// ambient or file CAP_DAC_OVERRIDE / CAP_DAC_READ_SEARCH).
+	if s.UserNamespace != "" && s.InitialUserNS != "" && s.UserNamespace == s.InitialUserNS && len(s.UIDMap) > 0 {
+		if hostZero, ok := s.MapUIDToHost(0); ok && hostZero == 0 {
+			return OutcomeAllow
+		}
+		return OutcomeDeny
 	}
 	// Positively remapped user namespace targeting host/initial resource -> DENY.
 	if s.InUserNamespaceRoot() {
@@ -839,10 +844,63 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	ownerUID := effectiveOwnerUID(target)
 	ownerGID := effectiveOwnerGID(target)
 
+	// Cross-user-namespace UID/GID translation (Linux kernel from_kuid/make_kuid semantics):
+	// When subject and target reside in different user namespaces, never compare
+	// inside-namespace UID 0 directly against host UID 0.
+	inGroupFn := s.InGroup
+	gidMapUnknown := false
+	targetIsInitial := target.OwnerUserNS == "" || (s.InitialUserNS != "" && target.OwnerUserNS == s.InitialUserNS)
+	if s.UserNamespace != "" && target.OwnerUserNS != "" && s.UserNamespace != target.OwnerUserNS && !targetIsInitial {
+		dec.Outcome = OutcomeUnknown
+		dec.MissingEvidence = append(dec.MissingEvidence, "cross_user_namespace_target_unmappable")
+		dec.Reason = fmt.Sprintf("cannot map subject UID/GID from %s to non-initial target user namespace %s", s.UserNamespace, target.OwnerUserNS)
+		return dec
+	}
+	remappedSubject := (s.InitialUserNS != "" && s.UserNamespace != "" && s.UserNamespace != s.InitialUserNS) ||
+		(target.OwnerUserNS != "" && s.UserNamespace != "" && s.UserNamespace != target.OwnerUserNS)
+	if targetIsInitial && (remappedSubject || (len(s.UIDMap) > 0 && s.UserNamespace != target.OwnerUserNS)) {
+		if len(s.UIDMap) == 0 {
+			dec.Outcome = OutcomeUnknown
+			dec.MissingEvidence = append(dec.MissingEvidence, "subject_userns_uid_map_missing")
+			dec.Reason = "subject resides in a non-initial user namespace without UID mapping evidence"
+			return dec
+		}
+		mappedUID, ok := s.MapUIDToHost(fsuid)
+		if ok {
+			fsuid = mappedUID
+		} else {
+			fsuid = OverflowID
+		}
+		if len(s.GIDMap) > 0 {
+			translated := make([]uint32, 0, 1+len(s.SupplementaryGIDs))
+			if mg, gok := TranslateID(s.fsgid(), s.GIDMap); gok {
+				translated = append(translated, mg)
+			}
+			for _, g := range s.SupplementaryGIDs {
+				if mg, gok := TranslateID(g, s.GIDMap); gok {
+					translated = append(translated, mg)
+				}
+			}
+			inGroupFn = func(gid uint32) bool {
+				for _, tg := range translated {
+					if tg == gid {
+						return true
+					}
+				}
+				return false
+			}
+		} else if remappedSubject {
+			gidMapUnknown = true
+			inGroupFn = func(uint32) bool { return false }
+		}
+	}
+
 	// Capability overrides (Linux kernel generic_permission semantics),
 	// scoped to the resource's owning user namespace!
+	capUnknown := false
+	dacOverrideApplies := mode != AccessExecute || target.IsDir || (target.Mode&0o111) != 0
 	if capScope := s.HasCapabilityForResource(CapDACOverride, target.OwnerUserNS); capScope == OutcomeAllow {
-		if mode != AccessExecute || target.IsDir || (target.Mode&0o111) != 0 {
+		if dacOverrideApplies {
 			dec.Outcome = OutcomeAllow
 			dec.GrantingMechanisms = append(dec.GrantingMechanisms, "CAP_DAC_OVERRIDE")
 			dec.Reason = "permitted via scoped CAP_DAC_OVERRIDE"
@@ -852,24 +910,39 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "no_execute_bit_for_dac_override")
 		dec.Reason = "CAP_DAC_OVERRIDE requires at least one execute bit (0111) on regular files"
 		return dec
-	} else if capScope == OutcomeUnknown {
+	} else if capScope == OutcomeUnknown && dacOverrideApplies {
+		capUnknown = true
 		dec.MissingEvidence = append(dec.MissingEvidence, "capability_userns_scope_unknown")
 	}
 
+	dacReadSearchApplies := mode == AccessRead || (mode == AccessExecute && target.IsDir)
 	if capScope := s.HasCapabilityForResource(CapDACReadSearch, target.OwnerUserNS); capScope == OutcomeAllow {
-		if mode == AccessRead || (mode == AccessExecute && target.IsDir) {
+		if dacReadSearchApplies {
 			dec.Outcome = OutcomeAllow
 			dec.GrantingMechanisms = append(dec.GrantingMechanisms, "CAP_DAC_READ_SEARCH")
 			dec.Reason = "permitted via scoped CAP_DAC_READ_SEARCH"
 			return dec
 		}
-	} else if capScope == OutcomeUnknown {
+	} else if capScope == OutcomeUnknown && dacReadSearchApplies {
+		capUnknown = true
 		dec.MissingEvidence = append(dec.MissingEvidence, "capability_userns_scope_unknown")
+	}
+
+	denyResult := func(mech, reason string) Decision {
+		if capUnknown {
+			dec.Outcome = OutcomeUnknown
+			dec.Reason = "DAC denies access, but subject holds a potentially overriding capability whose user-namespace scope is unknown"
+			return dec
+		}
+		dec.Outcome = OutcomeDeny
+		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, mech)
+		dec.Reason = reason
+		return dec
 	}
 
 	// POSIX.1e ACL evaluation precedence (strictly ignoring Default:true entries!):
 	// 1. Owner match (ACL_USER_OBJ / owner mode bits) - NOT masked by ACL_MASK
-	if fsuid == ownerUID {
+	if fsuid == ownerUID && fsuid != OverflowID {
 		perms := uint8((target.Mode >> 6) & 0o7)
 		for _, e := range target.ACL {
 			if !e.Default && e.Tag == ACLUserObj {
@@ -883,10 +956,10 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 			dec.Reason = fmt.Sprintf("owner uid=%d has %s bit in mode %04o", fsuid, mode.String(), target.Mode&0o7777)
 			return dec
 		}
-		dec.Outcome = OutcomeDeny
-		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, fmt.Sprintf("owner_mode_denied:%04o", target.Mode&0o7777))
-		dec.Reason = fmt.Sprintf("owner uid=%d lacks %s bit in mode %04o", fsuid, mode.String(), target.Mode&0o7777)
-		return dec
+		return denyResult(
+			fmt.Sprintf("owner_mode_denied:%04o", target.Mode&0o7777),
+			fmt.Sprintf("owner uid=%d lacks %s bit in mode %04o", fsuid, mode.String(), target.Mode&0o7777),
+		)
 	}
 
 	// If ACL presence itself is unknown (e.g. getxattr error / EACCES) OR extended
@@ -916,29 +989,82 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 	}
 
 	// 2. Named user ACL entry (ACL_USER) masked by ACL_MASK
-	for _, e := range target.ACL {
-		if !e.Default && e.Tag == ACLUser && e.ID == fsuid {
-			eff := e.Perms & 0o7
-			if hasMask {
-				eff &= maskPerms
+	if fsuid != OverflowID {
+		for _, e := range target.ACL {
+			if !e.Default && e.Tag == ACLUser && e.ID == fsuid {
+				eff := e.Perms & 0o7
+				if hasMask {
+					eff &= maskPerms
+				}
+				if eff&need == need {
+					dec.Outcome = OutcomeAllow
+					dec.GrantingMechanisms = append(dec.GrantingMechanisms, fmt.Sprintf("acl_user:%d", fsuid))
+					dec.Reason = fmt.Sprintf("POSIX ACL user:%d grants %s (after mask %o)", fsuid, mode.String(), maskPerms)
+					return dec
+				}
+				return denyResult(
+					fmt.Sprintf("acl_user_denied:%d", fsuid),
+					fmt.Sprintf("POSIX ACL user:%d denies %s (after mask %o)", fsuid, mode.String(), maskPerms),
+				)
 			}
-			if eff&need == need {
-				dec.Outcome = OutcomeAllow
-				dec.GrantingMechanisms = append(dec.GrantingMechanisms, fmt.Sprintf("acl_user:%d", fsuid))
-				dec.Reason = fmt.Sprintf("POSIX ACL user:%d grants %s (after mask %o)", fsuid, mode.String(), maskPerms)
-				return dec
-			}
-			dec.Outcome = OutcomeDeny
-			dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, fmt.Sprintf("acl_user_denied:%d", fsuid))
-			dec.Reason = fmt.Sprintf("POSIX ACL user:%d denies %s (after mask %o)", fsuid, mode.String(), maskPerms)
-			return dec
 		}
 	}
 
 	// 3. Group matching (ACL_GROUP_OBJ + all matching ACL_GROUP entries; union of matching group perms, masked by ACL_MASK)
+	if gidMapUnknown {
+		otherPerms := uint8(target.Mode & 0o7)
+		for _, e := range target.ACL {
+			if !e.Default && e.Tag == ACLOther {
+				otherPerms = e.Perms & 0o7
+				break
+			}
+		}
+		otherGrants := otherPerms&need == need
+		gObjPerms := uint8((target.Mode >> 3) & 0o7)
+		for _, e := range target.ACL {
+			if !e.Default && e.Tag == ACLGroupObj {
+				gObjPerms = e.Perms & 0o7
+				break
+			}
+		}
+		if hasMask {
+			gObjPerms &= maskPerms
+		}
+		anyGroupGrants := gObjPerms&need == need
+		anyGroupDenies := gObjPerms&need != need
+		for _, e := range target.ACL {
+			if !e.Default && e.Tag == ACLGroup {
+				gp := e.Perms & 0o7
+				if hasMask {
+					gp &= maskPerms
+				}
+				if gp&need == need {
+					anyGroupGrants = true
+				} else {
+					anyGroupDenies = true
+				}
+			}
+		}
+		if !otherGrants && !anyGroupGrants {
+			return denyResult(
+				fmt.Sprintf("other_mode_denied:%04o", target.Mode&0o7777),
+				fmt.Sprintf("neither group nor world bits in mode %04o grant %s", target.Mode&0o7777, mode.String()),
+			)
+		}
+		if otherGrants && !anyGroupDenies {
+			dec.Outcome = OutcomeAllow
+			dec.GrantingMechanisms = append(dec.GrantingMechanisms, fmt.Sprintf("group_and_other_mode:%04o", target.Mode&0o7777))
+			dec.Reason = fmt.Sprintf("both group and world bits in mode %04o grant %s", target.Mode&0o7777, mode.String())
+			return dec
+		}
+		dec.Outcome = OutcomeUnknown
+		dec.MissingEvidence = append(dec.MissingEvidence, "subject_userns_gid_map_missing")
+		dec.Reason = "subject resides in a non-initial user namespace without GID mapping evidence"
+		return dec
+	}
 	groupMatched := false
 	var groupUnion uint8
-	if s.InGroup(ownerGID) {
+	if inGroupFn(ownerGID) {
 		groupMatched = true
 		gPerms := uint8((target.Mode >> 3) & 0o7)
 		// When an extended ACL with a mask is present, the mode group bits reflect the mask,
@@ -955,7 +1081,7 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		groupUnion |= gPerms
 	}
 	for _, e := range target.ACL {
-		if !e.Default && e.Tag == ACLGroup && s.InGroup(e.ID) {
+		if !e.Default && e.Tag == ACLGroup && inGroupFn(e.ID) {
 			groupMatched = true
 			gp := e.Perms & 0o7
 			if hasMask {
@@ -971,10 +1097,10 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 			dec.Reason = fmt.Sprintf("group membership grants %s (effective group perms %o)", mode.String(), groupUnion)
 			return dec
 		}
-		dec.Outcome = OutcomeDeny
-		dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, "group_mode_denied")
-		dec.Reason = fmt.Sprintf("matched group(s) lack %s bit (effective group perms %o)", mode.String(), groupUnion)
-		return dec
+		return denyResult(
+			"group_mode_denied",
+			fmt.Sprintf("matched group(s) lack %s bit (effective group perms %o)", mode.String(), groupUnion),
+		)
 	}
 
 	// 4. Other (world) permission bits (NOT masked by ACL_MASK)
@@ -991,10 +1117,10 @@ func evalDACAndACL(s Subject, target FileMeta, mode AccessMode) Decision {
 		dec.Reason = fmt.Sprintf("world/other bits in mode %04o grant %s", target.Mode&0o7777, mode.String())
 		return dec
 	}
-	dec.Outcome = OutcomeDeny
-	dec.RestrictingMechanisms = append(dec.RestrictingMechanisms, fmt.Sprintf("other_mode_denied:%04o", target.Mode&0o7777))
-	dec.Reason = fmt.Sprintf("world/other bits in mode %04o deny %s", target.Mode&0o7777, mode.String())
-	return dec
+	return denyResult(
+		fmt.Sprintf("other_mode_denied:%04o", target.Mode&0o7777),
+		fmt.Sprintf("world/other bits in mode %04o deny %s", target.Mode&0o7777, mode.String()),
+	)
 }
 
 // ParseIDMapStrict parses and validates /proc/<pid>/uid_map or gid_map text,
@@ -1044,31 +1170,108 @@ func ParseIDMap(raw string) []IDMapping {
 }
 
 // NonRootWritableAncestor checks whether any ancestor directory of targetPath is
-// writable by an unprivileged subject (uid=65534, gid=65534, no caps), which
-// enables binary/config replacement even if the target file itself is root-owned 0600.
+// writable or owned by a non-root principal (non-root owner, non-root group
+// write, world write without root-owned sticky bit, or non-root POSIX ACL write),
+// which enables binary/config replacement even if the target file itself is
+// root-owned 0600.
 func NonRootWritableAncestor(targetPath string, ancestors []FileMeta) []string {
-	unpriv := Subject{
-		RealUID: 65534, EffectiveUID: 65534, SavedUID: 65534, FSUID: 65534, HasFSUID: true,
-		RealGID: 65534, EffectiveGID: 65534, SavedGID: 65534, FSGID: 65534, HasFSGID: true,
-	}
+	writable, _ := NonRootWritableAncestorStatus(targetPath, ancestors)
+	return writable
+}
+
+// NonRootWritableAncestorStatus returns unsafe non-root-writable ancestor paths
+// and whether any inspected ancestor lacked verified POSIX ACL metadata.
+func NonRootWritableAncestorStatus(targetPath string, ancestors []FileMeta) ([]string, bool) {
 	byPath := make(map[string]FileMeta, len(ancestors))
 	for _, a := range ancestors {
 		byPath[path.Clean(a.Path)] = a
 	}
 	var writable []string
+	hasUnknownACL := false
 	for _, p := range parentDirs(path.Clean(targetPath)) {
 		meta, ok := byPath[p]
 		if !ok {
 			continue
 		}
-		// Skip world-writable sticky directories like /tmp only if sticky bit is set and owner is root
-		dec := evalDACAndACL(unpriv, meta, AccessWrite)
-		if dec.Outcome == OutcomeAllow && !(meta.Mode&0o1000 != 0 && effectiveOwnerUID(meta) == 0) {
+		ownerUID := effectiveOwnerUID(meta)
+		ownerGID := effectiveOwnerGID(meta)
+		rootSticky := meta.Mode&0o1000 != 0 && ownerUID == 0
+		unsafe := false
+
+		// 1. Non-root owner controls directory permissions and entry replacement.
+		if ownerUID != 0 {
+			unsafe = true
+		}
+
+		// Determine effective ACL mask if present.
+		hasMask := false
+		var maskPerms uint8 = 0o7
+		for _, e := range meta.ACL {
+			if !e.Default && e.Tag == ACLMask {
+				hasMask = true
+				maskPerms = e.Perms & 0o7
+				break
+			}
+		}
+
+		// 2. World-writable without root-owned sticky bit.
+		if !unsafe && !rootSticky {
+			otherPerms := uint8(meta.Mode & 0o7)
+			for _, e := range meta.ACL {
+				if !e.Default && e.Tag == ACLOther {
+					otherPerms = e.Perms & 0o7
+					break
+				}
+			}
+			if otherPerms&0o2 != 0 {
+				unsafe = true
+			}
+		}
+
+		// 3. Non-root group-writable without root-owned sticky bit.
+		if !unsafe && !rootSticky && ownerGID != 0 {
+			gPerms := uint8((meta.Mode >> 3) & 0o7)
+			for _, e := range meta.ACL {
+				if !e.Default && e.Tag == ACLGroupObj {
+					gPerms = e.Perms & 0o7
+					break
+				}
+			}
+			if hasMask {
+				gPerms &= maskPerms
+			}
+			if gPerms&0o2 != 0 {
+				unsafe = true
+			}
+		}
+
+		// 4. Non-root POSIX ACL user/group write without root-owned sticky bit.
+		if !unsafe && !rootSticky {
+			for _, e := range meta.ACL {
+				if e.Default {
+					continue
+				}
+				if (e.Tag == ACLUser || e.Tag == ACLGroup) && e.ID != 0 {
+					eff := e.Perms & 0o7
+					if hasMask {
+						eff &= maskPerms
+					}
+					if eff&0o2 != 0 {
+						unsafe = true
+						break
+					}
+				}
+			}
+		}
+
+		if unsafe {
 			writable = append(writable, p)
+		} else if !meta.ACLKnown && !rootSticky {
+			hasUnknownACL = true
 		}
 	}
 	sort.Strings(writable)
-	return writable
+	return writable, hasUnknownACL
 }
 
 func parentDirs(cleanPath string) []string {

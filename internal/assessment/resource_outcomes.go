@@ -273,9 +273,14 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 		}
 
 	case "LASA-PKG-004":
-		if len(snap.Vulnerabilities) > 0 {
-			cov := &domain.ResourceCoverage{Discovered: len(snap.Vulnerabilities), Applicable: len(snap.Vulnerabilities)}
+		st := snap.VulnDB
+		if st != nil && st.Available && !st.FutureTimestamp && !st.Stale && st.DistroCovered && len(snap.Vulnerabilities) > 0 {
+			cov := &domain.ResourceCoverage{Discovered: len(snap.Vulnerabilities)}
 			for _, v := range snap.Vulnerabilities {
+				if v.Severity != "critical" && v.Severity != "high" {
+					continue
+				}
+				cov.Applicable++
 				record(cov, domain.ResourceOutcome{
 					ResourceID:   domain.Hash(snap.Host.ID, "package", v.Ecosystem, v.Package, v.InstalledVersion, v.ID),
 					ResourceType: "package",
@@ -285,7 +290,9 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 					Reason:       v.Summary,
 				})
 			}
-			res.ResourceCoverage = cov
+			if cov.Applicable > 0 {
+				res.ResourceCoverage = cov
+			}
 		}
 	}
 
@@ -298,7 +305,7 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 		res.Status = domain.ControlUnknown
 		res.ReasonCode = domain.ReasonIncomplete
 		res.Reason = fmt.Sprintf("%d applicable resource(s) lack complete evidence; aggregate cannot pass", totalUnk)
-	} else if fsIncomplete && (spec.ID == "LASA-FS-004" || spec.ID == "LASA-FS-005" || spec.ID == "LASA-FS-006") && res.Status == domain.ControlPass {
+	} else if fsIncomplete && (spec.ID == "LASA-FS-004" || spec.ID == "LASA-FS-005" || spec.ID == "LASA-FS-006" || spec.ID == "LASA-CTR-004") && res.Status == domain.ControlPass {
 		res.Status = domain.ControlUnknown
 		res.ReasonCode = domain.ReasonIncomplete
 		res.Reason = "filesystem collector coverage is missing or incomplete; aggregate cannot pass"

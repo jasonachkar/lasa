@@ -5,6 +5,7 @@ package assessment
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -104,11 +105,24 @@ func ParseExpiry(raw string) (time.Time, bool, error) {
 
 // LoadPolicyFile reads and validates a custom organizational baseline YAML file.
 func LoadPolicyFile(path string) (*PolicyFile, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicitly supplied by user via --baseline-file
+	const maxPolicyBytes = 512 << 10
+	f, err := os.Open(path) // #nosec G304 -- explicitly supplied by user via --baseline-file
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) > 512<<10 {
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("baseline policy path %q is not a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxPolicyBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > maxPolicyBytes {
 		return nil, fmt.Errorf("baseline policy file exceeds 512 KiB limit")
 	}
 	var pf PolicyFile
@@ -117,6 +131,23 @@ func LoadPolicyFile(path string) (*PolicyFile, error) {
 	}
 	if pf.APIVersion != "" && pf.APIVersion != "lasa.baseline/v1" {
 		return nil, fmt.Errorf("unsupported baseline apiVersion %q (expected lasa.baseline/v1)", pf.APIVersion)
+	}
+	if strings.TrimSpace(pf.MinAssurance) != "" && ParseAssuranceLevel(pf.MinAssurance) == domain.AssuranceNone {
+		return nil, fmt.Errorf("unrecognized baseline min_assurance %q", pf.MinAssurance)
+	}
+	if len(pf.ControlAssurance) > 0 {
+		norm := make(map[string]string, len(pf.ControlAssurance))
+		for k, v := range pf.ControlAssurance {
+			ck := strings.ToUpper(strings.TrimSpace(k))
+			if ck == "" {
+				return nil, fmt.Errorf("baseline policy control_assurance contains empty control ID")
+			}
+			if ParseAssuranceLevel(v) == domain.AssuranceNone {
+				return nil, fmt.Errorf("baseline policy control_assurance[%s]: unrecognized assurance level %q", ck, v)
+			}
+			norm[ck] = strings.ToLower(strings.TrimSpace(v))
+		}
+		pf.ControlAssurance = norm
 	}
 	reqSet := map[string]bool{}
 	for _, r := range pf.Require {

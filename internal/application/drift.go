@@ -3,6 +3,7 @@ package application
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -218,22 +219,39 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 		}
 	}
 
-	// 3. New privileged processes scoped by (pid_namespace, executable)
+	// 3. New privileged processes scoped by (pid_namespace, executable).
+	// On non-Linux snapshots, never interpret zero-valued Linux UID[1] as root;
+	// evaluate portable Principal privileges/integrity where present.
 	procKey := func(p domain.Process) string {
 		if ns := p.Namespaces["pid"]; ns != "" {
 			return ns + "|" + p.Executable
 		}
 		return p.Executable
 	}
+	isPrivProc := func(hostOS string, p domain.Process) bool {
+		if p.Principal != nil {
+			if len(p.Principal.Privileges) > 0 {
+				return true
+			}
+			lvl := strings.ToLower(strings.TrimSpace(p.Principal.IntegrityLevel))
+			if lvl == "system" || lvl == "high" || lvl == "root" {
+				return true
+			}
+		}
+		if hostOS == "" || strings.EqualFold(hostOS, "linux") {
+			return p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0
+		}
+		return false
+	}
 	oldPriv := map[string]bool{}
 	for _, p := range old.Processes {
-		if p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0 {
+		if isPrivProc(old.Host.OS, p) {
 			oldPriv[procKey(p)] = true
 		}
 	}
 	for _, p := range now.Processes {
 		k := procKey(p)
-		if (p.Identity.UID[1] == 0 || p.Capabilities["CapEff"] != 0) && p.Executable != "" && !oldPriv[k] {
+		if isPrivProc(now.Host.OS, p) && p.Executable != "" && !oldPriv[k] {
 			rd.NewPrivilegedProcs = append(rd.NewPrivilegedProcs, k)
 			oldPriv[k] = true
 		}

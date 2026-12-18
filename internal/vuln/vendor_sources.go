@@ -488,7 +488,11 @@ func (AlpineSecDBAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 	for _, p := range doc.Packages {
 		for fixedVer, cves := range p.Pkg.Secfixes {
 			for _, cve := range cves {
-				id := strings.Fields(cve)[0]
+				fields := strings.Fields(cve)
+				if len(fields) == 0 {
+					continue
+				}
+				id := fields[0]
 				st := VendorFixed
 				if fixedVer == "0" {
 					st = VendorNotAffected
@@ -673,6 +677,10 @@ func vendorRecordToAdvisory(vr VendorAdvisoryRecord) Advisory {
 		adv.Ranges = []AffectedRange{{Type: "ECOSYSTEM", Introduced: "0", Fixed: vr.FixedVersion}}
 	} else if vr.AffectedVersion != "" {
 		adv.Versions = []string{vr.AffectedVersion}
+	} else if vr.Status == VendorAffected || vr.Status == VendorWillNotFix {
+		// Unfixed / will-not-fix vendor advisory with no fixed version: all
+		// installed versions of the package in this distro/release are affected.
+		adv.Ranges = []AffectedRange{{Type: "ECOSYSTEM", Introduced: "0"}}
 	}
 	return adv
 }

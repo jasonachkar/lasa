@@ -39,13 +39,39 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	}
 
 	// Build host observation lookup and known observation ID set.
+	// Conflicting Observed values for the same subject+key (or host-level key)
+	// degrade to Unknown so contradictory evidence can never silently produce PASS.
 	obs := make(map[string]domain.Observation, len(snap.Observations))
 	obsIDs := make(map[string]bool, len(snap.Observations))
+	obsConflict := make(map[string]bool)
 	for _, o := range snap.Observations {
 		if o.ID != "" {
 			obsIDs[o.ID] = true
 		}
-		if prev, exists := obs[o.Key]; !exists || (prev.State != domain.Observed && o.State == domain.Observed) {
+		if obsConflict[o.Key] {
+			continue
+		}
+		prev, exists := obs[o.Key]
+		if !exists {
+			obs[o.Key] = o
+			continue
+		}
+		sameOrHost := prev.Subject == o.Subject ||
+			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
+		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
+			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
+				obsConflict[o.Key] = true
+				obs[o.Key] = domain.Observation{
+					ID:      prev.ID,
+					Subject: prev.Subject,
+					Key:     o.Key,
+					State:   domain.Unknown,
+					Source:  prev.Source,
+				}
+			}
+			continue
+		}
+		if prev.State != domain.Observed && o.State == domain.Observed {
 			obs[o.Key] = o
 		}
 	}
@@ -120,6 +146,15 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.ReasonCode = domain.ReasonExcludedPolicy
 			res.Mandatory = false // Excluded by explicit policy; tracked in NotAssessed count, never counted as PASS.
 			res.Reason = "excluded by organizational policy: " + exReason
+			results = append(results, res)
+			continue
+		}
+
+		if ok, reason := spec.AppliesToOS(snap.Host.OS); !ok {
+			res.Status = domain.ControlNotApplicable
+			res.Confidence = "high"
+			res.ReasonCode = domain.ReasonNotApplicable
+			res.Reason = reason
 			results = append(results, res)
 			continue
 		}

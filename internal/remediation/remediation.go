@@ -704,7 +704,7 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 	}
 	now := nowFn().UTC()
 
-	wantAuth := opts.RequireAuthenticated || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != ""
+	wantAuth := opts.RequireAuthenticated || strings.EqualFold(strings.TrimSpace(opts.MinAssurance), "authenticated") || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != ""
 	var loadedJournal *ExecutionJournal
 	var journalLoadErr error
 	var authVR evidence.VerifyResult
@@ -755,17 +755,74 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 		}
 	}
 
+	requireAuth := opts.RequireAuthenticated || strings.EqualFold(strings.TrimSpace(opts.MinAssurance), "authenticated")
 	reqs := VerificationRequirements{
 		RequireExactPostcondition: true,
-		RequireJournalCorrelation: strings.TrimSpace(opts.JournalPath) != "",
-		RequireAuthenticated:      opts.RequireAuthenticated || wantAuth && opts.RequireAuthenticated,
+		RequireJournalCorrelation: strings.TrimSpace(opts.JournalPath) != "" || requireAuth,
+		RequireAuthenticated:      requireAuth,
 		AllowLegacyLimited:        false,
 		AllowPostReboot:           false,
 		MinAssurance:              opts.MinAssurance,
 	}
-	if opts.RequireAuthenticated {
-		reqs.RequireAuthenticated = true
-		reqs.RequireJournalCorrelation = true
+	if len(plan.Actions) == 0 {
+		if reqs.RequireAuthenticated || strings.TrimSpace(opts.MinAssurance) != "" || strings.TrimSpace(opts.JournalPath) != "" {
+			if journalLoadErr != nil {
+				return nil, fmt.Errorf("empty remediation plan cannot satisfy verification (journal error: %w)", journalLoadErr)
+			}
+			return nil, fmt.Errorf("remediation plan contains no actions to verify")
+		}
+		return []VerificationResult{}, nil
+	}
+
+	// Hoist expensive snapshot digest, trust store, manifest, lifecycle, and
+	// checkpoint checks ONCE outside the per-action loop (prevents O(N*M) DoS).
+	var cachedTrust evidence.TrustStore
+	var cachedTrustErr error
+	hasTrustQuery := strings.TrimSpace(opts.TrustStoreDir) != "" || strings.TrimSpace(opts.TrustedKeyPath) != ""
+	if hasTrustQuery || reqs.RequireAuthenticated ||
+		(before != nil && before.EvidenceManifest != nil && len(before.EvidenceManifest.EvidenceEnvelope) > 0) ||
+		(after != nil && after.EvidenceManifest != nil && len(after.EvidenceManifest.EvidenceEnvelope) > 0) {
+		cachedTrust, cachedTrustErr = buildTrustStore(opts)
+	}
+	var cachedBeforeDigest string
+	var cachedBeforeDigestErr error
+	if before != nil && plan.SnapshotEvidenceDigest != "" {
+		cachedBeforeDigest, cachedBeforeDigestErr = ComputeSnapshotEvidenceDigest(before)
+	}
+	var cachedBeforeManifestChecked, cachedAfterManifestChecked bool
+	var cachedBeforeManifestErr, cachedAfterManifestErr error
+	if before != nil && before.EvidenceManifest != nil && len(before.EvidenceManifest.EvidenceEnvelope) > 0 {
+		cachedBeforeManifestChecked = true
+		if cachedTrustErr != nil {
+			cachedBeforeManifestErr = fmt.Errorf("snapshot manifest trust material unavailable: %w", cachedTrustErr)
+		} else {
+			cachedBeforeManifestErr = verifySnapshotEvidenceManifest(before, plan.SnapshotEvidenceDigest, cachedTrust)
+		}
+	}
+	if after != nil && after.EvidenceManifest != nil && len(after.EvidenceManifest.EvidenceEnvelope) > 0 {
+		cachedAfterManifestChecked = true
+		if cachedTrustErr != nil {
+			cachedAfterManifestErr = fmt.Errorf("after snapshot manifest trust material unavailable: %w", cachedTrustErr)
+		} else {
+			cachedAfterManifestErr = verifySnapshotEvidenceManifest(after, "", cachedTrust)
+		}
+	}
+	var cachedLifecycleChecked bool
+	var cachedLifecycleErr error
+	if loadedJournal != nil && len(loadedJournal.Events) > 0 {
+		cachedLifecycleChecked = true
+		lifeOpts := LifecycleValidationOptions{RequireAuthenticated: reqs.RequireAuthenticated}
+		if reqs.RequireAuthenticated && cachedTrustErr == nil {
+			lifeOpts.Trust = cachedTrust
+			if loadedJournal.EvidenceEnvelope != nil {
+				lifeOpts.ExpectedOuterKeyID = loadedJournal.EvidenceEnvelope.KeyID
+			}
+		}
+		cachedLifecycleErr = ValidateLifecycleHistory(*loadedJournal, lifeOpts)
+	}
+	var cachedCheckpointErr error
+	if loadedJournal != nil && strings.TrimSpace(opts.RecoveryDir) != "" {
+		cachedCheckpointErr = verifyLifecycleCheckpointFreshness(opts.RecoveryDir, *loadedJournal)
 	}
 
 	var results []VerificationResult
@@ -824,10 +881,9 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 				continue
 			}
 		} else {
-			gotDigest, derr := ComputeSnapshotEvidenceDigest(before)
-			if derr != nil || !strings.EqualFold(gotDigest, plan.SnapshotEvidenceDigest) {
+			if cachedBeforeDigestErr != nil || !strings.EqualFold(cachedBeforeDigest, plan.SnapshotEvidenceDigest) {
 				res.Status = VerifyIncomparable
-				res.Detail = fmt.Sprintf("before snapshot evidence digest mismatch against plan binding (plan=%s computed=%s err=%v)", shortFP(plan.SnapshotEvidenceDigest), shortFP(gotDigest), derr)
+				res.Detail = fmt.Sprintf("before snapshot evidence digest mismatch against plan binding (plan=%s computed=%s err=%v)", shortFP(plan.SnapshotEvidenceDigest), shortFP(cachedBeforeDigest), cachedBeforeDigestErr)
 				res.Decision.SnapshotBindingVerified = DimFailed
 				results = append(results, finalizeVerification(res, reqs))
 				continue
@@ -835,26 +891,32 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.Decision.SnapshotBindingVerified = DimVerified
 		}
 
-		// Snapshot signature verification is independent of journal authentication.
-		if before.EvidenceManifest != nil && len(before.EvidenceManifest.EvidenceEnvelope) > 0 {
-			if ts, terr := buildTrustStore(opts); terr != nil {
-				res.Decision.SnapshotSignatureTrusted = DimFailed
-				res.Detail = prependDetail("snapshot manifest trust material unavailable: "+terr.Error(), res.Detail)
-			} else if verr := verifySnapshotEvidenceManifest(before, plan.SnapshotEvidenceDigest, ts); verr != nil {
-				res.Decision.SnapshotSignatureTrusted = DimFailed
-				res.Status = VerifyIncomparable
-				res.Detail = prependDetail("snapshot evidence signature verification failed: "+verr.Error(), res.Detail)
-			} else {
-				res.Decision.SnapshotSignatureTrusted = DimVerified
+		// Snapshot signature verification covers BOTH before and after manifests whenever present.
+		switch {
+		case cachedBeforeManifestChecked && cachedBeforeManifestErr != nil:
+			res.Decision.SnapshotSignatureTrusted = DimFailed
+			res.Status = VerifyIncomparable
+			res.Detail = prependDetail("before snapshot evidence signature verification failed: "+cachedBeforeManifestErr.Error(), res.Detail)
+		case cachedAfterManifestChecked && cachedAfterManifestErr != nil:
+			res.Decision.SnapshotSignatureTrusted = DimFailed
+			res.Status = VerifyIncomparable
+			res.Detail = prependDetail("after snapshot evidence signature verification failed: "+cachedAfterManifestErr.Error(), res.Detail)
+		case cachedBeforeManifestChecked && cachedAfterManifestChecked:
+			res.Decision.SnapshotSignatureTrusted = DimVerified
+		case cachedBeforeManifestChecked:
+			res.Decision.SnapshotSignatureTrusted = DimVerified
+			if after != nil && reqs.RequireAuthenticated {
+				res.Limitations = appendUnique(res.Limitations, "trust_boundary: after snapshot carries no signed evidence manifest")
 			}
-		} else if opts.RequireAuthenticated {
-			// Authenticated operation verification may proceed with unsigned
-			// snapshots when journal provenance is independently established;
-			// expose the absence explicitly rather than claiming journal auth
-			// covers snapshot contents.
+		case cachedAfterManifestChecked:
+			res.Decision.SnapshotSignatureTrusted = DimVerified
+			if reqs.RequireAuthenticated {
+				res.Limitations = appendUnique(res.Limitations, "trust_boundary: before snapshot carries no signed evidence manifest")
+			}
+		case reqs.RequireAuthenticated:
 			res.Decision.SnapshotSignatureTrusted = DimUnauthenticated
 			res.Limitations = appendUnique(res.Limitations, "trust_boundary: journal authentication does not authenticate otherwise unsigned snapshot contents")
-		} else {
+		default:
 			res.Decision.SnapshotSignatureTrusted = DimNotApplicable
 		}
 
@@ -1026,21 +1088,19 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			}
 			res.Decision.ExecutionCorrelated = DimVerified
 			res.Decision.ChronologyVerified = DimVerified
-			if loadedJournal != nil && len(loadedJournal.Events) > 0 {
-				lifeOpts := LifecycleValidationOptions{RequireAuthenticated: opts.RequireAuthenticated}
-				if opts.RequireAuthenticated {
-					if ts, terr := buildTrustStore(opts); terr == nil {
-						lifeOpts.Trust = ts
-					}
-				}
-				if lerr := ValidateLifecycleHistory(*loadedJournal, lifeOpts); lerr != nil {
+			if cachedLifecycleChecked {
+				if cachedLifecycleErr != nil {
 					res.Decision.LifecycleVerified = DimFailed
 					res.Status = VerifyIncomparable
-					res.Detail = prependDetail("lifecycle history invalid: "+lerr.Error(), res.Detail)
+					res.Detail = prependDetail("lifecycle history invalid: "+cachedLifecycleErr.Error(), res.Detail)
+				} else if cachedCheckpointErr != nil {
+					res.Decision.LifecycleVerified = DimFailed
+					res.Status = VerifyIncomparable
+					res.Detail = prependDetail("lifecycle checkpoint freshness failed (stale/superseded journal): "+cachedCheckpointErr.Error(), res.Detail)
 				} else {
 					res.Decision.LifecycleVerified = DimVerified
 				}
-			} else if opts.RequireAuthenticated {
+			} else if reqs.RequireAuthenticated {
 				res.Decision.LifecycleVerified = DimFailed
 			} else {
 				res.Decision.LifecycleVerified = DimLimited
@@ -1071,7 +1131,7 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			}
 		}
 
-		if opts.RequireAuthenticated && res.Decision.SignatureTrusted != DimVerified {
+		if reqs.RequireAuthenticated && res.Decision.SignatureTrusted != DimVerified {
 			res.Status = VerifyIncomparable
 			res.Detail = prependDetail("authenticated verification required but signature was not trusted", res.Detail)
 		}

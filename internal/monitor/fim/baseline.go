@@ -136,6 +136,7 @@ func CaptureBaseline(roots []string, trust TrustSource, maxFiles int) (Baseline,
 				Mode: uint32(info.Mode().Perm()),
 			}
 			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				entry.Mode = st.Mode & 0o7777
 				entry.UID = st.Uid
 				entry.GID = st.Gid
 				entry.Inode = st.Ino
@@ -224,11 +225,33 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 				Detail:          fmt.Sprintf("sha256 changed (%s -> %s)", shortDigest(old.SHA256), shortDigest(now.SHA256)),
 				ImpactedDomains: doms, ImpactedControls: ctrls,
 			})
+		} else if old.Size != now.Size {
+			doms, ctrls := MapPathToControls(path)
+			rep.Drifts = append(rep.Drifts, DriftItem{
+				Path: path, Kind: "modified_content",
+				Detail:          fmt.Sprintf("file size changed (%d -> %d bytes)", old.Size, now.Size),
+				ImpactedDomains: doms, ImpactedControls: ctrls,
+			})
 		} else if old.Mode != now.Mode || old.UID != now.UID || old.GID != now.GID {
 			doms, ctrls := MapPathToControls(path)
 			rep.Drifts = append(rep.Drifts, DriftItem{
 				Path: path, Kind: "modified_metadata",
 				Detail:          fmt.Sprintf("metadata changed (mode %04o->%04o uid %d->%d gid %d->%d)", old.Mode, now.Mode, old.UID, now.UID, old.GID, now.GID),
+				ImpactedDomains: doms, ImpactedControls: ctrls,
+			})
+		} else if old.SHA256 == "" || now.SHA256 == "" {
+			rep.Complete = false
+			doms, ctrls := MapPathToControls(path)
+			reason := now.DigestSkippedReason
+			if reason == "" {
+				reason = old.DigestSkippedReason
+			}
+			if reason == "" {
+				reason = "digest_unavailable"
+			}
+			rep.Drifts = append(rep.Drifts, DriftItem{
+				Path: path, Kind: "integrity_unknown",
+				Detail:          fmt.Sprintf("content digest unavailable (%s); unmodified content cannot be confirmed", reason),
 				ImpactedDomains: doms, ImpactedControls: ctrls,
 			})
 		}

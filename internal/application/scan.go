@@ -208,26 +208,11 @@ func collectorProgressDetail(name string, b domain.Batch) string {
 // analyzeWithConfig derives graph relationships and evaluates rules over
 // collected evidence. It is deterministic for a given collected snapshot.
 func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func(ScanEvent)) error {
-	if _, err := graph.Build(s); err != nil {
-		if emit != nil {
-			emit(ScanEvent{Phase: ScanEvaluating, Name: "correlate", Status: EventFailed})
-		}
-		return fmt.Errorf("GRAPH_INVALID: %w", err)
-	}
-	if emit != nil {
-		emit(ScanEvent{
-			Phase:      ScanEvaluating,
-			Name:       "correlate",
-			Status:     EventCompleted,
-			Successful: len(s.Graph.Nodes),
-			Detail:     fmt.Sprintf("%d nodes, %d edges", len(s.Graph.Nodes), len(s.Graph.Edges)),
-		})
-		emit(ScanEvent{Phase: ScanEvaluating, Name: "evaluate", Status: EventStarted})
-	}
-	correlation.Evaluate(s, e.Rules)
 	if e.AssessControls {
 		// 1. Offline package vulnerability matching (strictly zero network calls)
-		// followed by runtime exposure and privilege context enrichment.
+		// followed by runtime exposure and privilege context enrichment BEFORE
+		// building the trust graph so vulnerability nodes and verifiedAgainst
+		// edges are populated in s.Graph.
 		dbPath := c.VulnDBPath
 		if dbPath == "" {
 			dbPath = vuln.DefaultDBPath()
@@ -259,7 +244,25 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 		s.VulnDB = &dbStatus
 		intel := vuln.LoadThreatIntelCatalog(dbPath)
 		vuln.EnrichSnapshot(s, intel)
-
+	}
+	if _, err := graph.Build(s); err != nil {
+		if emit != nil {
+			emit(ScanEvent{Phase: ScanEvaluating, Name: "correlate", Status: EventFailed})
+		}
+		return fmt.Errorf("GRAPH_INVALID: %w", err)
+	}
+	if emit != nil {
+		emit(ScanEvent{
+			Phase:      ScanEvaluating,
+			Name:       "correlate",
+			Status:     EventCompleted,
+			Successful: len(s.Graph.Nodes),
+			Detail:     fmt.Sprintf("%d nodes, %d edges", len(s.Graph.Nodes), len(s.Graph.Edges)),
+		})
+		emit(ScanEvent{Phase: ScanEvaluating, Name: "evaluate", Status: EventStarted})
+	}
+	correlation.Evaluate(s, e.Rules)
+	if e.AssessControls {
 		// Normalize evidence assurance metadata across observations so downstream
 		// controls, policy checks, and reports share one authoritative model.
 		for i := range s.Observations {

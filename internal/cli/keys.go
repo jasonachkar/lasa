@@ -217,12 +217,9 @@ func evidenceCommand() *cobra.Command {
 				if err := remediation.StrictDecodeJSON(raw, &env); err != nil {
 					return failure("EVIDENCE_VERIFY_FAILED", "decode_envelope", inputPath, err)
 				}
-				wantType := expectedType
+				wantType := strings.TrimSpace(expectedType)
 				if wantType == "" {
-					wantType = env.PayloadType
-				}
-				if strings.TrimSpace(wantType) == "" {
-					return failure("EVIDENCE_VERIFY_FAILED", "payload_type", inputPath, fmt.Errorf("payload_type is required"))
+					return failure("CONFIG_INVALID", "validate", "--payload-type", fmt.Errorf("--payload-type is required to enforce envelope domain separation"))
 				}
 				res = evidence.VerifyEnvelope(env, wantType, ts)
 			case "lasa.remediation-journal/v1":

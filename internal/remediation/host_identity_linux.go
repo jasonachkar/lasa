@@ -36,8 +36,11 @@ func ResolveLocalHostIdentity() (HostBinding, error) {
 		machineRaw, err = sysRoot.Read("var/lib/dbus/machine-id")
 	}
 	machineID := strings.TrimSpace(string(machineRaw))
-	if err != nil || len(machineID) < 16 {
-		return HostBinding{}, fmt.Errorf("authoritative local machine identity (/etc/machine-id) unavailable; refusing privileged remediation")
+	if err != nil {
+		return HostBinding{}, fmt.Errorf("authoritative local machine identity (/etc/machine-id) unavailable; refusing privileged remediation: %w", err)
+	}
+	if len(machineID) < 16 {
+		return HostBinding{}, fmt.Errorf("authoritative local machine identity (/etc/machine-id) too short; refusing privileged remediation")
 	}
 
 	bootRaw, err := proc.Read("sys/kernel/random/boot_id")

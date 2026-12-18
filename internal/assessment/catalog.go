@@ -33,6 +33,9 @@ type ControlSpec struct {
 	// RequiredAssurance optionally specifies the minimum evidence assurance level
 	// required for this control to reach PASS.
 	RequiredAssurance domain.AssuranceLevel
+	// SupportedOS optionally lists target operating systems (e.g. "linux",
+	// "windows", "darwin"). When empty, the control applies to "linux" only.
+	SupportedOS []string
 	// MandatoryIn lists the baselines where this control is mandatory when applicable.
 	// Supported names: "general", "workstation", "server", "hardened", "container", "wsl".
 	MandatoryIn []string
@@ -61,6 +64,26 @@ func (c ControlSpec) IsMandatory(baseline string) bool {
 		}
 	}
 	return false
+}
+
+// AppliesToOS reports whether this control applies to hostOS. Empty SupportedOS
+// defaults to Linux-only so existing Linux controls are never misapplied to
+// Windows or macOS snapshots.
+func (c ControlSpec) AppliesToOS(hostOS string) (bool, string) {
+	norm := strings.ToLower(strings.TrimSpace(hostOS))
+	if norm == "" {
+		return true, ""
+	}
+	targets := c.SupportedOS
+	if len(targets) == 0 {
+		targets = []string{"linux"}
+	}
+	for _, t := range targets {
+		if strings.EqualFold(strings.TrimSpace(t), norm) {
+			return true, ""
+		}
+	}
+	return false, fmt.Sprintf("control applies to %s; host OS is %s", strings.Join(targets, "/"), norm)
 }
 
 // Helper baseline groups for clean, auditable mandatory scoping.
@@ -107,7 +130,7 @@ func (e *EvalContext) obsBool(key string) (val bool, observed bool, obs domain.O
 }
 
 func (e *EvalContext) obsVal(key string) string {
-	if o, ok := e.Obs[key]; ok {
+	if o, ok := e.Obs[key]; ok && o.State == domain.Observed {
 		return strings.TrimSpace(o.Value)
 	}
 	return ""
@@ -1389,17 +1412,24 @@ func baseCatalog() []ControlSpec {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 files scanned", Reason: "filesystem collector recorded no files", Confidence: "low"}
 				}
 				var bad []string
+				searchDirsSeen := 0
 				for _, f := range ctx.Snapshot.Files {
 					isSearch := f.Path == "/usr/bin" || f.Path == "/usr/sbin" || f.Path == "/usr/local/bin" || f.Path == "/usr/local/sbin"
+					if isSearch {
+						searchDirsSeen++
+					}
 					isSUID := f.Mode&0o4000 != 0
-					if (isSearch || isSUID) && (f.Mode&0o002 != 0 || (f.UID != 0 && isSearch)) {
+					if (isSearch || isSUID) && (f.Mode&0o022 != 0 || (f.UID != 0 && isSearch)) {
 						bad = append(bad, f.Path)
 					}
 				}
-				if len(bad) == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "0 unsafe paths", Reason: "all inspected search paths and SUID binaries have safe write permissions", Confidence: "high"}
+				if len(bad) > 0 {
+					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d unsafe path(s)", len(bad)), Reason: "writable search path or SUID binary detected", Confidence: "high", Affected: bad}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d unsafe path(s)", len(bad)), Reason: "writable search path or SUID binary detected", Confidence: "high", Affected: bad}
+				if searchDirsSeen == 0 {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 search-path directories inspected", Reason: "no standard system search-path directories (/usr/bin, /usr/sbin, /usr/local/bin, /usr/local/sbin) were collected", Confidence: "low"}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "0 unsafe paths", Reason: "all inspected search paths and SUID binaries have safe write permissions", Confidence: "high"}
 			},
 		},
 		{
@@ -1649,6 +1679,10 @@ func baseCatalog() []ControlSpec {
 				if !st.DistroCovered {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "distro uncovered", Reason: st.Reason, Confidence: "low"}
 				}
+				var pkgEv []string
+				if o, ok := ctx.Obs["pkg.count"]; ok && o.State == domain.Observed && o.ID != "" {
+					pkgEv = []string{o.ID}
+				}
 				var affected []string
 				for _, v := range ctx.Snapshot.Vulnerabilities {
 					if v.Severity == "critical" || v.Severity == "high" {
@@ -1656,16 +1690,24 @@ func baseCatalog() []ControlSpec {
 					}
 				}
 				if len(affected) > 0 {
-					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d critical/high CVE(s)", len(affected)), Reason: "installed packages have known critical or high distribution advisories", Confidence: "high", Affected: affected}
+					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("%d critical/high CVE(s)", len(affected)), Reason: "installed packages have known critical or high distribution advisories", Confidence: "high", Affected: affected, Evidence: pkgEv}
 				}
 				if st.Partial {
 					reason := st.Reason
 					if reason == "" {
 						reason = fmt.Sprintf("offline vulnerability database is partial (invalid=%d unsupported_ranges=%d feed_errors=%d)", st.InvalidRecords, st.UnsupportedRanges, len(st.FeedErrors))
 					}
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb partial coverage", Reason: reason, Confidence: "low"}
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb partial coverage", Reason: reason, Confidence: "low", Evidence: pkgEv}
 				}
-				return evalOutcome{Status: domain.ControlPass, Actual: "0 critical/high CVEs", Reason: fmt.Sprintf("matched %d packages against %d advisories (%dh old)", len(ctx.Snapshot.Packages), st.AdvisoryCount, st.AgeHours), Confidence: "high"}
+				if len(ctx.Snapshot.Packages) == 0 {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 packages collected", Reason: "no installed packages were collected; cannot confirm absence of vulnerabilities", Confidence: "low", Evidence: pkgEv}
+				}
+				for _, cov := range ctx.Snapshot.Coverage {
+					if cov.Collector == "packages" && !cov.Complete {
+						return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("%d packages (incomplete)", len(ctx.Snapshot.Packages)), Reason: "package inventory collection was incomplete; cannot confirm absence of vulnerabilities", Confidence: "low", Evidence: pkgEv}
+					}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "0 critical/high CVEs", Reason: fmt.Sprintf("matched %d packages against %d advisories (%dh old)", len(ctx.Snapshot.Packages), st.AdvisoryCount, st.AgeHours), Confidence: "high", Evidence: pkgEv}
 			},
 		},
 		{
@@ -2098,14 +2140,20 @@ func baseCatalog() []ControlSpec {
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				var found []string
 				for _, f := range ctx.Snapshot.Files {
-					if strings.HasSuffix(f.Path, "/docker.sock") || strings.HasSuffix(f.Path, "/containerd.sock") {
+					if strings.HasSuffix(f.Path, "/docker.sock") ||
+						strings.HasSuffix(f.Path, "/containerd.sock") ||
+						strings.HasSuffix(f.Path, "/crio.sock") ||
+						strings.HasSuffix(f.Path, "/podman.sock") {
 						found = append(found, f.Path)
 					}
 				}
-				if len(found) == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "0 runtime sockets exposed", Reason: "no host container runtime socket detected inside container", Confidence: "high"}
+				if len(found) > 0 {
+					return evalOutcome{Status: domain.ControlFail, Actual: strings.Join(found, ", "), Reason: "container runtime control socket is mounted inside container", Confidence: "high", Affected: found}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: strings.Join(found, ", "), Reason: "container runtime control socket is mounted inside container", Confidence: "high", Affected: found}
+				if len(ctx.Snapshot.Files) == 0 || filesystemCollectorIncomplete(ctx.Snapshot) {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "filesystem inspection incomplete", Reason: "filesystem collector did not complete cleanly; absence of mounted runtime sockets cannot be confirmed", Confidence: "low"}
+				}
+				return evalOutcome{Status: domain.ControlPass, Actual: "0 runtime sockets exposed", Reason: "no host container runtime socket detected inside container", Confidence: "high"}
 			},
 		},
 
@@ -2288,9 +2336,6 @@ func baseCatalog() []ControlSpec {
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				cfgEn, okCfg, _ := ctx.obsBool("wsl.interop_enabled")
 				rtActive, okRT, _ := ctx.obsBool("wsl.runtime_interop_enabled")
-				if !okCfg && !okRT {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "neither /etc/wsl.conf nor runtime binfmt_misc interop status was observed", Confidence: "low"}
-				}
 				if (okRT && rtActive) || (okCfg && cfgEn) {
 					return evalOutcome{
 						Status:     domain.ControlFail,
@@ -2299,8 +2344,14 @@ func baseCatalog() []ControlSpec {
 						Confidence: "high",
 					}
 				}
+				if !okCfg && !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "neither /etc/wsl.conf nor runtime binfmt_misc interop status was observed", Confidence: "low"}
+				}
 				if !okCfg {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "config=unknown runtime_active=false", Reason: "/etc/wsl.conf could not be read to verify persistent interop policy", Confidence: "low"}
+				}
+				if !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "config_enabled=false runtime=unknown", Reason: "runtime binfmt_misc WSLInterop status was not observed; persistent config alone cannot confirm runtime enforcement", Confidence: "low"}
 				}
 				return evalOutcome{Status: domain.ControlPass, Actual: "config_enabled=false runtime_active=false", Reason: "WSL Windows binary interop is disabled in /etc/wsl.conf and inactive at runtime", Confidence: "high"}
 			},
@@ -2318,16 +2369,19 @@ func baseCatalog() []ControlSpec {
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				cfgApp, okCfg, _ := ctx.obsBool("wsl.append_windows_path")
 				winPathN, okRT, _ := ctx.obsInt("wsl.runtime_windows_path_entries")
-				if !okCfg {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "/etc/wsl.conf appendWindowsPath setting was not observed", Confidence: "low"}
-				}
-				if cfgApp || (okRT && winPathN > 0) {
+				if (okCfg && cfgApp) || (okRT && winPathN > 0) {
 					return evalOutcome{
 						Status:     domain.ControlFail,
 						Actual:     fmt.Sprintf("config_append=%t runtime_win_path_entries=%d", cfgApp, winPathN),
 						Reason:     "Windows PATH integration is enabled in configuration or active in the current Linux PATH",
 						Confidence: "high",
 					}
+				}
+				if !okCfg {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "/etc/wsl.conf appendWindowsPath setting was not observed", Confidence: "low"}
+				}
+				if !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: "config_append=false runtime_win_path_entries=unknown", Reason: "runtime Linux PATH inspection was not observed; persistent config alone cannot confirm runtime PATH", Confidence: "low"}
 				}
 				return evalOutcome{Status: domain.ControlPass, Actual: "config_append=false runtime_win_path_entries=0", Reason: "Windows PATH integration is disabled in configuration and absent from current PATH", Confidence: "high"}
 			},
@@ -2425,13 +2479,13 @@ func baseCatalog() []ControlSpec {
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				cfg, okCfg, _ := ctx.obsBool("wsl.systemd_enabled")
 				rt, okRT, _ := ctx.obsBool("wsl.runtime_systemd_active")
-				if !okCfg && !okRT {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "WSL systemd config and PID 1 state not observed", Confidence: "low"}
+				if (okCfg && !cfg) || (okRT && !rt) {
+					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is disabled in /etc/wsl.conf or not active as PID 1", Confidence: "high"}
 				}
-				if okCfg && cfg && (!okRT || rt) {
-					return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is enabled and active", Confidence: "high"}
+				if !okCfg || !okRT {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("config_observed=%t runtime_observed=%t", okCfg, okRT), Reason: "both /etc/wsl.conf systemd setting and PID 1 runtime state are required to confirm WSL systemd enforcement", Confidence: "low"}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is disabled in /etc/wsl.conf or not active as PID 1", Confidence: "high"}
+				return evalOutcome{Status: domain.ControlPass, Actual: fmt.Sprintf("config=%t runtime=%t", cfg, rt), Reason: "WSL systemd is enabled and active", Confidence: "high"}
 			},
 		},
 		{

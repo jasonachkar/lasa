@@ -76,12 +76,13 @@ type snapshotFileCanon struct {
 }
 
 type snapshotObservationCanon struct {
-	Subject   string `json:"subject"`
-	Key       string `json:"key"`
-	Value     string `json:"value"`
-	State     string `json:"state"`
-	Collector string `json:"collector"`
-	At        string `json:"at,omitempty"`
+	Subject    string `json:"subject"`
+	ResourceID string `json:"resource_id,omitempty"`
+	Key        string `json:"key"`
+	Value      string `json:"value"`
+	State      string `json:"state"`
+	Collector  string `json:"collector"`
+	At         string `json:"at,omitempty"`
 }
 
 type snapshotControlResultCanon struct {
@@ -200,7 +201,7 @@ func computeSnapshotEvidenceDigestVersion(snap *domain.Snapshot, schema string) 
 			continue
 		}
 		canon.Observations = append(canon.Observations, snapshotObservationCanon{
-			Subject: o.Subject, Key: o.Key, Value: o.Value, State: string(o.State),
+			Subject: o.Subject, ResourceID: o.ResourceID, Key: o.Key, Value: o.Value, State: string(o.State),
 			Collector: o.Collector, At: formatCanonTime(o.At),
 		})
 	}

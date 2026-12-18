@@ -4,6 +4,7 @@ package remediation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,7 +28,10 @@ import (
 func TestNativeAuthenticatedRemediationE2E(t *testing.T) {
 	host, err := ResolveLocalHostIdentity()
 	if err != nil {
-		t.Skipf("native host identity unavailable: %v", err)
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skipf("native /proc or /etc/machine-id host identity unavailable in this environment: %v", err)
+		}
+		t.Fatalf("ResolveLocalHostIdentity failed unexpectedly: %v", err)
 	}
 
 	root := t.TempDir()
@@ -76,7 +80,7 @@ func TestNativeAuthenticatedRemediationE2E(t *testing.T) {
 		t.Fatalf("expected service_config classification, got %q", f.Kind)
 	}
 	if f.MountID == 0 || f.FSType == 0 {
-		t.Skip("native collector missing mount_id/fs_type; cannot exercise strict identity path")
+		t.Fatalf("native collector missing mount_id (%d) or fs_type (%d) on Linux; strict identity regression", f.MountID, f.FSType)
 	}
 
 	results, assess, _ := assessment.Evaluate(beforeSnap, assessment.Options{Baseline: "server"})
@@ -280,7 +284,10 @@ func TestNativeAuthenticatedRemediationE2E(t *testing.T) {
 func TestSignerContinuationRejectedWithoutSuccessorAuth(t *testing.T) {
 	host, err := ResolveLocalHostIdentity()
 	if err != nil {
-		t.Skipf("native host identity unavailable: %v", err)
+		if errors.Is(err, os.ErrNotExist) {
+			t.Skipf("native /proc or /etc/machine-id host identity unavailable in this environment: %v", err)
+		}
+		t.Fatalf("ResolveLocalHostIdentity failed unexpectedly: %v", err)
 	}
 	root := t.TempDir()
 	unitDir := filepath.Join(root, "etc", "systemd", "system")

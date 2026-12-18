@@ -113,7 +113,10 @@ func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB,
 		return nil, fmt.Errorf("vulnerability database exceeds %d-byte limit", maxDBBytes)
 	}
 
-	// Verify integrity sidecar when present.
+	// Verify integrity sidecar when present; fail closed on non-ENOENT read errors.
+	// Never trust db.TrustModel from unmarshaled JSON — derive it strictly from
+	// actual verification performed in this function.
+	verifiedTrustModel := "unverified_local"
 	if sumRaw, serr := os.ReadFile(path + ".sha256"); serr == nil { // #nosec G304 -- companion digest path
 		want := strings.Fields(string(sumRaw))
 		if len(want) == 0 {
@@ -124,6 +127,9 @@ func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB,
 		if !strings.EqualFold(want[0], got) {
 			return nil, fmt.Errorf("vulnerability database checksum mismatch: expected %s, got %s", want[0], got)
 		}
+		verifiedTrustModel = "local_integrity"
+	} else if !os.IsNotExist(serr) {
+		return nil, fmt.Errorf("read vulnerability database checksum sidecar: %w", serr)
 	}
 
 	var db AdvisoryDB
@@ -133,6 +139,7 @@ func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB,
 	if db.SchemaVersion != DBSchemaVersion {
 		return nil, fmt.Errorf("unsupported vulnerability database schema %q", db.SchemaVersion)
 	}
+	db.TrustModel = verifiedTrustModel
 
 	if len(trustedPubKey) > 0 {
 		mRaw, merr := os.ReadFile(path + ".manifest.json") // #nosec G304 -- companion signed manifest

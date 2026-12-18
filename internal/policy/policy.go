@@ -7,6 +7,7 @@ package policy
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -58,7 +59,19 @@ type EvaluationResult struct {
 
 // LoadFile reads and validates a lasa.policy/v1 YAML document.
 func LoadFile(path string) (*Document, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicitly supplied by operator
+	f, err := os.Open(path) // #nosec G304 -- explicitly supplied by operator
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, fmt.Errorf("policy path %q is not a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, MaxPolicyBytes+1))
 	if err != nil {
 		return nil, err
 	}
@@ -110,8 +123,32 @@ func Evaluate(doc *Document, snap *domain.Snapshot) EvaluationResult {
 		ctrlByID[strings.ToUpper(c.ID)] = c
 	}
 	obsByKey := make(map[string]domain.Observation, len(snap.Observations))
+	obsConflict := make(map[string]bool)
 	for _, o := range snap.Observations {
-		if prev, ok := obsByKey[o.Key]; !ok || (prev.State != domain.Observed && o.State == domain.Observed) {
+		if obsConflict[o.Key] {
+			continue
+		}
+		prev, ok := obsByKey[o.Key]
+		if !ok {
+			obsByKey[o.Key] = o
+			continue
+		}
+		sameOrHost := prev.Subject == o.Subject ||
+			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
+		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
+			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
+				obsConflict[o.Key] = true
+				obsByKey[o.Key] = domain.Observation{
+					ID:      prev.ID,
+					Subject: prev.Subject,
+					Key:     o.Key,
+					State:   domain.Unknown,
+					Source:  prev.Source,
+				}
+			}
+			continue
+		}
+		if prev.State != domain.Observed && o.State == domain.Observed {
 			obsByKey[o.Key] = o
 		}
 	}

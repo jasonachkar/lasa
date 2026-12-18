@@ -411,13 +411,13 @@ func extendedCatalog() []ControlSpec {
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				initW, okI, _ := ctx.obsInt("svc.writable_init_scripts")
 				extW, okE, _ := ctx.obsInt("persist.writable_extended_hooks")
-				if !okI && !okE {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "init script and persistence hook permissions were not observed", Confidence: "low"}
+				if (okI && initW > 0) || (okE && extW > 0) {
+					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("writable_init=%d writable_hooks=%d", initW, extW), Reason: "writable init scripts or persistence hooks detected", Confidence: "high"}
 				}
-				if initW == 0 && extW == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "writable_init=0 writable_hooks=0", Reason: "no group- or world-writable init scripts or extended persistence hooks observed", Confidence: "high"}
+				if !okI || !okE {
+					return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("init_observed=%t hooks_observed=%t", okI, okE), Reason: "both init script and extended persistence hook permission inventories are required before passing", Confidence: "low"}
 				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("writable_init=%d writable_hooks=%d", initW, extW), Reason: "writable init scripts or persistence hooks detected", Confidence: "high"}
+				return evalOutcome{Status: domain.ControlPass, Actual: "writable_init=0 writable_hooks=0", Reason: "no group- or world-writable init scripts or extended persistence hooks observed", Confidence: "high"}
 			},
 		},
 

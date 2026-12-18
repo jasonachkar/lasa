@@ -70,7 +70,7 @@ func TestNativeCollectorBackedFixtureAuthenticatedVerification(t *testing.T) {
 		f.MountNamespace = mntNS
 	}
 	if f.MountID == 0 {
-		t.Skip("native collector did not report mount_id; cannot exercise strict identity path")
+		t.Fatalf("native collector did not report mount_id on Linux; strict identity regression")
 	}
 	hostID := "host-native-e2e"
 	bootID := "boot-native-e2e"
