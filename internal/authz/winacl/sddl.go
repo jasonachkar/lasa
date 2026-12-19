@@ -161,7 +161,7 @@ func ParseSDDL(s string) (SecurityDescriptor, error) {
 		}
 		sec := s[pos]
 		if seenSections[sec] {
-			return SecurityDescriptor{}, fmt.Errorf("winacl: duplicate SDDL section %c:", sec)
+			return SecurityDescriptor{}, fmt.Errorf("winacl: duplicate SDDL section marker %c", sec)
 		}
 		seenSections[sec] = true
 		pos += 2

@@ -198,7 +198,7 @@ func LoadSigningIdentity(dir string) (*KeyPair, error) {
 			plain[i] = 0
 		}
 	} else {
-		return nil, fmt.Errorf("Windows private key must be DPAPI-protected (missing %s prefix)", dpapiProtectedPrefix)
+		return nil, fmt.Errorf("windows private key must be DPAPI-protected (missing %s prefix)", dpapiProtectedPrefix)
 	}
 
 	privBytes, err := hex.DecodeString(hexStr)

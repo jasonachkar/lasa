@@ -66,8 +66,15 @@ func openDirNoFollow(abs string, createMissing bool) (*os.File, error) {
 	return os.NewFile(uintptr(fd), clean), nil
 }
 
+// fdGetPath resolves an open fd back to its path via fcntl(F_GETPATH), which
+// takes a buffer pointer x/sys/unix has no typed wrapper for (FcntlInt only
+// accepts an int argument). staticcheck's SA1019 on unix.SYS_FCNTL says to
+// prefer libSystem wrappers, but doing that here means cgo, which this
+// project avoids for static, cross-compilable builds -- a real tradeoff, not
+// an oversight.
 func fdGetPath(fd int) (string, error) {
 	var buf [4096]byte
+	//lint:ignore SA1019 no pointer-argument fcntl wrapper exists in x/sys/unix without cgo -- see the doc comment above
 	_, _, errno := unix.Syscall(unix.SYS_FCNTL, uintptr(fd), uintptr(unix.F_GETPATH), uintptr(unsafe.Pointer(&buf[0])))
 	if errno != 0 {
 		return "", errno

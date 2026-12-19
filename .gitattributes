@@ -1,0 +1,18 @@
+# Normalize line endings to LF regardless of the checkout platform's default.
+# Discovered the hard way: GitHub's windows-latest runner checks out Go source
+# with CRLF by default without this file, and `gofmt -l` treats every CRLF-
+# terminated file as unformatted -- not a real formatting defect, a checkout
+# artifact. go build/vet/test are unaffected (the Go toolchain tolerates
+# either line ending); only gofmt's diff is line-ending-sensitive.
+* text=auto eol=lf
+
+# Keep real binary fixtures binary on every platform regardless of the
+# `text=auto` heuristic guessing wrong on their content.
+*.db binary
+*.sqlite binary
+*.o binary
+*.rpm binary
+*.deb binary
+*.tar.gz binary
+*.zip binary
+*.bpf.o binary

@@ -461,7 +461,7 @@ func ParseAppleAdvisories(raw []byte) (AppleAdvisoryDB, error) {
 		return AppleAdvisoryDB{}, fmt.Errorf("empty Apple advisory payload")
 	}
 	if len(raw) > MaxAppleAdvisoryBytes {
-		return AppleAdvisoryDB{}, fmt.Errorf("Apple advisory payload exceeds %d-byte limit", MaxAppleAdvisoryBytes)
+		return AppleAdvisoryDB{}, fmt.Errorf("apple advisory payload exceeds %d-byte limit", MaxAppleAdvisoryBytes)
 	}
 
 	var doc struct {
@@ -498,7 +498,7 @@ func ParseAppleAdvisories(raw []byte) (AppleAdvisoryDB, error) {
 	switch {
 	case len(doc.Advisories) > 0:
 		if len(doc.Advisories) > MaxAppleAdvisoryEntries {
-			return AppleAdvisoryDB{}, fmt.Errorf("Apple advisory count %d exceeds %d entry cap", len(doc.Advisories), MaxAppleAdvisoryEntries)
+			return AppleAdvisoryDB{}, fmt.Errorf("apple advisory count %d exceeds %d entry cap", len(doc.Advisories), MaxAppleAdvisoryEntries)
 		}
 		for _, adv := range doc.Advisories {
 			norm, ok := normalizeAppleAdvisory(adv, db.Source)
@@ -512,7 +512,7 @@ func ParseAppleAdvisories(raw []byte) (AppleAdvisoryDB, error) {
 		for _, rel := range doc.Releases {
 			for _, cve := range rel.CVEs {
 				if len(db.Advisories) >= MaxAppleAdvisoryEntries {
-					return AppleAdvisoryDB{}, fmt.Errorf("Apple release advisory count exceeds %d entry cap", MaxAppleAdvisoryEntries)
+					return AppleAdvisoryDB{}, fmt.Errorf("apple release advisory count exceeds %d entry cap", MaxAppleAdvisoryEntries)
 				}
 				var refs []string
 				if rel.URL != "" {
@@ -544,7 +544,7 @@ func ParseAppleAdvisories(raw []byte) (AppleAdvisoryDB, error) {
 			}
 		}
 	default:
-		return AppleAdvisoryDB{}, fmt.Errorf("Apple advisory payload contains neither advisories nor releases")
+		return AppleAdvisoryDB{}, fmt.Errorf("apple advisory payload contains neither advisories nor releases")
 	}
 
 	return db, nil

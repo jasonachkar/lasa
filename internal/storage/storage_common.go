@@ -43,7 +43,12 @@ func ownerAllowed(owner uint32, euid int, sudoUID string) bool {
 }
 
 // invokingOwner returns the sudo invoking user and group when running as root
-// and the destination directory belongs to that user.
+// and the destination directory belongs to that user. Called from storage.go
+// (linux) and storage_darwin.go; storage_windows.go uses Windows SIDs for
+// ownership, not POSIX UID/GID, so it has no caller in a Windows build --
+// correctly detected as unused in that specific build graph, not dead code.
+//
+//lint:ignore U1000 called from storage.go/storage_darwin.go, not storage_windows.go -- see comment above
 func invokingOwner(dirOwner uint32) (int, int, bool) {
 	if os.Geteuid() != 0 || dirOwner == 0 {
 		return 0, 0, false

@@ -97,7 +97,13 @@ func obsUnknown(subject, key, source, collectorID, reason string, err error, at 
 }
 
 // obsNA emits an explicit NotApplicable observation when a Windows role or
-// feature prerequisite is observed as absent on this host.
+// feature prerequisite is observed as absent on this host. Not yet called:
+// no current catalog_windows_{1,2}.go control has needed a windows-specific
+// NotApplicable path distinct from the shared obsUnknown/obsBool path. Kept
+// for the collector that eventually needs one, matching darwin/common.go's
+// obsNA (which IS used, extensively) rather than re-adding it later.
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func obsNA(subject, key, value, source, collectorID string, at time.Time) domain.Observation {
 	o := domain.Fact(subject, key, value, source, collectorID, domain.NotApplicable, at)
 	o.OSScope = "windows"
@@ -211,6 +217,11 @@ func readRegString(p winplat.SystemProvider, candidates [][3]string) (string, st
 }
 
 // readRegMultiString reads a REG_MULTI_SZ (or comma/space-delimited REG_SZ) value.
+// Not yet called: no current collector reads a REG_MULTI_SZ value (e.g. a
+// multi-valued AppInit_DLLs or trusted-installer list); readRegDWORD and
+// readRegString (both used extensively) cover every value currently read.
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]string, string, error) {
 	src := regSource(root, subkey, name)
 	v, err := p.ReadValue(root, subkey, name)
@@ -237,6 +248,9 @@ func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]
 
 // winParentDirs returns ancestor directories of a cleaned Windows path from
 // immediate parent up to drive root (e.g. C:\Program Files\App, C:\Program Files, C:\).
+// Only called from evalPathNonAdminModify below, itself not yet called -- see that comment.
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func winParentDirs(winPath string) []string {
 	clean := winplat.CleanWinPath(winPath)
 	if clean == "" {
@@ -267,6 +281,17 @@ func winParentDirs(winPath string) []string {
 // evalPathNonAdminModify evaluates whether a standard non-administrative user
 // can modify a file/directory directly or replace it via a writable ancestor directory.
 // Returns (directWritable, ancestorWritable, ok).
+//
+// Not yet called: this is the per-resource building block the aggregate
+// win.svc.writable_binaries_count / win.fs.writable_path_dirs_count /
+// win.pers.writable_task_xml_count observations (catalog_windows_1.go) need
+// -- walk each real service/PATH-dir/scheduled-task, call this per entry, sum
+// the writable ones -- but that enumeration loop has not been written yet.
+// Those observations are currently never emitted by any collector, so their
+// controls safely evaluate to Unknown ("not collected"), never a false PASS
+// -- see docs/maintainer/windows-completion-ledger.md.
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func evalPathNonAdminModify(p winplat.SystemProvider, targetPath string, isDir bool) (bool, bool, bool) {
 	clean := winplat.CleanWinPath(targetPath)
 	if clean == "" {
@@ -302,6 +327,11 @@ func evalPathNonAdminModify(p winplat.SystemProvider, targetPath string, isDir b
 }
 
 // evalKeyNonAdminModify evaluates whether a standard non-admin user can modify a registry key.
+// Not yet called -- see evalPathNonAdminModify's comment; the same per-resource
+// enumeration gap applies to the registry-key-scoped aggregate counts
+// (win.fs.weak_registry_autorun_acls_count, win.fs.weak_registry_services_lsa_acls_count).
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func evalKeyNonAdminModify(p winplat.SystemProvider, root, subkey string) (bool, bool, error) {
 	rawSD, err := p.GetKeySD(root, subkey)
 	if err != nil {
@@ -320,6 +350,12 @@ func evalKeyNonAdminModify(p winplat.SystemProvider, root, subkey string) (bool,
 
 // parseWindowsFiletime converts an 8-byte little-endian Windows FILETIME
 // (100-nanosecond intervals since 1601-01-01 UTC) into time.Time.
+// Not yet called: win.boot.patch_age_days (the only timestamp-derived control
+// so far) reads a string-formatted date via parseFlexibleDate, not a raw
+// REG_BINARY FILETIME. Kept for a future control that reads one directly
+// (e.g. a certificate-store or service-start raw timestamp).
+//
+//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func parseWindowsFiletime(raw []byte) (time.Time, bool) {
 	if len(raw) < 8 {
 		return time.Time{}, false
@@ -328,6 +364,7 @@ func parseWindowsFiletime(raw []byte) (time.Time, bool) {
 	return filetimeUint64ToTime(ft)
 }
 
+//lint:ignore U1000 only caller is parseWindowsFiletime above, itself not yet called
 func filetimeUint64ToTime(ft uint64) (time.Time, bool) {
 	// Difference between 1601-01-01 and 1970-01-01 in 100ns ticks.
 	const epochDiff uint64 = 116444736000000000
@@ -379,6 +416,9 @@ func isSupportedWindowsBuild(build uint32, isServer bool) bool {
 	return build >= 19045
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func isLocalSystemAccount(account string) bool {
 	a := strings.ToLower(strings.TrimSpace(account))
 	return a == "localsystem" ||
@@ -388,6 +428,9 @@ func isLocalSystemAccount(account string) bool {
 		strings.EqualFold(a, winacl.LocalSystemSID)
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func isStandardWindowsBinaryDir(binPath string) bool {
 	if binPath == "" {
 		return false
@@ -404,11 +447,17 @@ func isStandardWindowsBinaryDir(binPath string) bool {
 	return false
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func isLoopbackAddr(addr string) bool {
 	a := strings.TrimSpace(addr)
 	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func expandWindowsEnv(p, systemRoot string) string {
 	if systemRoot == "" {
 		systemRoot = `C:\Windows`
@@ -430,6 +479,9 @@ func expandWindowsEnv(p, systemRoot string) string {
 	return winplat.CleanWinPath(s)
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func toDomainWinFile(hostID, kind string, entry winplat.FileEntry, ownerSID string) domain.File {
 	clean := winplat.CleanWinPath(entry.Path)
 	aclState := domain.Unknown
@@ -455,6 +507,9 @@ func toDomainWinFile(hostID, kind string, entry winplat.FileEntry, ownerSID stri
 	return f
 }
 
+// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
+//
+//lint:ignore U1000 prepared helper, not yet called
 func winDirBaseName(p string) string {
 	clean := winplat.CleanWinPath(p)
 	if idx := strings.LastIndex(clean, `\`); idx >= 0 && idx+1 < len(clean) {
