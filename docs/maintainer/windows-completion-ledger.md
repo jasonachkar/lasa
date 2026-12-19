@@ -2,8 +2,10 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `3df5013e8efdbd40b26369cf9c98c021eb830586` on
-`features/cross-platform-windows-macos` (19 December 2026).
+Status as of commit `e8cbe97` on `features/cross-platform-windows-macos`
+(19 December 2026). Supersedes the version written against `3df5013` earlier
+the same day, which said nothing had ever run on real Windows — that is no
+longer true; see "Real native-run history" below.
 
 This ledger exists because the cross-platform initiative's own definition of done
 (section 29 of the implementation brief) forbids claiming completion, native
@@ -23,14 +25,77 @@ required distinction. A higher tier is never implied by a lower one:
   binary links and runs, but any real Win32 call the code path depends on was
   never exercised, because this session's only available machine is
   `darwin/arm64`).
-- **Native-run** — tests executed on an actual Windows host or VM. **Not
-  reached for anything in this ledger.** No Windows machine or CI runner was
-  available in this session.
+- **Native-run** — tests executed on an actual Windows host or VM. **Reached**
+  for `go build`/`go vet`/`gofmt`/`go test`/`staticcheck`/`govulncheck` via
+  `.github/workflows/cross-platform.yml` on GitHub's hosted `windows-latest`
+  runner — the first time this repo's Windows code has executed on real
+  Windows, not a cross-compile. See "Real native-run history" below.
 - **Native oracle** — LASA's authorization decision compared against a real
-  `AccessCheck`/`AuthzAccessCheck` outcome on Windows. **Not reached.**
+  `AccessCheck`/`AuthzAccessCheck` outcome on Windows. `winacl_test.go`'s
+  838 lines are still pure synthetic-structure unit tests, **but**
+  `oracle_windows_test.go` (section 6's actual mandatory oracle test) already
+  exists and ran for real — see below. The gap is narrower than "not
+  reached": one real oracle test exists and found a real bug; it needs more
+  breadth (disposable registry keys, services, restricted tokens), not to be
+  written from scratch.
 
-Nothing in this ledger is tier Native-run or higher. Do not promote any Windows
-capability past Vet/Cross-run tier until it has actually run on Windows.
+## Real native-run history (this is the part that matters most)
+
+Three real runs on GitHub's hosted `windows-latest`, each finding something
+genuine, none of it fabricated or assumed clean:
+
+1. **`50526576549`** (commit `298c454`, the workflow's first run): `gofmt`
+   failed on nearly every file. Not a real formatting defect — `windows-latest`
+   checks out with CRLF by default and this repo had no `.gitattributes`, so
+   `gofmt` saw a checkout artifact, not the committed LF content (`go
+   build`/`go vet`/`go test` were unaffected). Fixed with `.gitattributes`
+   (`b1b03c0`).
+2. **`50527761837`** (commit `b1b03c0`): `go build`, `go vet`, `gofmt` all
+   passed. `go test` genuinely failed, for two different real reasons:
+   - `internal/graph`'s `TestBuildContextFullSecurityGraphAndAuthzHelpers`
+     **hung for the full 10-minute test timeout** inside
+     `graph.buildLinuxGraph` → `filepath.Dir`. Real bug: the ancestor-walk
+     loop stopped at the literal string `"/"`, which `filepath.Dir` never
+     produces on Windows (it normalizes to backslash) — an actual infinite
+     loop in production code reachable from any Windows scan with files, not
+     a test-only issue.
+   - `internal/authz/winacl`'s `TestWin32SecurityDescriptorOracle` — the real
+     native authorization oracle test section 6 requires — failed because
+     the real runner's own SDDL rendering of a real NTFS security descriptor
+     contained `"LA"` (Local Administrator, RID 500), which `ParseSDDL`
+     didn't recognize.
+   - Plus ~25 failures across 9 other packages (`application`, `assessment`,
+     `cli`, `config`, `remediation`, `storage`, `update`, `vuln`): pre-existing
+     Linux-oriented test files with no build tag, now actually reached by a
+     real non-Linux `go test ./...` for the first time ever.
+   All fixed in `e8cbe97` — see that commit message for the full accounting,
+   including the one deliberate coarseness (`internal/remediation/
+   coverage_security_test.go` tagged `linux`-only wholesale rather than
+   split, losing one portable sub-case from Windows/Darwin CI for now).
+3. **`50546102029`** (commit `e8cbe97`, run this session): confirmed the
+   graph.go fix — the same test that hung the full 10 minutes in run 2 now
+   finishes in under 2 seconds, no hang anywhere in the suite. `go build`/
+   `go vet`/`gofmt` passed again. `go test` dropped from ~25 failures across
+   9 packages to exactly 2 packages, 3 tests: `internal/assessment`'s
+   `TestResourceSpecificOutcomesNeverHideInsecurePeer`/
+   `TestResourceEvaluationNamespaceDistinctIDsUnknownACLAndTruncation`
+   (`false_pass_regression_test.go` — missed in `e8cbe97`'s sweep, a real
+   oversight) and `internal/graph`'s own `coverage_security_test.go`/
+   `trust_ext_test.go` (SELinux MAC enforcement, `/etc/sudoers` writability,
+   mount-namespace isolation — genuinely Linux-kernel-specific, just never
+   tagged before this session's CI existed to notice). Not yet confirmed by
+   a run: these three files were tagged `//go:build linux` locally
+   afterward (verified clean for gofmt/vet/staticcheck/`go test` across all
+   three `GOOS` locally) but the commit containing that fix had not been
+   pushed or run in CI as this line was written. Check `gh run list
+   --workflow=cross-platform.yml` for whether a run after this ledger's
+   stated commit exists before treating `go test` as Native-run-tier clean.
+
+`go build`/`go vet`/`gofmt` reached Native-run tier on real Windows in run 2
+and held in run 3. `go test` has not yet completed clean on a real Windows
+run — it is close (3 known tests, fix already written and locally verified,
+just not yet confirmed by an actual run) but not there. Do not write "clean"
+for `go test` until a specific run ID says so.
 
 ## What exists (Vet + Cross-run tier only)
 
@@ -76,23 +141,28 @@ Per section 29 ("not every unsupported capability is a defect... deliberate,
 documented operating system restrictions must remain visible"), these are
 recorded as open work, not defects to hide:
 
-1. **No Windows CI runner.** `.github/workflows/` has zero jobs on
-   `windows-latest` and no `GOOS=windows` test step. Everything above was
-   verified by cross-compiling on a `darwin/arm64` machine. Nothing has run on
-   real Windows.
+1. ~~No Windows CI runner.~~ **Done.** `.github/workflows/cross-platform.yml`
+   runs on `windows-latest` via `workflow_dispatch` and push to this branch —
+   see "Real native-run history" above for what it's already found. Not yet
+   on every PR to `main`; promoting it to a required check is a separate
+   decision once the engines are closer to qualified.
 2. **`internal/collector/windows` has no test file.** `go test` reports
    `[no test files]` for this package. `internal/collector/darwin` has 714
    lines of tests for a comparable surface; Windows has none.
-3. **No native authorization oracle.** `internal/authz/winacl/winacl_test.go`
-   (838 lines) tests pure Go logic against synthetic SID/ACE structures — it
-   never calls `AccessCheck`, `AuthzAccessCheck`, or any real Win32 API.
-   Section 6's mandatory requirement ("compare LASA decisions against actual
-   native access-check outcomes... using disposable files, directories,
-   registry keys") is unmet. This needs an actual Windows host.
-4. **No Windows trust-graph adapter.** `internal/graph` has `linux` and
-   `darwin` adapters only (see the macOS ledger — the darwin one shipped in
-   this session). Windows nodes/edges from the new collectors and catalog are
-   not yet wired into `internal/graph`.
+3. **Native authorization oracle exists but is narrow.**
+   `oracle_windows_test.go` is a real test against `GetFileSecurity` output on
+   a real NTFS file, and it already found and helped fix a real `ParseSDDL`
+   gap (see above). `winacl_test.go`'s other 838 lines are still pure
+   synthetic-structure unit tests. Section 6 asks for oracle coverage across
+   disposable files, directories, registry keys, restricted tokens,
+   deny-only SIDs and integrity-level restrictions — this covers one file
+   case. Breadth, not existence, is the remaining gap.
+4. **Windows trust-graph adapter exists but is narrower than Darwin's by
+   necessity, not oversight.** `internal/graph/windows.go` connects the host
+   to a boundary node when an aggregate count (`win.svc.writable_binaries_count`
+   etc.) is nonzero, because — see gap 9's note on `evalPathNonAdminModify` —
+   the per-resource observations a Darwin-style per-launchd-job edge would
+   need are not collected yet. Revisit once that collection exists.
 5. **Vulnerability database is empty.** `windows_msrc.go` implements the
    matching logic and comparator; it ships with no actual MSRC advisory data.
    An empty database must never produce a clean vulnerability assessment —
@@ -108,22 +178,42 @@ recorded as open work, not defects to hide:
    security descriptors, ACL/ACE structures, registry values, service
    configuration, scheduled-task metadata, PE metadata, firewall-rule
    representation, Windows path parsing, MSRC advisory data) exist.
-9. **Many catalog domains from the brief are not yet covered**, including:
-   Attack Surface Reduction / Controlled Folder Access detail, WinRM/RDP deep
-   configuration, scheduled-task persistence inventory, AppLocker/WDAC policy
-   detail, LAPS, Credential Guard/VBS runtime-state distinction (vs. policy-only),
-   WSL correlation, and the full workload-adapter list (IIS, SQL Server, Docker
-   Desktop, Hyper-V, etc.). 252 controls is a strong start against "several
-   hundred," not the ceiling the brief describes.
-10. **Performance has never been measured** on Windows (no benchmark, no
+9. **The writable-resource aggregate counts are evaluated but never
+   collected — correct helpers, no caller.** `internal/collector/windows/
+   common.go`'s `evalPathNonAdminModify`/`evalKeyNonAdminModify` are exactly
+   the per-resource writability checks `win.svc.writable_binaries_count` /
+   `win.fs.writable_path_dirs_count` / `win.pers.writable_task_xml_count`
+   need — correctly wrapping `winacl.NonAdminCanModify`/
+   `NonAdminCanModifyPath` — but nothing calls them: no collector walks real
+   services/PATH directories/scheduled tasks. Those controls safely evaluate
+   to `Unknown`, never a false `PASS` (confirmed by
+   `TestWindowsCatalogEvaluationMatrix`), but they are not collected. Writing
+   that enumeration loop is the single most concrete, well-scoped next piece
+   of Windows work — the building blocks already exist and are annotated
+   with exactly this explanation at each `//lint:ignore U1000` in
+   `common.go`.
+10. **Many catalog domains from the brief are not yet covered**, including:
+    Attack Surface Reduction / Controlled Folder Access detail, WinRM/RDP deep
+    configuration, scheduled-task persistence inventory, AppLocker/WDAC policy
+    detail, LAPS, Credential Guard/VBS runtime-state distinction (vs. policy-only),
+    WSL correlation, and the full workload-adapter list (IIS, SQL Server, Docker
+    Desktop, Hyper-V, etc.). 252 controls is a strong start against "several
+    hundred," not the ceiling the brief describes.
+11. **Performance has never been measured** on Windows (no benchmark, no
     environment record).
 
 ## Honest summary
 
-Real, substantive engine code exists and type-checks/cross-compiles/cross-runs
-cleanly for Windows: a genuine ACL/SID authorization model, native collectors,
-a 252-control catalog with rigorous false-PASS-resistant testing, FIM, and MSRC
-matching logic. None of it has executed on an actual Windows machine. Treat
-every item above as "implemented, unverified on the real OS" until a Windows
-CI runner or VM closes gaps 1 and 3 specifically — those are the two that
-block calling anything here "native-qualified."
+Real, substantive engine code exists for Windows: a genuine ACL/SID
+authorization model, native collectors, a 252-control catalog with rigorous
+false-PASS-resistant testing, FIM, and MSRC matching logic. It has also now
+actually run on real Windows hardware via GitHub's hosted `windows-latest`
+runner — three times, finding and fixing a real 10-minute production hang in
+the trust graph and a real gap in the SDDL parser along the way. That is
+the single biggest change from this ledger's first version. What's still
+open: the authorization oracle needs breadth beyond one file case (gap 3),
+the writable-resource controls have no collector behind them yet (gap 9),
+and a fourth run against the latest fixes hasn't completed as this is
+written (see "Real native-run history"). Do not call Windows support
+"native-qualified" until those close — everything else here is real
+progress, not completion.

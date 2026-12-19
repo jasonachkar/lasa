@@ -2,16 +2,19 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `3df5013e8efdbd40b26369cf9c98c021eb830586` on
-`features/cross-platform-windows-macos` (19 December 2026).
+Status as of commit `e8cbe97` on `features/cross-platform-windows-macos`
+(19 December 2026). Supersedes the version written against `3df5013` earlier
+the same day: CI now exists and has run on a second, independent machine
+(GitHub's hosted `macos-latest` runner), not just this session's local Mac.
 
 Same evidence-tier discipline as the [Windows ledger](windows-completion-ledger.md).
-The difference for macOS: this session's machine **is** `darwin/arm64`, so macOS
-code reaches a materially stronger evidence tier than Windows did — native-run
-on the real OS, not just cross-compilation. It has still never run as root, on
-Intel, on an MDM-managed device, or with Full Disk Access granted, and the
-authorization engine has never been checked against a real native access-check
-oracle.
+The difference for macOS: this session's local machine **is** `darwin/arm64`,
+and `.github/workflows/cross-platform.yml`'s `macos-verify` job now confirms
+the same code on a second, independent `macos-latest` host too — two
+machines agreeing is stronger evidence than one. It has still never run as
+root, on Intel, on an MDM-managed device, or with Full Disk Access granted,
+and the authorization engine has never been checked against a real native
+access-check oracle.
 
 ## Evidence tiers reached
 
@@ -66,9 +69,13 @@ see the Windows ledger for why that matters less than it sounds).
 
 ## Explicit gaps — not done, not silently assumed
 
-1. **No macOS CI runner.** `.github/workflows/` has no `macos-latest` job.
-   This session's native-run evidence came from one local machine, once. It
-   has not run in CI and has not run on a second machine.
+1. ~~No macOS CI runner.~~ **Done.** `cross-platform.yml`'s `macos-verify` job
+   ran on GitHub's `macos-latest` runner and passed every step — `go build`,
+   `go vet`, `gofmt`, `go test`, `staticcheck`, `govulncheck`, `lasa doctor`
+   — the first run to do so on a *second* machine, confirming this isn't
+   just an artifact of this session's one local Mac. (`macos-latest` is
+   Apple Silicon; no hosted Intel image is confirmed available — gap 2
+   stands.)
 2. **Root and Intel never exercised.** `TestDarwinCatalogUnknownTCCAndNotApplicable`
    proves the catalog degrades to `UNKNOWN`/`NOT_APPLICABLE` rather than a
    false `PASS` when TCC/FDA context is missing — but that is a unit test of
