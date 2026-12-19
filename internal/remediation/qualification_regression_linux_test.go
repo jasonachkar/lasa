@@ -362,3 +362,92 @@ func TestVerifyPlanRejectsEmptyActionsAndDigestCoversResourceID(t *testing.T) {
 		t.Fatal("TrustPublicKey must refuse silently un-revoking an already-revoked key")
 	}
 }
+
+func TestAuthorizedSuccessorRotationPreservesJournalVerification(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	k1, err := evidence.GenerateKeyPair("orig-key", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k2, err := evidence.GenerateKeyPair("succ-key", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := evidence.TrustStore{
+		Schema: "lasa.evidence-trust-store/v1",
+		Keys:   []evidence.PublicKeyRecord{k1.Record, k2.Record},
+	}
+
+	ev1 := ExecutionLifecycleEvent{
+		Schema: LifecycleEventSchemaV1, JournalID: "j-rot", ActionID: "a-1",
+		ExecutionID: "exec-1", AttemptID: "att-1", Sequence: 1,
+		PlanDigest: "pd-1", SnapshotDigest: "sd-1",
+		State: "pending", HostID: "h1", BootID: "b1", RecordedAt: now,
+		TargetResource: "/etc/systemd/system/app.service",
+	}
+	env1, err := evidence.SignPayload(k1, evidence.PayloadJournalEvent, ev1, "h1", now, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev1.EvidenceEnvelope = &env1
+	d1, err := LifecycleEventDigest(ev1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ev2 := ExecutionLifecycleEvent{
+		Schema: LifecycleEventSchemaV1, JournalID: "j-rot", ActionID: "a-1",
+		ExecutionID: "exec-1", AttemptID: "att-1", Sequence: 2,
+		PreviousEventDigest: d1,
+		PlanDigest:          "pd-1", SnapshotDigest: "sd-1",
+		State: "preconditions_verified", HostID: "h1", BootID: "b1", RecordedAt: now.Add(time.Second),
+		TargetResource: "/etc/systemd/system/app.service",
+	}
+	env2, err := evidence.SignPayload(k2, evidence.PayloadJournalEvent, ev2, "h1", now.Add(time.Second), 2, d1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev2.EvidenceEnvelope = &env2
+	d2, err := LifecycleEventDigest(ev2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	auth := SuccessorAuthorization{
+		Schema: SuccessorAuthSchemaV1, OriginalKeyID: k1.Record.KeyID, SuccessorKeyID: k2.Record.KeyID,
+		JournalID: "j-rot", HostID: "h1", BootID: "b1",
+		IssuedAt: now, ExpiresAt: now.Add(time.Hour),
+	}
+	authEnv, err := evidence.SignPayload(k1, evidence.PayloadSuccessorAuth, auth, "h1", now, 0, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth.EvidenceEnvelope = &authEnv
+
+	j := ExecutionJournal{
+		Schema: "lasa.remediation-journal/v1", JournalID: "j-rot",
+		PlanDigest: "pd-1", SnapshotEvidenceDigest: "sd-1",
+		HostID: "h1", BootID: "b1",
+		Events:                  []ExecutionLifecycleEvent{ev1, ev2},
+		SuccessorAuthorizations: []SuccessorAuthorization{auth},
+		LifecycleHeadSequence:   2,
+		LifecycleHeadDigest:     d2,
+	}
+	if err := ValidateLifecycleHistory(j, LifecycleValidationOptions{
+		RequireAuthenticated: true,
+		Trust:                ts,
+		ExpectedOuterKeyID:   k2.Record.KeyID,
+	}); err != nil {
+		t.Fatalf("expected authorized successor handoff to validate cleanly, got %v", err)
+	}
+
+	// Removing the explicit successor authorization MUST fail immediately.
+	j.SuccessorAuthorizations = nil
+	if err := ValidateLifecycleHistory(j, LifecycleValidationOptions{
+		RequireAuthenticated: true,
+		Trust:                ts,
+		ExpectedOuterKeyID:   k2.Record.KeyID,
+	}); err == nil || !strings.Contains(err.Error(), "signer discontinuity") {
+		t.Fatalf("expected signer discontinuity without successor grant, got %v", err)
+	}
+}

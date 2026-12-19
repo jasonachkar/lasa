@@ -884,8 +884,19 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			if opts.LocalHost != nil {
 				scope = *opts.LocalHost
 			}
-			if err := ValidateSuccessorAuthorization(opts.SuccessorAuthorizationPath, priorKeyID, kp.Record.KeyID, journal, scope, ts); err != nil {
-				return ExecutionRecord{}, fmt.Errorf("successor authorization rejected: %w", err)
+			authRec, aerr := loadAndValidateSuccessorAuthorization(opts.SuccessorAuthorizationPath, priorKeyID, kp.Record.KeyID, journal, scope, ts)
+			if aerr != nil {
+				return ExecutionRecord{}, fmt.Errorf("successor authorization rejected: %w", aerr)
+			}
+			dup := false
+			for _, existing := range journal.SuccessorAuthorizations {
+				if existing.OriginalKeyID == authRec.OriginalKeyID && existing.SuccessorKeyID == authRec.SuccessorKeyID {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				journal.SuccessorAuthorizations = append(journal.SuccessorAuthorizations, authRec)
 			}
 		}
 		rollbackKP = kp

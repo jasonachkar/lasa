@@ -318,7 +318,7 @@ func ValidateLifecycleHistory(j ExecutionJournal, opts LifecycleValidationOption
 	}
 
 	if opts.RequireAuthenticated {
-		if err := AuthenticateLifecycleEvents(j.Events, opts.Trust); err != nil {
+		if err := authenticateLifecycleEventsWithSuccessors(j, opts.Trust); err != nil {
 			return err
 		}
 		if opts.ExpectedOuterKeyID != "" && len(j.Events) > 0 {
@@ -417,10 +417,14 @@ func isTerminalLifecycleState(state string) bool {
 }
 
 // AuthenticateLifecycleEvents verifies each signed lifecycle event, enforcing
-// host_id binding and single-signer continuity across the lifecycle chain.
+// host_id binding and strict single-signer continuity across the lifecycle chain.
 func AuthenticateLifecycleEvents(events []ExecutionLifecycleEvent, trust evidence.TrustStore) error {
+	return authenticateLifecycleEventsWithSuccessors(ExecutionJournal{Events: events}, trust)
+}
+
+func authenticateLifecycleEventsWithSuccessors(j ExecutionJournal, trust evidence.TrustStore) error {
 	expectedKeyID := ""
-	for i, ev := range events {
+	for i, ev := range j.Events {
 		if ev.EvidenceEnvelope == nil {
 			return fmt.Errorf("lifecycle event[%d] missing evidence envelope", i)
 		}
@@ -435,7 +439,10 @@ func AuthenticateLifecycleEvents(events []ExecutionLifecycleEvent, trust evidenc
 		if expectedKeyID == "" {
 			expectedKeyID = env.KeyID
 		} else if env.KeyID != expectedKeyID {
-			return fmt.Errorf("lifecycle event[%d] signer discontinuity: expected key %q, got %q", i, expectedKeyID, env.KeyID)
+			if !hasValidSuccessorGrant(j, expectedKeyID, env.KeyID, trust, ev.RecordedAt) {
+				return fmt.Errorf("lifecycle event[%d] signer discontinuity: expected key %q, got %q", i, expectedKeyID, env.KeyID)
+			}
+			expectedKeyID = env.KeyID
 		}
 		var signed ExecutionLifecycleEvent
 		if err := StrictDecodeJSON(env.Payload, &signed); err != nil {
@@ -457,6 +464,19 @@ func AuthenticateLifecycleEvents(events []ExecutionLifecycleEvent, trust evidenc
 		}
 	}
 	return nil
+}
+
+func hasValidSuccessorGrant(j ExecutionJournal, originalKeyID, successorKeyID string, trust evidence.TrustStore, at time.Time) bool {
+	if len(j.SuccessorAuthorizations) == 0 {
+		return false
+	}
+	scope := HostBinding{HostID: j.HostID, BootID: j.BootID}
+	for _, auth := range j.SuccessorAuthorizations {
+		if err := validateSuccessorAuthorizationRecord(auth, originalKeyID, successorKeyID, j, scope, trust, at); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // appendSignedLifecycleEvent appends exactly one actual transition.
@@ -635,18 +655,30 @@ type SuccessorAuthorization struct {
 // ValidateSuccessorAuthorization loads and validates an explicit successor grant.
 // General trust-store membership alone is never sufficient.
 func ValidateSuccessorAuthorization(path, originalKeyID, successorKeyID string, j ExecutionJournal, scope HostBinding, trust evidence.TrustStore) error {
+	_, err := loadAndValidateSuccessorAuthorization(path, originalKeyID, successorKeyID, j, scope, trust)
+	return err
+}
+
+func loadAndValidateSuccessorAuthorization(path, originalKeyID, successorKeyID string, j ExecutionJournal, scope HostBinding, trust evidence.TrustStore) (SuccessorAuthorization, error) {
 	path = strings.TrimSpace(path)
 	if path == "" {
-		return fmt.Errorf("successor authorization path is empty")
+		return SuccessorAuthorization{}, fmt.Errorf("successor authorization path is empty")
 	}
 	raw, err := ReadBoundedFile(path, 1<<20)
 	if err != nil {
-		return fmt.Errorf("read successor authorization: %w", err)
+		return SuccessorAuthorization{}, fmt.Errorf("read successor authorization: %w", err)
 	}
 	var auth SuccessorAuthorization
 	if err := StrictDecodeJSON(raw, &auth); err != nil {
-		return fmt.Errorf("decode successor authorization: %w", err)
+		return SuccessorAuthorization{}, fmt.Errorf("decode successor authorization: %w", err)
 	}
+	if err := validateSuccessorAuthorizationRecord(auth, originalKeyID, successorKeyID, j, scope, trust, time.Now().UTC()); err != nil {
+		return SuccessorAuthorization{}, err
+	}
+	return auth, nil
+}
+
+func validateSuccessorAuthorizationRecord(auth SuccessorAuthorization, originalKeyID, successorKeyID string, j ExecutionJournal, scope HostBinding, trust evidence.TrustStore, checkAt time.Time) error {
 	if auth.Schema != SuccessorAuthSchemaV1 {
 		return fmt.Errorf("unsupported successor authorization schema %q", auth.Schema)
 	}
@@ -689,14 +721,16 @@ func ValidateSuccessorAuthorization(path, originalKeyID, successorKeyID string, 
 			return fmt.Errorf("successor authorization attempt_id %q does not match journal", auth.AttemptID)
 		}
 	}
-	now := time.Now().UTC()
-	if auth.IssuedAt.IsZero() || auth.IssuedAt.After(now.Add(MaxClockSkew)) {
+	if checkAt.IsZero() {
+		checkAt = time.Now().UTC()
+	}
+	if auth.IssuedAt.IsZero() || auth.IssuedAt.After(checkAt.Add(MaxClockSkew)) {
 		return fmt.Errorf("successor authorization issued_at missing or unreasonably in the future")
 	}
 	if auth.ExpiresAt.IsZero() || !auth.ExpiresAt.After(auth.IssuedAt) {
 		return fmt.Errorf("successor authorization requires valid non-zero expires_at after issued_at")
 	}
-	if now.After(auth.ExpiresAt.UTC()) {
+	if checkAt.After(auth.ExpiresAt.UTC()) {
 		return fmt.Errorf("successor authorization expired at %s", auth.ExpiresAt.UTC().Format(time.RFC3339))
 	}
 	if auth.EvidenceEnvelope == nil {
