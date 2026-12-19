@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package packages implements read-only native package inventory and repository
 // trust assessment across APT/dpkg, RPM/DNF/Zypper, Pacman, and Alpine APK.
 package packages

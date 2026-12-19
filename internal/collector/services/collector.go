@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package services audits systemd service hardening, drop-in overrides,
 // OpenRC init scripts, and scheduled/startup persistence surfaces (cron,
 // timers, ld.so.preload, udev, profile.d, rc.local) in read-only mode.

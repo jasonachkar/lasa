@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package credentials implements privacy-preserving credential-exposure posture
 // checks using file ownership and permission metadata ONLY.
 //

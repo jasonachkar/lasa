@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package logging audits Linux auditing (auditd), systemd-journald persistence,
 // syslog daemons, logrotate, /var/log permissions, and time synchronization.
 package logging

@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package workloads provides bounded, non-executing, read-only security
 // configuration adapters across major Linux server workloads:
 //   - Web servers (Nginx, Apache, Caddy)

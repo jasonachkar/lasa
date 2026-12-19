@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package linux provides bounded, symlink-rejecting Linux metadata access.
 package linux
 

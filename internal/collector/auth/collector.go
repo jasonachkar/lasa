@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package auth inspects Linux account, identity, PAM, and password-policy
 // metadata. It never stores or exports password hashes, plaintext credentials,
 // or authentication secrets.

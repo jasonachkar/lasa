@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package filesystem reads bounded metadata, never application file contents.
 package filesystem
 

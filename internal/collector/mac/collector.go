@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package mac audits Mandatory Access Control (AppArmor and SELinux) state
 // and checks whether network-listening processes are running unconfined.
 package mac

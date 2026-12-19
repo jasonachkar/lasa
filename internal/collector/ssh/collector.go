@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package ssh inspects OpenSSH server installation, effective configuration
 // (including bounded Include files and first-match-wins precedence), and key/config
 // file permissions. It never reads private host key contents or modifies SSH.

@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package rpmdb provides a strictly read-only, zero-CGo, zero-subprocess
 // parser for native RPM SQLite databases (rpmdb.sqlite) and RPM v3 header blobs.
 package rpmdb

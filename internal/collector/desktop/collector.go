@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package desktop assesses Linux workstation and desktop security posture:
 // display manager auto-login (GDM3, LightDM, SDDM) and exposed desktop daemons
 // (CUPS, Avahi, Bluetooth).
