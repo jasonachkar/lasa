@@ -418,6 +418,10 @@ func invalidFileIdentity(f domain.File) bool {
 // fileMetadataConsistent returns true ONLY when obs.Value is non-empty,
 // well-formed, free of duplicate or unexpected keys, contains all five
 // essential metadata fields (mode, uid, gid, inode, device), and matches f.
+// Only called from container_eval_test.go, which //go:build linux excludes
+// on other platforms (this logic is exercised there, not production-dead).
+//
+//lint:ignore U1000 only called from the Linux-only container_eval_test.go
 func fileMetadataConsistent(obs domain.Observation, f domain.File) bool {
 	valid, _, _ := validateFileMetadataObservation(obs, f)
 	return valid

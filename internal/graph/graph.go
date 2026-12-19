@@ -588,13 +588,25 @@ func buildLinuxGraph(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 			}
 		}
 		allAncestorsKnown := !ancACLUnknown
-		for cur := filepath.Dir(clean); allAncestorsKnown && cur != "/" && cur != "."; cur = filepath.Dir(cur) {
+		// Walk up to the root, stopping at the fixed point filepath.Dir reaches
+		// there (itself) rather than comparing against the literal "/": on
+		// Windows, filepath.Dir normalizes to backslash, so cur never equals
+		// "/" and this loop ran forever -- a real 10-minute CI hang caught by
+		// the first actual windows-latest run, not a cross-compile artifact.
+		// filepath.Dir("/") == "/" on POSIX already, so this is a no-op change
+		// for Linux/Darwin.
+		for cur := filepath.Dir(clean); allAncestorsKnown && cur != "."; {
 			if _, ok := fileMetas[nsPathKey(f.MountNamespace, cur)]; !ok {
 				if _, ok2 := fileMetas[nsPathKey("", cur)]; !ok2 {
 					allAncestorsKnown = false
 					break
 				}
 			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
 		}
 		_ = ancKeys
 		writableParent := len(writableAncs) > 0

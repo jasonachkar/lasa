@@ -31,6 +31,10 @@ func validBaseName(base string) error {
 // ownerAllowed reports whether a Unix directory owner is trusted for private
 // output: the scanner user, root, or, for a root scan started through sudo,
 // the invoking user.
+// Called from storage.go (linux) and storage_darwin.go; storage_windows.go
+// uses Windows SIDs, not POSIX UID/GID, so it never calls this on Windows.
+//
+//lint:ignore U1000 called from storage.go/storage_darwin.go, not storage_windows.go
 func ownerAllowed(owner uint32, euid int, sudoUID string) bool {
 	if int64(owner) == int64(euid) || owner == 0 {
 		return true

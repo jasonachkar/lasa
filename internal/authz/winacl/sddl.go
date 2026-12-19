@@ -507,12 +507,32 @@ func parseSDDLMandatoryRights(raw string) (uint32, error) {
 	return mask, nil
 }
 
+// sddlRelativeSIDAliases are SDDL short codes for well-known accounts whose
+// numeric SID is relative to the local machine (RID 500/501 under the
+// machine's own S-1-5-21-<a>-<b>-<c> domain identifier), unlike every entry
+// in sddlSIDAliases above, which is a fixed, universal SID. We cannot resolve
+// the real machine identifier from string parsing alone, so these map to a
+// clearly sentinel placeholder (an all-zero sub-authority triplet no real
+// Windows machine ever has) that keeps parsing honest: a real native oracle
+// run (internal/authz/winacl/oracle_windows_test.go) surfaced "LA" in a real
+// DACL ACE on GitHub's windows-latest runner and ParseSDDL failed outright
+// with "unrecognized SID". Any caller comparing this placeholder against a
+// genuinely resolved SID will correctly fail to match -- the safe failure
+// direction -- rather than this silently claiming a concrete identity.
+var sddlRelativeSIDAliases = map[string]uint32{
+	"LA": 500, // Local Administrator account (not the Administrators group, "BA")
+	"LG": 501, // Local Guest account (not the Guests group, "BG")
+}
+
 func parseSDDLSID(tok string) (string, error) {
 	if tok == "" {
 		return "", errors.New("empty SID")
 	}
 	if sid, ok := sddlSIDAliases[tok]; ok {
 		return sid, nil
+	}
+	if rid, ok := sddlRelativeSIDAliases[tok]; ok {
+		return fmt.Sprintf("S-1-5-21-0-0-0-%d", rid), nil
 	}
 	if err := validateSIDString(tok); err != nil {
 		return "", err
