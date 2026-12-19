@@ -27,17 +27,6 @@ type Options struct {
 // BaselineAssessment verdict, and optionally synthesizes findings for
 // critical/high control failures and matched critical/high package CVEs.
 func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, domain.BaselineAssessment, []domain.Finding) {
-	reqBaseline := opts.Baseline
-	if opts.Policy != nil && opts.Policy.Extends != "" && (reqBaseline == "" || reqBaseline == "auto") {
-		reqBaseline = opts.Policy.Extends
-	}
-	baseline, autoDetected := ResolveBaseline(reqBaseline, snap.Platform)
-	effectiveName := baseline
-	if opts.Policy != nil && strings.TrimSpace(opts.Policy.Name) != "" {
-		effectiveName = strings.TrimSpace(opts.Policy.Name)
-		autoDetected = false
-	}
-
 	// Build host observation lookup and known observation ID set.
 	// Conflicting Observed values for the same subject+key (or host-level key)
 	// degrade to Unknown so contradictory evidence can never silently produce PASS.
@@ -76,6 +65,17 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 	}
 
+	reqBaseline := opts.Baseline
+	if opts.Policy != nil && opts.Policy.Extends != "" && (reqBaseline == "" || reqBaseline == "auto") {
+		reqBaseline = opts.Policy.Extends
+	}
+	baseline, autoDetected := ResolveBaseline(reqBaseline, effectivePlatformForBaseline(snap, obs))
+	effectiveName := baseline
+	if opts.Policy != nil && strings.TrimSpace(opts.Policy.Name) != "" {
+		effectiveName = strings.TrimSpace(opts.Policy.Name)
+		autoDetected = false
+	}
+
 	reqOverride := map[string]bool{}
 	optOverride := map[string]bool{}
 	exclOverride := map[string]string{}
@@ -111,7 +111,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		Baseline: baseline,
 	}
 
-	specs := Catalog()
+	specs := CatalogForOS(snap.Host.OS)
 	results := make([]domain.ControlResult, 0, len(specs))
 	var findings []domain.Finding
 
@@ -246,6 +246,59 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	return results, assessment, findings
 }
 
+// effectivePlatformForBaseline enriches snap.Platform with host OS, arch, and
+// role observations on Windows and macOS snapshots without mutating snap.
+// Linux snapshots pass snap.Platform through unchanged.
+func effectivePlatformForBaseline(snap *domain.Snapshot, obs map[string]domain.Observation) *domain.PlatformInfo {
+	if snap == nil {
+		return nil
+	}
+	hostOS := strings.ToLower(strings.TrimSpace(snap.Host.OS))
+	if hostOS == "" || hostOS == "linux" {
+		return snap.Platform
+	}
+	var cp domain.PlatformInfo
+	if snap.Platform != nil {
+		cp = *snap.Platform
+	}
+	if cp.DistroFamily == "" {
+		cp.DistroFamily = hostOS
+	}
+	if cp.Arch == "" {
+		cp.Arch = snap.Host.Architecture
+	}
+	switch hostOS {
+	case "windows":
+		if cp.DistroID == "" {
+			if strings.TrimSpace(snap.Host.Distribution) != "" {
+				cp.DistroID = snap.Host.Distribution
+			} else {
+				cp.DistroID = "windows"
+			}
+		}
+		isServer := strings.Contains(strings.ToLower(snap.Host.Distribution), "server")
+		if o, ok := obs["win.platform.is_server"]; ok && o.State == domain.Observed && strings.EqualFold(strings.TrimSpace(o.Value), "true") {
+			isServer = true
+		}
+		if o, ok := obs["win.wkl.ad.is_dc"]; ok && o.State == domain.Observed && strings.EqualFold(strings.TrimSpace(o.Value), "true") {
+			isServer = true
+		}
+		if isServer && !strings.Contains(strings.ToLower(cp.DistroID), "server") {
+			cp.DistroID = "windows-server"
+		}
+	case "darwin":
+		if cp.DistroID == "" {
+			cp.DistroID = "macos"
+		}
+		if cp.Arch == "" {
+			if o, ok := obs["macos.platform.arch"]; ok && o.State == domain.Observed {
+				cp.Arch = strings.TrimSpace(o.Value)
+			}
+		}
+	}
+	return &cp
+}
+
 type canonicalPolicyControl struct {
 	ID                string `json:"id"`
 	Version           string `json:"version"`
@@ -273,7 +326,15 @@ type canonicalPolicyDoc struct {
 // but different effective policy rules produce distinct fingerprints.
 func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile, specs []ControlSpec, evalTime time.Time) string {
 	if len(specs) == 0 {
-		specs = Catalog()
+		bl := strings.ToLower(strings.TrimSpace(baseline))
+		switch {
+		case strings.HasPrefix(bl, "windows-"):
+			specs = CatalogForOS("windows")
+		case strings.HasPrefix(bl, "macos-"):
+			specs = CatalogForOS("darwin")
+		default:
+			specs = CatalogForOS("linux")
+		}
 	}
 	if evalTime.IsZero() {
 		evalTime = time.Now().UTC()

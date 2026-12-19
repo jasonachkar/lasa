@@ -2545,9 +2545,32 @@ func baseCatalog() []ControlSpec {
 	}
 }
 
+// Catalog returns LASA's full, deterministically ordered library of original,
+// evidence-backed security controls across all supported operating systems:
+// Linux (252) + Windows (252) + macOS (252) = 756 controls.
 func Catalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
 	out = append(out, linuxV2Catalog()...)
+	out = append(out, WindowsCatalog()...)
+	out = append(out, DarwinCatalog()...)
+	return out
+}
+
+// CatalogForOS returns all controls from Catalog() that apply to hostOS.
+// An empty hostOS defaults to "linux" to preserve backward compatibility with
+// legacy Linux snapshots that omitted Host.OS.
+func CatalogForOS(hostOS string) []ControlSpec {
+	norm := strings.ToLower(strings.TrimSpace(hostOS))
+	if norm == "" {
+		norm = "linux"
+	}
+	all := Catalog()
+	out := make([]ControlSpec, 0, 256)
+	for _, spec := range all {
+		if ok, _ := spec.AppliesToOS(norm); ok {
+			out = append(out, spec)
+		}
+	}
 	return out
 }
