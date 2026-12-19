@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"context"
 	"path"
 	"sort"
 	"strconv"
@@ -25,10 +26,14 @@ const (
 	darwinCodeIntegrityNodeID = "darwin-boundary:code-integrity"
 )
 
-// BuildDarwin constructs the base trust graph via Build and enriches it with
-// Darwin-native trust relationships, re-exporting s.Graph deterministically.
+// BuildDarwin constructs the base trust graph (via the shared buildLinuxGraph
+// foundation -- not Build/BuildContext, which dispatches to BuildDarwin for a
+// darwin snapshot and would recurse) and enriches it with Darwin-native trust
+// relationships, re-exporting s.Graph deterministically. Reachable from a real
+// scan via BuildContext's dispatch as of the OS-aware dispatcher in graph.go;
+// previously only this package's own tests ever called it.
 func BuildDarwin(s *domain.Snapshot) (*Index, error) {
-	g, err := Build(s)
+	g, err := buildLinuxGraph(context.Background(), s)
 	if err != nil {
 		return nil, err
 	}
