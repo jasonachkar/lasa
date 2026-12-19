@@ -1,4 +1,4 @@
-//go:build !linux
+//go:build !linux && !darwin && !windows
 
 package cli
 
@@ -23,7 +23,7 @@ func monitorCommand() *cobra.Command {
 		Short: "Bounded opt-in file integrity monitoring",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			return failure("HOST_UNSUPPORTED", "watch", runtime.GOOS, fmt.Errorf("native bounded FIM backend for %s is pending OS monitor wiring", runtime.GOOS))
+			return failure("HOST_UNSUPPORTED", "watch", runtime.GOOS, fmt.Errorf("native bounded FIM backend is not supported on %s", runtime.GOOS))
 		},
 	}
 	fimCmd.Flags().StringSliceVar(&paths, "paths", nil, "comma-separated directories or files to monitor")
