@@ -2,10 +2,14 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `e8cbe97` on `features/cross-platform-windows-macos`
+Status as of commit `ce9b427` on `features/cross-platform-windows-macos`
 (19 December 2026). Supersedes the version written against `3df5013` earlier
 the same day: CI now exists and has run on a second, independent machine
-(GitHub's hosted `macos-latest` runner), not just this session's local Mac.
+(GitHub's hosted `macos-latest` runner, runs `50527761837`, `50546102029`,
+and `50546560825`, all three with every `macos-verify` step passing), not
+just this session's local Mac. The same `50546560825` run is also the first
+run in this session where the paired `windows-verify` job passed every step
+too — see the [Windows ledger](windows-completion-ledger.md).
 
 Same evidence-tier discipline as the [Windows ledger](windows-completion-ledger.md).
 The difference for macOS: this session's local machine **is** `darwin/arm64`,
@@ -72,10 +76,10 @@ see the Windows ledger for why that matters less than it sounds).
 1. ~~No macOS CI runner.~~ **Done.** `cross-platform.yml`'s `macos-verify` job
    ran on GitHub's `macos-latest` runner and passed every step — `go build`,
    `go vet`, `gofmt`, `go test`, `staticcheck`, `govulncheck`, `lasa doctor`
-   — the first run to do so on a *second* machine, confirming this isn't
-   just an artifact of this session's one local Mac. (`macos-latest` is
-   Apple Silicon; no hosted Intel image is confirmed available — gap 2
-   stands.)
+   — across three independent runs (`50527761837`, `50546102029`,
+   `50546560825`), confirming this isn't just an artifact of this session's
+   one local Mac. (`macos-latest` is Apple Silicon; no hosted Intel image is
+   confirmed available — gap 2 stands.)
 2. **Root and Intel never exercised.** `TestDarwinCatalogUnknownTCCAndNotApplicable`
    proves the catalog degrades to `UNKNOWN`/`NOT_APPLICABLE` rather than a
    false `PASS` when TCC/FDA context is missing — but that is a unit test of
@@ -111,10 +115,12 @@ see the Windows ledger for why that matters less than it sounds).
 
 ## Honest summary
 
-This is the stronger of the two new platforms in this session specifically
-because the available machine is a Mac: everything above genuinely ran, for
-real, on real macOS, unprivileged, on Apple Silicon. That is still a narrow
-slice of the matrix in section 22 (one architecture, one privilege level, no
-FDA, no MDM, no CI). Do not describe macOS support as "qualified" — only as
-"natively verified under one specific, narrow configuration" — until the
-gaps above close.
+This is the stronger of the two new platforms specifically because the
+available local machine is a Mac, and that strength is no longer resting on
+one machine's word: `cross-platform.yml`'s `macos-verify` job confirmed the
+same build/vet/gofmt/test/staticcheck/govulncheck/`lasa doctor` sequence on
+GitHub's independent `macos-latest` runner, twice, both green. That is still
+a narrow slice of the matrix in section 22 — one architecture, one privilege
+level, no FDA, no MDM. Do not describe macOS support as "qualified" — only
+as "natively verified on two independent unprivileged Apple Silicon
+machines" — until the remaining gaps close.

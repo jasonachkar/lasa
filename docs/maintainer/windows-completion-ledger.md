@@ -2,10 +2,12 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `e8cbe97` on `features/cross-platform-windows-macos`
-(19 December 2026). Supersedes the version written against `3df5013` earlier
-the same day, which said nothing had ever run on real Windows — that is no
-longer true; see "Real native-run history" below.
+Status as of commit `ce9b427` on `features/cross-platform-windows-macos`
+(19 December 2026), confirmed by run `50546560825`: every step of
+`windows-verify` passed, including `go test`, for the first time this
+session. Supersedes the version written against `3df5013` earlier the same
+day, which said nothing had ever run on real Windows — that is no longer
+true; see "Real native-run history" below.
 
 This ledger exists because the cross-platform initiative's own definition of done
 (section 29 of the implementation brief) forbids claiming completion, native
@@ -41,7 +43,7 @@ required distinction. A higher tier is never implied by a lower one:
 
 ## Real native-run history (this is the part that matters most)
 
-Three real runs on GitHub's hosted `windows-latest`, each finding something
+Four real runs on GitHub's hosted `windows-latest`, each finding something
 genuine, none of it fabricated or assumed clean:
 
 1. **`50526576549`** (commit `298c454`, the workflow's first run): `gofmt`
@@ -83,31 +85,32 @@ genuine, none of it fabricated or assumed clean:
    oversight) and `internal/graph`'s own `coverage_security_test.go`/
    `trust_ext_test.go` (SELinux MAC enforcement, `/etc/sudoers` writability,
    mount-namespace isolation — genuinely Linux-kernel-specific, just never
-   tagged before this session's CI existed to notice). Not yet confirmed by
-   a run: these three files were tagged `//go:build linux` locally
-   afterward (verified clean for gofmt/vet/staticcheck/`go test` across all
-   three `GOOS` locally) but the commit containing that fix had not been
-   pushed or run in CI as this line was written. Check `gh run list
-   --workflow=cross-platform.yml` for whether a run after this ledger's
-   stated commit exists before treating `go test` as Native-run-tier clean.
+   tagged before this session's CI existed to notice). These three files
+   were tagged `//go:build linux` in commit `ce9b427`, pushed, and run —
+   see run 4.
+4. **`50546560825`** (commit `ce9b427`): **every step of `windows-verify`
+   passed** — `go build`, `go vet`, `gofmt`, `go test`, `staticcheck`,
+   `govulncheck`, and `lasa doctor` on the real host, confirmed step-by-step
+   via `gh run view --job`. This is the first time this repo's full
+   verification sequence has completed clean on real Windows. The
+   `macos-verify` job in the same run also passed every step.
 
 `go build`/`go vet`/`gofmt` reached Native-run tier on real Windows in run 2
-and held in run 3. `go test` has not yet completed clean on a real Windows
-run — it is close (3 known tests, fix already written and locally verified,
-just not yet confirmed by an actual run) but not there. Do not write "clean"
-for `go test` until a specific run ID says so.
+and held since. `go test` reached Native-run tier clean for the first time
+in run 4 (`50546560825`) — write "clean" for `go test` on Windows citing
+that run ID, not before.
 
-## What exists (Vet + Cross-run tier only)
+## What exists
 
 | Area | Commit | What | Tier |
 |---|---|---|---|
 | Platform primitives | `2ae2324` | `internal/platform/windows`: registry key/value reader, security-descriptor-aware file metadata reader | Vet |
-| Authorization | `a9d1034` | `internal/authz/winacl`: SID, DACL (explicit/inherited ACEs, allow/deny ordering, generic-rights mapping, null-vs-empty DACL), integrity levels, token privileges, typed allow/deny/conditional/unknown effective-access outcomes for files/registry/services | Vet, Cross-run (pure synthetic-structure unit tests — see gap below) |
-| Collectors | `78816a7` | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers | Vet (no test file exists — see gap below) |
-| Control catalog | `f965538` | `internal/assessment/catalog_windows_1.go` + `catalog_windows_2.go`: **252** `LASA-WIN-*` controls across ACCT, AUDIT, AUTH, BOOT, DEF, DSK, EXEC, FS, FW, INT, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL | Vet, Cross-run |
-| FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_windows.go`: `ReadDirectoryChangesW`-based bounded file-integrity monitor, `cli/fim_windows.go` wiring | Vet, Cross-run (compiles and unit-tests under cross-compilation; the actual `ReadDirectoryChangesW` watch loop has never executed) |
-| Vulnerability intelligence | `3df5013` | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware | Vet, Cross-run |
-| Build hygiene | `4c4cbe1` | Fixed ~15 pre-existing Linux collector packages that broke `go vet ./...`/`go build ./...` for any non-Linux `GOOS` (missing `//go:build linux`); unrelated to new Windows code but was blocking any honest cross-platform verification | Vet |
+| Authorization | `a9d1034`, `e8cbe97` | `internal/authz/winacl`: SID, DACL (explicit/inherited ACEs, allow/deny ordering, generic-rights mapping, null-vs-empty DACL), integrity levels, token privileges, typed allow/deny/conditional/unknown effective-access outcomes for files/registry/services | **Native-run + one real oracle case** (run `50527761837`/`50546102029`: `TestWin32SecurityDescriptorOracle` ran against a real NTFS security descriptor, found the `"LA"` gap, confirmed fixed; the other 837 lines of `winacl_test.go` are still Cross-run only — pure synthetic structures) |
+| Collectors | `78816a7` | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers | Native-run build/vet (no test file exists — see gap below, unchanged) |
+| Control catalog | `f965538` | `internal/assessment/catalog_windows_1.go` + `catalog_windows_2.go`: **252** `LASA-WIN-*` controls across ACCT, AUDIT, AUTH, BOOT, DEF, DSK, EXEC, FS, FW, INT, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL | **Native-run** (this package's `go test` passed clean in run `50546560825`, the first run to include the `ce9b427` fix) |
+| FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_windows.go`: `ReadDirectoryChangesW`-based bounded file-integrity monitor, `cli/fim_windows.go` wiring | Native-run build/vet (`go test` reports `[no test files]` for this package on every real run so far — the actual `ReadDirectoryChangesW` watch loop has still never executed) |
+| Vulnerability intelligence | `3df5013` | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware | **Native-run** (`go test ./internal/vuln/...` passed on real `windows-latest` in run `50546102029` and again in `50546560825`) |
+| Build hygiene | `4c4cbe1`, `e8cbe97`, `ce9b427` | ~21 pre-existing Linux-oriented packages/test files that broke `go vet`/`go build`/`go test` for any non-Linux `GOOS`; unrelated to new Windows code but was blocking any honest cross-platform verification, including this table's own claims | **Native-run** (`go test ./...` passed clean, no remaining failures, in run `50546560825`) |
 
 Control count verified with:
 ```
@@ -208,12 +211,15 @@ Real, substantive engine code exists for Windows: a genuine ACL/SID
 authorization model, native collectors, a 252-control catalog with rigorous
 false-PASS-resistant testing, FIM, and MSRC matching logic. It has also now
 actually run on real Windows hardware via GitHub's hosted `windows-latest`
-runner — three times, finding and fixing a real 10-minute production hang in
-the trust graph and a real gap in the SDDL parser along the way. That is
-the single biggest change from this ledger's first version. What's still
-open: the authorization oracle needs breadth beyond one file case (gap 3),
-the writable-resource controls have no collector behind them yet (gap 9),
-and a fourth run against the latest fixes hasn't completed as this is
-written (see "Real native-run history"). Do not call Windows support
-"native-qualified" until those close — everything else here is real
-progress, not completion.
+runner — four times, finding and fixing a real 10-minute production hang in
+the trust graph and a real gap in the SDDL parser along the way, and on the
+fourth run (`50546560825`) every step passed clean: `go build`, `go vet`,
+`gofmt`, `go test`, `staticcheck`, `govulncheck`, and a real `lasa doctor`
+run on the host. That is the single biggest change from this ledger's first
+version — the full verification sequence this ledger tracks is now clean on
+real Windows, not just partially. What's still open: the authorization
+oracle needs breadth beyond one file case (gap 3), the writable-resource
+controls have no collector behind them yet (gap 9), and `internal/collector/
+windows` and the FIM watch loop still have no tests to run at all (gaps 2
+and the FIM row above). "Clean CI" is not the same thing as "qualified" —
+do not call Windows support "native-qualified" until those close.
