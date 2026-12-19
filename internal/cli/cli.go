@@ -293,7 +293,7 @@ func prepare(c *config.Config, path string) (application.Engine, error) {
 	if e != nil {
 		return application.Engine{}, e
 	}
-	engine, e := application.Linux(*c, pack)
+	engine, e := application.DefaultEngine(*c, pack)
 	if e != nil {
 		var diagnostic domain.Diagnostic
 		if errors.As(e, &diagnostic) {
