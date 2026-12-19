@@ -1,0 +1,395 @@
+//go:build darwin
+
+package darwin
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+const (
+	// MaxMounts bounds the number of mount entries retrieved via Getfsstat.
+	MaxMounts = 1024
+)
+
+// LiveHost implements HostReader against the local macOS kernel using native
+// Darwin syscalls (sysctl, getfsstat, lstat, statfs, llistxattr/lgetxattr,
+// open with O_NOFOLLOW) with zero subprocess execution.
+type LiveHost struct {
+	once   sync.Once
+	hostID string
+}
+
+// NewLiveHost returns a read-only HostReader backed by the live macOS host.
+func NewLiveHost() (*LiveHost, error) {
+	return &LiveHost{}, nil
+}
+
+// Sysctl reads core macOS OS, hardware, and boot security sysctls directly from XNU.
+func (h *LiveHost) Sysctl() (SysctlInfo, error) {
+	var info SysctlInfo
+
+	if v, err := unix.Sysctl("kern.osproductversion"); err == nil {
+		info.OSProductVersion = strings.TrimSpace(v)
+	}
+	if v, err := unix.Sysctl("kern.osversion"); err == nil {
+		info.OSVersion = strings.TrimSpace(v)
+	}
+	if v, err := unix.Sysctl("kern.osrelease"); err == nil {
+		info.OSRelease = strings.TrimSpace(v)
+	}
+	if v, err := unix.Sysctl("hw.machine"); err == nil {
+		info.Machine = strings.TrimSpace(v)
+	}
+	if v, err := unix.Sysctl("hw.model"); err == nil {
+		info.Model = strings.TrimSpace(v)
+	}
+	if v, err := unix.SysctlUint32("hw.optional.arm64"); err == nil {
+		info.ARM64 = v == 1
+	}
+	if tv, err := unix.SysctlTimeval("kern.boottime"); err == nil && tv != nil {
+		info.BootTime = time.Unix(tv.Sec, int64(tv.Usec)*1000).UTC()
+	}
+	if v, err := unix.SysctlUint32("kern.safeboot"); err == nil {
+		info.SafeBoot = v != 0
+	}
+	if v, err := unix.SysctlUint32("kern.securelevel"); err == nil {
+		info.SecureLevel = int32(v)
+	}
+	info.HostID = h.HostID()
+	return info, nil
+}
+
+// HostID returns a stable SHA-256 derived host identifier without exposing raw
+// hardware serial numbers or raw platform UUIDs.
+func (h *LiveHost) HostID() string {
+	h.once.Do(func() {
+		var parts []string
+		if uuid, err := unix.Sysctl("kern.uuid"); err == nil && uuid != "" {
+			parts = append(parts, "kern.uuid="+strings.TrimSpace(uuid))
+		}
+		if model, err := unix.Sysctl("hw.model"); err == nil && model != "" {
+			parts = append(parts, "hw.model="+strings.TrimSpace(model))
+		}
+		var rootFS unix.Statfs_t
+		if err := unix.Statfs("/", &rootFS); err == nil {
+			parts = append(parts, fmt.Sprintf("root.fsid=%d:%d", rootFS.Fsid.Val[0], rootFS.Fsid.Val[1]))
+		}
+		if len(parts) == 0 {
+			parts = append(parts, "darwin-fallback")
+		}
+		h.hostID = HashHostID(parts...)
+	})
+	return h.hostID
+}
+
+// Mounts enumerates active macOS filesystems via Getfsstat(MNT_NOWAIT).
+func (h *LiveHost) Mounts() ([]MountInfo, error) {
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil {
+		return nil, fmt.Errorf("getfsstat count: %w", err)
+	}
+	if n <= 0 {
+		return nil, nil
+	}
+	if n > MaxMounts {
+		n = MaxMounts
+	}
+	buf := make([]unix.Statfs_t, n)
+	got, err := unix.Getfsstat(buf, unix.MNT_NOWAIT)
+	if err != nil {
+		return nil, fmt.Errorf("getfsstat: %w", err)
+	}
+	if got > len(buf) {
+		got = len(buf)
+	}
+
+	mounts := make([]MountInfo, 0, got)
+	for i := 0; i < got; i++ {
+		st := buf[i]
+		mntPoint := cStringBytes(st.Mntonname[:])
+		device := cStringBytes(st.Mntfromname[:])
+		fsType := cStringBytes(st.Fstypename[:])
+		flags := st.Flags
+
+		ro := (flags & unix.MNT_RDONLY) != 0
+		sealedRoot := mntPoint == "/" && fsType == "apfs" && ro &&
+			((flags&unix.MNT_SNAPSHOT) != 0 || strings.Contains(device, "com.apple.os.update-"))
+
+		mounts = append(mounts, MountInfo{
+			MountPoint: mntPoint,
+			Device:     device,
+			FSType:     fsType,
+			Flags:      flags,
+			ReadOnly:   ro,
+			NoSUID:     (flags & unix.MNT_NOSUID) != 0,
+			NoExec:     (flags & unix.MNT_NOEXEC) != 0,
+			NoDev:      (flags & unix.MNT_NODEV) != 0,
+			SealedRoot: sealedRoot,
+		})
+	}
+	return mounts, nil
+}
+
+// Stat returns read-only Lstat, BSD flags, Statfs mount flags, and bounded xattrs
+// for path p without following symlinks.
+func (h *LiveHost) Stat(p string) (FileStat, error) {
+	if IsPrivacyBlockedPath(p) {
+		return FileStat{}, ErrPrivacyBlocked
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(p, &st); err != nil {
+		return FileStat{}, err
+	}
+
+	fileType := st.Mode & unix.S_IFMT
+	fs := FileStat{
+		Path:      p,
+		Device:    uint64(st.Dev),
+		Inode:     st.Ino,
+		Mode:      uint32(st.Mode),
+		UID:       st.Uid,
+		GID:       st.Gid,
+		Size:      st.Size,
+		IsDir:     fileType == unix.S_IFDIR,
+		IsSymlink: fileType == unix.S_IFLNK,
+		IsRegular: fileType == unix.S_IFREG,
+		BSDFlags:  st.Flags,
+		ModTime:   time.Unix(st.Mtim.Sec, st.Mtim.Nsec).UTC(),
+	}
+
+	if fs.IsSymlink {
+		if target, err := os.Readlink(p); err == nil {
+			fs.SymlinkTarget = target
+		}
+	}
+
+	var sfs unix.Statfs_t
+	if err := unix.Statfs(p, &sfs); err == nil {
+		fs.MountFlags = sfs.Flags
+	}
+
+	// Bounded symlink-safe xattr enumeration.
+	if names, ok := listXattrsNoFollow(p); ok {
+		hasExtSecurity := false
+		for _, name := range names {
+			if IsPrivacyBlockedKey(name) {
+				continue
+			}
+			if name == "com.apple.system.Security" {
+				hasExtSecurity = true
+			}
+			fs.Xattrs = append(fs.Xattrs, name)
+			if name == "com.apple.quarantine" {
+				if raw, err := h.ReadXattr(p, name, 4096); err == nil {
+					fs.Quarantine = strings.TrimRight(string(raw), "\x00")
+				}
+			}
+		}
+		// If Llistxattr succeeded and no com.apple.system.Security xattr exists,
+		// no extended ACL is attached to this vnode.
+		if !hasExtSecurity {
+			fs.ACLKnown = true
+		}
+	}
+
+	return fs, nil
+}
+
+// ReadFile opens p with O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC, verifies it is a regular
+// file via Fstat, and reads up to maxBytes.
+func (h *LiveHost) ReadFile(p string, maxBytes int64) ([]byte, error) {
+	if IsPrivacyBlockedPath(p) {
+		return nil, ErrPrivacyBlocked
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxReadBytes
+	}
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), p)
+	defer f.Close()
+
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, err
+	}
+	if (st.Mode & unix.S_IFMT) != unix.S_IFREG {
+		return nil, fmt.Errorf("%q is not a regular file", p)
+	}
+	if st.Size > maxBytes {
+		return nil, fmt.Errorf("file %q size %d exceeds %d-byte read budget", p, st.Size, maxBytes)
+	}
+
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("file %q exceeds %d-byte read budget", p, maxBytes)
+	}
+	return data, nil
+}
+
+// ReadPlist safely reads, parses (XML or bplist00), and sanitizes a plist dictionary.
+func (h *LiveHost) ReadPlist(p string) (map[string]any, error) {
+	raw, err := h.ReadFile(p, MaxPlistBytes)
+	if err != nil {
+		return nil, err
+	}
+	dict, err := ParsePlistDict(raw)
+	if err != nil {
+		return nil, err
+	}
+	return SanitizePlistDict(dict), nil
+}
+
+// ReadDir reads bounded directory entry names without following symlinks.
+func (h *LiveHost) ReadDir(p string, maxEntries int) ([]string, bool, error) {
+	if IsPrivacyBlockedPath(p) {
+		return nil, false, ErrPrivacyBlocked
+	}
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxDirEntries
+	}
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	f := os.NewFile(uintptr(fd), p)
+	defer f.Close()
+
+	names, err := f.Readdirnames(maxEntries + 1)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	truncated := len(names) > maxEntries
+	if truncated {
+		names = names[:maxEntries]
+	}
+	sort.Strings(names)
+	return names, truncated, nil
+}
+
+// ReadXattr reads a bounded extended attribute without following symlinks.
+func (h *LiveHost) ReadXattr(p, name string, maxBytes int64) ([]byte, error) {
+	if IsPrivacyBlockedPath(p) || IsPrivacyBlockedKey(name) {
+		return nil, ErrPrivacyBlocked
+	}
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxXattrBytes
+	}
+	sz, err := unix.Lgetxattr(p, name, nil)
+	if err != nil {
+		return nil, err
+	}
+	if sz == 0 {
+		return nil, nil
+	}
+	if int64(sz) > maxBytes {
+		return nil, fmt.Errorf("xattr %q on %q size %d exceeds %d-byte budget", name, p, sz, maxBytes)
+	}
+	buf := make([]byte, sz)
+	n, err := unix.Lgetxattr(p, name, buf)
+	if err != nil {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+// InspectMachO opens a regular Mach-O binary safely with O_NOFOLLOW and parses
+// its headers, dylibs, rpaths, and embedded CodeSignature in pure Go.
+func (h *LiveHost) InspectMachO(p string) (MachOSecurityInfo, error) {
+	if IsPrivacyBlockedPath(p) {
+		return MachOSecurityInfo{}, ErrPrivacyBlocked
+	}
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return MachOSecurityInfo{}, err
+	}
+	f := os.NewFile(uintptr(fd), p)
+	defer f.Close()
+
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return MachOSecurityInfo{}, err
+	}
+	if (st.Mode & unix.S_IFMT) != unix.S_IFREG {
+		return MachOSecurityInfo{}, fmt.Errorf("%q is not a regular file", p)
+	}
+	return InspectMachO(f, st.Size)
+}
+
+// Processes enumerates running macOS processes via native KERN_PROC_ALL sysctl
+// without spawning `ps` or any subprocess.
+func (h *LiveHost) Processes(maxEntries int) ([]ProcessEntry, bool, error) {
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxProcesses
+	}
+	kprocs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
+	if err != nil {
+		return nil, false, fmt.Errorf("sysctl kern.proc.all: %w", err)
+	}
+	truncated := len(kprocs) > maxEntries
+	n := len(kprocs)
+	if truncated {
+		n = maxEntries
+	}
+	out := make([]ProcessEntry, 0, n)
+	for i := 0; i < n; i++ {
+		kp := kprocs[i]
+		out = append(out, ProcessEntry{
+			PID:       kp.Proc.P_pid,
+			PPID:      kp.Eproc.Ppid,
+			UID:       kp.Eproc.Ucred.Uid,
+			GID:       kp.Eproc.Pcred.P_rgid,
+			Comm:      cStringBytes(kp.Proc.P_comm[:]),
+			StartTime: time.Unix(kp.Proc.P_starttime.Sec, int64(kp.Proc.P_starttime.Usec)*1000).UTC(),
+		})
+	}
+	return out, truncated, nil
+}
+
+func listXattrsNoFollow(p string) ([]string, bool) {
+	sz, err := unix.Llistxattr(p, nil)
+	if err != nil {
+		return nil, false
+	}
+	if sz <= 0 {
+		return nil, true
+	}
+	if sz > DefaultMaxXattrBytes {
+		return nil, false
+	}
+	buf := make([]byte, sz)
+	n, err := unix.Llistxattr(p, buf)
+	if err != nil {
+		return nil, false
+	}
+	var names []string
+	for _, raw := range bytes.Split(buf[:n], []byte{0}) {
+		if len(raw) > 0 {
+			names = append(names, string(raw))
+		}
+	}
+	sort.Strings(names)
+	return names, true
+}
+
+func cStringBytes(b []byte) string {
+	if idx := bytes.IndexByte(b, 0); idx >= 0 {
+		return string(b[:idx])
+	}
+	return string(b)
+}
