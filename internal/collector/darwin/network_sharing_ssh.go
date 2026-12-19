@@ -1,0 +1,691 @@
+package darwin
+
+import (
+	"context"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/domain"
+	darwinplat "github.com/jasonachkar/lasa/internal/platform/darwin"
+)
+
+// NetworkSharingSSHCollector collects macOS Domains 6, 7, and 8
+// (macos-firewall, macos-sharing, macos-ssh) using read-only plist, pf.conf,
+// launchd disabled override, and sshd_config parsing with zero subprocesses.
+type NetworkSharingSSHCollector struct {
+	Host   darwinplat.HostReader
+	HostID string
+}
+
+func (c NetworkSharingSSHCollector) Descriptor() collector.Descriptor {
+	return collector.Descriptor{
+		ID:       "darwin-network-sharing-ssh",
+		Version:  "1",
+		Features: []string{"macos-firewall", "macos-sharing", "macos-ssh"},
+	}
+}
+
+func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch) {
+	const cid = "darwin-network-sharing-ssh"
+	b = collector.Begin(cid, "macOS Application Firewall, PF rules, sharing services, and OpenSSH configuration")
+	defer collector.Finish(&b)
+
+	if c.Host == nil {
+		b.Coverage.Inconclusive++
+		return b
+	}
+	if cancelled(ctx) {
+		b.Coverage.Skipped++
+		return b
+	}
+
+	now := time.Now().UTC()
+	hostID := c.HostID
+	if hostID == "" {
+		hostID = c.Host.HostID()
+	}
+
+	emit := func(o domain.Observation) {
+		b.Observations = append(b.Observations, o)
+		recordCoverage(&b.Coverage, o.State)
+	}
+
+	c.collectFirewall(ctx, hostID, cid, now, emit)
+	if cancelled(ctx) {
+		b.Coverage.Skipped++
+		return b
+	}
+
+	const disabledSrc = "/var/db/com.apple.xpc.launchd/disabled.plist"
+	disabledMap, disabledErr := c.Host.ReadPlist(disabledSrc)
+
+	procs, _, _ := c.Host.Processes(MaxProcesses)
+	procSet := make(map[string]bool, len(procs))
+	for _, p := range procs {
+		procSet[strings.ToLower(p.Comm)] = true
+	}
+
+	c.collectSharing(&b, hostID, cid, now, disabledMap, disabledSrc, disabledErr, procSet, emit)
+	if cancelled(ctx) {
+		b.Coverage.Skipped++
+		return b
+	}
+
+	c.collectSSH(&b, hostID, cid, now, disabledMap, disabledSrc, disabledErr, procSet, emit)
+	return b
+}
+
+func (c NetworkSharingSSHCollector) collectFirewall(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	// 1. Application Firewall (ALF): /Library/Preferences/com.apple.alf.plist
+	alfDict, alfSrc, alfErr := readPlistWithManaged(
+		c.Host,
+		"/Library/Managed Preferences/com.apple.alf.plist",
+		"/Library/Preferences/com.apple.alf.plist",
+	)
+	if alfDict != nil {
+		if gs, ok := darwinplat.PlistInt(alfDict, "globalstate"); ok {
+			emit(obsBool(hostID, "macos.firewall.alf.enabled", gs >= 1, alfSrc, cid, now))
+			emit(obsBool(hostID, "macos.firewall.alf.block_all_incoming", gs == 2, alfSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.alf.enabled", alfSrc, cid, "globalstate key missing in com.apple.alf.plist", nil, now))
+			emit(obsUnknown(hostID, "macos.firewall.alf.block_all_incoming", alfSrc, cid, "globalstate key missing in com.apple.alf.plist", nil, now))
+		}
+		if stealth, ok := plistBoolAny(alfDict, "stealthenabled"); ok {
+			emit(obsBool(hostID, "macos.firewall.alf.stealth_mode", stealth, alfSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.alf.stealth_mode", alfSrc, cid, "stealthenabled key missing in com.apple.alf.plist", nil, now))
+		}
+		if logging, ok := plistBoolAny(alfDict, "loggingenabled"); ok {
+			emit(obsBool(hostID, "macos.firewall.alf.logging_enabled", logging, alfSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.alf.logging_enabled", alfSrc, cid, "loggingenabled key missing in com.apple.alf.plist", nil, now))
+		}
+		if allowDL, ok := plistBoolAny(alfDict, "allowdownloadsignedenabled"); ok {
+			emit(obsBool(hostID, "macos.firewall.alf.allow_downloaded_signed", allowDL, alfSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.alf.allow_downloaded_signed", alfSrc, cid, "allowdownloadsignedenabled key missing", nil, now))
+		}
+		if allowBuilt, ok := plistBoolAny(alfDict, "allowsignedenabled"); ok {
+			emit(obsBool(hostID, "macos.firewall.alf.allow_builtin_signed", allowBuilt, alfSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.alf.allow_builtin_signed", alfSrc, cid, "allowsignedenabled key missing", nil, now))
+		}
+
+		// Inspect ALF application exceptions.
+		unsignedEx, broadEx := inspectALFExceptions(c.Host, alfDict)
+		emit(obsInt(hostID, "macos.firewall.alf.unsigned_exceptions_count", unsignedEx, alfSrc, cid, now))
+		emit(obsInt(hostID, "macos.firewall.alf.broad_exceptions_count", broadEx, alfSrc, cid, now))
+	} else {
+		for _, k := range []string{
+			"macos.firewall.alf.enabled",
+			"macos.firewall.alf.stealth_mode",
+			"macos.firewall.alf.block_all_incoming",
+			"macos.firewall.alf.logging_enabled",
+			"macos.firewall.alf.allow_downloaded_signed",
+			"macos.firewall.alf.allow_builtin_signed",
+			"macos.firewall.alf.unsigned_exceptions_count",
+			"macos.firewall.alf.broad_exceptions_count",
+		} {
+			emit(obsUnknown(hostID, k, alfSrc, cid, "com.apple.alf.plist unreadable", alfErr, now))
+		}
+	}
+
+	// 2. Packet Filter (PF): /etc/pf.conf & /etc/pf.anchors.
+	// Runtime PF enablement requires /dev/pf ioctl (root-only), so stay honest Unknown.
+	emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
+
+	if pfRaw, err := c.Host.ReadFile("/etc/pf.conf", MaxConfigBytes); err == nil {
+		valid, defaultBlock := parsePFConf(string(pfRaw))
+		emit(obsBool(hostID, "macos.firewall.pf.config_valid", valid, "/etc/pf.conf", cid, now))
+		emit(obsBool(hostID, "macos.firewall.pf.default_inbound_block", defaultBlock, "/etc/pf.conf", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.pf.config_valid", "/etc/pf.conf", cid, "/etc/pf.conf unreadable", err, now))
+		emit(obsUnknown(hostID, "macos.firewall.pf.default_inbound_block", "/etc/pf.conf", cid, "/etc/pf.conf unreadable", err, now))
+	}
+
+	if anchors, _, err := c.Host.ReadDir("/etc/pf.anchors", 128); err == nil {
+		unsafeAnchors := 0
+		for _, name := range anchors {
+			if strings.HasPrefix(name, ".") {
+				continue
+			}
+			ap := path.Join("/etc/pf.anchors", name)
+			if raw, rerr := c.Host.ReadFile(ap, MaxConfigBytes); rerr == nil {
+				if hasUnsafePFRule(string(raw)) {
+					unsafeAnchors++
+				}
+			}
+		}
+		emit(obsInt(hostID, "macos.firewall.pf.unsafe_anchor_count", unsafeAnchors, "/etc/pf.anchors", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.pf.unsafe_anchor_count", "/etc/pf.anchors", cid, "/etc/pf.anchors unreadable", err, now))
+	}
+
+	// Non-loopback listening socket enumeration requires proc_pidfdinfo/lsof (not in basic sysctl) -> Unknown.
+	emit(obsUnknown(hostID, "macos.firewall.exposed_non_loopback_count", "xnu:sockets", cid, "non-loopback socket exposure requires privileged socket table inspection", nil, now))
+
+	// 3. Bonjour / mDNSResponder multicast advertising.
+	mdnsDict, mdnsSrc, mdnsErr := readPlistWithManaged(
+		c.Host,
+		"/Library/Managed Preferences/com.apple.mDNSResponder.plist",
+		"/Library/Preferences/com.apple.mDNSResponder.plist",
+	)
+	if noMcast, ok := plistBoolAny(mdnsDict, "NoMulticastAdvertisements"); ok {
+		emit(obsBool(hostID, "macos.firewall.bonjour.advertising_disabled", noMcast, mdnsSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.bonjour.advertising_disabled", mdnsSrc, cid, "NoMulticastAdvertisements not explicitly configured", mdnsErr, now))
+	}
+	_ = ctx
+}
+
+func (c NetworkSharingSSHCollector) collectSharing(
+	b *domain.Batch,
+	hostID, cid string,
+	now time.Time,
+	disabledMap map[string]any,
+	disabledSrc string,
+	disabledErr error,
+	procSet map[string]bool,
+	emit func(domain.Observation),
+) {
+	launchdServiceEnabled := func(label, procName string) (bool, bool, string) {
+		if procName != "" && procSet[strings.ToLower(procName)] {
+			return true, true, "sysctl:kern.proc.all"
+		}
+		if disabledMap != nil {
+			if dis, ok := plistBoolAny(disabledMap, label); ok {
+				return !dis, true, disabledSrc
+			}
+			// On macOS, Apple sharing daemons ship with Disabled=true in /System/Library/LaunchDaemons
+			// and only become enabled when disabled.plist explicitly sets label=false.
+			return false, true, disabledSrc
+		}
+		return false, false, disabledSrc
+	}
+
+	recordSharingSvc := func(name, label string, enabled bool, src string, key string) {
+		emit(obsBool(hostID, key, enabled, src, cid, now))
+		if enabled {
+			svc := domain.Service{
+				ID:            domain.Hash(hostID, "darwin-sharing", label),
+				Name:          name,
+				Configuration: src,
+				Source:        "darwin-sharing",
+			}
+			b.Services = append(b.Services, svc)
+			b.Observations = append(b.Observations, obsObserved(svc.ID, "darwin.sharing.exposed", name, src, cid, now))
+		}
+	}
+
+	if en, ok, src := launchdServiceEnabled("com.apple.screensharing", "screensharingd"); ok {
+		recordSharingSvc("Screen Sharing", "com.apple.screensharing", en, src, "macos.sharing.screen_sharing_enabled")
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.screen_sharing_enabled", disabledSrc, cid, "launchd disabled overrides unreadable", disabledErr, now))
+	}
+
+	// Remote Management (ARD): /Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd
+	ardFlag := "/Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd"
+	if _, err := c.Host.Stat(ardFlag); err == nil {
+		recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, ardFlag, "macos.sharing.remote_management_enabled")
+	} else if os.IsNotExist(err) {
+		if procSet["ardagent"] {
+			recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, "sysctl:kern.proc.all", "macos.sharing.remote_management_enabled")
+		} else {
+			emit(obsBool(hostID, "macos.sharing.remote_management_enabled", false, ardFlag, cid, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.remote_management_enabled", ardFlag, cid, "RemoteManagement launchd flag inaccessible", err, now))
+	}
+
+	// File Sharing (SMB).
+	if en, ok, src := launchdServiceEnabled("com.apple.smbd", "smbd"); ok {
+		recordSharingSvc("File Sharing (SMB)", "com.apple.smbd", en, src, "macos.sharing.file_sharing_enabled")
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.file_sharing_enabled", disabledSrc, cid, "launchd disabled overrides unreadable", disabledErr, now))
+	}
+
+	// SMB signing (/etc/nsmb.conf or com.apple.smb.server.plist).
+	smbSigningSet := false
+	if raw, err := c.Host.ReadFile("/etc/nsmb.conf", MaxConfigBytes); err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			l := strings.ToLower(strings.TrimSpace(line))
+			if strings.HasPrefix(l, "signing_required=") {
+				v := strings.TrimSpace(strings.TrimPrefix(l, "signing_required="))
+				emit(obsBool(hostID, "macos.sharing.smb_signing_required", v == "yes" || v == "true" || v == "1", "/etc/nsmb.conf", cid, now))
+				smbSigningSet = true
+				break
+			}
+		}
+	}
+	if !smbSigningSet {
+		smbDict, smbSrc, smbErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.smb.server.plist", "/Library/Preferences/SystemConfiguration/com.apple.smb.server.plist")
+		if v, ok := plistBoolAny(smbDict, "SigningRequired"); ok {
+			emit(obsBool(hostID, "macos.sharing.smb_signing_required", v, smbSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.sharing.smb_signing_required", smbSrc, cid, "SMB signing_required setting not explicitly observed", smbErr, now))
+		}
+	}
+
+	// Printer sharing (/etc/cups/cupsd.conf).
+	if cupsRaw, err := c.Host.ReadFile("/etc/cups/cupsd.conf", MaxConfigBytes); err == nil {
+		browsing := parseCUPSBrowsing(string(cupsRaw))
+		emit(obsBool(hostID, "macos.sharing.printer_sharing_enabled", browsing, "/etc/cups/cupsd.conf", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.printer_sharing_enabled", "/etc/cups/cupsd.conf", cid, "/etc/cups/cupsd.conf unreadable", err, now))
+	}
+
+	// Internet sharing.
+	if en, ok, src := launchdServiceEnabled("com.apple.InternetSharing", "bootpd"); ok {
+		emit(obsBool(hostID, "macos.sharing.internet_sharing_enabled", en, src, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.internet_sharing_enabled", disabledSrc, cid, "Internet Sharing state unreadable", disabledErr, now))
+	}
+
+	// Content caching.
+	if en, ok, src := launchdServiceEnabled("com.apple.AssetCache", "AssetCache"); ok {
+		emit(obsBool(hostID, "macos.sharing.content_caching_enabled", en, src, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.content_caching_enabled", disabledSrc, cid, "Content Caching state unreadable", disabledErr, now))
+	}
+
+	// Media sharing.
+	msDict, msSrc, msErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.amp.mediasharingd.plist", "/Library/Preferences/com.apple.amp.mediasharingd.plist")
+	if v, ok := plistBoolAny(msDict, "home-sharing-enabled"); ok {
+		emit(obsBool(hostID, "macos.sharing.media_sharing_enabled", v, msSrc, cid, now))
+	} else if disabledMap != nil {
+		emit(obsBool(hostID, "macos.sharing.media_sharing_enabled", procSet["mediasharingd"], "sysctl:kern.proc.all", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.media_sharing_enabled", msSrc, cid, "Media Sharing preference not observed", msErr, now))
+	}
+
+	// Bluetooth sharing.
+	btDict, btSrc, btErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.Bluetooth.plist", "/Library/Preferences/com.apple.Bluetooth.plist")
+	if v, ok := plistBoolAny(btDict, "PrefKeyServicesEnabled"); ok {
+		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, btSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.bluetooth_sharing_enabled", btSrc, cid, "Bluetooth sharing preference not explicitly observed", btErr, now))
+	}
+
+	// AirDrop.
+	nbDict, nbSrc, nbErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.NetworkBrowser.plist", "/Library/Preferences/com.apple.NetworkBrowser.plist")
+	shDict, shSrc, _ := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.sharingd.plist", "/Library/Preferences/com.apple.sharingd.plist")
+	if dis, ok := plistBoolAny(nbDict, "DisableAirDrop"); ok && dis {
+		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", "off", nbSrc, cid, now))
+	} else if mode, ok := darwinplat.PlistString(shDict, "DiscoverableMode"); ok {
+		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", normalizeAirDropMode(mode), shSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.airdrop_mode", nbSrc, cid, "AirDrop discoverability mode not explicitly configured", nbErr, now))
+	}
+
+	// AirPlay Receiver.
+	apDict, apSrc, apErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.applicationaccess.plist", "/Library/Preferences/com.apple.controlcenter.plist")
+	if allowAP, ok := plistBoolAny(apDict, "allowAirPlayIncomingRequests"); ok {
+		emit(obsBool(hostID, "macos.sharing.airplay_receiver_enabled", allowAP, apSrc, cid, now))
+	} else if en, ok := plistBoolAny(apDict, "AirplayRecieverEnabled"); ok {
+		emit(obsBool(hostID, "macos.sharing.airplay_receiver_enabled", en, apSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.airplay_receiver_enabled", apSrc, cid, "AirPlay Receiver policy not explicitly observed", apErr, now))
+	}
+
+	// Remote Apple Events.
+	if en, ok, src := launchdServiceEnabled("com.apple.AEServer", "AEServer"); ok {
+		emit(obsBool(hostID, "macos.sharing.remote_apple_events_enabled", en, src, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.remote_apple_events_enabled", disabledSrc, cid, "Remote Apple Events state unreadable", disabledErr, now))
+	}
+
+	// Wake on LAN.
+	pmDict, pmSrc, pmErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.PowerManagement.plist", "/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist")
+	if wol, ok := findPMSettingBool(pmDict, "Wake On LAN"); ok {
+		emit(obsBool(hostID, "macos.sharing.wake_on_lan_enabled", wol, pmSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.wake_on_lan_enabled", pmSrc, cid, "Wake On LAN setting not observed in PowerManagement plist", pmErr, now))
+	}
+
+	// Legacy AFP / DVD sharing.
+	if en, ok, src := launchdServiceEnabled("com.apple.AppleFileServer", "AppleFileServer"); ok {
+		emit(obsBool(hostID, "macos.sharing.legacy_afp_dvd_enabled", en, src, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.sharing.legacy_afp_dvd_enabled", disabledSrc, cid, "Legacy AFP service state unreadable", disabledErr, now))
+	}
+}
+
+func (c NetworkSharingSSHCollector) collectSSH(
+	b *domain.Batch,
+	hostID, cid string,
+	now time.Time,
+	disabledMap map[string]any,
+	disabledSrc string,
+	disabledErr error,
+	procSet map[string]bool,
+	emit func(domain.Observation),
+) {
+	// 1. Remote Login (sshd) enabled state (also applicability gate for SSH-002..013!).
+	sshEnabled := false
+	sshStateKnown := false
+	sshStateSrc := disabledSrc
+	if procSet["sshd"] {
+		sshEnabled = true
+		sshStateKnown = true
+		sshStateSrc = "sysctl:kern.proc.all"
+	} else if disabledMap != nil {
+		sshStateKnown = true
+		if dis, ok := plistBoolAny(disabledMap, "com.openssh.sshd"); ok {
+			sshEnabled = !dis
+		} else {
+			sshEnabled = false
+		}
+	}
+	if sshStateKnown {
+		emit(obsBool(hostID, "macos.ssh.remote_login_enabled", sshEnabled, sshStateSrc, cid, now))
+		if sshEnabled {
+			svc := domain.Service{
+				ID:            domain.Hash(hostID, "darwin-sharing", "com.openssh.sshd"),
+				Name:          "Remote Login (SSH)",
+				Configuration: "/etc/ssh/sshd_config",
+				Source:        "darwin-sharing",
+			}
+			b.Services = append(b.Services, svc)
+			b.Observations = append(b.Observations, obsObserved(svc.ID, "darwin.sharing.exposed", "ssh", sshStateSrc, cid, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.ssh.remote_login_enabled", disabledSrc, cid, "Remote Login launchd state unreadable", disabledErr, now))
+	}
+
+	// 2. Parse /etc/ssh/sshd_config + /etc/ssh/sshd_config.d/* (first-match-wins).
+	opts := map[string]string{}
+	configRead := false
+	if st, err := c.Host.Stat("/etc/ssh/sshd_config"); err == nil {
+		df := toDomainFile(hostID, "service_config", st)
+		b.Files = append(b.Files, df)
+		b.Observations = append(b.Observations, fileMetadataObs(df, cid, now))
+	}
+	if raw, err := c.Host.ReadFile("/etc/ssh/sshd_config", MaxConfigBytes); err == nil {
+		configRead = true
+		parseSSHDConfig(string(raw), opts)
+	}
+	if entries, _, err := c.Host.ReadDir("/etc/ssh/sshd_config.d", 128); err == nil {
+		sort.Strings(entries)
+		for _, name := range entries {
+			if !strings.HasSuffix(name, ".conf") || strings.HasPrefix(name, ".") {
+				continue
+			}
+			p := path.Join("/etc/ssh/sshd_config.d", name)
+			if raw, rerr := c.Host.ReadFile(p, MaxConfigBytes); rerr == nil {
+				configRead = true
+				parseSSHDConfig(string(raw), opts)
+			}
+		}
+	}
+
+	if configRead {
+		valOr := func(k, def string) string {
+			if v, ok := opts[k]; ok && v != "" {
+				return v
+			}
+			return def
+		}
+		emit(obsObserved(hostID, "macos.ssh.permit_root_login", strings.ToLower(valOr("permitrootlogin", "prohibit-password")), "/etc/ssh/sshd_config", cid, now))
+		emit(obsObserved(hostID, "macos.ssh.password_authentication", strings.ToLower(valOr("passwordauthentication", "yes")), "/etc/ssh/sshd_config", cid, now))
+		emit(obsObserved(hostID, "macos.ssh.permit_empty_passwords", strings.ToLower(valOr("permitemptypasswords", "no")), "/etc/ssh/sshd_config", cid, now))
+
+		kbd := opts["kbdinteractiveauthentication"]
+		if kbd == "" {
+			kbd = opts["challengeresponseauthentication"]
+		}
+		if kbd == "" {
+			kbd = "yes" // OpenSSH default on macOS
+		}
+		emit(obsObserved(hostID, "macos.ssh.kbd_interactive_auth", strings.ToLower(kbd), "/etc/ssh/sshd_config", cid, now))
+
+		allowList := opts["allowusers"] != "" || opts["allowgroups"] != ""
+		emit(obsBool(hostID, "macos.ssh.allow_list_configured", allowList, "/etc/ssh/sshd_config", cid, now))
+
+		if cai, err := strconv.Atoi(valOr("clientaliveinterval", "0")); err == nil {
+			emit(obsInt(hostID, "macos.ssh.client_alive_interval", cai, "/etc/ssh/sshd_config", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.ssh.client_alive_interval", "/etc/ssh/sshd_config", cid, "invalid ClientAliveInterval value", err, now))
+		}
+		if cac, err := strconv.Atoi(valOr("clientalivecountmax", "3")); err == nil {
+			emit(obsInt(hostID, "macos.ssh.client_alive_count_max", cac, "/etc/ssh/sshd_config", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.ssh.client_alive_count_max", "/etc/ssh/sshd_config", cid, "invalid ClientAliveCountMax value", err, now))
+		}
+
+		weakCrypto := countWeakSSHCrypto(opts["ciphers"], opts["macs"], opts["kexalgorithms"])
+		emit(obsInt(hostID, "macos.ssh.weak_crypto_count", weakCrypto, "/etc/ssh/sshd_config", cid, now))
+
+		emit(obsObserved(hostID, "macos.ssh.x11_forwarding", strings.ToLower(valOr("x11forwarding", "no")), "/etc/ssh/sshd_config", cid, now))
+		tcpFwd := strings.ToLower(valOr("allowtcpforwarding", "yes"))
+		emit(obsBool(hostID, "macos.ssh.tcp_forwarding_disabled", tcpFwd == "no", "/etc/ssh/sshd_config", cid, now))
+
+		if mat, err := strconv.Atoi(valOr("maxauthtries", "6")); err == nil {
+			emit(obsInt(hostID, "macos.ssh.max_auth_tries", mat, "/etc/ssh/sshd_config", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.ssh.max_auth_tries", "/etc/ssh/sshd_config", cid, "invalid MaxAuthTries value", err, now))
+		}
+	} else {
+		for _, k := range []string{
+			"macos.ssh.permit_root_login",
+			"macos.ssh.password_authentication",
+			"macos.ssh.permit_empty_passwords",
+			"macos.ssh.kbd_interactive_auth",
+			"macos.ssh.allow_list_configured",
+			"macos.ssh.client_alive_interval",
+			"macos.ssh.client_alive_count_max",
+			"macos.ssh.weak_crypto_count",
+			"macos.ssh.x11_forwarding",
+			"macos.ssh.tcp_forwarding_disabled",
+			"macos.ssh.max_auth_tries",
+		} {
+			emit(obsUnknown(hostID, k, "/etc/ssh/sshd_config", cid, "/etc/ssh/sshd_config unreadable", nil, now))
+		}
+	}
+
+	// 3. SSH host private key permissions (/etc/ssh/ssh_host_*_key).
+	if entries, _, err := c.Host.ReadDir("/etc/ssh", 128); err == nil {
+		issues := 0
+		for _, name := range entries {
+			if strings.HasPrefix(name, "ssh_host_") && strings.HasSuffix(name, "_key") {
+				kp := path.Join("/etc/ssh", name)
+				if st, serr := c.Host.Stat(kp); serr == nil {
+					if st.UID != 0 || (st.Mode&0o077) != 0 {
+						issues++
+					}
+				}
+			}
+		}
+		emit(obsInt(hostID, "macos.ssh.host_key_perm_issues", issues, "/etc/ssh", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.ssh.host_key_perm_issues", "/etc/ssh", cid, "/etc/ssh directory unreadable", err, now))
+	}
+
+	// 4. User authorized_keys permissions (/Users/*/.ssh/authorized_keys).
+	if homes, err := userHomeDirs(c.Host); err == nil {
+		issues := 0
+		inaccessible := 0
+		for _, h := range homes {
+			ak := path.Join(h, ".ssh", "authorized_keys")
+			st, serr := c.Host.Stat(ak)
+			if serr != nil {
+				if os.IsPermission(serr) {
+					inaccessible++
+				}
+				continue
+			}
+			df := toDomainFile(hostID, "authorized_keys", st)
+			b.Files = append(b.Files, df)
+			b.Observations = append(b.Observations, fileMetadataObs(df, cid, now))
+			if (st.Mode & 0o022) != 0 {
+				issues++
+			}
+		}
+		if issues > 0 || inaccessible == 0 {
+			emit(obsInt(hostID, "macos.ssh.authorized_keys_perm_issues", issues, "/Users/*/.ssh/authorized_keys", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.ssh.authorized_keys_perm_issues", "/Users/*/.ssh/authorized_keys", cid, "one or more user ~/.ssh/authorized_keys files were inaccessible", nil, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.ssh.authorized_keys_perm_issues", "/Users", cid, "/Users directory unreadable", err, now))
+	}
+}
+
+func inspectALFExceptions(host darwinplat.HostReader, alfDict map[string]any) (unsignedCount, broadCount int) {
+	if apps, ok := alfDict["applications"].([]any); ok {
+		for _, item := range apps {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			state, _ := darwinplat.PlistInt(m, "state")
+			if state != 0 {
+				// state == 0 means allow incoming; state == 2 means block.
+				continue
+			}
+			bundleID, _ := darwinplat.PlistString(m, "bundleid")
+			aliasPath, _ := darwinplat.PlistString(m, "path")
+			if bundleID == "" && aliasPath == "" {
+				broadCount++
+				continue
+			}
+			if aliasPath != "" {
+				if info, err := host.InspectMachO(aliasPath); err == nil {
+					if !info.HasCodeSignature || info.CodeSignature.AdHoc {
+						unsignedCount++
+					}
+				}
+			}
+		}
+	}
+	if excs, ok := alfDict["exceptions"].([]any); ok {
+		for _, item := range excs {
+			m, ok := item.(map[string]any)
+			if !ok {
+				continue
+			}
+			p, _ := darwinplat.PlistString(m, "path")
+			if p == "" || p == "*" || p == "/" {
+				broadCount++
+			}
+		}
+	}
+	return unsignedCount, broadCount
+}
+
+func parsePFConf(content string) (valid bool, defaultBlock bool) {
+	lines := strings.Split(content, "\n")
+	nonEmpty := 0
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		nonEmpty++
+		lower := strings.ToLower(line)
+		if strings.HasPrefix(lower, "block in all") ||
+			strings.HasPrefix(lower, "block drop in all") ||
+			strings.HasPrefix(lower, "block return in all") ||
+			strings.HasPrefix(lower, "block all") ||
+			strings.HasPrefix(lower, "block drop all") {
+			defaultBlock = true
+		}
+	}
+	return nonEmpty > 0, defaultBlock
+}
+
+func hasUnsafePFRule(content string) bool {
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.ToLower(strings.TrimSpace(raw))
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "pass in quick all") ||
+			strings.HasPrefix(line, "pass in all") ||
+			line == "pass all" {
+			return true
+		}
+	}
+	return false
+}
+
+func parseCUPSBrowsing(content string) bool {
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && strings.EqualFold(fields[0], "Browsing") {
+			return strings.EqualFold(fields[1], "On") || strings.EqualFold(fields[1], "Yes")
+		}
+	}
+	return false
+}
+
+func normalizeAirDropMode(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "off", "disabled", "none":
+		return "off"
+	case "contacts only", "contacts_only":
+		return "contacts_only"
+	case "everyone":
+		return "everyone"
+	default:
+		return strings.ToLower(strings.TrimSpace(raw))
+	}
+}
+
+func parseSSHDConfig(content string, opts map[string]string) {
+	inMatch := false
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if idx := strings.IndexByte(line, '#'); idx > 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		key := strings.ToLower(fields[0])
+		if key == "match" {
+			inMatch = true
+			continue
+		}
+		if inMatch {
+			continue
+		}
+		if _, exists := opts[key]; !exists {
+			opts[key] = strings.Join(fields[1:], " ")
+		}
+	}
+}
+
+func countWeakSSHCrypto(ciphers, macs, kex string) int {
+	weak := 0
+	checkList := func(raw string, badTokens []string) {
+		if raw == "" {
+			return
+		}
+		for _, alg := range strings.Split(raw, ",") {
+			a := strings.ToLower(strings.TrimSpace(alg))
+			for _, bad := range badTokens {
+				if strings.Contains(a, bad) {
+					weak++
+					break
+				}
+			}
+		}
+	}
+	checkList(ciphers, []string{"cbc", "arcfour", "3des", "blowfish", "cast128"})
+	checkList(macs, []string{"md5", "hmac-sha1", "96"})
+	checkList(kex, []string{"group1-sha1", "group14-sha1", "group-exchange-sha1"})
+	return weak
+}
