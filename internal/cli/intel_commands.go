@@ -148,7 +148,7 @@ func remediateCommand() *cobra.Command {
 	// Subcommand: lasa remediate verify
 	var beforePath, afterPath, verifyPlanPath, verifyActionID, verifyJournalPath, controlID, verifyOut string
 	var verifyAttemptID, verifyTrustedKey, verifyTrustStore, verifyMinAssurance, verifyRecoveryDir string
-	var verifyRequireAuth bool
+	var verifyRequireAuth, verifyRequireEndToEnd bool
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify planned remediation operations or run historical control posture comparisons (read-only)",
@@ -169,11 +169,11 @@ func remediateCommand() *cobra.Command {
 			if verifyJournalPath != "" && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--journal", fmt.Errorf("--journal requires --plan"))
 			}
-			if verifyRequireAuth && verifyJournalPath == "" {
-				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --journal"))
+			if (verifyRequireAuth || verifyRequireEndToEnd) && verifyJournalPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated and --require-end-to-end-authenticated require --journal"))
 			}
-			if verifyRequireAuth && verifyTrustedKey == "" && verifyTrustStore == "" {
-				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --trusted-key or --trust-store-dir"))
+			if (verifyRequireAuth || verifyRequireEndToEnd) && verifyTrustedKey == "" && verifyTrustStore == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated and --require-end-to-end-authenticated require --trusted-key or --trust-store-dir"))
 			}
 			if verifyAttemptID != "" && verifyJournalPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--attempt", fmt.Errorf("--attempt requires --journal"))
@@ -202,14 +202,15 @@ func remediateCommand() *cobra.Command {
 					return failure("REMEDIATION_REJECTED", "load_plan", verifyPlanPath, perr)
 				}
 				planResults, verr := remediation.VerifyPlanWithOptions(&before, &after, plan, remediation.VerifyOptions{
-					ActionFilter:         verifyActionID,
-					JournalPath:          verifyJournalPath,
-					AttemptID:            verifyAttemptID,
-					RequireAuthenticated: verifyRequireAuth,
-					TrustedKeyPath:       verifyTrustedKey,
-					TrustStoreDir:        verifyTrustStore,
-					RecoveryDir:          verifyRecoveryDir,
-					MinAssurance:         verifyMinAssurance,
+					ActionFilter:                 verifyActionID,
+					JournalPath:                  verifyJournalPath,
+					AttemptID:                    verifyAttemptID,
+					RequireAuthenticated:         verifyRequireAuth,
+					RequireEndToEndAuthenticated: verifyRequireEndToEnd,
+					TrustedKeyPath:               verifyTrustedKey,
+					TrustStoreDir:                verifyTrustStore,
+					RecoveryDir:                  verifyRecoveryDir,
+					MinAssurance:                 verifyMinAssurance,
 				})
 				if verr != nil {
 					return failure("CONFIG_INVALID", "verify_plan", verifyActionID, verr)
@@ -237,12 +238,17 @@ func remediateCommand() *cobra.Command {
 			}
 			// Strict workflows return nonzero when requested assurance is not met,
 			// while still emitting complete JSON results above.
-			if verifyPlanPath != "" && (verifyRequireAuth || verifyMinAssurance != "") {
+			if verifyPlanPath != "" && (verifyRequireAuth || verifyRequireEndToEnd || verifyMinAssurance != "") {
 				if len(results) == 0 {
 					return failure("VERIFICATION_FAILED", "min_assurance", verifyPlanPath, fmt.Errorf("no verification results produced; cannot satisfy strict assurance requirement"))
 				}
-				wantAuthMin := verifyRequireAuth || strings.EqualFold(strings.TrimSpace(verifyMinAssurance), "authenticated")
+				minNorm := strings.ToLower(strings.TrimSpace(verifyMinAssurance))
+				wantAuthMin := verifyRequireAuth || verifyRequireEndToEnd || minNorm == "authenticated" || minNorm == "end_to_end_authenticated"
+				wantEndToEnd := verifyRequireEndToEnd || minNorm == "end_to_end_authenticated"
 				for _, r := range results {
+					if wantEndToEnd && (r.Status != remediation.VerifyAuthenticated || r.Decision.EndToEndAuthenticated != remediation.DimVerified) {
+						return failure("VERIFICATION_FAILED", "require_end_to_end_authenticated", r.ActionID, fmt.Errorf("status=%s scope=%s e2e=%s: %s", r.Status, r.Decision.VerificationScopeClass, r.Decision.EndToEndAuthenticated, r.Detail))
+					}
 					if wantAuthMin && r.Status != remediation.VerifyAuthenticated {
 						return failure("VERIFICATION_FAILED", "require_authenticated", r.ActionID, fmt.Errorf("status=%s mode=%s signature=%s: %s", r.Status, r.VerificationMode, r.SignatureStatus, r.Detail))
 					}
@@ -259,10 +265,11 @@ func remediateCommand() *cobra.Command {
 	verifyCmd.Flags().StringVar(&verifyJournalPath, "journal", "", "optional read-only lasa.remediation-journal/v1 JSON path for local execution correlation")
 	verifyCmd.Flags().StringVar(&verifyAttemptID, "attempt", "", "optional execution attempt ID when a journal contains multiple attempts")
 	verifyCmd.Flags().BoolVar(&verifyRequireAuth, "require-authenticated", false, "require a valid Ed25519 journal signature against an independently trusted public key")
+	verifyCmd.Flags().BoolVar(&verifyRequireEndToEnd, "require-end-to-end-authenticated", false, "require authenticated journal provenance, trusted signatures on BOTH before and after snapshots, verified current state, and same-boot continuity")
 	verifyCmd.Flags().StringVar(&verifyTrustedKey, "trusted-key", "", "path to a lasa.evidence-pubkey/v1 JSON public key trusted for this verification")
 	verifyCmd.Flags().StringVar(&verifyTrustStore, "trust-store-dir", "", "absolute 0700 directory containing trusted_keys.json")
 	verifyCmd.Flags().StringVar(&verifyRecoveryDir, "recovery-dir", "", "trusted 0700 recovery directory for strict recovery-artifact verification (never uses absolute paths from imported journals)")
-	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated")
+	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated | end_to_end_authenticated")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for historical control-level comparison (without --plan)")

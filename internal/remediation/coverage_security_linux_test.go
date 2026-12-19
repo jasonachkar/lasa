@@ -695,18 +695,22 @@ func TestVerifyPlanAndVerifyRemainingBranches(t *testing.T) {
 	aOnly := makeObservedFileSnapshot(host.HostID, host.BootID, "sa-1", now.Add(-1*time.Minute), fAfter, domain.ControlPass, domain.ControlPass)
 	pM, _ := makeBoundPlanAndAction(bOnly, fBefore, 0o644, now.Add(-8*time.Minute))
 	signSnapshotManifestForTest(t, bOnly, kp, now)
-	if res, err := VerifyPlanWithOptions(bOnly, aOnly, pM, VerifyOptions{TrustStoreDir: trustDir, Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimVerified {
-		t.Fatalf("expected before-only signed verified, got %+v %v", res, err)
+	if res, err := VerifyPlanWithOptions(bOnly, aOnly, pM, VerifyOptions{TrustStoreDir: trustDir, Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimLimited || res[0].Decision.BeforeSnapshotSignatureTrusted != DimVerified {
+		t.Fatalf("expected before-only signed limited (before=verified), got %+v %v", res, err)
 	}
 	// Missing trust store with signed before manifest -> DimFailed
 	if res, err := VerifyPlanWithOptions(bOnly, aOnly, pM, VerifyOptions{Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimFailed {
 		t.Fatalf("expected DimFailed when trust store missing for signed manifest, got %+v %v", res, err)
 	}
-	// After-only signed manifest
+	// After-only signed manifest -> partial (DimLimited) with after=verified
 	bUn := makeObservedFileSnapshot(host.HostID, host.BootID, "sb-1", now.Add(-10*time.Minute), fBefore, domain.ControlFail, domain.ControlFail)
 	signSnapshotManifestForTest(t, aOnly, kp, now)
-	if res, err := VerifyPlanWithOptions(bUn, aOnly, pM, VerifyOptions{TrustStoreDir: trustDir, Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimVerified {
-		t.Fatalf("expected after-only signed verified, got %+v %v", res, err)
+	if res, err := VerifyPlanWithOptions(bUn, aOnly, pM, VerifyOptions{TrustStoreDir: trustDir, Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimLimited || res[0].Decision.AfterSnapshotSignatureTrusted != DimVerified {
+		t.Fatalf("expected after-only signed limited (after=verified), got %+v %v", res, err)
+	}
+	// Both before and after signed -> DimVerified
+	if res, err := VerifyPlanWithOptions(bOnly, aOnly, pM, VerifyOptions{TrustStoreDir: trustDir, Now: func() time.Time { return now }}); err != nil || res[0].Decision.SnapshotSignatureTrusted != DimVerified {
+		t.Fatalf("expected both before+after signed verified, got %+v %v", res, err)
 	}
 	// Tampered after manifest -> DimFailed
 	aOnly.ScanID = "sa-tampered"

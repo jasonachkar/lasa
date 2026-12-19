@@ -616,17 +616,18 @@ func SimulateCounterfactualWithOptions(snap *domain.Snapshot, action Action, opt
 // VerifyOptions configures strict plan-based verification and optional
 // read-only local execution-journal correlation and authenticated provenance.
 type VerifyOptions struct {
-	ActionFilter         string
-	JournalPath          string
-	AttemptID            string // optional explicit execution attempt selection
-	RequireAuthenticated bool
-	TrustedKeyPath       string // optional single trusted public key JSON
-	TrustStoreDir        string // optional trust-store directory
+	ActionFilter                 string
+	JournalPath                  string
+	AttemptID                    string // optional explicit execution attempt selection
+	RequireAuthenticated         bool
+	RequireEndToEndAuthenticated bool
+	TrustedKeyPath               string // optional single trusted public key JSON
+	TrustStoreDir                string // optional trust-store directory
 	// RecoveryDir is the independently configured trusted 0700 recovery
 	// directory used for strict recovery-artifact verification. Absolute
 	// paths from imported journals are never used to select recovery storage.
 	RecoveryDir  string
-	MinAssurance string // planned_operation | exact_postcondition | journal_correlated | authenticated
+	MinAssurance string // planned_operation | exact_postcondition | journal_correlated | authenticated | end_to_end_authenticated
 	Now          func() time.Time
 }
 
@@ -704,7 +705,9 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 	}
 	now := nowFn().UTC()
 
-	wantAuth := opts.RequireAuthenticated || strings.EqualFold(strings.TrimSpace(opts.MinAssurance), "authenticated") || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != ""
+	minAssuranceNorm := strings.ToLower(strings.TrimSpace(opts.MinAssurance))
+	requireEndToEnd := opts.RequireEndToEndAuthenticated || minAssuranceNorm == "end_to_end_authenticated"
+	wantAuth := opts.RequireAuthenticated || requireEndToEnd || minAssuranceNorm == "authenticated" || strings.TrimSpace(opts.TrustedKeyPath) != "" || strings.TrimSpace(opts.TrustStoreDir) != ""
 	var loadedJournal *ExecutionJournal
 	var journalLoadErr error
 	var authVR evidence.VerifyResult
@@ -755,14 +758,15 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 		}
 	}
 
-	requireAuth := opts.RequireAuthenticated || strings.EqualFold(strings.TrimSpace(opts.MinAssurance), "authenticated")
+	requireAuth := opts.RequireAuthenticated || requireEndToEnd || minAssuranceNorm == "authenticated"
 	reqs := VerificationRequirements{
-		RequireExactPostcondition: true,
-		RequireJournalCorrelation: strings.TrimSpace(opts.JournalPath) != "" || requireAuth,
-		RequireAuthenticated:      requireAuth,
-		AllowLegacyLimited:        false,
-		AllowPostReboot:           false,
-		MinAssurance:              opts.MinAssurance,
+		RequireExactPostcondition:    true,
+		RequireJournalCorrelation:    strings.TrimSpace(opts.JournalPath) != "" || requireAuth,
+		RequireAuthenticated:         requireAuth,
+		RequireEndToEndAuthenticated: requireEndToEnd,
+		AllowLegacyLimited:           false,
+		AllowPostReboot:              false,
+		MinAssurance:                 opts.MinAssurance,
 	}
 	if len(plan.Actions) == 0 {
 		if reqs.RequireAuthenticated || strings.TrimSpace(opts.MinAssurance) != "" || strings.TrimSpace(opts.JournalPath) != "" {
@@ -891,7 +895,29 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 			res.Decision.SnapshotBindingVerified = DimVerified
 		}
 
-		// Snapshot signature verification covers BOTH before and after manifests whenever present.
+		// Snapshot signature verification tracks before and after manifests
+		// independently. SnapshotSignatureTrusted is DimVerified ONLY when BOTH
+		// before and after manifests are cryptographically verified.
+		switch {
+		case cachedBeforeManifestChecked && cachedBeforeManifestErr != nil:
+			res.Decision.BeforeSnapshotSignatureTrusted = DimFailed
+		case cachedBeforeManifestChecked:
+			res.Decision.BeforeSnapshotSignatureTrusted = DimVerified
+		case reqs.RequireAuthenticated || reqs.RequireEndToEndAuthenticated:
+			res.Decision.BeforeSnapshotSignatureTrusted = DimUnauthenticated
+		default:
+			res.Decision.BeforeSnapshotSignatureTrusted = DimNotApplicable
+		}
+		switch {
+		case cachedAfterManifestChecked && cachedAfterManifestErr != nil:
+			res.Decision.AfterSnapshotSignatureTrusted = DimFailed
+		case cachedAfterManifestChecked:
+			res.Decision.AfterSnapshotSignatureTrusted = DimVerified
+		case reqs.RequireAuthenticated || reqs.RequireEndToEndAuthenticated:
+			res.Decision.AfterSnapshotSignatureTrusted = DimUnauthenticated
+		default:
+			res.Decision.AfterSnapshotSignatureTrusted = DimNotApplicable
+		}
 		switch {
 		case cachedBeforeManifestChecked && cachedBeforeManifestErr != nil:
 			res.Decision.SnapshotSignatureTrusted = DimFailed
@@ -904,16 +930,12 @@ func VerifyPlanWithOptions(before, after *domain.Snapshot, plan Plan, opts Verif
 		case cachedBeforeManifestChecked && cachedAfterManifestChecked:
 			res.Decision.SnapshotSignatureTrusted = DimVerified
 		case cachedBeforeManifestChecked:
-			res.Decision.SnapshotSignatureTrusted = DimVerified
-			if after != nil && reqs.RequireAuthenticated {
-				res.Limitations = appendUnique(res.Limitations, "trust_boundary: after snapshot carries no signed evidence manifest")
-			}
+			res.Decision.SnapshotSignatureTrusted = DimLimited
+			res.Limitations = appendUnique(res.Limitations, "trust_boundary: after snapshot carries no signed evidence manifest; snapshot authentication is partial")
 		case cachedAfterManifestChecked:
-			res.Decision.SnapshotSignatureTrusted = DimVerified
-			if reqs.RequireAuthenticated {
-				res.Limitations = appendUnique(res.Limitations, "trust_boundary: before snapshot carries no signed evidence manifest")
-			}
-		case reqs.RequireAuthenticated:
+			res.Decision.SnapshotSignatureTrusted = DimLimited
+			res.Limitations = appendUnique(res.Limitations, "trust_boundary: before snapshot carries no signed evidence manifest; snapshot authentication is partial")
+		case reqs.RequireAuthenticated || reqs.RequireEndToEndAuthenticated:
 			res.Decision.SnapshotSignatureTrusted = DimUnauthenticated
 			res.Limitations = appendUnique(res.Limitations, "trust_boundary: journal authentication does not authenticate otherwise unsigned snapshot contents")
 		default:
@@ -1148,15 +1170,16 @@ func validateVerifyOptions(opts VerifyOptions) error {
 	if opts.AttemptID != "" && strings.TrimSpace(opts.JournalPath) == "" {
 		return fmt.Errorf("--attempt requires --journal")
 	}
-	if opts.RequireAuthenticated && strings.TrimSpace(opts.JournalPath) == "" {
-		return fmt.Errorf("--require-authenticated requires --journal")
-	}
-	if opts.RequireAuthenticated && strings.TrimSpace(opts.TrustedKeyPath) == "" && strings.TrimSpace(opts.TrustStoreDir) == "" {
-		return fmt.Errorf("--require-authenticated requires --trusted-key or --trust-store-dir")
-	}
 	min := strings.TrimSpace(strings.ToLower(opts.MinAssurance))
+	needAuth := opts.RequireAuthenticated || opts.RequireEndToEndAuthenticated || min == "end_to_end_authenticated"
+	if needAuth && strings.TrimSpace(opts.JournalPath) == "" {
+		return fmt.Errorf("--require-authenticated / --require-end-to-end-authenticated requires --journal")
+	}
+	if needAuth && strings.TrimSpace(opts.TrustedKeyPath) == "" && strings.TrimSpace(opts.TrustStoreDir) == "" {
+		return fmt.Errorf("--require-authenticated / --require-end-to-end-authenticated requires --trusted-key or --trust-store-dir")
+	}
 	switch min {
-	case "", "planned_operation", "exact_postcondition", "exact_planned_postcondition", "journal_correlated", "authenticated":
+	case "", "planned_operation", "exact_postcondition", "exact_planned_postcondition", "journal_correlated", "authenticated", "end_to_end_authenticated":
 	default:
 		return fmt.Errorf("unsupported min-assurance value %q", opts.MinAssurance)
 	}

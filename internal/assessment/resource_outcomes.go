@@ -56,6 +56,86 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 	}
 
 	switch spec.ID {
+	case "LASA-FS-002":
+		cov := &domain.ResourceCoverage{Discovered: len(snap.Files)}
+		for _, f := range snap.Files {
+			if f.Kind != "service_config" {
+				continue
+			}
+			cov.Applicable++
+			rid := scopedFileResourceID(snap.Host.ID, f)
+			mode := f.Mode & 0o7777
+			metaObs, metaOK, metaConflict := idx.lookupObserved(f.ID, "file.metadata")
+			var ev []string
+			if metaOK && metaObs.ID != "" {
+				ev = append(ev, metaObs.ID)
+			}
+			aclPermissive, aclUnsupported, aclReason := evaluateACLRestriction(f, 0o2)
+			aclObsConflict := aclObservationConflicts(idx, f)
+			metaValid, metaLegacy, metaReason := false, false, ""
+			if metaOK && !metaConflict {
+				metaValid, metaLegacy, metaReason = validateFileMetadataObservation(metaObs, f)
+			}
+			var ro domain.ResourceOutcome
+			switch {
+			case mode&0o022 != 0:
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlFail, Actual: fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
+					Reason: "service configuration file is group- or world-writable", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case aclPermissive:
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlFail, Actual: fmt.Sprintf("mode=%04o acl=permissive_write", mode),
+					Reason: aclReason, Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case invalidFileIdentity(f):
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlUnknown, Actual: fmt.Sprintf("id=%q dev=%d ino=%d", f.ID, f.Device, f.Inode),
+					Reason: "service configuration file lacks complete resource identity", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case mode == 0 || !metaOK || metaConflict:
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlUnknown, Actual: fmt.Sprintf("mode=%04o metadata_observed=%t", mode, metaOK),
+					Reason: "positive file.metadata observation is missing or conflicting", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case !metaValid:
+				actual := "invalid file.metadata"
+				if metaLegacy {
+					actual = "legacy file.metadata (missing inode/device)"
+					appendUniqueLimitation(res, "legacy_report_limitation: file.metadata observation omits required inode and device fields; rescan with current LASA to verify resource compliance")
+				}
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlUnknown, Actual: actual,
+					Reason: metaReason, Namespace: f.MountNamespace, Evidence: ev,
+				}
+			case aclObsConflict || aclUnsupported:
+				reason := aclReason
+				if aclObsConflict {
+					reason = "conflicting file.acl_present observation disagrees with file ACL metadata"
+				}
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlUnknown, Actual: fmt.Sprintf("mode=%04o acl=%s", mode, f.ACL),
+					Reason: reason, Namespace: f.MountNamespace, Evidence: ev,
+				}
+			default:
+				ro = domain.ResourceOutcome{
+					ResourceID: rid, ResourceType: "file", ResourceName: f.Path,
+					Status: domain.ControlPass, Actual: fmt.Sprintf("mode=%04o uid=%d gid=%d", mode, f.UID, f.GID),
+					Reason: "observed file.metadata and verified ACL state confirm safe service config permissions", Namespace: f.MountNamespace, Evidence: ev,
+				}
+			}
+			record(cov, ro)
+		}
+		if cov.Applicable > 0 {
+			res.ResourceCoverage = cov
+		}
+
 	case "LASA-FS-004":
 		cov := &domain.ResourceCoverage{Discovered: len(snap.Files)}
 		for _, f := range snap.Files {
@@ -305,7 +385,7 @@ func evaluateResourceOutcomes(spec ControlSpec, res *domain.ControlResult, snap 
 		res.Status = domain.ControlUnknown
 		res.ReasonCode = domain.ReasonIncomplete
 		res.Reason = fmt.Sprintf("%d applicable resource(s) lack complete evidence; aggregate cannot pass", totalUnk)
-	} else if fsIncomplete && (spec.ID == "LASA-FS-004" || spec.ID == "LASA-FS-005" || spec.ID == "LASA-FS-006" || spec.ID == "LASA-CTR-004") && res.Status == domain.ControlPass {
+	} else if fsIncomplete && (spec.ID == "LASA-FS-002" || spec.ID == "LASA-FS-004" || spec.ID == "LASA-FS-005" || spec.ID == "LASA-FS-006" || spec.ID == "LASA-CTR-004") && res.Status == domain.ControlPass {
 		res.Status = domain.ControlUnknown
 		res.ReasonCode = domain.ReasonIncomplete
 		res.Reason = "filesystem collector coverage is missing or incomplete; aggregate cannot pass"

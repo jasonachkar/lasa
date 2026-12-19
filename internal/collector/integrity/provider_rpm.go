@@ -69,7 +69,7 @@ func verifyRPM(ctx context.Context, rootPath string, root linux.Reader, verifier
 		TrustNote: "verified against local rpmdb.sqlite RPM headers (SHA-256 records; consistency check with local package database)",
 	}
 
-	dbData, dbPath, readErr := rpmdb.ReadSQLiteDB(rootPath, root)
+	dbData, dbFmt, dbPath, readErr := rpmdb.ReadRPMDB(rootPath, root)
 	if dbPath == "" {
 		if readErr != nil {
 			sum.Error = readErr.Error()
@@ -81,8 +81,12 @@ func verifyRPM(ctx context.Context, rootPath string, root linux.Reader, verifier
 		sum.Error = detail
 		return sum
 	}
+	if dbFmt == "ndb" {
+		sum.Provider = "rpm-ndb"
+		sum.TrustNote = "verified against local RPM NDB Packages.db headers (SHA-256 records; consistency check with local package database)"
+	}
 
-	blobs, err := rpmdb.ExtractSQLiteHeaderBlobs(ctx, dbData)
+	blobs, err := rpmdb.ExtractHeaderBlobs(ctx, dbFmt, dbData)
 	if err != nil {
 		sum.Error = fmt.Sprintf("parse %s: %v", dbPath, err)
 		return sum
@@ -276,15 +280,10 @@ func detectNonSQLiteRPMBackend(rootPath string, root linux.Reader) (string, stri
 		}
 		return false
 	}
-	for _, p := range []string{"usr/lib/sysimage/rpm/Packages.db", "var/lib/rpm/Packages.db"} {
-		if exists(p) {
-			return "rpm-ndb-unsupported", fmt.Sprintf("RPM database uses NDB backend (/%s); LASA pure-Go reader supports rpmdb.sqlite only", p)
-		}
-	}
 	for _, p := range []string{"var/lib/rpm/Packages", "usr/lib/sysimage/rpm/Packages"} {
 		if exists(p) {
-			return "rpm-bdb-unsupported", fmt.Sprintf("RPM database uses legacy BerkeleyDB backend (/%s); LASA pure-Go reader supports rpmdb.sqlite only", p)
+			return "rpm-bdb-unsupported", fmt.Sprintf("RPM database uses legacy BerkeleyDB backend (/%s); LASA pure-Go reader supports rpmdb.sqlite and RPM NDB (Packages.db)", p)
 		}
 	}
-	return "rpm-unsupported-db", "no readable rpmdb.sqlite database found (unsupported BerkeleyDB/NDB backend or absent RPM database)"
+	return "rpm-unsupported-db", "no readable rpmdb.sqlite or RPM NDB Packages.db database found (unsupported BerkeleyDB backend or absent RPM database)"
 }

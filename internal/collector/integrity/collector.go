@@ -129,7 +129,8 @@ func (c Collector) runNativePackageIntegrity(ctx context.Context, pkgRoot linux.
 		return verifyPacman(ctx, c.Root, verifier, maxEntries)
 	}
 	if hasDir(c.Root, "usr/lib/sysimage/rpm") || hasDir(c.Root, "var/lib/rpm") ||
-		hasFile(c.Root, "usr/lib/sysimage/rpm/rpmdb.sqlite") || hasFile(c.Root, "var/lib/rpm/rpmdb.sqlite") {
+		hasFile(c.Root, "usr/lib/sysimage/rpm/rpmdb.sqlite") || hasFile(c.Root, "var/lib/rpm/rpmdb.sqlite") ||
+		hasFile(c.Root, "usr/lib/sysimage/rpm/Packages.db") || hasFile(c.Root, "var/lib/rpm/Packages.db") {
 		return verifyRPM(ctx, c.RootPath, pkgRoot, verifier, maxEntries)
 	}
 	return VerifySummary{
