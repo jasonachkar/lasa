@@ -460,16 +460,18 @@ func parseOSVRecordWithStats(raw []byte, defaultEco string) ([]Advisory, ParseSt
 				continue
 			}
 			var cur *AffectedRange
+			lastIntroduced := "0"
 			for _, ev := range r.Events {
 				if ev.Introduced != "" {
 					if cur != nil {
 						ranges = append(ranges, *cur)
 					}
+					lastIntroduced = ev.Introduced
 					cur = &AffectedRange{Type: rt, Introduced: ev.Introduced}
 				}
 				if ev.Fixed != "" {
 					if cur == nil {
-						cur = &AffectedRange{Type: rt, Introduced: "0"}
+						cur = &AffectedRange{Type: rt, Introduced: lastIntroduced}
 					}
 					cur.Fixed = ev.Fixed
 					if fixedSummary == "" {
@@ -479,14 +481,14 @@ func parseOSVRecordWithStats(raw []byte, defaultEco string) ([]Advisory, ParseSt
 					cur = nil
 				} else if ev.LastAffected != "" {
 					if cur == nil {
-						cur = &AffectedRange{Type: rt, Introduced: "0"}
+						cur = &AffectedRange{Type: rt, Introduced: lastIntroduced}
 					}
 					cur.LastAffected = ev.LastAffected
 					ranges = append(ranges, *cur)
 					cur = nil
 				} else if ev.Limit != "" {
 					if cur == nil {
-						cur = &AffectedRange{Type: rt, Introduced: "0"}
+						cur = &AffectedRange{Type: rt, Introduced: lastIntroduced}
 					}
 					cur.Limit = ev.Limit
 					ranges = append(ranges, *cur)

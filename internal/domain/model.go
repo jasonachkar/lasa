@@ -116,6 +116,20 @@ type Credentials struct {
 	UIDMap string    `json:"uid_map"`
 	GIDMap string    `json:"gid_map"`
 }
+
+// Principal provides an optional, OS-neutral identity representation so future
+// Windows (SID, token privileges, integrity level) and macOS (UID/UUID,
+// entitlements) collectors do not have to force platform semantics into Linux
+// UID/GID or capability bitmasks.
+type Principal struct {
+	Scheme         string   `json:"scheme"`                    // e.g. "posix_uid", "windows_sid", "darwin_uid"
+	ID             string   `json:"id"`                        // canonical identifier (e.g. "S-1-5-18", "0")
+	Name           string   `json:"name,omitempty"`            // optional resolved account name
+	Domain         string   `json:"domain,omitempty"`          // optional Windows domain / authority
+	Privileges     []string `json:"privileges,omitempty"`      // OS-native privilege or entitlement names
+	IntegrityLevel string   `json:"integrity_level,omitempty"` // e.g. "system", "high", "medium", "low"
+}
+
 type Process struct {
 	ID               string            `json:"id"`
 	StableID         string            `json:"stable_id"`
@@ -127,6 +141,7 @@ type Process struct {
 	ExecutableInode  uint64            `json:"executable_inode"`
 	ExecutableDevice uint64            `json:"executable_device"`
 	Identity         Credentials       `json:"identity"`
+	Principal        *Principal        `json:"principal,omitempty"`
 	Capabilities     map[string]uint64 `json:"capabilities"`
 	Namespaces       map[string]string `json:"namespaces"`
 	Seccomp          int               `json:"seccomp"`
@@ -187,6 +202,7 @@ type File struct {
 	Mode           uint32     `json:"mode"`
 	UID            uint32     `json:"uid"`
 	GID            uint32     `json:"gid"`
+	OwnerPrincipal *Principal `json:"owner_principal,omitempty"`
 	Capabilities   string     `json:"capabilities,omitempty"`
 	ACL            State      `json:"acl"`
 	ACLEntries     []ACLEntry `json:"acl_entries,omitempty"`

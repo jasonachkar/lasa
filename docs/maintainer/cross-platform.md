@@ -13,14 +13,20 @@
 
 | Layer | Shared across all future OSes | Linux-specific (isolated) |
 |---|---|---|
-| Domain contracts (`internal/domain`) | `Snapshot`, `Host.OS`, `ControlResult`, `ResourceOutcome`, `AssuranceLevel`, `ReasonCode`, `Finding`, `Evaluation`, `Graph`, `Coverage`, `Diagnostic`, `Vulnerability` | Linux-only fields (`Capabilities`, `Namespaces`, `Seccomp`, `UIDMap`/`GIDMap`, `WSL*`) kept optional (`omitempty`) |
+| Domain contracts (`internal/domain`) | `Snapshot`, `Host.OS`, `Principal` (portable SID/UUID/privileges/integrity), `ControlResult`, `ResourceOutcome`, `AssuranceLevel`, `ReasonCode`, `Finding`, `Evaluation`, `Graph`, `Coverage`, `Diagnostic`, `Vulnerability` | Linux-only fields (`Capabilities`, `Namespaces`, `Seccomp`, `UIDMap`/`GIDMap`, `WSL*`) kept optional (`omitempty`) |
+| Evidence cryptography (`internal/evidence`) | `Envelope`, `CanonicalJSON`, `SignPayload`, `VerifyEnvelope`, `KeyPair`, `TrustStore`, `PublicKeyRecord`, `LookupTrustedKey` (`keys_common.go`) | Descriptor-pinned Linux key/trust-store storage (`keys_linux.go`); explicit `HOST_UNSUPPORTED` stubs on non-Linux (`keys_other.go`) |
 | Platform boundary (`internal/platform`) | `platform.Descriptor`, `platform.Current()` | `internal/platform/linux` (`openat2`, procfs/sysfs), `internal/platform/rpmdb` |
 | Authorization | Generic `Outcome` (`allow`/`deny`/`conditional`/`unknown`) and `Decision` structure | `internal/authz` (UID/GID/fsuid, POSIX.1e ACLs, Linux capabilities, user/mount namespaces, idmapped mounts) — Windows ACL/SID/token and macOS TCC/sandbox models must get their own dedicated OS packages |
 | Trust graph (`internal/graph`) | `Index`, typed edge taxonomy, provenance checks, bounded `TracePathsContext`, cycle detection, deduplication | Linux process/file/namespace adapter in `graph.Build` |
-| Assessment & policy (`internal/assessment`, `internal/policy`) | Control catalog structure, baseline overlays, assurance enforcement, `lasa.policy/v1`, `lasa.runtime-policy/v1`, `Verdict` logic | Linux-specific control specs (`LASA-*` applicable where `Host.OS == "linux"`) |
+| Assessment & policy (`internal/assessment`, `internal/policy`) | Control catalog structure, `ControlSpec.SupportedOS` OS-scoping (defaulting to `["linux"]`), baseline overlays, assurance enforcement, `lasa.policy/v1`, `lasa.runtime-policy/v1`, `Verdict` logic | Linux-specific control specs (`LASA-*` automatically `NOT_APPLICABLE` on non-Linux `Host.OS`) |
 | Vulnerability intelligence (`internal/vuln`) | `AdvisoryDB`, `SourceAdapter`, `VerifySignedAdvisoryManifest`, runtime prioritization model | Linux distro comparators (dpkg/RPM/APK/Pacman) and vendor adapters (Debian/Ubuntu/RHEL/Alpine/Arch/SUSE) |
-| Remediation (`internal/remediation`) | `Plan`, `Action`, `CounterfactualResult`, `ValidatePlan`, `Verify`, digest & host-ID binding | `executor_linux.go` (`O_NOFOLLOW`/`unix.Fchmod`); non-Linux stub in `executor_other.go` |
-| Reporting & drift (`internal/report`, `internal/application/drift.go`) | JSON, Terminal, HTML, SARIF, CycloneDX, SecureObs `lasa.secureobs-host/v1`, `Diff`, `ControlDrift`, `ResourceDrift` | None — fully OS-portable |
+| Remediation (`internal/remediation`) | `Plan`, `Action`, `CounterfactualResult`, `ValidatePlan`, `Verify`, digest & host-ID binding | `executor_linux.go` (`O_NOFOLLOW`/`unix.Fchmod`); aligned non-Linux stubs (`ApplyPlan`, `Rollback`, `RollbackWithOptions`) in `executor_other.go` |
+| Reporting & drift (`internal/report`, `internal/application/drift.go`, `fit.go`) | JSON, Terminal, HTML, SARIF, CycloneDX, SecureObs `lasa.secureobs-host/v1`, OS-aware `Diff` (`Principal`-aware privilege drift), `ControlDrift`, `ResourceDrift`, Windows-safe path traversal in `fit.go` | None — fully OS-portable |
+
+## Architecture freeze verification (`87355d78001e73f0cca0b18e95c1cce33eb58cd8`)
+
+- All 14 shared packages (`domain`, `config`, `evidence`, `assessment`, `authz`, `graph`, `policy`, `rules`, `correlation`, `scoring`, `vuln`, `report`, `diagnostics`, `elfsec`) pass `GOOS=windows GOARCH=amd64 go vet` and `GOOS=darwin GOARCH=arm64 go vet` with zero errors.
+- First Windows/macOS feature PR must split `internal/storage`, `internal/application/linux.go`, and Linux-only CLI subcommands behind OS build tags before wiring OS-native collectors. See [Final Linux Release Qualification Report](linux-release-qualification.md).
 
 ## Recommended first implementation slices (future initiatives)
 

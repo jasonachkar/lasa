@@ -551,6 +551,7 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 	visiting[key] = true
 	defer delete(visiting, key)
 
+ruleLoop:
 	for _, r := range c.Rules {
 		*steps++
 		if *steps > maxEvalSteps {
@@ -589,7 +590,7 @@ func evalChainForPort(c Chain, fam, proto string, port uint16, chainMap map[stri
 					return sub, why
 				}
 				if r.Verdict == VerdictGoto && matchState == "yes" {
-					break
+					break ruleLoop
 				}
 			}
 		}

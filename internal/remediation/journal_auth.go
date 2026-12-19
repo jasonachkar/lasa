@@ -65,6 +65,24 @@ func AuthenticateJournal(outer ExecutionJournal, trust evidence.TrustStore) (Exe
 		vr.Trusted = false
 		return ExecutionJournal{}, vr, fmt.Errorf("unsupported signed journal schema")
 	}
+	if signedJournal.HostID == "" || env.HostID != signedJournal.HostID {
+		vr.Status = evidence.SigInvalid
+		vr.Detail = fmt.Sprintf("journal envelope host_id %q does not match signed journal host_id %q", env.HostID, signedJournal.HostID)
+		vr.Trusted = false
+		return ExecutionJournal{}, vr, fmt.Errorf("journal envelope host_id mismatch")
+	}
+	if env.Sequence != signedJournal.LifecycleHeadSequence {
+		vr.Status = evidence.SigInvalid
+		vr.Detail = fmt.Sprintf("journal envelope sequence %d does not match lifecycle_head_sequence %d", env.Sequence, signedJournal.LifecycleHeadSequence)
+		vr.Trusted = false
+		return ExecutionJournal{}, vr, fmt.Errorf("journal envelope sequence mismatch")
+	}
+	if env.PreviousDigest != signedJournal.LifecycleHeadDigest {
+		vr.Status = evidence.SigInvalid
+		vr.Detail = "journal envelope previous_digest does not match lifecycle_head_digest"
+		vr.Trusted = false
+		return ExecutionJournal{}, vr, fmt.Errorf("journal envelope previous_digest mismatch")
+	}
 	outerBody, err := CanonicalJournalBody(outer)
 	if err != nil {
 		return ExecutionJournal{}, vr, err
@@ -82,7 +100,8 @@ func AuthenticateJournal(outer ExecutionJournal, trust evidence.TrustStore) (Exe
 	// Preserve the verified envelope on the authoritative body for reporting.
 	signedJournal.EvidenceEnvelope = outer.EvidenceEnvelope
 	// Restore per-event envelopes from the outer journal (stripped during
-	// canonical comparison) then authenticate the lifecycle chain.
+	// canonical comparison) then authenticate the lifecycle chain with strict
+	// signer continuity against the outer journal envelope KeyID.
 	if len(outer.Events) == len(signedJournal.Events) {
 		for i := range signedJournal.Events {
 			signedJournal.Events[i].EvidenceEnvelope = outer.Events[i].EvidenceEnvelope
@@ -91,6 +110,7 @@ func AuthenticateJournal(outer ExecutionJournal, trust evidence.TrustStore) (Exe
 	if err := ValidateLifecycleHistory(signedJournal, LifecycleValidationOptions{
 		RequireAuthenticated: true,
 		Trust:                trust,
+		ExpectedOuterKeyID:   env.KeyID,
 	}); err != nil {
 		vr.Status = evidence.SigInvalid
 		vr.Detail = "authenticated journal lifecycle history invalid: " + err.Error()

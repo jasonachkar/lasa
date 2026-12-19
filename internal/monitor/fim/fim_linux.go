@@ -84,7 +84,7 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 
 	const watchMask = unix.IN_MODIFY | unix.IN_ATTRIB | unix.IN_CLOSE_WRITE |
 		unix.IN_MOVED_FROM | unix.IN_MOVED_TO | unix.IN_CREATE | unix.IN_DELETE |
-		unix.IN_DELETE_SELF | unix.IN_MOVE_SELF
+		unix.IN_DELETE_SELF | unix.IN_MOVE_SELF | unix.IN_DONT_FOLLOW
 
 	wdToPath := map[int32]string{}
 	pathToWD := map[string]int32{}
@@ -133,6 +133,10 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 			if sum.GapReason == "" {
 				sum.GapReason = fmt.Sprintf("watch coverage uncertain: lstat failed on %s", clean)
 			}
+			return false
+		}
+		if st.Mode&unix.S_IFMT == unix.S_IFLNK {
+			sum.WatchErrors = append(sum.WatchErrors, fmt.Sprintf("%s: symlink not watched", clean))
 			return false
 		}
 		wd, werr := unix.InotifyAddWatch(fd, clean, watchMask)
@@ -307,7 +311,9 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				if wdKnown {
 					sum.InvalidatedWDs++
 					delete(wdToPath, ev.Wd)
-					delete(pathToWD, base)
+					if curWD, exists := pathToWD[base]; exists && curWD == ev.Wd {
+						delete(pathToWD, base)
+					}
 					delete(wdMeta, ev.Wd)
 					delete(suspendedWDs, ev.Wd)
 					sum.GapDetected = true
@@ -338,6 +344,8 @@ func Watch(ctx context.Context, opts Options) (Summary, error) {
 				sum.RootReplaced = true
 				sum.GapDetected = true
 				sum.GapReason = fmt.Sprintf("monitored root %s was deleted or moved; coverage interrupted", base)
+				dropWatchSubtree(base)
+				continue
 			} else if ev.Mask&unix.IN_MOVE_SELF != 0 {
 				// Validate current path identity (dev, ino) after non-root directory move!
 				meta := wdMeta[ev.Wd]

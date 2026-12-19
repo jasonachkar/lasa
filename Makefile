@@ -4,7 +4,9 @@ GO_VERSION := 1.27.5
 VERSION ?= 0.1.0-dev
 VULN_DB ?=
 FUZZTIME ?= 3s
-COVERAGE_MIN ?= 73
+COVERAGE_MIN ?= 85
+COVERAGE_CORE_MIN ?= 95
+COVERAGE_CORE_REGEX := ^github\.com/jasonachkar/lasa/internal/(assessment|authz|correlation|evidence|graph|policy|report|rules|scoring|vuln)/
 BIN := bin/lasa
 LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(VERSION)
 export GOTOOLCHAIN := local
@@ -23,6 +25,7 @@ coverage:
 	$(GO) test -coverpkg=./... -covermode=atomic -coverprofile=.build/coverage.out ./...
 	@$(GO) tool cover -func=.build/coverage.out > .build/coverage.txt
 	@awk -v min=$(COVERAGE_MIN) '/^total:/ { seen=1; print "Overall Go coverage " $$NF " (minimum " min "%)"; if ($$NF+0 < min) exit 1 } END { if (!seen) exit 1 }' .build/coverage.txt
+	@awk -v min=$(COVERAGE_CORE_MIN) -v re='$(COVERAGE_CORE_REGEX)' 'NR>1 && $$1 ~ re { stmts[$$1]=$$2+0; cnt[$$1]+=$$3+0 } END { tot=0; cov=0; for (k in stmts) { tot+=stmts[k]; if (cnt[k]>0) cov+=stmts[k] } if (tot==0) exit 1; pct=(100.0*cov)/tot; printf "Core security-engine coverage %.1f%% (%d/%d statements, minimum %s%%)\n", pct, cov, tot, min; if (pct < min) exit 1 }' .build/coverage.out
 race:
 	CGO_ENABLED=1 $(GO) test -race ./...
 vet:

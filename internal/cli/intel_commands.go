@@ -181,6 +181,12 @@ func remediateCommand() *cobra.Command {
 			if (verifyTrustedKey != "" || verifyTrustStore != "") && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--trusted-key", fmt.Errorf("trusted key options require --plan"))
 			}
+			if verifyMinAssurance != "" && verifyPlanPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--min-assurance", fmt.Errorf("--min-assurance requires --plan"))
+			}
+			if verifyRecoveryDir != "" && verifyPlanPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--recovery-dir", fmt.Errorf("--recovery-dir requires --plan"))
+			}
 			before, err := readReport(c, beforePath)
 			if err != nil {
 				return err
@@ -232,8 +238,12 @@ func remediateCommand() *cobra.Command {
 			// Strict workflows return nonzero when requested assurance is not met,
 			// while still emitting complete JSON results above.
 			if verifyPlanPath != "" && (verifyRequireAuth || verifyMinAssurance != "") {
+				if len(results) == 0 {
+					return failure("VERIFICATION_FAILED", "min_assurance", verifyPlanPath, fmt.Errorf("no verification results produced; cannot satisfy strict assurance requirement"))
+				}
+				wantAuthMin := verifyRequireAuth || strings.EqualFold(strings.TrimSpace(verifyMinAssurance), "authenticated")
 				for _, r := range results {
-					if verifyRequireAuth && r.Status != remediation.VerifyAuthenticated {
+					if wantAuthMin && r.Status != remediation.VerifyAuthenticated {
 						return failure("VERIFICATION_FAILED", "require_authenticated", r.ActionID, fmt.Errorf("status=%s mode=%s signature=%s: %s", r.Status, r.VerificationMode, r.SignatureStatus, r.Detail))
 					}
 					if verifyMinAssurance != "" && r.Status == remediation.VerifyIncomparable {
@@ -261,18 +271,23 @@ func remediateCommand() *cobra.Command {
 	_ = verifyCmd.MarkFlagRequired("after")
 
 	// Subcommand: lasa remediate rollback
-	var bundlePath, rbOut, rbSigningKeyDir, rbTrustStoreDir, rbTrustedKey string
+	var bundlePath, rbRecoveryDir, rbOut, rbSigningKeyDir, rbTrustStoreDir, rbTrustedKey, rbSuccessorAuth string
 	var rbEmergency bool
 	rbCmd := &cobra.Command{
 		Use:   "rollback",
 		Short: "Restore an explicitly applied low-risk operation from its private rollback bundle",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			recDir := rbRecoveryDir
+			if strings.TrimSpace(recDir) == "" {
+				recDir = filepath.Dir(bundlePath)
+			}
 			rec, err := remediation.RollbackWithOptions(bundlePath, remediation.RollbackOptions{
-				RecoveryDir:                           filepath.Dir(bundlePath),
+				RecoveryDir:                           recDir,
 				SigningKeyDir:                         rbSigningKeyDir,
 				TrustStoreDir:                         rbTrustStoreDir,
 				TrustedKeyPath:                        rbTrustedKey,
+				SuccessorAuthorizationPath:            rbSuccessorAuth,
 				AllowEmergencyUnauthenticatedRecovery: rbEmergency,
 			})
 			if err != nil {
@@ -289,9 +304,11 @@ func remediateCommand() *cobra.Command {
 		},
 	}
 	rbCmd.Flags().StringVar(&bundlePath, "bundle", "", "path to lasa.remediation-rollback/v1 JSON bundle")
+	rbCmd.Flags().StringVar(&rbRecoveryDir, "recovery-dir", "", "optional trusted 0700 recovery directory (defaults to bundle parent directory)")
 	rbCmd.Flags().StringVar(&rbSigningKeyDir, "signing-key-dir", "", "required when the journal carries an authenticated evidence envelope")
 	rbCmd.Flags().StringVar(&rbTrustStoreDir, "trust-store-dir", "", "optional trust-store directory used to authenticate the prior journal before rollback")
 	rbCmd.Flags().StringVar(&rbTrustedKey, "trusted-key", "", "optional trusted public-key JSON used to authenticate the prior journal before rollback")
+	rbCmd.Flags().StringVar(&rbSuccessorAuth, "successor-auth", "", "optional signed lasa.remediation-successor-auth/v1 JSON authorizing a rotated signing key to continue rollback")
 	rbCmd.Flags().BoolVar(&rbEmergency, "emergency-unauthenticated-recovery", false, "explicit opt-in for unsigned journals only; never downgrades an authenticated journal")
 	rbCmd.Flags().StringVar(&rbOut, "output", "", "private atomic JSON destination")
 	_ = rbCmd.MarkFlagRequired("bundle")

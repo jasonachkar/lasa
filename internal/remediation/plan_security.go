@@ -88,21 +88,22 @@ type ExecutionRecord struct {
 // event per attempt. LifecycleHead* fields are the local freshness checkpoint
 // for the trusted recovery document (not an independent dual-write store).
 type ExecutionJournal struct {
-	Schema                 string                    `json:"schema"` // lasa.remediation-journal/v1
-	JournalID              string                    `json:"journal_id,omitempty"`
-	PlanDigest             string                    `json:"plan_digest"`
-	SnapshotEvidenceDigest string                    `json:"snapshot_evidence_digest,omitempty"`
-	HostID                 string                    `json:"host_id"`
-	BootID                 string                    `json:"boot_id,omitempty"`
-	DryRun                 bool                      `json:"dry_run"`
-	StartedAt              time.Time                 `json:"started_at"`
-	UpdatedAt              time.Time                 `json:"updated_at"`
-	Records                []ExecutionRecord         `json:"records"`
-	Events                 []ExecutionLifecycleEvent `json:"lifecycle_events,omitempty"`
-	LifecycleHeadSequence  uint64                    `json:"lifecycle_head_sequence,omitempty"`
-	LifecycleHeadDigest    string                    `json:"lifecycle_head_digest,omitempty"`
-	PartialError           string                    `json:"partial_error,omitempty"`
-	EvidenceEnvelope       *evidence.Envelope        `json:"evidence_envelope,omitempty"`
+	Schema                  string                    `json:"schema"` // lasa.remediation-journal/v1
+	JournalID               string                    `json:"journal_id,omitempty"`
+	PlanDigest              string                    `json:"plan_digest"`
+	SnapshotEvidenceDigest  string                    `json:"snapshot_evidence_digest,omitempty"`
+	HostID                  string                    `json:"host_id"`
+	BootID                  string                    `json:"boot_id,omitempty"`
+	DryRun                  bool                      `json:"dry_run"`
+	StartedAt               time.Time                 `json:"started_at"`
+	UpdatedAt               time.Time                 `json:"updated_at"`
+	Records                 []ExecutionRecord         `json:"records"`
+	Events                  []ExecutionLifecycleEvent `json:"lifecycle_events,omitempty"`
+	SuccessorAuthorizations []SuccessorAuthorization  `json:"successor_authorizations,omitempty"`
+	LifecycleHeadSequence   uint64                    `json:"lifecycle_head_sequence,omitempty"`
+	LifecycleHeadDigest     string                    `json:"lifecycle_head_digest,omitempty"`
+	PartialError            string                    `json:"partial_error,omitempty"`
+	EvidenceEnvelope        *evidence.Envelope        `json:"evidence_envelope,omitempty"`
 }
 
 // Ensure encoding/json is referenced for RawMessage payloads inside envelopes.
@@ -221,6 +222,9 @@ func LoadPlanForVerify(path string) (Plan, error) {
 	}
 	if p.PlanDigest == "" || !strings.EqualFold(p.PlanDigest, computed) {
 		return Plan{}, fmt.Errorf("remediation plan digest mismatch (plan tampered or unsigned)")
+	}
+	if len(p.Actions) > MaxPlanActions {
+		return Plan{}, fmt.Errorf("remediation plan action count %d exceeds cap %d", len(p.Actions), MaxPlanActions)
 	}
 	return p, nil
 }

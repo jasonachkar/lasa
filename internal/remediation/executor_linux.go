@@ -359,8 +359,13 @@ func ApplyPlan(p Plan, opts ApplyOptions) ([]ExecutionRecord, error) {
 			journal.PartialError = err.Error()
 			// Persist the failure/rollback terminal state if not already persisted.
 			if !opts.DryRun {
-				_ = persistStage(idx, rec)
-				records = journal.Records
+				if perr := persistStage(idx, rec); perr != nil {
+					records[idx].Detail += "; failure-state journal persist failed: " + perr.Error()
+					journal.Records = records
+					err = fmt.Errorf("%w (additionally failed to persist journal state: %v)", err, perr)
+				} else {
+					records = journal.Records
+				}
 			}
 			firstErr = err
 			break
@@ -587,7 +592,9 @@ func applyOpenat2Chmod(p Plan, a Action, opts ApplyOptions, recoveryState *stora
 	var post unix.Stat_t
 	if err := unix.Fstat(targetFD, &post); err != nil || (post.Mode&0o7777) != a.ProposedMode {
 		rec.State = "rollback_attempted"
-		_ = persistIntent(rec)
+		if perr := persistIntent(rec); perr != nil {
+			rec.Detail = fmt.Sprintf("post-mutation verify failed and rollback_attempted persist failed: %v", perr)
+		}
 		if rbErr := unix.Fchmod(targetFD, curMode); rbErr != nil {
 			rec.State = "rollback_failed"
 			rec.Status = "recovery_required"
@@ -689,7 +696,7 @@ func verifyJournalProvenanceState(st *storage.State, bundleBase string, b Rollba
 			return ExecutionJournal{}, -1, "", fmt.Errorf("recovery_artifact_invalid: execution journal bundle_digest mismatch for %q", bundleBase)
 		}
 		switch r.State {
-		case "mutation_verified", "mutation_intent", "recovery_required", "rollback_attempted", "rollback_failed", "rollback_verified", "mutation_never_occurred":
+		case "mutation_verified", "mutation_intent", "mutation_attempted", "recovery_required", "rollback_attempted", "rollback_failed", "rollback_verified", "mutation_never_occurred":
 			return j, i, r.State, nil
 		}
 	}
@@ -860,13 +867,16 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			return ExecutionRecord{}, fmt.Errorf("authenticated journal signing identity unavailable for rollback: %w", kerr)
 		}
 		// Default: only the original signing identity may continue this lifecycle.
-		// A different trusted key requires an explicit authenticated successor
-		// authorization bound to the original signer, successor, and scope.
+		// A different trusted key requires BOTH active trust-store status AND an
+		// explicit authenticated successor authorization bound to the scope.
 		priorKeyID := ""
 		if journal.EvidenceEnvelope != nil {
 			priorKeyID = journal.EvidenceEnvelope.KeyID
 		}
 		if priorKeyID != "" && kp.Record.KeyID != priorKeyID {
+			if _, status := evidence.LookupTrustedKey(ts, kp.Record.KeyID); status != "trusted" {
+				return ExecutionRecord{}, fmt.Errorf("successor signing identity %q is not trusted in trust store (status=%s)", kp.Record.KeyID, status)
+			}
 			if strings.TrimSpace(opts.SuccessorAuthorizationPath) == "" {
 				return ExecutionRecord{}, fmt.Errorf("signing identity %q cannot continue lifecycle signed by %q without explicit successor authorization (trust-store membership alone is insufficient)", kp.Record.KeyID, priorKeyID)
 			}
@@ -874,20 +884,38 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			if opts.LocalHost != nil {
 				scope = *opts.LocalHost
 			}
-			if err := ValidateSuccessorAuthorization(opts.SuccessorAuthorizationPath, priorKeyID, kp.Record.KeyID, journal, scope, ts); err != nil {
-				return ExecutionRecord{}, fmt.Errorf("successor authorization rejected: %w", err)
+			authRec, aerr := loadAndValidateSuccessorAuthorization(opts.SuccessorAuthorizationPath, priorKeyID, kp.Record.KeyID, journal, scope, ts)
+			if aerr != nil {
+				return ExecutionRecord{}, fmt.Errorf("successor authorization rejected: %w", aerr)
+			}
+			dup := false
+			for _, existing := range journal.SuccessorAuthorizations {
+				if existing.OriginalKeyID == authRec.OriginalKeyID && existing.SuccessorKeyID == authRec.SuccessorKeyID {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				journal.SuccessorAuthorizations = append(journal.SuccessorAuthorizations, authRec)
 			}
 		}
 		rollbackKP = kp
-	} else if opts.AllowEmergencyUnauthenticatedRecovery {
-		// Explicit emergency path: unsigned journal only; record continuity loss later.
+	} else {
+		authRequested := strings.TrimSpace(opts.SigningKeyDir) != "" || strings.TrimSpace(opts.TrustStoreDir) != "" || strings.TrimSpace(opts.TrustedKeyPath) != ""
+		if authRequested && !opts.AllowEmergencyUnauthenticatedRecovery {
+			return ExecutionRecord{}, fmt.Errorf("unsigned execution journal rejected when authentication options are configured; pass --emergency-unauthenticated-recovery only for explicitly authorized unauthenticated recovery")
+		}
+	}
+	emergencySuffix := ""
+	if opts.AllowEmergencyUnauthenticatedRecovery {
+		emergencySuffix = " [emergency_unauthenticated_recovery: authentication continuity broken]"
 	}
 	persistJournal := func(state, status, detail string, at time.Time) error {
 		scope := HostBinding{}
 		if opts.LocalHost != nil {
 			scope = *opts.LocalHost
 		}
-		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail, at, rollbackKP, scope)
+		return persistJournalRollbackStateSigned(stDir, b.JournalFile, &journal, jIdx, state, status, detail+emergencySuffix, at, rollbackKP, scope)
 	}
 
 	// Reconcile finalized vs interrupted-finalization lifecycle states BEFORE
@@ -900,11 +928,11 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 		return ExecutionRecord{}, fmt.Errorf("rollback bundle already finalized (%s at %s; replay rejected)", b.State, b.RolledBackAt.UTC().Format(time.RFC3339))
 	case b.State == "rolled_back" && (jState == "rollback_attempted" || jState == "rollback_failed"):
 		// Interrupted between bundle persistence and final journal persistence.
-	case b.State == "closed_not_mutated" && (jState == "mutation_intent" || jState == "recovery_required"):
+	case b.State == "closed_not_mutated" && (jState == "mutation_intent" || jState == "mutation_attempted" || jState == "recovery_required"):
 		// Interrupted between closed_not_mutated bundle persistence and journal finalization.
 	case b.State == "active" && (jState == "rollback_verified" || jState == "mutation_never_occurred"):
 		// Interrupted between final journal persistence and bundle state finalization.
-	case b.State == "active" && (jState == "mutation_verified" || jState == "mutation_intent" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed"):
+	case b.State == "active" && (jState == "mutation_verified" || jState == "mutation_intent" || jState == "mutation_attempted" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed"):
 		// Normal active rollback or pre-finalization interrupted crash recovery.
 	default:
 		return ExecutionRecord{}, fmt.Errorf("recovery_artifact_invalid: inconsistent rollback lifecycle state (bundle=%q journal=%q)", b.State, jState)
@@ -993,6 +1021,15 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			}
 		}
 		if jState != finalJournalState {
+			if jState == "rollback_failed" && finalJournalState == "rollback_verified" {
+				if jerr := persistJournal("rollback_attempted", "rollback_attempted", fmt.Sprintf("reconciling interrupted rollback_failed on %s (already at original mode %04o)", b.TargetPath, curMode), now); jerr != nil {
+					return ExecutionRecord{}, fmt.Errorf("persist journal rollback_attempted transition: %w", jerr)
+				}
+			} else if jState == "mutation_attempted" && finalJournalState == "mutation_never_occurred" {
+				if jerr := persistJournal("recovery_required", "recovery_required", fmt.Sprintf("reconciling interrupted mutation_attempted on %s (still at original mode %04o)", b.TargetPath, curMode), now); jerr != nil {
+					return ExecutionRecord{}, fmt.Errorf("persist journal recovery_required transition: %w", jerr)
+				}
+			}
 			if testHookBeforePersistJournalFinal != nil {
 				if herr := testHookBeforePersistJournalFinal(); herr != nil {
 					return ExecutionRecord{}, herr
@@ -1008,11 +1045,11 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 			BeforeMode: fmt.Sprintf("%04o", curMode), AfterMode: fmt.Sprintf("%04o", curMode),
 			RollbackBundle: absBundle, BundleDigest: b.BundleDigest,
 			JournalPath: filepath.Join(absRecovery, b.JournalFile), Timestamp: now,
-			Detail: detail,
+			Detail: detail + emergencySuffix,
 		}, nil
 	}
 
-	if jState == "mutation_intent" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed" {
+	if jState == "mutation_intent" || jState == "mutation_attempted" || jState == "recovery_required" || jState == "rollback_attempted" || jState == "rollback_failed" {
 		if curMode == b.OriginalMode {
 			finalBundleState := "closed_not_mutated"
 			finalJournalState := "mutation_never_occurred"
@@ -1023,6 +1060,17 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 				finalJournalState = "rollback_verified"
 				finalStatus = "rolled_back"
 				detail = fmt.Sprintf("interrupted %s reconciled: %s already restored to original mode %04o", jState, b.TargetPath, curMode)
+			}
+			// Advance lifecycle legally BEFORE marking bundle finalized so a
+			// disallowed transition can never wedge the bundle on disk.
+			if jState == "rollback_failed" && finalJournalState == "rollback_verified" {
+				if jerr := persistJournal("rollback_attempted", "rollback_attempted", fmt.Sprintf("reconciling interrupted rollback_failed on %s (already at original mode %04o)", b.TargetPath, curMode), now); jerr != nil {
+					return ExecutionRecord{}, fmt.Errorf("persist journal rollback_attempted transition: %w", jerr)
+				}
+			} else if jState == "mutation_attempted" && finalJournalState == "mutation_never_occurred" {
+				if jerr := persistJournal("recovery_required", "recovery_required", fmt.Sprintf("reconciling interrupted mutation_attempted on %s (still at original mode %04o)", b.TargetPath, curMode), now); jerr != nil {
+					return ExecutionRecord{}, fmt.Errorf("persist journal recovery_required transition: %w", jerr)
+				}
 			}
 			b.State = finalBundleState
 			b.RolledBackAt = now
@@ -1052,7 +1100,7 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 				BeforeMode: fmt.Sprintf("%04o", curMode), AfterMode: fmt.Sprintf("%04o", curMode),
 				RollbackBundle: absBundle, BundleDigest: b.BundleDigest,
 				JournalPath: filepath.Join(absRecovery, b.JournalFile), Timestamp: now,
-				Detail: detail,
+				Detail: detail + emergencySuffix,
 			}, nil
 		}
 		if curMode != b.AppliedMode && !opts.Force {
@@ -1071,9 +1119,9 @@ func RollbackWithOptions(bundlePath string, opts RollbackOptions) (ExecutionReco
 	}
 	defer func() { _ = unix.Close(targetFD) }()
 
-	// Legal path from mutation_intent requires recovery_required before rollback.
-	if jState == "mutation_intent" {
-		if jerr := persistJournal("recovery_required", "recovery_required", fmt.Sprintf("interrupted mutation_intent on %s requires recovery before rollback", b.TargetPath), now); jerr != nil {
+	// Legal path from mutation_intent or mutation_attempted requires recovery_required before rollback.
+	if jState == "mutation_intent" || jState == "mutation_attempted" {
+		if jerr := persistJournal("recovery_required", "recovery_required", fmt.Sprintf("interrupted %s on %s requires recovery before rollback", jState, b.TargetPath), now); jerr != nil {
 			return ExecutionRecord{}, fmt.Errorf("persist journal recovery_required state: %w", jerr)
 		}
 		jState = "recovery_required"

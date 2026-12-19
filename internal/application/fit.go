@@ -134,7 +134,7 @@ func protectedFiles(collected, analyzed domain.Snapshot) map[string]bool {
 			continue
 		}
 		protected[f.ID] = true
-		for p := filepath.Dir(f.Path); p != "/" && p != "."; p = filepath.Dir(p) {
+		for prev, p := f.Path, filepath.Dir(f.Path); p != prev && p != "/" && p != "."; prev, p = p, filepath.Dir(p) {
 			if parent, ok := byPath[p]; ok {
 				protected[parent.ID] = true
 			}

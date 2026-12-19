@@ -549,7 +549,7 @@ func BuildContext(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 	for _, f := range s.Files {
 		clean := filepath.Clean(f.Path)
 		ancs, ancKeys := ancestorsForFileScoped(f.MountNamespace, clean, fileMetas)
-		writableAncs := authz.NonRootWritableAncestor(clean, ancs)
+		writableAncs, ancACLUnknown := authz.NonRootWritableAncestorStatus(clean, ancs)
 		var ids []string
 		for _, ap := range writableAncs {
 			if pf, ok := files[nsPathKey(f.MountNamespace, ap)]; ok {
@@ -558,8 +558,8 @@ func BuildContext(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 				ids = append(ids, refs(pf2.ID, "file.metadata")...)
 			}
 		}
-		allAncestorsKnown := true
-		for cur := filepath.Dir(clean); cur != "/" && cur != "."; cur = filepath.Dir(cur) {
+		allAncestorsKnown := !ancACLUnknown
+		for cur := filepath.Dir(clean); allAncestorsKnown && cur != "/" && cur != "."; cur = filepath.Dir(cur) {
 			if _, ok := fileMetas[nsPathKey(f.MountNamespace, cur)]; !ok {
 				if _, ok2 := fileMetas[nsPathKey("", cur)]; !ok2 {
 					allAncestorsKnown = false
