@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -128,7 +129,13 @@ func (c Config) Validate() error {
 	if c.MaxRead < 1024 || c.MaxRead > 16<<20 {
 		return fmt.Errorf("metadata read limit must be 1KiB..16MiB")
 	}
-	if !filepath.IsAbs(c.Proc) {
+	// c.Proc is always a POSIX procfs-style path (the only real consumer is
+	// internal/application/collectors_linux.go's linux.FS reader), never a
+	// native Windows path -- checked with a GOOS-invariant "/"-prefix test,
+	// not filepath.IsAbs, which rejects "/proc" on windows (no drive letter)
+	// and made config.Default() fail its own Validate() on every real
+	// Windows run, confirmed failing by an actual windows-latest CI run.
+	if !strings.HasPrefix(c.Proc, "/") {
 		return fmt.Errorf("proc root must be absolute")
 	}
 	if len(c.Roots) > 128 {
