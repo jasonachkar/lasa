@@ -248,9 +248,6 @@ func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]
 
 // winParentDirs returns ancestor directories of a cleaned Windows path from
 // immediate parent up to drive root (e.g. C:\Program Files\App, C:\Program Files, C:\).
-// Only called from evalPathNonAdminModify below, itself not yet called -- see that comment.
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func winParentDirs(winPath string) []string {
 	clean := winplat.CleanWinPath(winPath)
 	if clean == "" {
@@ -280,18 +277,9 @@ func winParentDirs(winPath string) []string {
 
 // evalPathNonAdminModify evaluates whether a standard non-administrative user
 // can modify a file/directory directly or replace it via a writable ancestor directory.
-// Returns (directWritable, ancestorWritable, ok).
-//
-// Not yet called: this is the per-resource building block the aggregate
-// win.svc.writable_binaries_count / win.fs.writable_path_dirs_count /
-// win.pers.writable_task_xml_count observations (catalog_windows_1.go) need
-// -- walk each real service/PATH-dir/scheduled-task, call this per entry, sum
-// the writable ones -- but that enumeration loop has not been written yet.
-// Those observations are currently never emitted by any collector, so their
-// controls safely evaluate to Unknown ("not collected"), never a false PASS
-// -- see docs/maintainer/windows-completion-ledger.md.
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
+// Returns (directWritable, ancestorWritable, ok). Called by
+// WritableResourceCollector (writable_resources.go) per real service binary,
+// PATH directory, system directory, and scheduled-task file/action.
 func evalPathNonAdminModify(p winplat.SystemProvider, targetPath string, isDir bool) (bool, bool, bool) {
 	clean := winplat.CleanWinPath(targetPath)
 	if clean == "" {
@@ -326,12 +314,9 @@ func evalPathNonAdminModify(p winplat.SystemProvider, targetPath string, isDir b
 	return directWritable, ancestorWritable, true
 }
 
-// evalKeyNonAdminModify evaluates whether a standard non-admin user can modify a registry key.
-// Not yet called -- see evalPathNonAdminModify's comment; the same per-resource
-// enumeration gap applies to the registry-key-scoped aggregate counts
-// (win.fs.weak_registry_autorun_acls_count, win.fs.weak_registry_services_lsa_acls_count).
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
+// evalKeyNonAdminModify evaluates whether a standard non-admin user can modify
+// a registry key. Called by WritableResourceCollector.collectRegistryKeys
+// (writable_resources.go) for the Services/Lsa and autorun registry keys.
 func evalKeyNonAdminModify(p winplat.SystemProvider, root, subkey string) (bool, bool, error) {
 	rawSD, err := p.GetKeySD(root, subkey)
 	if err != nil {
@@ -416,9 +401,8 @@ func isSupportedWindowsBuild(build uint32, isServer bool) bool {
 	return build >= 19045
 }
 
-// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
-//
-//lint:ignore U1000 prepared helper, not yet called
+// isLocalSystemAccount reports whether account identifies NT AUTHORITY\SYSTEM.
+// Called by writable_resources.go's taskRunsPrivileged.
 func isLocalSystemAccount(account string) bool {
 	a := strings.ToLower(strings.TrimSpace(account))
 	return a == "localsystem" ||
@@ -455,9 +439,8 @@ func isLoopbackAddr(addr string) bool {
 	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")
 }
 
-// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
-//
-//lint:ignore U1000 prepared helper, not yet called
+// expandWindowsEnv expands %SystemRoot%/%windir%/%ProgramFiles% tokens.
+// Called by writable_resources.go when resolving the machine PATH.
 func expandWindowsEnv(p, systemRoot string) string {
 	if systemRoot == "" {
 		systemRoot = `C:\Windows`
