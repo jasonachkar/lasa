@@ -393,6 +393,12 @@ func CleanWinPath(p string) string {
 	}
 
 	for _, part := range rawParts {
+		// Trim each segment, not just the whole input: a ".."-collapse can
+		// surface a segment with leading/trailing whitespace (e.g.
+		// "A0\..\ 0" collapses to " 0") that strings.TrimSpace at the top
+		// of this function never sees, making CleanWinPath non-idempotent
+		// -- caught by fuzzing, not assumed safe.
+		part = strings.TrimSpace(part)
 		if part == "" || part == "." {
 			continue
 		}
@@ -451,6 +457,24 @@ func IsSystemRoot(p string) bool {
 
 var serviceBinaryExtensions = []string{".exe", ".sys", ".dll", ".com", ".bat", ".cmd"}
 
+// asciiLowerSameLength lowercases only ASCII A-Z, leaving every other byte
+// (including invalid UTF-8) untouched, so the result always has exactly the
+// same byte length as s. ExtractServiceBinaryPath finds a byte offset in
+// this lowercased copy and uses it to index directly into s; strings.ToLower
+// does not guarantee equal length (invalid UTF-8 or certain Unicode case
+// changes can grow it), which crashed with an out-of-range panic on a
+// genuinely malformed service ImagePath the very first time this was
+// fuzzed -- a real DoS in a security scanner, not a theoretical one.
+func asciiLowerSameLength(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // ExtractServiceBinaryPath extracts the executable file path from a Windows
 // service ImagePath / lpBinaryPathName command line.
 func ExtractServiceBinaryPath(cmdLine string) string {
@@ -460,14 +484,20 @@ func ExtractServiceBinaryPath(cmdLine string) string {
 	}
 
 	if strings.HasPrefix(s, `"`) {
+		// CleanWinPath both branches, matching the unquoted path below: a
+		// quoted ImagePath with a ".." segment or redundant separators must
+		// normalize the same way an unquoted one does. Found by fuzzing --
+		// the quoted branches previously returned normalizeServicePathPrefix's
+		// output directly, never collapsing "..", so a quoted and unquoted
+		// service path containing the same real file could disagree.
 		if end := strings.Index(s[1:], `"`); end >= 0 {
-			return normalizeServicePathPrefix(s[1 : 1+end])
+			return CleanWinPath(normalizeServicePathPrefix(s[1 : 1+end]))
 		}
-		return normalizeServicePathPrefix(strings.TrimPrefix(s, `"`))
+		return CleanWinPath(normalizeServicePathPrefix(strings.TrimPrefix(s, `"`)))
 	}
 
 	s = normalizeServicePathPrefix(s)
-	lower := strings.ToLower(s)
+	lower := asciiLowerSameLength(s)
 
 	// Locate the earliest executable extension terminated by EOL or whitespace.
 	bestEnd := -1
@@ -532,7 +562,7 @@ func IsUnquotedServicePath(cmdLine string) bool {
 	}
 
 	norm := normalizeServicePathPrefix(s)
-	lower := strings.ToLower(norm)
+	lower := asciiLowerSameLength(norm) // see asciiLowerSameLength's comment: strings.ToLower is not length-preserving
 
 	// Check if an executable extension appears with spaces preceding it.
 	bestEnd := -1

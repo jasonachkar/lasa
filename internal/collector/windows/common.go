@@ -439,6 +439,21 @@ func isLoopbackAddr(addr string) bool {
 	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")
 }
 
+// asciiLower lowercases only ASCII A-Z, leaving every other byte (including
+// invalid UTF-8) untouched, so the result always has exactly the same byte
+// length as s -- unlike strings.ToLower. See
+// internal/platform/windows.asciiLowerSameLength's comment for the real
+// crash this exact pattern caused the first time it was fuzzed.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if c >= 'A' && c <= 'Z' {
+			b[i] = c + ('a' - 'A')
+		}
+	}
+	return string(b)
+}
+
 // expandWindowsEnv expands %SystemRoot%/%windir%/%ProgramFiles% tokens.
 // Called by writable_resources.go when resolving the machine PATH.
 func expandWindowsEnv(p, systemRoot string) string {
@@ -446,17 +461,24 @@ func expandWindowsEnv(p, systemRoot string) string {
 		systemRoot = `C:\Windows`
 	}
 	s := strings.TrimSpace(p)
-	lower := strings.ToLower(s)
+	// winplat.asciiLowerSameLength-equivalent, not strings.ToLower: idx below
+	// indexes directly into s, and strings.ToLower is not guaranteed to
+	// preserve byte length (invalid UTF-8 or certain Unicode case changes
+	// can grow it) -- the exact bug class that crashed
+	// ExtractServiceBinaryPath/IsUnquotedServicePath the first time this
+	// session's fuzzing reached internal/platform/windows. s here comes
+	// from a registry-sourced PATH value, not a hardcoded constant.
+	lower := asciiLower(s)
 	for _, token := range []string{"%systemroot%", "%windir%"} {
 		if idx := strings.Index(lower, token); idx >= 0 {
 			s = s[:idx] + systemRoot + s[idx+len(token):]
-			lower = strings.ToLower(s)
+			lower = asciiLower(s)
 		}
 	}
-	if strings.HasPrefix(strings.ToLower(s), "%programfiles%") {
+	if strings.HasPrefix(lower, "%programfiles%") {
 		s = `C:\Program Files` + s[len("%programfiles%"):]
 	}
-	if strings.HasPrefix(strings.ToLower(s), "%programdata%") {
+	if strings.HasPrefix(lower, "%programdata%") {
 		s = `C:\ProgramData` + s[len("%programdata%"):]
 	}
 	return winplat.CleanWinPath(s)
