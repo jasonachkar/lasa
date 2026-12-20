@@ -247,7 +247,7 @@ jobs:
       - name: Install cross-distribution packaging tools
         run: |
           sudo apt-get update -o APT::Update::Error-Mode=any
-          sudo apt-get install -y --no-install-recommends rpm libarchive-tools zstd openssl
+          sudo apt-get install -y --no-install-recommends rpm libarchive-tools zstd openssl zip
       - name: Build, package, and verify version consistency
         run: |
           go_bin=$(go env GOPATH)/bin
@@ -255,9 +255,16 @@ jobs:
           make tools
           make check reproducible packages verify-packages
           test "$VERSION" = "$(./bin/lasa version)"
+          # macOS (Apple Silicon) and Windows (amd64) cross-compiled from this
+          # Linux build host, same as Linux's own amd64/arm64 cross-compilation
+          # above. Native execution is verified separately by
+          # cross-platform.yml on real windows-latest/macos-latest runners --
+          # this job only needs to produce byte-identical, correctly packaged
+          # artifacts, not execute them.
+          make cross-platform-packages
           mkdir release-assets
           tar --sort=name --mtime="@$(git show -s --format=%ct HEAD)" --owner=0 --group=0 --numeric-owner -C dist -cf - licenses | gzip -n > "release-assets/lasa-$VERSION-licenses.tar.gz"
-          cp dist/lasa-*-linux-amd64 dist/lasa-*-linux-arm64 dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.apk dist/*.cdx.json dist/*.tar.gz release-assets/
+          cp dist/lasa-*-linux-amd64 dist/lasa-*-linux-arm64 dist/lasa-*-darwin-arm64 dist/lasa-*-windows-amd64.exe dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.apk dist/*.cdx.json dist/*.tar.gz dist/*.zip release-assets/
           python3 scripts/security/verify-release-assets.py --write release-assets "$VERSION"
           python3 -I scripts/release/verify-version-consistency.py "$VERSION" --assets release-assets
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6

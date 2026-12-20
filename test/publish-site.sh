@@ -2,13 +2,14 @@
 # End-to-end test of CI site publication (scripts/release/publish-site.sh)
 # with real GnuPG keys, real packages, a real Git remote and a real isolated
 # APT client. The documentation build is supplied as a static fixture.
-# Requires built packages: VERSION=0.0.0 make packages
+# Requires built packages: VERSION=0.0.0 make packages cross-platform-packages
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")/.."
 version=$(make -s print-version)
 for tool in apt-ftparchive dpkg-scanpackages gpgv apt-get git; do command -v "$tool" >/dev/null || { echo "Missing test dependency: $tool" >&2; exit 1; }; done
 [ -s "dist/lasa-$version-linux-amd64" ] || { echo "Build packages first: VERSION=$version make packages" >&2; exit 1; }
+[ -s "dist/lasa-$version-darwin-arm64.tar.gz" ] || { echo "Build cross-platform packages first: VERSION=$version make cross-platform-packages" >&2; exit 1; }
 temp=$(mktemp -d)
 cleanup() { for home in "$temp"/gnupg-*; do gpgconf --homedir "$home" --kill all >/dev/null 2>&1 || true; done; rm -rf "$temp"; }
 trap cleanup EXIT
