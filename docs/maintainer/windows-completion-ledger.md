@@ -2,12 +2,49 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `ce9b427` on `features/cross-platform-windows-macos`
-(19 December 2026), confirmed by run `50546560825`: every step of
-`windows-verify` passed, including `go test`, for the first time this
-session. Supersedes the version written against `3df5013` earlier the same
-day, which said nothing had ever run on real Windows — that is no longer
-true; see "Real native-run history" below.
+Status as of the commit that fixes `platformEngine`'s zero-collector bug
+(the "Critical correction" section immediately below — check `git log -1
+docs/maintainer/windows-completion-ledger.md` for its hash), which has not
+yet had a CI run against it as this line is written. Check `gh run list
+--workflow=cross-platform.yml` for whether a run against that commit exists
+before treating its claims as Native-run-tier confirmed. Builds on commit
+`ce9b427`/run `50546560825` (every step of `windows-verify` passed,
+including `go test`, for the first time this session). Supersedes the
+version written against `3df5013` earlier the same day, which said nothing
+had ever run on real Windows — that is no longer true; see "Real native-run
+history" below.
+
+## Critical correction: the Windows engine ran zero collectors until now
+
+`internal/application/collectors_windows.go`'s `platformEngine` returned
+`Engine{Host: host, Rules: pack, AssessControls: true}` with `Stages` left at
+its nil zero value. `Engine.Stages` is the *only* source of collectors
+(`internal/application/scan.go`'s `Engine.Scan`) — nothing else populates it.
+That means every real `lasa scan` run on Windows, for this entire session
+until this fix, collected **zero observations**. Every one of the 252
+`LASA-WIN-*` controls evaluated against an empty observation set: never a
+false `PASS` (the catalog's own false-PASS-resistance tests already cover
+that), but also never actually collected — the control catalog, the
+authorization engine, and the trust-graph adapter were all real but entirely
+disconnected from a real scan's output. Run `50546560825`'s green `go test`
+did not catch this because it never exercised `platformEngine` — no test
+called it on either platform before this fix. Checked macOS for the same
+bug: `collectors_darwin.go`'s `platformEngine` does set `e.Stages` (two
+stages, five real collectors) — the gap was Windows-only, not systemic
+across both new platforms.
+
+Fixed by wiring the one Windows collector that exists
+(`wincol.PlatformBootCollector`) into `e.Stages`, backed by
+`winplat.NewNativeProvider()`. A new test,
+`TestPlatformEngineWiresAtLeastOneRealWindowsCollector`, asserts `Stages` is
+non-empty and that running the wired collector for real produces either
+observations or platform info — it would have failed before this fix. This
+is a floor, not completion: most control domains (ACCT, AUDIT, AUTH, DEF,
+EXEC, FS, FW, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL) still have
+no collector emitting their observation keys, so those controls still
+evaluate to `Unknown` on a real scan — now for the honest reason (no
+collector exists yet), not the previous, undocumented reason (no collector
+was ever invoked).
 
 This ledger exists because the cross-platform initiative's own definition of done
 (section 29 of the implementation brief) forbids claiming completion, native
@@ -106,7 +143,7 @@ that run ID, not before.
 |---|---|---|---|
 | Platform primitives | `2ae2324` | `internal/platform/windows`: registry key/value reader, security-descriptor-aware file metadata reader | Vet |
 | Authorization | `a9d1034`, `e8cbe97` | `internal/authz/winacl`: SID, DACL (explicit/inherited ACEs, allow/deny ordering, generic-rights mapping, null-vs-empty DACL), integrity levels, token privileges, typed allow/deny/conditional/unknown effective-access outcomes for files/registry/services | **Native-run + one real oracle case** (run `50527761837`/`50546102029`: `TestWin32SecurityDescriptorOracle` ran against a real NTFS security descriptor, found the `"LA"` gap, confirmed fixed; the other 837 lines of `winacl_test.go` are still Cross-run only — pure synthetic structures) |
-| Collectors | `78816a7` | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers | Native-run build/vet (no test file exists — see gap below, unchanged) |
+| Collectors | `78816a7` (collector code), pending (engine wiring fix) | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers; now actually wired into `platformEngine`'s `e.Stages` — see "Critical correction" above | Native-run build/vet (`internal/collector/windows` itself still has no test file — see gap below); the new `TestPlatformEngineWiresAtLeastOneRealWindowsCollector` in `internal/application` is Native-run pending a CI confirmation on the commit noted at the top of this ledger |
 | Control catalog | `f965538` | `internal/assessment/catalog_windows_1.go` + `catalog_windows_2.go`: **252** `LASA-WIN-*` controls across ACCT, AUDIT, AUTH, BOOT, DEF, DSK, EXEC, FS, FW, INT, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL | **Native-run** (this package's `go test` passed clean in run `50546560825`, the first run to include the `ce9b427` fix) |
 | FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_windows.go`: `ReadDirectoryChangesW`-based bounded file-integrity monitor, `cli/fim_windows.go` wiring | Native-run build/vet (`go test` reports `[no test files]` for this package on every real run so far — the actual `ReadDirectoryChangesW` watch loop has still never executed) |
 | Vulnerability intelligence | `3df5013` | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware | **Native-run** (`go test ./internal/vuln/...` passed on real `windows-latest` in run `50546102029` and again in `50546560825`) |
