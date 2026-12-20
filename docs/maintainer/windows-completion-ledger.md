@@ -2,20 +2,29 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `0b9b299` on `features/cross-platform-windows-macos`
-(20 December 2026), confirmed by run `50659930994`: every step of
-`windows-verify` passed. Since the `f7e38b4`/run `50577637634` version of
-this ledger, four more real pieces of work landed and were each confirmed
-by their own subsequent real `windows-latest` run (`50657596319`,
-`50658094006`, `50658611763`, `50659930994`):
-- The writable-resource enumeration loop (closes gap 9 below).
-- Authorization-oracle breadth: real directory and registry-key cases,
-  not just the one file case (narrows gap 3 below).
-- A real test suite for the `ReadDirectoryChangesW` watch loop (closes
-  the "no FIM tests" half of gap 2).
-- Five Windows fuzz targets, which found and fixed a real crash (closes
-  the "no fuzzing" half of gap 8 for the targets that exist; several are
-  still missing).
+Status as of commit `55304e0` on `features/cross-platform-windows-macos`
+(20 December 2026), confirmed by run `50663574999`: every step of
+`windows-verify` passed. Since the `0b9b299`/run `50659930994` version of
+this ledger, three more real pieces of work landed and were each confirmed
+by their own subsequent real `windows-latest` run (`50661893636`,
+`50663274473`, `50663574999`):
+- `vuln.MatchWindows`/`ParseMSRCAdvisories` wired into a real collector
+  for the first time -- they had zero callers anywhere in the application
+  (narrows gap 5 below; the empty-database half of that gap still stands).
+- A sixth fuzz target for the Task Scheduler XML parser
+  `WritableResourceCollector` now runs against real, potentially
+  attacker-planted files.
+- Real performance benchmarks for the authorization engine, the Windows
+  path-parsing helpers, the full writable-resource enumeration pipeline
+  against a realistic host-sized fixture, and `MatchWindows` against a
+  2000-advisory database (closes the "no benchmark" half of gap 11).
+
+Before that, four pieces of work landed and were confirmed by runs
+`50657596319`, `50658094006`, `50658611763`, `50659930994`: the writable-
+resource enumeration loop (closed gap 9), authorization-oracle breadth
+(directory and registry-key cases, narrowing gap 3), a real FIM test suite
+(closed half of gap 2), and five Windows fuzz targets that found and fixed
+a real crash (closed half of gap 8).
 
 See "Critical correction #1" and "Critical correction #2" further below
 for the two earlier, more severe findings (zero collectors wired; real
@@ -229,7 +238,7 @@ reopen this the way it just did.
 | Collectors | `78816a7`, `59b7f7f`/`f7e38b4` (engine wiring + config-validation fixes), `65e2c87` (writable-resource enumeration) | `internal/collector/windows`: platform/boot identity, `WritableResourceCollector` (real services/PATH/system dirs/registry keys/scheduled tasks), common helpers; both wired into `platformEngine`'s `e.Stages` | **Native-run, with real tests** -- `go test ./internal/collector/windows/...` (11 tests, a hand-written minimal binary-SD encoder standing in for winacl's missing encoder) passes locally and the wired collectors ran for real in run `65e2c87`'s and later CI runs, most recently `50659930994`. `internal/collector/windows` no longer has zero tests -- gap 2 is closed |
 | Control catalog | `f965538` | `internal/assessment/catalog_windows_1.go` + `catalog_windows_2.go`: **252** `LASA-WIN-*` controls across ACCT, AUDIT, AUTH, BOOT, DEF, DSK, EXEC, FS, FW, INT, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL | **Native-run** (this package's `go test` passed clean in run `50546560825`, the first run to include the `ce9b427` fix) |
 | FIM monitoring | `a7ab08b`, `5cd0658` (tests) | `internal/monitor/fim/fim_windows.go`: `ReadDirectoryChangesW`-based bounded file-integrity monitor, `cli/fim_windows.go` wiring | **Native-run** -- 5 new tests (create/modify/rename/delete detection, the bounded event cap, checkpoint persistence across two runs, instant cancellation, zero-paths rejection) ran the real watch loop on a real Windows host for the first time in run `50658611763` and passed |
-| Vulnerability intelligence | `3df5013` | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware | **Native-run** (`go test ./internal/vuln/...` passed on real `windows-latest` in run `50546102029` and again in `50546560825`) |
+| Vulnerability intelligence | `3df5013`, `40790de` (collector wiring) | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware; `VulnerabilityCollector` now actually calls it on a real scan | **Native-run** (`go test ./internal/vuln/...` passed on real `windows-latest` in run `50546102029` and since; `VulnerabilityCollector`'s own tests ran for real in run `50661893636`). Database content itself is empty -- see gap 5 |
 | Build hygiene | `4c4cbe1`, `e8cbe97`, `ce9b427` | ~21 pre-existing Linux-oriented packages/test files that broke `go vet`/`go build`/`go test` for any non-Linux `GOOS`; unrelated to new Windows code but was blocking any honest cross-platform verification, including this table's own claims | **Native-run** (`go test ./...` passed clean, no remaining failures, in run `50546560825`) |
 
 Control count verified with:
@@ -281,8 +290,15 @@ recorded as open work, not defects to hide:
    `winacl_test.go`'s other ~840 lines are still pure synthetic-structure
    unit tests. Still missing: service DACLs (needs SCM `CreateService`,
    which needs elevation this session didn't attempt) and restricted-token/
-   deny-only-SID/integrity-level cases (`CreateRestrictedToken`). Breadth
-   against those two, not existence, is what's left.
+   deny-only-SID/integrity-level cases (`CreateRestrictedToken`). Checked
+   specifically whether the restricted-token case was reachable this
+   session: `golang.org/x/sys/windows` has no `CreateRestrictedToken`
+   wrapper, so it would need a manual unsafe-pointer syscall binding
+   (marshaling `SID_AND_ATTRIBUTES` arrays) with no way to verify it
+   locally before pushing -- a real Windows host only, one push-and-wait
+   cycle at a time. Deliberately not attempted at that risk level rather
+   than guessed at. Breadth against those two, not existence, is what's
+   left.
 4. **Windows trust-graph adapter exists but is narrower than Darwin's by
    necessity, not oversight.** `internal/graph/windows.go` connects the host
    to a boundary node when an aggregate count (`win.svc.writable_binaries_count`
@@ -291,10 +307,24 @@ recorded as open work, not defects to hide:
    scan -- but they are still host-to-boundary edges keyed on an aggregate
    count, not Darwin-style per-resource edges naming the specific writable
    service/task/directory. Revisit once per-resource observation keys exist.
-5. **Vulnerability database is empty.** `windows_msrc.go` implements the
-   matching logic and comparator; it ships with no actual MSRC advisory data.
-   An empty database must never produce a clean vulnerability assessment —
-   confirmed by `windows_msrc_test.go`'s own tests — but there is no live or
+5. ~~`vuln.MatchWindows` has no caller.~~ **Done.** `VulnerabilityCollector`
+   (`internal/collector/windows/vulnerability.go`) reads the real OS build/
+   UBR and hotfix inventory, loads a local database
+   (`vuln.WindowsDefaultDBPath`/`LoadWindowsAdvisoryDB`, its own file,
+   distinct from the Linux-ecosystem `vulndb.json`), and calls
+   `MatchWindows` -- LASA-WIN-PKG-002/003 can now genuinely evaluate on a
+   real scan rather than always Unknown. **The database itself is still
+   empty** -- `ParseMSRCAdvisories`/`windows_msrc.go` implement the
+   matching logic and comparator for Microsoft's CSAF advisory format, but
+   a real fetch was attempted and found the live MSRC CVRF v3.0 API
+   (confirmed reachable; real December 2026 data fetched) uses a
+   substantially different, deeply-nested PascalCase schema, and the
+   documented CSAF v2 endpoint needs a document-ID scheme not determined
+   within reasonable effort. Writing a correct CVRF parser for a tool that
+   must never produce a false PASS needs real, careful work -- not
+   attempted rather than rushed. An empty database still never produces a
+   false PASS (confirmed by `windows_msrc_test.go` and by
+   `VulnerabilityCollector`'s own dedicated test), but there is no live or
    cached advisory content to match against yet.
 6. ~~No packaging.~~ **Partially done.** `make cross-platform-packages`
    builds and zips a real `lasa-X.Y.Z-windows-amd64.zip`; the release
@@ -340,41 +370,56 @@ recorded as open work, not defects to hide:
     WSL correlation, and the full workload-adapter list (IIS, SQL Server, Docker
     Desktop, Hyper-V, etc.). 252 controls is a strong start against "several
     hundred," not the ceiling the brief describes.
-11. **Performance has never been measured** on Windows (no benchmark, no
-    environment record).
+11. ~~Performance has never been measured.~~ **Partially done.** Real Go
+    benchmarks now exist for the authorization engine
+    (`Evaluate`/`NonAdminCanModify`/`NonAdminCanModifyService`/
+    `ParseBinarySD`), `CleanWinPath`/`ExtractServiceBinaryPath`, the full
+    `WritableResourceCollector.Collect` pipeline against a realistic
+    200-service/20-PATH-dir/50-task fixture (~1.8ms/op on this session's
+    machine), and `MatchWindows` against a 2000-advisory database
+    (~1.8ms/op). These measure this session's own pure-Go logic cost on
+    real darwin/arm64 hardware, run with `go test -bench` -- not real
+    Win32 syscall latency, which only a real Windows host can measure and
+    which has never been attempted.
 
 ## Honest summary
 
 Real, substantive engine code exists for Windows: a genuine ACL/SID
 authorization model, native collectors (including a real writable-resource
 enumeration loop across services, PATH, system directories, registry keys,
-and scheduled tasks), a 252-control catalog with rigorous false-PASS-
-resistant testing, FIM with a real test suite, and MSRC matching logic. It
-has run on real Windows hardware via GitHub's hosted `windows-latest`
-runner eleven times across this session, and the bugs found were not
-cosmetic: a real 10-minute production hang in the trust graph, a real gap
-in the SDDL parser, a real crash (index-out-of-range panic) reachable from
-a single malformed service registry value found by fuzzing, and -- the
-most serious finding of this entire effort -- a config-validation bug that
+and scheduled tasks, and an MSRC vulnerability-matching collector), a
+252-control catalog with rigorous false-PASS-resistant testing, FIM with a
+real test suite, and real performance benchmarks. It has run on real
+Windows hardware via GitHub's hosted `windows-latest` runner twenty
+times across this session (13 passing, 7 failing on a genuine finding each time), and the bugs found were not cosmetic: a real
+10-minute production hang in the trust graph, a real gap in the SDDL
+parser, a real crash (index-out-of-range panic) reachable from a single
+malformed service registry value found by fuzzing, and -- the most
+serious finding of this entire effort -- a config-validation bug that
 meant **`lasa scan` and `lasa daemon` could not run on Windows at all**,
 for reasons that predate this session's work and had simply never been
 exercised by any test until this session's own new tests ran on real
 Windows for the first time. All four are fixed and confirmed by the real
-run history above, most recently run `50659930994`: every step passes.
+run history, most recently run `50663574999`: every step passes.
 Packaging now genuinely exists too (a real `.zip`, a real `install.ps1`, a
 real entry in the signed release manifest), though unconfirmed by an
 actual release cut and still missing a signed executable or WinGet
 publication (gap 6).
 
 What's still open, honestly: the authorization oracle needs service and
-restricted-token cases (gap 3 narrowed, not closed); most of the
-252-control catalog still has no collector emitting its observation keys
-outside the SVC/FS/PERS domains `WritableResourceCollector` now covers;
-the vulnerability database is empty (gap 5); fuzzing exists for five
-targets but several mandatory ones are still missing (gap 8); there is
-still no public documentation, no signed/notarized binary, no performance
-measurement, and no confirmed real release cut. The engine can now
-actually run, collect real evidence across several domains, and survive
-adversarial input on Windows -- a real floor, not completion. "Clean CI"
-is not the same thing as "qualified" -- do not call Windows support
-"native-qualified" until those close.
+restricted-token cases (gap 3 narrowed, not closed; the restricted-token
+case was specifically investigated and declined at this session's risk
+tolerance, not forgotten); most of the 252-control catalog still has no
+collector emitting its observation keys outside the SVC/FS/PERS domains
+`WritableResourceCollector` and the vulnerability collector now cover; the
+vulnerability database itself is still empty -- the matching engine is
+wired in, but real MSRC content needs a CVRF parser this session
+investigated and did not rush (gap 5); fuzzing exists for six targets but
+several mandatory ones are still missing (gap 8); performance is measured
+for this session's own pure-Go logic but not real Win32 syscall latency;
+there is still no public documentation, no signed/notarized binary, and
+no confirmed real release cut. The engine can now actually run, collect
+real evidence across several domains, correlate it against vulnerability
+intelligence, and survive adversarial input on Windows -- a real floor,
+not completion. "Clean CI" is not the same thing as "qualified" -- do not
+call Windows support "native-qualified" until those close.

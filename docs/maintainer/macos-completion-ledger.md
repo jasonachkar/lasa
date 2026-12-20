@@ -2,18 +2,29 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `0b9b299` on `features/cross-platform-windows-macos`
+Status as of commit `55304e0` on `features/cross-platform-windows-macos`
 (20 December 2026). `macos-verify` has now passed cleanly on GitHub's
-hosted `macos-latest` runner across eleven independent runs (see the
-[Windows ledger](windows-completion-ledger.md)'s "Real native-run history"
-for the full list of run IDs) -- the great majority of those runs were
+hosted `macos-latest` runner across twenty independent runs this session
+(see the [Windows ledger](windows-completion-ledger.md)'s "Real native-run
+history" for the full list of run IDs) -- most of those runs were
 triggered by *Windows*-only work (the config-validation bug fix, the
 writable-resource collector, oracle breadth, FIM tests, and fuzzing, none
 of which touch any darwin-tagged code), and `macos-verify` stayed green
 through every one of them, confirming none of that work affected macOS.
-Nothing macOS-specific changed in this session beyond the packaging/
-install.sh work recorded below -- read the Windows ledger for everything
-else from this session.
+
+One real piece of macOS-specific work *did* land this round, mirroring a
+Windows finding exactly: `vuln.MatchMacOS` had zero callers anywhere in
+the application, so `LASA-MACOS-PKG-001/002` always evaluated Unknown
+regardless of host state. `VulnerabilityCollector`
+(`internal/collector/darwin/vulnerability.go`) now wires it into a real
+scan via the existing `HostReader.Sysctl()`, confirmed native-run in CI
+run `50662759454`. The database itself is still empty -- the same
+MSRC-vs-CSAF caveat from the Windows ledger applies to Apple's advisory
+format too; not attempted this session. See "Explicit gaps" below.
+
+Beyond that, nothing macOS-specific changed this session besides the
+packaging/install.sh work recorded below -- read the Windows ledger for
+everything else from this session.
 
 New since the version written against `ce9b427`: the Homebrew tap
 (`jasonachkar/lasa/lasa`) now ships a real `on_macos`/`on_arm` block (was
@@ -53,7 +64,7 @@ access-check oracle.
 | Control catalog | `f965538` | `internal/assessment/catalog_darwin_1.go` + `catalog_darwin_2.go`: **252** `LASA-MACOS-*` controls across ACCT, APP, BOOT, BRW, CERT, FS, FW, GK, INT, LNCH, LOG, MDM, PKG, PRIV, SBX, SHR, SSH, STOR, STRT, WKL |
 | Trust graph | `b807edd` | `internal/graph/darwin.go`: processes, files, launchd services, applications and privilege boundaries as typed nodes/edges in the shared `graph.Index` |
 | FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_darwin.go`: bounded FSEvents monitor — event IDs, checkpoints, recursive roots, coalesced/dropped-event handling, baseline reconciliation, cancellation |
-| Vulnerability intelligence | `3df5013` | `internal/vuln/apple_advisories.go`: macOS release/build matching against Apple security-release data, Intel/Apple Silicon applicability, explicit unknown states |
+| Vulnerability intelligence | `3df5013`, `8fe0f9a` (collector wiring) | `internal/vuln/apple_advisories.go`: macOS release/build matching against Apple security-release data, Intel/Apple Silicon applicability, explicit unknown states; `VulnerabilityCollector` now actually calls `MatchMacOS` on a real scan, native-run confirmed in CI run `50662759454`; database content itself is still empty -- see gap 4 |
 
 Control count, verified on this machine:
 ```
@@ -100,8 +111,16 @@ see the Windows ledger for why that matters less than it sounds).
    `internal/authz/darwin`'s tests construct ACL/mode-bit fixtures in Go and
    check the evaluator's output; nothing compares that output against the
    kernel's own access decision for the same disposable file.
-4. **Vulnerability database is empty.** `apple_advisories.go` implements
-   matching; no actual Apple security-release content ships with it.
+4. ~~`vuln.MatchMacOS` has no caller.~~ **Done.** `VulnerabilityCollector`
+   (`internal/collector/darwin/vulnerability.go`) reads the real product/
+   build version via `HostReader.Sysctl()` and calls `MatchMacOS` --
+   `LASA-MACOS-PKG-001/002` can now genuinely evaluate on a real scan.
+   **The database itself is still empty** -- `apple_advisories.go`
+   implements the matching logic; no actual Apple security-release
+   content ships with it, and populating it with real data was not
+   attempted (the Windows ledger's MSRC CVRF-vs-CSAF finding suggests
+   Apple's real feed format should be verified directly, not assumed,
+   before writing an ingester).
 5. ~~No packaging.~~ **Partially done.** The existing Homebrew tap now ships
    a real `on_macos`/`on_arm` block pointing at a real
    `lasa-X.Y.Z-darwin-arm64.tar.gz` (built by the new `make
@@ -145,14 +164,20 @@ This is the stronger of the two new platforms specifically because the
 available local machine is a Mac, and that strength is no longer resting on
 one machine's word: `cross-platform.yml`'s `macos-verify` job confirmed the
 same build/vet/gofmt/test/staticcheck/govulncheck/`lasa doctor` sequence on
-GitHub's independent `macos-latest` runner seven times, every one green,
-including through four runs where the paired Windows job was actively
-broken by a real bug -- strong evidence the two platforms' engines are
-genuinely independent, not coincidentally passing together. Packaging is
-also more real now: the Homebrew tap serves macOS natively, and
+GitHub's independent `macos-latest` runner twenty times this session, every
+one green, including through many runs where the paired Windows job was
+actively broken by a real bug -- strong evidence the two platforms' engines
+are genuinely independent, not coincidentally passing together. Packaging
+is also more real now: the Homebrew tap serves macOS natively, and
 `install.sh` was fixed to actually work under the stock Apple `/bin/bash`
-a user without Homebrew would have. That is still a narrow slice of the
-matrix in section 22 — one architecture, one privilege level, no FDA, no
-MDM, no real release ever cut. Do not describe macOS support as
-"qualified" — only as "natively verified on two independent unprivileged
-Apple Silicon machines" — until the remaining gaps close.
+a user without Homebrew would have. One real engine gap mirroring a Windows
+finding was found and fixed: `vuln.MatchMacOS` had no caller anywhere in
+the application, so the two Apple-CVE controls always evaluated Unknown
+regardless of host state; `VulnerabilityCollector` now wires it into a real
+scan, confirmed native-run. The database it reads from is still empty --
+investigated but not populated this session, same as Windows's MSRC gap.
+That is still a narrow slice of the matrix in section 22 — one
+architecture, one privilege level, no FDA, no MDM, no real release ever
+cut. Do not describe macOS support as "qualified" — only as "natively
+verified on two independent unprivileged Apple Silicon machines" — until
+the remaining gaps close.
