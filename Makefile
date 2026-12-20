@@ -70,6 +70,7 @@ fuzz:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseMSRCAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz -run '^$$' -fuzz '^FuzzParsePOSIXACLXattr$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseSDDL$$' -fuzztime=$(FUZZTIME) -parallel=2
@@ -78,6 +79,10 @@ fuzz:
 	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzExtractServiceBinaryPath$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzExpandWindowsEnv$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzParseTaskActionXML$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/authz/darwin -run '^$$' -fuzz '^FuzzParseDarwinACL$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParsePlist$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzInspectMachO$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParseCodeSignatureSuperBlob$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices

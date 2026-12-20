@@ -379,6 +379,9 @@ func ParseMSRCAdvisories(raw []byte) (WindowsAdvisoryDB, error) {
 		Document       *msrcCSAFDocument   `json:"document"`
 		ProductTree    *msrcCSAFProdTree   `json:"product_tree"`
 		Vulns          []msrcCSAFVuln      `json:"vulnerabilities"`
+		CVRFTracking   *msrcCVRFTracking   `json:"DocumentTracking"`
+		CVRFProdTree   *msrcCVRFProdTree   `json:"ProductTree"`
+		CVRFVulns      []msrcCVRFVuln      `json:"Vulnerability"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return WindowsAdvisoryDB{}, fmt.Errorf("decode MSRC advisories: %w", err)
@@ -429,8 +432,12 @@ func ParseMSRCAdvisories(raw []byte) (WindowsAdvisoryDB, error) {
 		if err := parseMSRCCSAF(&db, envelope.Document, envelope.ProductTree, envelope.Vulns); err != nil {
 			return WindowsAdvisoryDB{}, err
 		}
+	case envelope.CVRFTracking != nil || len(envelope.CVRFVulns) > 0:
+		if err := parseMSRCCVRF(&db, envelope.CVRFTracking, envelope.CVRFProdTree, envelope.CVRFVulns); err != nil {
+			return WindowsAdvisoryDB{}, err
+		}
 	default:
-		return WindowsAdvisoryDB{}, fmt.Errorf("MSRC advisory payload contains neither advisories nor CSAF vulnerabilities")
+		return WindowsAdvisoryDB{}, fmt.Errorf("MSRC advisory payload contains neither advisories, CSAF vulnerabilities, nor CVRF vulnerabilities")
 	}
 
 	return db, nil
