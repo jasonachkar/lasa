@@ -2,19 +2,52 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of the commit that fixes `platformEngine`'s zero-collector bug
-(the "Critical correction" section immediately below — check `git log -1
-docs/maintainer/windows-completion-ledger.md` for its hash), which has not
-yet had a CI run against it as this line is written. Check `gh run list
---workflow=cross-platform.yml` for whether a run against that commit exists
-before treating its claims as Native-run-tier confirmed. Builds on commit
-`ce9b427`/run `50546560825` (every step of `windows-verify` passed,
-including `go test`, for the first time this session). Supersedes the
-version written against `3df5013` earlier the same day, which said nothing
-had ever run on real Windows — that is no longer true; see "Real native-run
-history" below.
+Status as of commit `f7e38b4` on `features/cross-platform-windows-macos`
+(20 December 2026), confirmed by run `50577637634`: every step of
+`windows-verify` passed, including `go test` with the new
+`TestPlatformEngineWiresAtLeastOneRealWindowsCollector` test. Builds on
+commit `ce9b427`/run `50546560825`. See "Critical correction #1" and
+"Critical correction #2" immediately below for what changed since then —
+both are more serious than anything previously recorded here.
 
-## Critical correction: the Windows engine ran zero collectors until now
+## Critical correction #2: real `lasa scan`/`lasa daemon` never ran on Windows at all
+
+Independent of correction #1 below, and worse: `config.Default()` (what
+`scanCommand()`/`daemonCommand()` actually build and pass to
+`Config.Validate()` on every real invocation) sets `Proc: "/proc"` and
+`Roots: StandardRoots` (`/usr/bin`, `/etc/ssh`, ...) — both POSIX paths.
+`Validate()` checked them with `filepath.IsAbs`/`filepath.Clean`, which are
+GOOS-dependent: on Windows, `filepath.IsAbs("/proc")` is `false` (no drive
+letter) and `filepath.Clean("/usr/bin")` rewrites to `\usr\bin` (never equal
+to the original). Validate() therefore **rejected `config.Default()` on
+every real Windows run**, meaning `lasa scan`/`lasa daemon` could not even
+start on Windows — not "collects little," but "never ran." This was true
+long before this session's cross-platform work began (the field and the
+check both predate it) and had never been caught because nothing had ever
+actually invoked `platformEngine`/`Validate()` together under `go test` on
+real Windows until correction #1's new test ran there for the first time.
+
+Two real `windows-latest` runs caught this in sequence, each finding the
+next layer:
+- Run `50572276186`/`50577190026` (commit `59b7f7f`/`471f298`, same bug,
+  pushed before any fix existed): `TestPlatformEngineWiresAtLeastOneRealWindowsCollector`
+  failed with `platformEngine returned an unexpected error: proc root must
+  be absolute`.
+- Run `50577373656` (commit `6469ae6`, after fixing only the `Proc` check):
+  the *same test* failed again, one layer deeper: `--roots entry "/usr/bin"
+  must be an absolute, normalized path narrower than /`.
+- Run `50577637634` (commit `f7e38b4`, after fixing both with
+  GOOS-invariant `strings.HasPrefix`/`path.IsAbs`/`path.Clean` instead of
+  `path/filepath`'s): **passed**, confirming both fixes for real.
+
+`internal/config` has no test file at all (still true after this fix --
+recorded as its own gap below), so nothing in this repo had ever exercised
+`Validate()` against a non-Linux `GOOS` before `TestPlatformEngineWiresAtLeastOneRealWindowsCollector`
+existed. `OfflineRoot`'s own `filepath.IsAbs` check is left untouched: it is
+meant to be a native host path, and Windows already rejects
+`--offline-root` entirely before reaching that line.
+
+## Critical correction #1: the Windows engine ran zero collectors until now
 
 `internal/application/collectors_windows.go`'s `platformEngine` returned
 `Engine{Host: host, Rules: pack, AssessControls: true}` with `Stages` left at
@@ -80,8 +113,17 @@ required distinction. A higher tier is never implied by a lower one:
 
 ## Real native-run history (this is the part that matters most)
 
-Four real runs on GitHub's hosted `windows-latest`, each finding something
-genuine, none of it fabricated or assumed clean:
+Seven real runs on GitHub's hosted `windows-latest`, each finding something
+genuine, none of it fabricated or assumed clean. Runs 5-7 are the two
+config-validation bugs; see "Critical correction #2" above for the full
+account -- summarized here only:
+5. `50572276186`/`50577190026` (commit `59b7f7f`/`471f298`): the `Proc`
+   field bug.
+6. `50577373656` (commit `6469ae6`): the `Roots` field bug, found
+   immediately after fixing #5.
+7. `50577637634` (commit `f7e38b4`): **passed**, both fixed.
+
+Runs 1-4:
 
 1. **`50526576549`** (commit `298c454`, the workflow's first run): `gofmt`
    failed on nearly every file. Not a real formatting defect — `windows-latest`
@@ -133,9 +175,13 @@ genuine, none of it fabricated or assumed clean:
    `macos-verify` job in the same run also passed every step.
 
 `go build`/`go vet`/`gofmt` reached Native-run tier on real Windows in run 2
-and held since. `go test` reached Native-run tier clean for the first time
-in run 4 (`50546560825`) — write "clean" for `go test` on Windows citing
-that run ID, not before.
+and held since. `go test` reached Native-run tier clean for the whole suite
+that existed at the time in run 4 (`50546560825`); runs 5-6 then failed
+against a *new* test (`TestPlatformEngineWiresAtLeastOneRealWindowsCollector`)
+that exposed the two config-validation bugs, and run 7 (`50577637634`) is
+the current clean state including that test. Write "clean" for `go test`
+on Windows citing run 7, not before — a later test addition can always
+reopen this the way it just did.
 
 ## What exists
 
@@ -143,7 +189,7 @@ that run ID, not before.
 |---|---|---|---|
 | Platform primitives | `2ae2324` | `internal/platform/windows`: registry key/value reader, security-descriptor-aware file metadata reader | Vet |
 | Authorization | `a9d1034`, `e8cbe97` | `internal/authz/winacl`: SID, DACL (explicit/inherited ACEs, allow/deny ordering, generic-rights mapping, null-vs-empty DACL), integrity levels, token privileges, typed allow/deny/conditional/unknown effective-access outcomes for files/registry/services | **Native-run + one real oracle case** (run `50527761837`/`50546102029`: `TestWin32SecurityDescriptorOracle` ran against a real NTFS security descriptor, found the `"LA"` gap, confirmed fixed; the other 837 lines of `winacl_test.go` are still Cross-run only — pure synthetic structures) |
-| Collectors | `78816a7` (collector code), pending (engine wiring fix) | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers; now actually wired into `platformEngine`'s `e.Stages` — see "Critical correction" above | Native-run build/vet (`internal/collector/windows` itself still has no test file — see gap below); the new `TestPlatformEngineWiresAtLeastOneRealWindowsCollector` in `internal/application` is Native-run pending a CI confirmation on the commit noted at the top of this ledger |
+| Collectors | `78816a7` (collector code), `59b7f7f`/`f7e38b4` (engine wiring + the two config-validation fixes) | `internal/collector/windows`: platform/boot identity, common registry/service/file helpers; now actually wired into `platformEngine`'s `e.Stages` and actually reachable (see "Critical correction #1" and "#2" above) | **Native-run** -- `TestPlatformEngineWiresAtLeastOneRealWindowsCollector` passed for real in run `50577637634`: `platformEngine` builds, validates, and the wired `PlatformBootCollector` actually ran `Collect(ctx)` on a real Windows host and produced platform info. `internal/collector/windows` itself still has no test file of its own — see gap below |
 | Control catalog | `f965538` | `internal/assessment/catalog_windows_1.go` + `catalog_windows_2.go`: **252** `LASA-WIN-*` controls across ACCT, AUDIT, AUTH, BOOT, DEF, DSK, EXEC, FS, FW, INT, PERS, PKG, POL, REM, SMB, STOR, SVC, TLS, VIRT, WKL | **Native-run** (this package's `go test` passed clean in run `50546560825`, the first run to include the `ce9b427` fix) |
 | FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_windows.go`: `ReadDirectoryChangesW`-based bounded file-integrity monitor, `cli/fim_windows.go` wiring | Native-run build/vet (`go test` reports `[no test files]` for this package on every real run so far — the actual `ReadDirectoryChangesW` watch loop has still never executed) |
 | Vulnerability intelligence | `3df5013` | `internal/vuln/windows_msrc.go`: build/edition/architecture/servicing-revision matching against MSRC data, cumulative-update-supersedence aware | **Native-run** (`go test ./internal/vuln/...` passed on real `windows-latest` in run `50546102029` and again in `50546560825`) |
@@ -208,12 +254,25 @@ recorded as open work, not defects to hide:
    An empty database must never produce a clean vulnerability assessment —
    confirmed by `windows_msrc_test.go`'s own tests — but there is no live or
    cached advisory content to match against yet.
-6. **No packaging.** No MSI, no WinGet manifest, no signed portable
-   executable. `docs/maintainer/distribution.md` has not been extended for
-   Windows.
-7. **No documentation.** `docs-site/` has no Windows installation, control
-   reference, or architecture page. The control catalog documentation this
-   ledger's numbers come from is not yet generated into the public docs site.
+6. ~~No packaging.~~ **Partially done.** `make cross-platform-packages`
+   builds and zips a real `lasa-X.Y.Z-windows-amd64.zip`; the release
+   pipeline (`.github/workflows/release.yml`) now uploads it, feeds it into
+   the signed `releases/stable.json` manifest, and `install.ps1` (new,
+   served from the same site as `install.sh`) downloads and installs it
+   with SHA-256 verification over TLS. Still missing: a signed portable
+   executable (would need a Windows code-signing certificate, a real
+   purchased/issued credential this repo does not have), an MSI, and actual
+   publication to `winget-pkgs` -- a template manifest exists under
+   `packaging/official/winget/`, but submitting it needs a human Microsoft
+   moderator's review per PR; nothing here can self-publish that channel.
+   None of this has been confirmed by cutting a real release yet (gated to
+   `main`; see the release workflow's own `workflow_run` trigger).
+7. **No documentation.** `docs-site/` still has no Windows installation,
+   control reference, or architecture page. `docs/customer/installation.md`
+   and `compatibility.md` were corrected to stop claiming Windows scanning
+   is unsupported (it was false), but that is a correction, not new
+   documentation -- the control catalog's own public reference page for
+   Windows still does not exist.
 8. **No fuzzing.** None of the mandatory Windows fuzz targets (SID parsing,
    security descriptors, ACL/ACE structures, registry values, service
    configuration, scheduled-task metadata, PE metadata, firewall-rule
@@ -246,17 +305,26 @@ recorded as open work, not defects to hide:
 
 Real, substantive engine code exists for Windows: a genuine ACL/SID
 authorization model, native collectors, a 252-control catalog with rigorous
-false-PASS-resistant testing, FIM, and MSRC matching logic. It has also now
-actually run on real Windows hardware via GitHub's hosted `windows-latest`
-runner — four times, finding and fixing a real 10-minute production hang in
-the trust graph and a real gap in the SDDL parser along the way, and on the
-fourth run (`50546560825`) every step passed clean: `go build`, `go vet`,
-`gofmt`, `go test`, `staticcheck`, `govulncheck`, and a real `lasa doctor`
-run on the host. That is the single biggest change from this ledger's first
-version — the full verification sequence this ledger tracks is now clean on
-real Windows, not just partially. What's still open: the authorization
-oracle needs breadth beyond one file case (gap 3), the writable-resource
-controls have no collector behind them yet (gap 9), and `internal/collector/
-windows` and the FIM watch loop still have no tests to run at all (gaps 2
-and the FIM row above). "Clean CI" is not the same thing as "qualified" —
-do not call Windows support "native-qualified" until those close.
+false-PASS-resistant testing, FIM, and MSRC matching logic. It has run on
+real Windows hardware via GitHub's hosted `windows-latest` runner seven
+times, and the bugs found were not cosmetic: a real 10-minute production
+hang in the trust graph, a real gap in the SDDL parser, and -- the most
+serious finding of this entire effort -- a config-validation bug that meant
+**`lasa scan` and `lasa daemon` could not run on Windows at all**, for
+reasons that predate this session's work and had simply never been
+exercised by any test until `TestPlatformEngineWiresAtLeastOneRealWindowsCollector`
+ran on real Windows for the first time. All three are fixed and confirmed
+by the real run history above, most recently run 7 (`50577637634`): every
+step passes, including `go test` with that new test. Packaging now
+genuinely exists too (a real `.zip`, a real `install.ps1`, a real entry in
+the signed release manifest), though unconfirmed by an actual release cut
+and still missing a signed executable or WinGet publication (gap 6).
+What's still open: the authorization oracle needs breadth beyond one file
+case (gap 3), the writable-resource controls have no collector behind them
+yet (gap 9), `internal/collector/windows` and the FIM watch loop still have
+no tests to run at all (gaps 2 and the FIM row above), and the vast majority
+of the 252-control catalog still has no collector emitting its observation
+keys -- the engine can now actually run and collect *something* on Windows
+for the first time, which is a necessary floor, not completion. "Clean CI"
+is not the same thing as "qualified" -- do not call Windows support
+"native-qualified" until those close.

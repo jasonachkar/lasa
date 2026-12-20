@@ -2,14 +2,22 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `ce9b427` on `features/cross-platform-windows-macos`
-(19 December 2026). Supersedes the version written against `3df5013` earlier
-the same day: CI now exists and has run on a second, independent machine
-(GitHub's hosted `macos-latest` runner, runs `50527761837`, `50546102029`,
-and `50546560825`, all three with every `macos-verify` step passing), not
-just this session's local Mac. The same `50546560825` run is also the first
-run in this session where the paired `windows-verify` job passed every step
-too — see the [Windows ledger](windows-completion-ledger.md).
+Status as of commit `f7e38b4` on `features/cross-platform-windows-macos`
+(20 December 2026). `macos-verify` has now passed cleanly on GitHub's
+hosted `macos-latest` runner across seven independent runs
+(`50527761837`, `50546102029`, `50546560825`, `50572276186`,
+`50577190026`, `50577373656`, `50577637634`) -- the last four of those were
+actually triggered by *Windows*-only bugs (a config-validation bug that
+meant `lasa scan` could never run on Windows at all; see the
+[Windows ledger](windows-completion-ledger.md)'s "Critical correction #2"),
+and `macos-verify` stayed green through all of them, confirming the bug
+genuinely never affected macOS.
+
+New since the version written against `ce9b427`: the Homebrew tap
+(`jasonachkar/lasa/lasa`) now ships a real `on_macos`/`on_arm` block (was
+`depends_on :linux`-only), and `install.sh` now runs on macOS instead of
+refusing at its first check -- see "Explicit gaps" below for what changed
+and what's still missing.
 
 Same evidence-tier discipline as the [Windows ledger](windows-completion-ledger.md).
 The difference for macOS: this session's local machine **is** `darwin/arm64`,
@@ -92,10 +100,26 @@ see the Windows ledger for why that matters less than it sounds).
    kernel's own access decision for the same disposable file.
 4. **Vulnerability database is empty.** `apple_advisories.go` implements
    matching; no actual Apple security-release content ships with it.
-5. **No packaging.** No Homebrew formula/tap, no notarized universal binary,
-   no signed installer package.
+5. ~~No packaging.~~ **Partially done.** The existing Homebrew tap now ships
+   a real `on_macos`/`on_arm` block pointing at a real
+   `lasa-X.Y.Z-darwin-arm64.tar.gz` (built by the new `make
+   cross-platform-packages`), and `install.sh` runs on macOS -- detects
+   Homebrew if present, otherwise a generalized standalone install (same
+   signed-manifest + SHA-256 flow as Linux, parameterized by OS instead of
+   hardcoded). Fixed two real portability bugs found by actually running
+   under Apple's own `/bin/bash` 3.2 (`${METHOD^^}` and `sha256sum`, both
+   absent/broken there without Homebrew's own bash on PATH -- exactly the
+   no-Homebrew-yet state this path exists to serve). Still missing: no
+   notarized universal binary, no signed installer package, no
+   `homebrew-core` submission (see `packaging/official/homebrew/README.md`
+   for why that one needs source builds and notability criteria this repo
+   does not yet meet). None of this has been confirmed by cutting a real
+   release yet (gated to `main`).
 6. **No documentation.** No macOS installation, control reference, or
-   architecture page in `docs-site/`.
+   architecture page in `docs-site/`. `docs/customer/installation.md` and
+   `compatibility.md` were corrected to stop claiming native macOS scanning
+   is unsupported (it was false), but that is a correction, not new
+   documentation.
 7. **No fuzzing.** None of the mandatory macOS fuzz targets (plists — XML and
    binary, extended ACLs, Mach-O/universal binaries, launchd configuration,
    code-signing metadata, application bundles, package receipts, Homebrew
@@ -119,8 +143,14 @@ This is the stronger of the two new platforms specifically because the
 available local machine is a Mac, and that strength is no longer resting on
 one machine's word: `cross-platform.yml`'s `macos-verify` job confirmed the
 same build/vet/gofmt/test/staticcheck/govulncheck/`lasa doctor` sequence on
-GitHub's independent `macos-latest` runner, twice, both green. That is still
-a narrow slice of the matrix in section 22 — one architecture, one privilege
-level, no FDA, no MDM. Do not describe macOS support as "qualified" — only
-as "natively verified on two independent unprivileged Apple Silicon
-machines" — until the remaining gaps close.
+GitHub's independent `macos-latest` runner seven times, every one green,
+including through four runs where the paired Windows job was actively
+broken by a real bug -- strong evidence the two platforms' engines are
+genuinely independent, not coincidentally passing together. Packaging is
+also more real now: the Homebrew tap serves macOS natively, and
+`install.sh` was fixed to actually work under the stock Apple `/bin/bash`
+a user without Homebrew would have. That is still a narrow slice of the
+matrix in section 22 — one architecture, one privilege level, no FDA, no
+MDM, no real release ever cut. Do not describe macOS support as
+"qualified" — only as "natively verified on two independent unprivileged
+Apple Silicon machines" — until the remaining gaps close.
