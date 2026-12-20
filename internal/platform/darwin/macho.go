@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"strings"
 )
 
@@ -371,23 +370,24 @@ func isInsecureLibraryPath(p string) bool {
 
 // parseCodeSignatureSuperBlob decodes a big-endian CSMAGIC_EMBEDDED_SIGNATURE SuperBlob.
 func parseCodeSignatureSuperBlob(blob []byte) (CodeSignatureInfo, bool) {
-	if len(blob) < 12 || len(blob) > math.MaxUint32 {
+	blobLen := len(blob)
+	if blobLen < 12 {
 		return CodeSignatureInfo{}, false
 	}
 	magic := binary.BigEndian.Uint32(blob[0:4])
 	if magic != CSMagicEmbeddedSignature {
 		return CodeSignatureInfo{}, false
 	}
-	totalLen := binary.BigEndian.Uint32(blob[4:8])
+	totalLen := uint64(binary.BigEndian.Uint32(blob[4:8]))
 	count := binary.BigEndian.Uint32(blob[8:12])
-	blobLen := uint32(len(blob))
-	if totalLen < 12 || totalLen > blobLen {
-		totalLen = blobLen
+	maxLen := uint64(blobLen)
+	if totalLen < 12 || totalLen > maxLen {
+		totalLen = maxLen
 	}
 	if count > MaxSuperBlobEntries {
 		count = MaxSuperBlobEntries
 	}
-	if uint64(12)+uint64(count)*8 > uint64(totalLen) {
+	if uint64(12)+uint64(count)*8 > totalLen {
 		return CodeSignatureInfo{}, false
 	}
 
@@ -399,12 +399,12 @@ func parseCodeSignatureSuperBlob(blob []byte) (CodeSignatureInfo, bool) {
 		idxOff := 12 + i*8
 		slotType := binary.BigEndian.Uint32(blob[idxOff : idxOff+4])
 		subOff := binary.BigEndian.Uint32(blob[idxOff+4 : idxOff+8])
-		if uint64(subOff)+8 > uint64(totalLen) {
+		if uint64(subOff)+8 > totalLen {
 			continue
 		}
 		subMagic := binary.BigEndian.Uint32(blob[subOff : subOff+4])
 		subLen := binary.BigEndian.Uint32(blob[subOff+4 : subOff+8])
-		if subLen < 8 || uint64(subOff)+uint64(subLen) > uint64(totalLen) {
+		if subLen < 8 || uint64(subOff)+uint64(subLen) > totalLen {
 			continue
 		}
 		sub := blob[subOff : subOff+subLen]
