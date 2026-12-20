@@ -1,0 +1,11 @@
+# WinGet Submission Guide
+
+- **Package name availability**: `jasonachkar.LASA` does not conflict with any existing `microsoft/winget-pkgs` manifest.
+- **Important distinction**: `winget-pkgs` is Microsoft's community-reviewed package index, not something a publisher can push to directly. Every new manifest and every version bump is a pull request that a human moderator (or `wingetbot`'s automated validation plus a human for first-time publishers) must approve before it merges. There is no self-service publication path here, unlike the Homebrew tap at `https://github.com/jasonachkar/lasa` (`brew install jasonachkar/lasa/lasa`) or the `install.ps1` installer served from `https://lasa.secureobs.com/install.ps1`, which this repository publishes directly on every release with no external review.
+- **What exists in this directory**: a template manifest set (`manifests/`) with the fixed fields filled in and the per-release fields (`PackageVersion`, `InstallerUrl`, `InstallerSha256`) left as placeholders. It is not valid as-is and is not submitted anywhere by any automation in this repository.
+- **Owner actions required to publish a version**:
+  1. After a release publishes `lasa-X.Y.Z-windows-amd64.zip` and its SHA-256 (in `SHA256SUMS` and `releases/stable.json`), copy `manifests/` to a new version directory and fill in `PackageVersion`, `InstallerUrl` (the GitHub Release asset URL), and `InstallerSha256`.
+  2. Validate locally: `winget validate manifests/j/jasonachkar/LASA/X.Y.Z/` (requires the `winget` CLI, Windows only) or `wingetcreate update jasonachkar.LASA --version X.Y.Z --urls <url>` to regenerate from scratch.
+  3. Fork `microsoft/winget-pkgs`, add the version directory under `manifests/j/jasonachkar/LASA/`, and open a pull request. `wingetbot` runs automated validation; a human moderator still reviews and merges.
+  4. Repeat per release. There is no mechanism to make this automatic without Microsoft granting a trusted-publisher exception, which requires sustained submission history first.
+- **Installer type**: `zip` with `NestedInstallerType: portable`, matching the plain `lasa.exe` the Windows archive ships (see `docs/maintainer/windows-completion-ledger.md` for what that binary actually collects today -- narrower than Linux/macOS).

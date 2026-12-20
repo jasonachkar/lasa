@@ -104,7 +104,7 @@ packages_current() {
     grep -Fxq "SHA256: ${digest%% *}" "$site/apt/dists/stable/main/binary-$arch/Packages" || return 1
   done
   gpgv --keyring "$work/expected.gpg" "$site/apt/dists/stable/InRelease" 2>/dev/null || return 1
-  [[ -s "$site/install.sh" && -s "$site/releases/stable.json" && -s "$site/releases/stable.json.asc" ]] || return 1
+  [[ -s "$site/install.sh" && -s "$site/install.ps1" && -s "$site/releases/stable.json" && -s "$site/releases/stable.json.asc" ]] || return 1
   gpgv --keyring "$work/expected.gpg" "$site/releases/stable.json.asc" "$site/releases/stable.json" 2>/dev/null
 }
 if packages_current; then

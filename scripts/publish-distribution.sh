@@ -105,13 +105,13 @@ done
 )
 amd64=$(sha256sum "$assets/lasa-$version-linux-amd64.tar.gz" | awk '{print $1}')
 arm64=$(sha256sum "$assets/lasa-$version-linux-arm64.tar.gz" | awk '{print $1}')
+darwin_arm64=$(sha256sum "$assets/lasa-$version-darwin-arm64.tar.gz" | awk '{print $1}')
 cat > "$site/Formula/lasa.rb" <<EOF
 class Lasa < Formula
-  desc "Scoped read-only Linux attack surface analyzer"
+  desc "Scoped read-only local attack surface analyzer"
   homepage "https://github.com/$repository"
   version "$version"
   license "MIT"
-  depends_on :linux
 
   on_linux do
     on_intel do
@@ -121,6 +121,16 @@ class Lasa < Formula
     on_arm do
       url "https://github.com/$repository/releases/download/v$version/lasa-$version-linux-arm64.tar.gz"
       sha256 "$arm64"
+    end
+  end
+
+  on_macos do
+    on_arm do
+      url "https://github.com/$repository/releases/download/v$version/lasa-$version-darwin-arm64.tar.gz"
+      sha256 "$darwin_arm64"
+    end
+    on_intel do
+      odie "LASA does not ship an Intel macOS build (out of Apple's own support window); see docs/maintainer/macos-completion-ledger.md."
     end
   end
 
@@ -195,8 +205,8 @@ fi
 } > "$site/install-apt.sh"
 chmod 0755 "$site/install-apt.sh"
 
-# The universal Linux installer pins both the GPG primary fingerprint and the
-# Alpine RSA public key digest (when published).
+# The universal Linux/macOS installer pins both the GPG primary fingerprint
+# and the Alpine RSA public key digest (when published).
 {
   printf '#!/usr/bin/env bash\nSITE_URL=%q\nLASA_GPG_FINGERPRINT=%q\nLASA_ALPINE_KEY_SHA256=%q\nLASA_ALPINE_KEY_NAME=%q\nLASA_REPO=%q\n' \
     "$site_base_url" "$APT_SIGNING_FINGERPRINT" "$alpine_key_sha256" "$alpine_key_name" "$repository"
@@ -204,17 +214,33 @@ chmod 0755 "$site/install-apt.sh"
 } > "$site/install.sh"
 chmod 0755 "$site/install.sh"
 
+# Native Windows installer. No param() block (see install-body.ps1's own
+# comment): irm <url> | iex cannot bind -Switch arguments, so $SiteUrl /
+# $LasaRepo are set the same way install.sh's prefix sets SITE_URL / LASA_REPO.
+{
+  # shellcheck disable=SC2016 # the single-quoted python one-liner's own sys.argv[1] is intentional, not an unexpanded shell variable
+  printf '$SiteUrl = %s\n$LasaRepo = %s\n' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$site_base_url")" \
+    "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$repository")"
+  cat "$script_dir/install-body.ps1"
+} > "$site/install.ps1"
+chmod 0755 "$site/install.ps1"
+
 cat > "$site/README.md" <<EOF
 # LASA packages
 
-Generated Linux AMD64/ARM64 packages from [$repository](https://github.com/$repository).
-Universal installer: $site_base_url/install.sh
+Generated Linux AMD64/ARM64, macOS (Apple Silicon), and Windows (amd64) packages from [$repository](https://github.com/$repository).
+Universal installer: $site_base_url/install.sh (Linux and macOS); install.ps1 (Windows).
 APT repository: $apt_url (suite stable, component main).
 RPM repository: $site_base_url/rpm/ (x86_64, aarch64).
 Arch repository: $site_base_url/arch/ (x86_64, aarch64).
 Alpine repository: $site_base_url/alpine/ (x86_64, aarch64).
+Homebrew tap: $repository (Linux and macOS/Apple Silicon; \`brew install jasonachkar/lasa/lasa\`).
 Signing key fingerprint: $APT_SIGNING_FINGERPRINT.
-Run install.sh on supported Linux distributions, or use this repository as a Linux Homebrew tap.
-LASA requires Linux openat2 support. It cannot scan macOS or native Windows.
+Run install.sh on supported Linux distributions or macOS, or use this repository as a Homebrew tap.
+LASA requires Linux openat2 support on Linux hosts. macOS native scanning covers Apple Silicon
+only (Intel is out of Apple's own support window). Windows native scanning exists but with
+narrower collector coverage than Linux and macOS as of this writing -- see
+docs/maintainer/windows-completion-ledger.md in the source repository for exactly what is and
+is not collected.
 Installing the package does not start a service or perform a scan.
 EOF

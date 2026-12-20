@@ -90,25 +90,41 @@ die()  { printf '%s %s\n' "$(c_err 'Error:')" "$*" >&2; exit 1; }
 
 trap 'printf "\n%s LASA installation failed at line %s (%s).\n" "$(c_err "Error:")" "$LINENO" "$BASH_COMMAND" >&2' ERR
 
-# 1. Verify Linux OS and architecture.
+# 1. Verify OS and architecture. Linux and macOS (Apple Silicon only -- Intel
+# is out of Apple's own support window; see
+# docs/maintainer/macos-completion-ledger.md) are supported natively. Native
+# Windows is not reachable from a bash script; see install.ps1.
 os_name=$(uname -s)
-if [[ $os_name != Linux ]]; then
-  die "LASA scans Linux systems only (detected $os_name). Native macOS and Windows scanning are not supported; on Windows, run inside a supported WSL2 Linux distribution."
-fi
+case "$os_name" in
+  Linux|Darwin) ;;
+  *) die "LASA scans Linux and macOS systems (detected $os_name). On native Windows, use install.ps1; on Windows, you can also run inside a supported WSL2 Linux distribution." ;;
+esac
+LASA_OS=linux
+if [[ $os_name == Darwin ]]; then LASA_OS=darwin; fi
 
 raw_arch=$(uname -m)
 case "$raw_arch" in
-  x86_64|amd64)  GO_ARCH=amd64 ;;
+  x86_64|amd64)
+    [[ $os_name != Darwin ]] || die "LASA does not ship an Intel macOS build (out of Apple's own support window; see docs/maintainer/macos-completion-ledger.md)."
+    GO_ARCH=amd64 ;;
   aarch64|arm64) GO_ARCH=arm64 ;;
-  *) die "Unsupported architecture: $raw_arch (supported: linux/amd64, linux/arm64)" ;;
+  *) die "Unsupported architecture: $raw_arch (supported: linux/amd64, linux/arm64, darwin/arm64)" ;;
 esac
 
-# 2. Parse /etc/os-release (never rely only on uname).
+# 2. Parse /etc/os-release (never rely only on uname). Darwin has no
+# os-release; its distro-style display fields are set directly from uname/sw_vers.
 DISTRO_ID=unknown
 DISTRO_ID_LIKE=""
 DISTRO_VERSION_ID=""
 DISTRO_PRETTY="Linux"
-if [[ -r /etc/os-release ]]; then
+if [[ $LASA_OS == darwin ]]; then
+  DISTRO_ID=macos
+  DISTRO_PRETTY="macOS"
+  if command -v sw_vers >/dev/null; then
+    DISTRO_VERSION_ID=$(sw_vers -productVersion 2>/dev/null || true)
+    [[ -n $DISTRO_VERSION_ID ]] && DISTRO_PRETTY="macOS $DISTRO_VERSION_ID"
+  fi
+elif [[ -r /etc/os-release ]]; then
   while IFS='=' read -r k v; do
     v=${v#\"}; v=${v%\"}
     v=${v#\'}; v=${v%\'}
@@ -121,13 +137,16 @@ if [[ -r /etc/os-release ]]; then
   done < /etc/os-release
 fi
 
-# 3. Validate minimum Linux kernel compatibility (openat2 introduced in 5.6; backported in RHEL 9 5.14).
+# 3. Validate minimum Linux kernel compatibility (openat2 introduced in 5.6;
+# backported in RHEL 9 5.14). Meaningless on Darwin's XNU kernel versioning,
+# which uses an unrelated numbering scheme -- skipped there entirely rather
+# than compared against Linux's own thresholds.
 KERNEL_REL=$(uname -r)
 kernel_major=${KERNEL_REL%%.*}
 kernel_rest=${KERNEL_REL#*.}
 kernel_minor=${kernel_rest%%[^0-9]*}
 KERNEL_NOTE=""
-if [[ $kernel_major =~ ^[0-9]+$ && $kernel_minor =~ ^[0-9]+$ ]]; then
+if [[ $LASA_OS == linux && $kernel_major =~ ^[0-9]+$ && $kernel_minor =~ ^[0-9]+$ ]]; then
   if (( kernel_major < 5 || (kernel_major == 5 && kernel_minor < 6) )); then
     # RHEL 9 / Rocky 9 / Alma 9 ship 5.14 (> 5.6); EL8 ships 4.18 (lacks openat2).
     KERNEL_NOTE="Kernel $KERNEL_REL is older than Linux 5.6; LASA requires openat2 and will refuse to scan unless your kernel backports it."
@@ -145,6 +164,14 @@ fi
 DETECTED_METHOD=""
 UNSUPPORTED_REASON=""
 detect_native_method() {
+  if [[ $LASA_OS == darwin ]]; then
+    if command -v brew >/dev/null; then
+      DETECTED_METHOD=homebrew
+    else
+      DETECTED_METHOD=standalone
+    fi
+    return
+  fi
   case "$DISTRO_ID" in
     debian|ubuntu|linuxmint|kali|pop|raspbian)
       command -v apt-get >/dev/null && DETECTED_METHOD=apt || UNSUPPORTED_REASON="apt-get is not available on this Debian-family system"
@@ -217,10 +244,14 @@ fi
 # Display concise summary header.
 printf '\n%s\n\n' "$(c_bold 'LASA Installer')"
 printf 'Distribution: %s\n' "$DISTRO_PRETTY"
-printf 'Architecture: linux/%s\n' "$GO_ARCH"
+printf 'Architecture: %s/%s\n' "$LASA_OS" "$GO_ARCH"
 printf 'Kernel:       %s\n' "$KERNEL_REL"
 if [[ -n $METHOD ]]; then
-  printf 'Method:       %s\n' "${METHOD^^}"
+  # tr, not ${METHOD^^}: stock macOS /bin/bash is 3.2 (no case-conversion
+  # expansion) when Homebrew's bash isn't on PATH -- exactly the no-Homebrew-
+  # yet state the standalone method exists to serve. Caught by actually
+  # running this under /bin/bash locally, not assumed.
+  printf 'Method:       %s\n' "$(printf '%s' "$METHOD" | tr '[:lower:]' '[:upper:]')"
 else
   printf 'Method:       %s\n' "$(c_warn 'No validated native package manager')"
 fi
@@ -249,7 +280,7 @@ require_privs() {
 }
 
 if $MODE_CHECK; then
-  printf 'Check completed. Native method %s is available for %s (linux/%s).\n' "$METHOD" "$DISTRO_PRETTY" "$GO_ARCH"
+  printf 'Check completed. Native method %s is available for %s (%s/%s).\n' "$METHOD" "$DISTRO_PRETTY" "$LASA_OS" "$GO_ARCH"
   exit 0
 fi
 
@@ -325,6 +356,15 @@ fetch_https() {
     wget --https-only --secure-protocol=TLSv1_2 -q -O "$dest" "$url"
   else
     die "Neither curl nor wget is available to download $url over HTTPS."
+  fi
+}
+
+# macOS ships shasum (Perl-based), not GNU coreutils' sha256sum.
+sha256_of() {
+  if command -v sha256sum >/dev/null; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
   fi
 }
 
@@ -519,27 +559,27 @@ install_standalone() {
     || die "Release manifest signature verification failed; refusing to download binary."
 
   local art_info art_ver art_url art_sha
-  art_info=$(python3 -I - "$TEMP_DIR/stable.json" "$GO_ARCH" "$REQ_VERSION" <<'PY'
+  art_info=$(python3 -I - "$TEMP_DIR/stable.json" "$LASA_OS" "$GO_ARCH" "$REQ_VERSION" <<'PY'
 import json, sys
 m = json.load(open(sys.argv[1]))
-arch, req = sys.argv[2], sys.argv[3]
+os_name, arch, req = sys.argv[2], sys.argv[3], sys.argv[4]
 if m.get("schema") != "lasa.release/v1" or m.get("channel") != "stable":
     sys.exit("Invalid release manifest")
 if req and m.get("version") != req:
     sys.exit(f"Requested version {req} does not match stable release {m.get('version')}")
 for a in m.get("artifacts", []):
-    if a.get("os") == "linux" and a.get("arch") == arch and a.get("format") == "tar.gz":
+    if a.get("os") == os_name and a.get("arch") == arch and a.get("format") == "tar.gz":
         print(m["version"], a["url"], a["sha256"])
         sys.exit(0)
-sys.exit(f"No tar.gz artifact found for linux/{arch}")
+sys.exit(f"No tar.gz artifact found for {os_name}/{arch}")
 PY
   )
   read -r art_ver art_url art_sha <<< "$art_info"
 
-  step "Downloading LASA ${art_ver} (linux/${GO_ARCH})..."
+  step "Downloading LASA ${art_ver} (${LASA_OS}/${GO_ARCH})..."
   fetch_https "$art_url" "$TEMP_DIR/lasa.tar.gz"
   local got_sha
-  got_sha=$(sha256sum "$TEMP_DIR/lasa.tar.gz" | awk '{print $1}')
+  got_sha=$(sha256_of "$TEMP_DIR/lasa.tar.gz")
   [[ $got_sha == "$art_sha" ]] || die "Archive SHA-256 mismatch (expected $art_sha, got $got_sha)."
 
   mkdir -p "$TEMP_DIR/extract"
