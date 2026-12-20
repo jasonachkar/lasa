@@ -20,8 +20,12 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 }
 
 // platformEngine builds the native, read-only, zero-subprocess macOS engine.
-// All five collectors share one live HostReader; every collector reports
+// All six collectors share one live HostReader; every collector reports
 // missing or TCC-restricted evidence as Unknown and never as a passing result.
+// VulnerabilityCollector closes a real gap found while working on the
+// Windows equivalent this session: vuln.MatchMacOS had no caller anywhere
+// in the application, so LASA-MACOS-PKG-001/002 always evaluated Unknown
+// regardless of host state or database presence.
 func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		return Engine{}, fmt.Errorf("HOST_UNSUPPORTED: LASA macOS requires AMD64 or ARM64")
@@ -64,6 +68,7 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 			return []collector.Collector{
 				darwincol.PersistenceFSAppsCollector{Host: live, HostID: hostID},
 				darwincol.CertsLogsMDMSoftwareCollector{Host: live, HostID: hostID},
+				darwincol.VulnerabilityCollector{Host: live, HostID: hostID},
 			}
 		},
 	}
