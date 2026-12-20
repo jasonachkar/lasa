@@ -8,7 +8,7 @@ LASA scans little-endian Linux systems on **AMD64** (`x86_64`) or **ARM64** (`aa
 
 Static scans require `openat2` (introduced in Linux 5.6; also available in Enterprise Linux 9/10 kernels), procfs, and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels. Run `lasa doctor` to check access on the target system.
 
-Native macOS and native Windows scanning are not supported. WSL2 is supported only through its installed Linux distribution where `openat2` and procfs are available; Windows processes and listeners remain invisible.
+Native macOS (Apple Silicon only) and native Windows (AMD64) scanning also exist, but both are newer and narrower than the Linux engine above -- see the platform and capability matrices below, and `docs/maintainer/macos-completion-ledger.md` / `docs/maintainer/windows-completion-ledger.md` for exactly what each has and has not collected and verified so far. WSL2 remains available as an alternative on Windows: through its installed Linux distribution where `openat2` and procfs are available; native Windows processes and listeners remain invisible from inside WSL2.
 
 ## Linux distribution support matrix
 
@@ -31,7 +31,15 @@ Container tests verify native repository trust, package installation, `lasa doct
 | Linux Homebrew | Supported Linux distros | Homebrew formula | AMD64, ARM64 | Supported (verified release tar.gz + SHA-256) |
 | Other compatible Linux (kernel 5.6+) | Current | Standalone verified archive | AMD64, ARM64 | Supported (GPG-signed release manifest + atomic updater) |
 | RHEL / Rocky / Alma / CentOS 8, Amazon Linux 2 | EL 8 (kernel 4.18), AL2 | — | — | **Unsupported** (kernel lacks required `openat2` syscall) |
-| macOS / native Windows | Any | — | — | **Unsupported** (Linux scanner only; use WSL2 for Linux guests on Windows) |
+
+## macOS and Windows native support
+
+| Platform | Install method | Architecture | Support status |
+| --- | --- | --- | --- |
+| macOS | Homebrew tap, `install.sh`, or standalone archive | Apple Silicon (ARM64) | Native scanning supported; narrower control coverage than Linux. See `docs/maintainer/macos-completion-ledger.md` for what is collected and what evidence tier it has reached |
+| macOS | — | Intel | **Unsupported** (out of Apple's own support window) |
+| Windows | Standalone archive via `install.ps1` | AMD64 | Native scanning supported; collection today covers platform/boot identity only -- most of the 252-control catalog has no collector behind it yet. See `docs/maintainer/windows-completion-ledger.md` |
+| Windows | WSL2 (any supported Linux distribution above) | AMD64, ARM64 | Fully supported for the Linux guest; native Windows processes, services, and listeners remain invisible from inside WSL2 |
 
 ## Capability matrix
 
@@ -51,7 +59,7 @@ Container tests verify native repository trust, package installation, `lasa doct
 | Optional eBPF runtime sensor (`--profile sensor`) | Compiled CO-RE object, kernel/BTF/tracefs capability prober, and bounded ringbuf collector; privileged attachment requires authorized target host |
 | Active external exposure validation / active EDR blocking | Not implemented; LASA never port-scans externally or blocks syscalls (`lasa.runtime-policy/v1` is strictly `observe_only`) |
 | Standalone operation & SecureObs export | Fully standalone and offline-capable; optional privacy-safe `lasa.secureobs-host/v1` export (`--format secureobs`) |
-| Portable offline report viewing (macOS / Windows) | Offline report rendering, validation, diffing, policy checking, and simulation work cross-platform; native host scanning is **Linux only** |
+| Portable offline report viewing (macOS / Windows) | Offline report rendering, validation, diffing, policy checking, and simulation work cross-platform regardless of which platform collected the report; native host scanning now also runs on macOS (Apple Silicon) and Windows (AMD64), each narrower than Linux today -- see the macOS and Windows native support table above |
 
 ## Namespace and container boundaries
 
