@@ -2,16 +2,18 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `f7e38b4` on `features/cross-platform-windows-macos`
+Status as of commit `0b9b299` on `features/cross-platform-windows-macos`
 (20 December 2026). `macos-verify` has now passed cleanly on GitHub's
-hosted `macos-latest` runner across seven independent runs
-(`50527761837`, `50546102029`, `50546560825`, `50572276186`,
-`50577190026`, `50577373656`, `50577637634`) -- the last four of those were
-actually triggered by *Windows*-only bugs (a config-validation bug that
-meant `lasa scan` could never run on Windows at all; see the
-[Windows ledger](windows-completion-ledger.md)'s "Critical correction #2"),
-and `macos-verify` stayed green through all of them, confirming the bug
-genuinely never affected macOS.
+hosted `macos-latest` runner across eleven independent runs (see the
+[Windows ledger](windows-completion-ledger.md)'s "Real native-run history"
+for the full list of run IDs) -- the great majority of those runs were
+triggered by *Windows*-only work (the config-validation bug fix, the
+writable-resource collector, oracle breadth, FIM tests, and fuzzing, none
+of which touch any darwin-tagged code), and `macos-verify` stayed green
+through every one of them, confirming none of that work affected macOS.
+Nothing macOS-specific changed in this session beyond the packaging/
+install.sh work recorded below -- read the Windows ledger for everything
+else from this session.
 
 New since the version written against `ce9b427`: the Homebrew tap
 (`jasonachkar/lasa/lasa`) now ships a real `on_macos`/`on_arm` block (was
