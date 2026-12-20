@@ -22,21 +22,21 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 
 // platformEngine builds the native, read-only, zero-subprocess Windows engine.
 //
-// Three collectors exist today (PlatformBootCollector, WritableResourceCollector,
-// VulnerabilityCollector) -- see docs/maintainer/windows-completion-ledger.md.
-// Until this function wired the first one in, Engine.Scan ran zero collectors
-// on Windows: Stages was left at its nil zero value, so every one of the 252
-// LASA-WIN-* controls always evaluated against an empty observation set
-// (Unknown, never a false PASS, but also never actually collected). This is
-// a necessary floor, not a claim that Windows collection is complete --
-// most control domains (ACCT, AUDIT, AUTH, DEF, EXEC, POL, REM, SMB, STOR,
-// TLS, VIRT, WKL) still have no collector emitting their observation keys
-// at all. VulnerabilityCollector uses vuln.WindowsDefaultDBPath() rather
-// than c.VulnDBPath: that field's existing flag (--vuln-db) is documented
-// generically but its default and every real caller so far are the
-// Linux-ecosystem AdvisoryDB schema, which WindowsAdvisoryDB is not
-// compatible with -- repurposing it here would silently point a user's
-// --vuln-db override at the wrong schema.
+// Seven collectors are wired across two stages:
+//   - Stage 1: PlatformBootCollector, AuthAccountsCollector,
+//     DefenderExecAuditCollector, NetworkRemoteTLSCollector
+//   - Stage 2: WritableResourceCollector, HardeningStorageServicesCollector,
+//     VulnerabilityCollector
+//
+// Missing or access-denied registry/SCM/IPHelper evidence always emits
+// domain.Unknown rather than a fabricated passing result. Remaining uncollected
+// domains (for example Active Directory DC/ADCS, IIS/SQL workload adapters, and
+// NetUserModals/LSA user-rights enumeration) continue to evaluate honestly as
+// Unknown until dedicated collectors are added; see
+// docs/maintainer/windows-completion-ledger.md.
+//
+// VulnerabilityCollector uses vuln.WindowsDefaultDBPath() rather than
+// c.VulnDBPath because --vuln-db targets the Linux-ecosystem AdvisoryDB schema.
 func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 	if runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64" {
 		return Engine{}, fmt.Errorf("HOST_UNSUPPORTED: LASA Windows requires AMD64 or ARM64")
@@ -61,7 +61,15 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 		func(*domain.Snapshot) []collector.Collector {
 			return []collector.Collector{
 				wincol.PlatformBootCollector{Provider: provider, HostID: hostID},
+				wincol.AuthAccountsCollector{Provider: provider, HostID: hostID},
+				wincol.DefenderExecAuditCollector{Provider: provider, HostID: hostID},
+				wincol.NetworkRemoteTLSCollector{Provider: provider, HostID: hostID},
+			}
+		},
+		func(*domain.Snapshot) []collector.Collector {
+			return []collector.Collector{
 				wincol.WritableResourceCollector{Provider: provider, HostID: hostID},
+				wincol.HardeningStorageServicesCollector{Provider: provider, HostID: hostID},
 				wincol.VulnerabilityCollector{Provider: provider, HostID: hostID},
 			}
 		},
