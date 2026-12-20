@@ -77,6 +77,7 @@ fuzz:
 	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzCleanWinPath$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzExtractServiceBinaryPath$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzExpandWindowsEnv$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzParseTaskActionXML$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices
