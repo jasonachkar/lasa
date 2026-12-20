@@ -14,6 +14,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -172,6 +174,11 @@ func readRegDWORD(p winplat.SystemProvider, candidates [][3]string) (uint32, str
 		case winplat.RegDWORD:
 			return v.DWORD, src, nil
 		case winplat.RegQWORD:
+			if v.QWORD > math.MaxUint32 {
+				lastErr = fmt.Errorf("registry qword value %d overflows uint32", v.QWORD)
+				lastSrc = src
+				continue
+			}
 			return uint32(v.QWORD), src, nil
 		case winplat.RegSZ, winplat.RegExpandSZ:
 			if n, perr := strconv.ParseUint(strings.TrimSpace(v.StringVal), 10, 32); perr == nil {
@@ -217,11 +224,6 @@ func readRegString(p winplat.SystemProvider, candidates [][3]string) (string, st
 }
 
 // readRegMultiString reads a REG_MULTI_SZ (or comma/space-delimited REG_SZ) value.
-// Not yet called: no current collector reads a REG_MULTI_SZ value (e.g. a
-// multi-valued AppInit_DLLs or trusted-installer list); readRegDWORD and
-// readRegString (both used extensively) cover every value currently read.
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]string, string, error) {
 	src := regSource(root, subkey, name)
 	v, err := p.ReadValue(root, subkey, name)
@@ -335,12 +337,6 @@ func evalKeyNonAdminModify(p winplat.SystemProvider, root, subkey string) (bool,
 
 // parseWindowsFiletime converts an 8-byte little-endian Windows FILETIME
 // (100-nanosecond intervals since 1601-01-01 UTC) into time.Time.
-// Not yet called: win.boot.patch_age_days (the only timestamp-derived control
-// so far) reads a string-formatted date via parseFlexibleDate, not a raw
-// REG_BINARY FILETIME. Kept for a future control that reads one directly
-// (e.g. a certificate-store or service-start raw timestamp).
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
 func parseWindowsFiletime(raw []byte) (time.Time, bool) {
 	if len(raw) < 8 {
 		return time.Time{}, false
@@ -349,14 +345,17 @@ func parseWindowsFiletime(raw []byte) (time.Time, bool) {
 	return filetimeUint64ToTime(ft)
 }
 
-//lint:ignore U1000 only caller is parseWindowsFiletime above, itself not yet called
 func filetimeUint64ToTime(ft uint64) (time.Time, bool) {
 	// Difference between 1601-01-01 and 1970-01-01 in 100ns ticks.
 	const epochDiff uint64 = 116444736000000000
 	if ft <= epochDiff {
 		return time.Time{}, false
 	}
-	nsec := int64((ft - epochDiff) * 100)
+	ticks := ft - epochDiff
+	if ticks > uint64(math.MaxInt64)/100 {
+		return time.Time{}, false
+	}
+	nsec := int64(ticks) * 100
 	t := time.Unix(0, nsec).UTC()
 	if t.Year() < 2000 || t.Year() > 2100 {
 		return time.Time{}, false

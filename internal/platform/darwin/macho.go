@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 )
 
@@ -370,7 +371,7 @@ func isInsecureLibraryPath(p string) bool {
 
 // parseCodeSignatureSuperBlob decodes a big-endian CSMAGIC_EMBEDDED_SIGNATURE SuperBlob.
 func parseCodeSignatureSuperBlob(blob []byte) (CodeSignatureInfo, bool) {
-	if len(blob) < 12 {
+	if len(blob) < 12 || len(blob) > math.MaxUint32 {
 		return CodeSignatureInfo{}, false
 	}
 	magic := binary.BigEndian.Uint32(blob[0:4])
@@ -379,8 +380,9 @@ func parseCodeSignatureSuperBlob(blob []byte) (CodeSignatureInfo, bool) {
 	}
 	totalLen := binary.BigEndian.Uint32(blob[4:8])
 	count := binary.BigEndian.Uint32(blob[8:12])
-	if totalLen < 12 || int(totalLen) > len(blob) {
-		totalLen = uint32(len(blob))
+	blobLen := uint32(len(blob))
+	if totalLen < 12 || totalLen > blobLen {
+		totalLen = blobLen
 	}
 	if count > MaxSuperBlobEntries {
 		count = MaxSuperBlobEntries

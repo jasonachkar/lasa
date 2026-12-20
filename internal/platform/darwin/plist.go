@@ -102,8 +102,9 @@ func PlistInt(dict map[string]any, key string) (int64, bool) {
 		}
 		return 0, false
 	case PlistUID:
-		if uint64(n) <= math.MaxInt64 {
-			return int64(n), true
+		u := uint64(n)
+		if u <= math.MaxInt64 {
+			return int64(u), true
 		}
 		return 0, false
 	default:
@@ -172,7 +173,7 @@ func PlistDict(dict map[string]any, key string) (map[string]any, bool) {
 type bplistDecoder struct {
 	data              []byte
 	offsetTableOffset uint64
-	objectRefSize     int
+	objectRefSize     uint64
 	offsets           []uint64
 	visiting          []bool
 	decodedNodes      int
@@ -182,11 +183,15 @@ func parseBinaryPlist(data []byte) (any, error) {
 	if len(data) < 40 {
 		return nil, errors.New("bplist00 too short for header and trailer")
 	}
-	trailerStart := uint64(len(data) - 32)
+	trailerOffset := len(data) - 32
+	if trailerOffset < 0 {
+		return nil, errors.New("bplist00 too short for header and trailer")
+	}
+	trailerStart := uint64(trailerOffset)
 	trailer := data[trailerStart:]
 
-	offsetIntSize := int(trailer[6])
-	objectRefSize := int(trailer[7])
+	offsetIntSize := uint64(trailer[6])
+	objectRefSize := uint64(trailer[7])
 	if !validBplistIntSize(offsetIntSize) {
 		return nil, fmt.Errorf("invalid bplist offset int size %d", offsetIntSize)
 	}
@@ -208,19 +213,19 @@ func parseBinaryPlist(data []byte) (any, error) {
 		return nil, fmt.Errorf("bplist offset table offset %d out of bounds", offsetTableOffset)
 	}
 	avail := trailerStart - offsetTableOffset
-	if numObjects > avail/uint64(offsetIntSize) {
+	if numObjects > avail/offsetIntSize {
 		return nil, errors.New("bplist offset table truncated")
 	}
 
 	offsets := make([]uint64, numObjects)
 	pos := offsetTableOffset
 	for i := uint64(0); i < numObjects; i++ {
-		off := readBigEndianUint(data[pos : pos+uint64(offsetIntSize)])
+		off := readBigEndianUint(data[pos : pos+offsetIntSize])
 		if off < 8 || off >= offsetTableOffset {
 			return nil, fmt.Errorf("bplist object %d offset %d out of bounds", i, off)
 		}
 		offsets[i] = off
-		pos += uint64(offsetIntSize)
+		pos += offsetIntSize
 	}
 
 	dec := &bplistDecoder{
@@ -233,7 +238,7 @@ func parseBinaryPlist(data []byte) (any, error) {
 	return dec.decodeObject(topObject, 0)
 }
 
-func validBplistIntSize(n int) bool {
+func validBplistIntSize(n uint64) bool {
 	return n == 1 || n == 2 || n == 4 || n == 8
 }
 
@@ -361,7 +366,7 @@ func (d *bplistDecoder) decodeObject(idx uint64, depth int) (any, error) {
 		if count > MaxPlistObjects {
 			return nil, fmt.Errorf("bplist array size %d exceeds limit", count)
 		}
-		refSize := uint64(d.objectRefSize)
+		refSize := d.objectRefSize
 		if count > (limit-next)/refSize {
 			return nil, errors.New("bplist truncated array")
 		}
@@ -384,7 +389,7 @@ func (d *bplistDecoder) decodeObject(idx uint64, depth int) (any, error) {
 		if count > MaxPlistObjects {
 			return nil, fmt.Errorf("bplist dict size %d exceeds limit", count)
 		}
-		refSize := uint64(d.objectRefSize)
+		refSize := d.objectRefSize
 		if count > (limit-next)/(2*refSize) {
 			return nil, errors.New("bplist truncated dict")
 		}
@@ -424,10 +429,14 @@ func (d *bplistDecoder) decodeInt(info byte, pos, limit uint64) (int64, error) {
 	}
 	raw := d.data[pos : pos+nbytes]
 	switch nbytes {
-	case 1, 2, 4:
-		return int64(readBigEndianUint(raw)), nil
+	case 1:
+		return int64(raw[0]), nil
+	case 2:
+		return int64(binary.BigEndian.Uint16(raw)), nil
+	case 4:
+		return int64(binary.BigEndian.Uint32(raw)), nil
 	case 8:
-		return int64(binary.BigEndian.Uint64(raw)), nil
+		return twosComplementInt64(binary.BigEndian.Uint64(raw)), nil
 	case 16:
 		hi := binary.BigEndian.Uint64(raw[:8])
 		lo := binary.BigEndian.Uint64(raw[8:])
@@ -435,12 +444,23 @@ func (d *bplistDecoder) decodeInt(info byte, pos, limit uint64) (int64, error) {
 			return int64(lo), nil
 		}
 		if hi == math.MaxUint64 && lo >= 1<<63 {
-			return int64(lo), nil
+			return twosComplementInt64(lo), nil
 		}
 		return 0, errors.New("bplist 16-byte integer overflows int64")
 	default:
 		return 0, errors.New("bplist invalid integer width")
 	}
+}
+
+func twosComplementInt64(u uint64) int64 {
+	if u <= math.MaxInt64 {
+		return int64(u)
+	}
+	inv := ^u
+	if inv <= math.MaxInt64 {
+		return -int64(inv) - 1
+	}
+	return math.MinInt64
 }
 
 func (d *bplistDecoder) decodeReal(info byte, pos, limit uint64) (float64, error) {
@@ -481,11 +501,11 @@ func (d *bplistDecoder) readLength(info byte, pos, limit uint64) (uint64, uint64
 	}
 	raw := d.data[pos+1 : pos+1+nbytes]
 	if nbytes == 8 {
-		signed := int64(binary.BigEndian.Uint64(raw))
-		if signed < 0 {
+		u := binary.BigEndian.Uint64(raw)
+		if u > math.MaxInt64 {
 			return 0, 0, errors.New("bplist negative length")
 		}
-		return uint64(signed), pos + 1 + nbytes, nil
+		return u, pos + 1 + nbytes, nil
 	}
 	return readBigEndianUint(raw), pos + 1 + nbytes, nil
 }

@@ -71,12 +71,16 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 			if exe == "" {
 				exe = p.Comm
 			}
+			var startUnix uint64
+			if ts := p.StartTime.Unix(); ts > 0 {
+				startUnix = uint64(ts)
+			}
 			dp := domain.Process{
 				ID:         pid,
 				StableID:   stableID,
 				PID:        int(p.PID),
 				PPID:       int(p.PPID),
-				StartTime:  uint64(maxInt64(p.StartTime.Unix(), 0)),
+				StartTime:  startUnix,
 				Name:       p.Comm,
 				Executable: exe,
 				Identity: domain.Credentials{
@@ -1192,11 +1196,4 @@ func countActiveSystemProxies(prefDict map[string]any) int {
 		}
 	}
 	return count
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }
