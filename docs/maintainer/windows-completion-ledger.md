@@ -2,8 +2,19 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `55304e0` on `features/cross-platform-windows-macos`
-(20 December 2026), confirmed by run `50663574999`: every step of
+Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions in this round (pending CI confirmation on push):
+- Fixed all 15 `gosec` G115 integer-overflow findings that blocked PR #65's `Linux verification / security` job (`internal/collector/windows/common.go`, `internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with explicit bounds checks and zero `#nosec` suppressions.
+- Added four cohesive, strictly read-only, zero-subprocess Windows collectors wired into `internal/application/collectors_windows.go` (expanding from 3 to **7 wired Windows collectors** across two stages):
+  - `AuthAccountsCollector` (`win.acct.*`, `win.auth.*`)
+  - `DefenderExecAuditCollector` (`win.def.*`, `win.exec.*`, `win.aud.*`)
+  - `NetworkRemoteTLSCollector` (`win.fw.*`, `win.smb.*`, `win.tls.*`, `win.rem.*`)
+  - `HardeningStorageServicesCollector` (`win.svc.*`, `win.pers.*`, `win.fs.*`, `win.stor.*`, `win.pkg.*`, `win.pol.*`, `win.dsk.*`, `win.virt.*`)
+  - Verified end-to-end against `assessment.Evaluate` (`hardening_collectors_test.go`: 85+ distinct observations, zero false PASSes on an empty provider).
+- Added Microsoft **MSRC CVRF v3.0 JSON** parsing (`internal/vuln/windows_msrc_cvrf.go`) inside `ParseMSRCAdvisories` alongside CSAF v2, with unit tests (including stale-DB false-PASS guard) and `FuzzParseMSRCAdvisories` (152,941 local execs, wired into `make fuzz`).
+- Removed the Linux-only build tag from `internal/config/config_test.go` so `Config.Validate()` is tested natively across Linux, Windows, and macOS.
+- Added customer documentation (`docs/customer/windows-security.md`, wired into `docs-site/astro.config.mjs`) and corrected the stale "Linux-only" wording in `docs/customer/wsl-security.md`.
+
+Earlier status as of commit `55304e0` confirmed by run `50663574999`: every step of
 `windows-verify` passed. Since the `0b9b299`/run `50659930994` version of
 this ledger, three more real pieces of work landed and were each confirmed
 by their own subsequent real `windows-latest` run (`50661893636`,
@@ -307,25 +318,16 @@ recorded as open work, not defects to hide:
    scan -- but they are still host-to-boundary edges keyed on an aggregate
    count, not Darwin-style per-resource edges naming the specific writable
    service/task/directory. Revisit once per-resource observation keys exist.
-5. ~~`vuln.MatchWindows` has no caller.~~ **Done.** `VulnerabilityCollector`
+5. ~~`vuln.MatchWindows` has no caller.~~ **Parser & collector wired; database population still external.** `VulnerabilityCollector`
    (`internal/collector/windows/vulnerability.go`) reads the real OS build/
    UBR and hotfix inventory, loads a local database
-   (`vuln.WindowsDefaultDBPath`/`LoadWindowsAdvisoryDB`, its own file,
-   distinct from the Linux-ecosystem `vulndb.json`), and calls
-   `MatchWindows` -- LASA-WIN-PKG-002/003 can now genuinely evaluate on a
-   real scan rather than always Unknown. **The database itself is still
-   empty** -- `ParseMSRCAdvisories`/`windows_msrc.go` implement the
-   matching logic and comparator for Microsoft's CSAF advisory format, but
-   a real fetch was attempted and found the live MSRC CVRF v3.0 API
-   (confirmed reachable; real December 2026 data fetched) uses a
-   substantially different, deeply-nested PascalCase schema, and the
-   documented CSAF v2 endpoint needs a document-ID scheme not determined
-   within reasonable effort. Writing a correct CVRF parser for a tool that
-   must never produce a false PASS needs real, careful work -- not
-   attempted rather than rushed. An empty database still never produces a
-   false PASS (confirmed by `windows_msrc_test.go` and by
-   `VulnerabilityCollector`'s own dedicated test), but there is no live or
-   cached advisory content to match against yet.
+   (`vuln.WindowsDefaultDBPath`/`LoadWindowsAdvisoryDB`), and calls
+   `MatchWindows` -- `LASA-WIN-PKG-002/003` can genuinely evaluate on a real
+   scan. `ParseMSRCAdvisories` now parses **both** CSAF v2 and Microsoft's
+   live **MSRC CVRF v3.0 JSON** schema (`windows_msrc_cvrf.go`, fuzzed by
+   `FuzzParseMSRCAdvisories`). **The bundled database itself remains empty**
+   by design (LASA does not embed stale CVEs in the binary); an empty or stale
+   database always evaluates to `UNKNOWN`, never a false `PASS`.
 6. ~~No packaging.~~ **Partially done.** `make cross-platform-packages`
    builds and zips a real `lasa-X.Y.Z-windows-amd64.zip`; the release
    pipeline (`.github/workflows/release.yml`) now uploads it, feeds it into
@@ -339,12 +341,12 @@ recorded as open work, not defects to hide:
    moderator's review per PR; nothing here can self-publish that channel.
    None of this has been confirmed by cutting a real release yet (gated to
    `main`; see the release workflow's own `workflow_run` trigger).
-7. **No documentation.** `docs-site/` still has no Windows installation,
-   control reference, or architecture page. `docs/customer/installation.md`
-   and `compatibility.md` were corrected to stop claiming Windows scanning
-   is unsupported (it was false), but that is a correction, not new
-   documentation -- the control catalog's own public reference page for
-   Windows still does not exist.
+7. ~~No documentation.~~ **Done (customer docs added).** `docs/customer/windows-security.md`
+   documents Windows installation, scan usage, the seven wired collectors,
+   and explicit scope/limitations, and is wired into `docs-site/astro.config.mjs`.
+   `docs/customer/installation.md`, `compatibility.md`, and `wsl-security.md`
+   reflect native Windows support honestly. A generated per-control Windows
+   reference table remains optional future work.
 8. **Fuzzing partially exists now.** Five targets (`FuzzParseSDDL`,
    `FuzzParseBinarySD`, `FuzzCleanWinPath`, `FuzzExtractServiceBinaryPath`,
    `FuzzExpandWindowsEnv`), wired into `make fuzz`, and they already found
@@ -363,13 +365,16 @@ recorded as open work, not defects to hide:
    (`WIN-SVC-001..004`, `WIN-FS-001..004`, `WIN-PERS-001..002`) -- never a
    fabricated zero when nothing was evaluable, confirmed by its own test
    suite's dedicated false-PASS-prevention test.
-10. **Many catalog domains from the brief are not yet covered**, including:
-    Attack Surface Reduction / Controlled Folder Access detail, WinRM/RDP deep
-    configuration, scheduled-task persistence inventory, AppLocker/WDAC policy
-    detail, LAPS, Credential Guard/VBS runtime-state distinction (vs. policy-only),
-    WSL correlation, and the full workload-adapter list (IIS, SQL Server, Docker
-    Desktop, Hyper-V, etc.). 252 controls is a strong start against "several
-    hundred," not the ceiling the brief describes.
+10. **Remaining uncollected catalog domains**: while seven wired collectors
+    now emit 100+ canonical `win.*` observations across 16 domains (boot,
+    accounts/UAC/LAPS, auth/NTLM/WDigest/LSA/Kerberos/LDAP/CredSSP,
+    Defender/ASR/exclusions/signatures, firewall/sockets, SMB, Schannel TLS,
+    RDP/WinRM, services/writable resources, persistence/IFEO/Winlogon/AppInit,
+    filesystem/storage, software policy, privacy policy, workstation, WSL,
+    and MSRC vulnerability matching), specialized workload adapters
+    (Active Directory DC, ADCS ESC1–ESC8, IIS, SQL Server, DNS/DHCP, Docker
+    Desktop, Hyper-V/Sandbox) and NetUserModals/LSA user-rights enumeration
+    still evaluate honestly as `UNKNOWN` until dedicated collectors are added.
 11. ~~Performance has never been measured.~~ **Partially done.** Real Go
     benchmarks now exist for the authorization engine
     (`Evaluate`/`NonAdminCanModify`/`NonAdminCanModifyService`/

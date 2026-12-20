@@ -30,9 +30,9 @@ sudo lasa scan --profile deep --baseline wsl --enforce-baseline
 
 ## Explicit scope limitations
 
-LASA is a Linux-only security scanner. When running inside WSL:
+When running the Linux LASA binary inside WSL, assessment is scoped strictly to the Linux guest environment (to audit the Windows host itself, run the native Windows LASA binary described in [Windows Security Assessment](windows-security.md)):
 
-- **Out of scope**: Windows host OS patches, Windows Defender Firewall, BitLocker disk encryption, Windows user accounts, and UEFI Secure Boot are **not** audited by LASA.
+- **Out of scope for the Linux WSL binary**: Windows host OS patches, Windows Defender Firewall, BitLocker disk encryption, Windows user accounts, and UEFI Secure Boot are audited by the native Windows LASA engine rather than from inside WSL.
 - **Microsoft-managed kernel**: Default WSL2 kernels frequently omit AppArmor, SELinux, and kernel lockdown LSMs. Host-only controls (such as GRUB, Secure Boot, and native host firewall) are marked `NOT_APPLICABLE` with an explicit WSL reason rather than falsely passing or failing.
 - **DrvFs metadata scope**: Enabling `metadata` on DrvFs controls Linux-side permission representation only; effective Windows NTFS ACLs remain enforced by the Windows host outside LASA's Linux scope.
 - **No false assurance**: An unhardened default WSL2 installation will explicitly fail mandatory WSL and Linux hardening controls rather than appearing to pass, and manual Windows mounts without `metadata` still fail even if `automount=false` is saved in `/etc/wsl.conf`.

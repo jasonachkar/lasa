@@ -2,8 +2,13 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status as of commit `55304e0` on `features/cross-platform-windows-macos`
-(20 December 2026). `macos-verify` has now passed cleanly on GitHub's
+Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions in this round (pending CI confirmation on push):
+- Fixed all macOS-side `gosec` G115 integer-overflow findings (`internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with overflow-safe conversions and zero `#nosec` suppressions.
+- Wired four macOS fuzz targets into `Makefile` (`FuzzParseDarwinACL`, `FuzzParsePlist`, `FuzzInspectMachO`, plus new `FuzzParseCodeSignatureSuperBlob`) and ran them locally on `darwin/arm64` (1.3M+ combined executions, 0 crashes).
+- Added real macOS performance benchmarks (`internal/authz/darwin/bench_test.go`, `internal/platform/darwin/bench_test.go`, `internal/vuln/apple_bench_test.go`) and measured them on Apple M5 (`darwin/arm64`): `ParseDarwinACLText` 608.8 ns/op, `EvaluateDarwinACL` 101.6 ns/op, `ParsePlistXML` 5.2 µs/op, `ParsePlistBinary` 15.0 ns/op, `InspectMachOMalformedReject` 156.9 ns/op, `MatchMacOSLargeDB` (2,000 advisories) 1.74 ms/op.
+- Added customer documentation (`docs/customer/macos-security.md`, wired into `docs-site/astro.config.mjs`).
+
+Earlier status as of commit `55304e0`: `macos-verify` has now passed cleanly on GitHub's
 hosted `macos-latest` runner across twenty independent runs this session
 (see the [Windows ledger](windows-completion-ledger.md)'s "Real native-run
 history" for the full list of run IDs) -- most of those runs were
@@ -136,15 +141,17 @@ see the Windows ledger for why that matters less than it sounds).
    for why that one needs source builds and notability criteria this repo
    does not yet meet). None of this has been confirmed by cutting a real
    release yet (gated to `main`).
-6. **No documentation.** No macOS installation, control reference, or
-   architecture page in `docs-site/`. `docs/customer/installation.md` and
-   `compatibility.md` were corrected to stop claiming native macOS scanning
-   is unsupported (it was false), but that is a correction, not new
-   documentation.
-7. **No fuzzing.** None of the mandatory macOS fuzz targets (plists — XML and
-   binary, extended ACLs, Mach-O/universal binaries, launchd configuration,
-   code-signing metadata, application bundles, package receipts, Homebrew
-   metadata, FSEvents serialization) exist.
+6. ~~No documentation.~~ **Done (customer docs added).** `docs/customer/macos-security.md`
+   documents macOS installation, scan usage, the six wired collectors, and
+   explicit TCC/architecture/signing limitations, and is wired into
+   `docs-site/astro.config.mjs`. `docs/customer/installation.md` and
+   `compatibility.md` also reflect native macOS support.
+7. ~~No fuzzing.~~ **Partially done.** Four macOS fuzz targets are now wired
+   into `make fuzz` and verified locally (`FuzzParseDarwinACL` 421k execs,
+   `FuzzParsePlist` 65k execs, `FuzzInspectMachO` 289k execs,
+   `FuzzParseCodeSignatureSuperBlob` 534k execs — 0 crashes). Additional
+   targets for `launchd` plist semantics, package receipts, and FSEvents
+   serialization remain future work.
 8. **Gatekeeper/notarization/XProtect checks are not yet in the catalog** as
    their own verified-state controls distinct from code-signing checks already
    present — the `GK` domain exists but its depth against section 10.2's full
@@ -155,8 +162,14 @@ see the Windows ledger for why that matters less than it sounds).
    at the level the `MDM` domain's current controls reach; a managed device
    was never available to confirm the managed-vs-user-precedence logic
    against a real profile.
-10. **Performance has never been measured** on macOS (no benchmark, no
-    environment record beyond "test suite completed in a few seconds").
+10. ~~Performance has never been measured~~ **Partially done.** Real Go
+    benchmarks now exist and were measured on Apple M5 (`darwin/arm64`):
+    `BenchmarkParseDarwinACLText` (608.8 ns/op), `BenchmarkEvaluateDarwinACL`
+    (101.6 ns/op), `BenchmarkParsePlistXML` (5.2 µs/op),
+    `BenchmarkParsePlistBinary` (15.0 ns/op),
+    `BenchmarkInspectMachOMalformedReject` (156.9 ns/op), and
+    `BenchmarkMatchMacOSLargeDB` (1.74 ms/op across 2,000 advisories). Full
+    end-to-end host scan wall-clock benchmarks under root/FDA remain unmeasured.
 
 ## Honest summary
 
