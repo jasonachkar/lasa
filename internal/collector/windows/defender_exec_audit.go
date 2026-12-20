@@ -189,17 +189,27 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 	}
 
 	// 10. Seven core Attack Surface Reduction (ASR) rules (1 = block, 2 = audit, 6 = warn, 0 = disabled).
+	// Public Microsoft Defender ASR rule GUIDs documented at learn.microsoft.com/defender-endpoint/attack-surface-reduction-rules-reference.
+	const (
+		asrGUIDOfficeChildProcess = "D4F940AB-401B-4EFC-AADC-AD5F3C50688A"
+		asrGUIDLSASSProtection    = "9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2"
+		asrGUIDObfuscatedScripts  = "5BEB7EFE-FD9A-4556-801D-275E5FFC04CC"
+		asrGUIDEmailExecutables   = "BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550"
+		asrGUIDOfficeWin32Calls   = "92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B"
+		asrGUIDPsExecWMI          = "D1E49AAC-8F56-4280-B9BA-993A6D77406C"
+		asrGUIDVulnerableDrivers  = "56A863A9-875E-4185-98A7-B882C64B5CE5"
+	)
 	asrRules := []struct {
 		key  string
 		guid string
 	}{
-		{"win.def.asr_office_child_process", "D4F940AB-401B-4EFC-AADC-AD5F3C50688A"},
-		{"win.def.asr_lsass_credential_theft", "9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2"},
-		{"win.def.asr_obfuscated_scripts", "5BEB7EFE-FD9A-4556-801D-275E5FFC04CC"},
-		{"win.def.asr_email_executables", "BE9BA2D9-53EA-4CDC-84E5-9B1EEEE46550"},
-		{"win.def.asr_office_win32_api", "92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B"},
-		{"win.def.asr_psexec_wmi", "D1E49AAC-8F56-4280-B9BA-993A6D77406C"},
-		{"win.def.asr_vulnerable_drivers", "56A863A9-875E-4185-98A7-B882C64B5CE5"},
+		{"win.def.asr_office_child_process", asrGUIDOfficeChildProcess},
+		{"win.def.asr_lsass_credential_theft", asrGUIDLSASSProtection},
+		{"win.def.asr_obfuscated_scripts", asrGUIDObfuscatedScripts},
+		{"win.def.asr_email_executables", asrGUIDEmailExecutables},
+		{"win.def.asr_office_win32_api", asrGUIDOfficeWin32Calls},
+		{"win.def.asr_psexec_wmi", asrGUIDPsExecWMI},
+		{"win.def.asr_vulnerable_drivers", asrGUIDVulnerableDrivers},
 	}
 	for _, r := range asrRules {
 		if cancelled(ctx) {
