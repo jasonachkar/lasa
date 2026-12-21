@@ -4,11 +4,14 @@
 
 ## Platform targets
 
-LASA scans little-endian Linux systems on **AMD64** (`x86_64`) or **ARM64** (`aarch64`). Use a Linux host or VM to test collection and kernel features.
+LASA provides native, read-only, zero-subprocess local host scanning across **Linux**, **macOS**, and **Windows**:
 
-Static scans require `openat2` (introduced in Linux 5.6; also available in Enterprise Linux 9/10 kernels), procfs, and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels. Run `lasa doctor` to check access on the target system.
+- **Linux (`amd64`, `arm64`)**: Static scans require `openat2` (introduced in Linux 5.6; also available in Enterprise Linux 9/10 kernels), procfs, and access to the relevant namespaces and metadata. Syscall filters and procfs restrictions can block collection even on recent kernels.
+- **macOS (Apple Silicon `arm64`)**: 252 `LASA-MACOS-*` controls across 20 domains and 6 read-only collectors (all 264 catalog observation keys), BSD/ACL/chflags authorization engine with live XNU oracle, Darwin trust graph, native `kqueue` FIM, and offline Apple GDMF v2 vulnerability matching. See [macOS security assessment](macos-security.md).
+- **Windows (`amd64`)**: 252 `LASA-WIN-*` controls across 20 domains and 10 read-only collectors (all 272 catalog observation keys), Win32 binary SD/SDDL authorization engine with Win32 oracle, per-resource + aggregate trust graph, `ReadDirectoryChangesW` FIM, and offline Microsoft MSRC CVRF v3.0 / CSAF v2 vulnerability matching. See [Windows security assessment](windows-security.md).
+- **WSL2**: Supported through any compatible Linux distribution below where `openat2` and procfs are available; native Windows processes and listeners remain invisible from inside WSL2. See [WSL security assessment](wsl-security.md).
 
-Native macOS (Apple Silicon only) and native Windows (AMD64) scanning also exist, but both are newer and narrower than the Linux engine above -- see the platform and capability matrices below, and `docs/maintainer/macos-completion-ledger.md` / `docs/maintainer/windows-completion-ledger.md` for exactly what each has and has not collected and verified so far. WSL2 remains available as an alternative on Windows: through its installed Linux distribution where `openat2` and procfs are available; native Windows processes and listeners remain invisible from inside WSL2.
+Run `lasa doctor` on any target system to inspect available visibility before scanning.
 
 ## Linux distribution support matrix
 
@@ -36,9 +39,9 @@ Container tests verify native repository trust, package installation, `lasa doct
 
 | Platform | Install method | Architecture | Support status |
 | --- | --- | --- | --- |
-| macOS | Homebrew tap, `install.sh`, or standalone archive | Apple Silicon (ARM64) | Native scanning supported; narrower control coverage than Linux. See `docs/maintainer/macos-completion-ledger.md` for what is collected and what evidence tier it has reached |
+| macOS | Homebrew tap (`jasonachkar/lasa/lasa`), `install.sh`, or verified standalone archive | Apple Silicon (ARM64) | Native scanning supported (252 controls, 6 collectors covering 264/264 catalog keys, XNU authorization oracle, `kqueue` FIM, Apple GDMF v2 DB). Unprivileged Apple Silicon CI verified; root/FDA/MDM positive paths and notarized `.pkg` installers remain future work. See [macOS security assessment](macos-security.md). |
 | macOS | — | Intel | **Unsupported** (out of Apple's own support window) |
-| Windows | Standalone archive via `install.ps1` | AMD64 | Native scanning supported; collection today covers platform/boot identity only -- most of the 252-control catalog has no collector behind it yet. See `docs/maintainer/windows-completion-ledger.md` |
+| Windows | `install.ps1`, verified ZIP archive, or WinGet (`jasonachkar.LASA`, submitted to `microsoft/winget-pkgs`) | AMD64 | Native scanning supported (252 controls, 10 collectors covering 272/272 catalog keys, Win32 ACL oracle, per-resource trust graph, `ReadDirectoryChangesW` FIM, MSRC CVRF v3.0 / CSAF v2 DB). Eight checks requiring unbound Win32 APIs (`WinVerifyTrust`, `EvtQuery`, `NetLocalGroupGetMembers`, live BitLocker FVE, `IWbemServices`) report honest `UNKNOWN`. See [Windows security assessment](windows-security.md). |
 | Windows | WSL2 (any supported Linux distribution above) | AMD64, ARM64 | Fully supported for the Linux guest; native Windows processes, services, and listeners remain invisible from inside WSL2 |
 
 ## Capability matrix
@@ -51,15 +54,15 @@ Container tests verify native repository trust, package installation, `lasa doct
 | Scoped file metadata, binary POSIX ACL xattrs, file capability xattrs | Implemented (`openat2`, `O_NOFOLLOW`, `fstatfs`, native binary `system.posix_acl_access`/`default` parsing) |
 | Effective Linux authorization engine (`internal/authz`) | Implemented and kernel-oracle verified (UID/GID/fsuid/groups, POSIX ACLs + masks + default ACL inheritance, ancestor traversal, sticky bit, directory replacement vs content write, user/mount namespaces, idmapped mounts, mount flags, MAC conditional awareness) |
 | Provenance-backed security trust graph | Implemented (`canRead`, `canWrite`, `canExecute`, `runsAs`, `confinedBy`, `dependsOn`, `listensOn`, `restrictedBy`, `ownedBy`, `loadedFrom`, `sharesNamespaceWith`, `protectedBy`, `verifiedAgainst`) with cycle-safe bounded traversal |
-| 252 security controls across 21 domains + 15 builtin rules | Implemented with systematic false-PASS prevention, 5-level evidence assurance, resource-specific outcomes, and 12 composable baseline overlays |
-| 31 application & workload adapters | Implemented (Nginx, Apache, Caddy, HAProxy, Traefik, PostgreSQL, MySQL/MariaDB, MongoDB, Redis, Memcached, Elasticsearch, OpenSearch, RabbitMQ, Kafka, Mosquitto, Samba, NFS, vsftpd, BIND, Unbound, dnsmasq, Postfix, Dovecot, Exim, Prometheus, Grafana, Jenkins, GitLab Runner, GitHub Actions Runner, Azure DevOps Agent, libvirt/QEMU) |
-| Offline vulnerability intelligence & runtime prioritization | Implemented (OSV + distribution-native vendor adapters for Debian, Ubuntu, RHEL/Fedora/Rocky/Alma/SUSE/Amazon CSAF/VEX, Alpine SecDB, Arch; native dpkg/RPM/APK/Pacman comparators; Ed25519 signed manifest verification; runtime process/listener/confinement context) |
-| Counterfactual remediation & optional controlled execution | Counterfactual simulation clones snapshots and re-evaluates graph + controls; ordinary `lasa scan` is strictly read-only; explicit `lasa remediate apply --approve-digest` supports only allowlisted reversible low-risk descriptor-safe (`O_NOFOLLOW`/`fchmod`) operations with private rollback bundles |
-| Opt-in File Integrity Monitoring (`lasa monitor fim`) | Implemented (opt-in Linux inotify, recursive watches, dynamic subdir discovery, rename correlation, checkpoints, baseline reconciliation, event-to-control mapping, health reporting) |
-| Optional eBPF runtime sensor (`--profile sensor`) | Compiled CO-RE object, kernel/BTF/tracefs capability prober, and bounded ringbuf collector; privileged attachment requires authorized target host |
+| 756 security controls across Linux (252), Windows (252), and macOS (252) + 15 builtin rules | Implemented with systematic false-PASS prevention, 5-level evidence assurance, resource-specific outcomes, and composable OS baselines |
+| 31 Linux application & workload adapters + Windows/macOS workload checks | Implemented across web servers, databases, caches, queues, CI runners, AD/ADCS, IIS, SQL Server, DNS/DHCP, Docker, Hyper-V, and macOS apps |
+| Offline vulnerability intelligence & runtime prioritization | Implemented across Linux (`lasa db update`: OSV + vendor adapters with native dpkg/RPM/APK/Pacman comparators and Ed25519 manifest trust), Windows (`--platform windows`: MSRC CVRF v3.0 / CSAF v2 with KB supersedence), and macOS (`--platform macos`: Apple GDMF v2 PMV / structured JSON) |
+| Counterfactual remediation & optional controlled execution | Counterfactual simulation clones snapshots and re-evaluates graph + controls; ordinary `lasa scan` is strictly read-only; explicit `lasa remediate apply --approve-digest` supports only allowlisted reversible low-risk descriptor-safe (`O_NOFOLLOW`/`fchmod`) operations on Linux with private rollback bundles |
+| Opt-in File Integrity Monitoring (`lasa monitor fim`) | Implemented across all three OSes: Linux `inotify`, macOS `kqueue` (`EVFILT_VNODE`), and Windows `ReadDirectoryChangesW` with bounded caps, checkpoints, baseline reconciliation, and explicit gap reporting |
+| Optional eBPF runtime sensor (`--profile sensor`) | Linux-only compiled CO-RE object, kernel/BTF/tracefs capability prober, and bounded ringbuf collector; privileged attachment requires authorized target host |
 | Active external exposure validation / active EDR blocking | Not implemented; LASA never port-scans externally or blocks syscalls (`lasa.runtime-policy/v1` is strictly `observe_only`) |
 | Standalone operation & SecureObs export | Fully standalone and offline-capable; optional privacy-safe `lasa.secureobs-host/v1` export (`--format secureobs`) |
-| Portable offline report viewing (macOS / Windows) | Offline report rendering, validation, diffing, policy checking, and simulation work cross-platform regardless of which platform collected the report; native host scanning now also runs on macOS (Apple Silicon) and Windows (AMD64), each narrower than Linux today -- see the macOS and Windows native support table above |
+| Portable offline report viewing & native cross-platform scanning | Offline report rendering, validation, diffing, policy checking, and simulation work cross-platform regardless of which OS collected the report; native scanning runs on Linux, macOS (Apple Silicon), and Windows (AMD64) |
 
 ## Namespace and container boundaries
 

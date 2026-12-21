@@ -1,0 +1,149 @@
+name: Publish official WinGet and Homebrew Core channels
+
+# Automatically submits version-bump PRs to microsoft/winget-pkgs and
+# Homebrew/homebrew-core when a new LASA GitHub Release is published, once
+# the owner completes one-time setup via scripts/release/bootstrap-channels.sh.
+#
+# Personal Homebrew tap (jasonachkar/homebrew-lasa), install.sh, install.ps1,
+# APT, RPM, Arch, Alpine, and signed releases/stable.json are already updated
+# automatically by .github/workflows/release.yml.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Published LASA version (MAJOR.MINOR.PATCH; empty = latest release)"
+        required: false
+        default: ""
+        type: string
+      winget:
+        description: "Submit to microsoft/winget-pkgs"
+        required: false
+        default: true
+        type: boolean
+      homebrew_core:
+        description: "Submit to Homebrew/homebrew-core"
+        required: false
+        default: false
+        type: boolean
+      new_package:
+        description: "Mark submission as initial package/formula PR"
+        required: false
+        default: false
+        type: boolean
+      dry_run:
+        description: "Validate manifests/formula without opening an upstream PR"
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-channels-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  winget-submit:
+    name: WinGet (microsoft/winget-pkgs)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft && vars.ENABLE_WINGET_AUTO_SUBMIT == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.winget)
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Submit WinGet manifest PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NEW_PACKAGE: ${{ inputs.new_package }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          LASA_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=()
+          ver="$INPUT_VERSION"
+          if [[ -z "$ver" && "$EVENT_NAME" == "release" ]]; then
+            ver="${RELEASE_TAG#v}"
+          fi
+          if [[ -n "$ver" ]]; then
+            args+=(--version "$ver")
+          fi
+          if [[ "$INPUT_NEW_PACKAGE" == "true" ]]; then
+            args+=(--new-package)
+          fi
+          if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+            if [[ -z "${GH_TOKEN:-}" ]]; then
+              export GH_TOKEN="$FALLBACK_TOKEN"
+            fi
+          else
+            if [[ -z "${GH_TOKEN:-}" ]]; then
+              echo "Error: secrets.WINGET_GITHUB_TOKEN is required for non-dry-run WinGet submission. Run scripts/release/bootstrap-channels.sh." >&2
+              exit 1
+            fi
+            gh auth setup-git
+          fi
+          git config --global user.name "LASA Release Automation"
+          git config --global user.email "release-bot@lasa.secureobs.com"
+          bash scripts/release/submit-winget.sh "${args[@]}"
+
+  homebrew-core-submit:
+    name: Homebrew Core (Homebrew/homebrew-core)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    if: >-
+      (github.event_name == 'release' && !github.event.release.prerelease && !github.event.release.draft && vars.ENABLE_HOMEBREW_CORE_AUTO_SUBMIT == 'true') ||
+      (github.event_name == 'workflow_dispatch' && inputs.homebrew_core)
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Submit Homebrew Core formula PR
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_CORE_GITHUB_TOKEN }}
+          FALLBACK_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NEW_PACKAGE: ${{ inputs.new_package }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          LASA_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=()
+          ver="$INPUT_VERSION"
+          if [[ -z "$ver" && "$EVENT_NAME" == "release" ]]; then
+            ver="${RELEASE_TAG#v}"
+          fi
+          if [[ -n "$ver" ]]; then
+            args+=(--version "$ver")
+          fi
+          if [[ "$INPUT_NEW_PACKAGE" == "true" ]]; then
+            args+=(--new-formula)
+          fi
+          if [[ "$INPUT_DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+            if [[ -z "${GH_TOKEN:-}" ]]; then
+              export GH_TOKEN="$FALLBACK_TOKEN"
+            fi
+          else
+            if [[ -z "${GH_TOKEN:-}" ]]; then
+              echo "Error: secrets.HOMEBREW_CORE_GITHUB_TOKEN is required for non-dry-run Homebrew Core submission. Run scripts/release/bootstrap-channels.sh." >&2
+              exit 1
+            fi
+            gh auth setup-git
+          fi
+          git config --global user.name "LASA Release Automation"
+          git config --global user.email "release-bot@lasa.secureobs.com"
+          bash scripts/release/submit-homebrew-core.sh "${args[@]}"

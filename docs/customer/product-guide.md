@@ -4,17 +4,17 @@
 
 ## The problem LASA helps investigate
 
-LASA connects local Linux metadata so you can review findings in context. For example, a process that accepts connections and holds powerful capabilities may deserve attention before a similar process with fewer privileges.
+LASA connects local host metadata across **Linux**, **macOS**, and **Windows** so you can review findings in context. For example, a network-listening process with elevated privileges, a writable LocalSystem service binary, or a LaunchDaemon executing from a user-writable path deserves attention before an isolated informational warning.
 
-Use a scan to review host or workload configuration. Compare saved scans to check the effect of hardening changes. For interpretation and coverage limits, see [understanding results](results.md).
+Use a scan to review host or workload posture, evaluate against OS security baselines, and compare saved scans to verify hardening changes. For interpretation and coverage limits, see [understanding results](results.md).
 
 ## What happens during a scan
 
-1. LASA determines its visible Linux scope and records the time and host identity context.
-2. It collects bounded process, socket, namespace, kernel-control and explicitly scoped file metadata.
-3. It connects evidence that refers to the same visible subjects.
-4. It evaluates reviewed local rules, preserving unknown and conflicting evidence.
-5. It emits findings, supporting observations, conditional risk scenarios, coverage and diagnostics.
+1. LASA determines its visible operating-system scope (Linux namespaces, macOS TCC/SIP context, or Windows token/ACL visibility) and records time and host identity metadata.
+2. It runs strictly read-only, zero-subprocess native collectors for processes, sockets, effective permissions, persistence, OS hardening controls, and optional local offline CVE databases.
+3. It builds an evidence-backed trust graph connecting subjects, permissions, and privilege boundaries.
+4. It evaluates built-in controls (252 Linux, 252 Windows, or 252 macOS) and reviewed local rules, preserving unknown and conflicting evidence without fabricating `PASS`.
+5. It emits findings, supporting observations, conditional risk scenarios, coverage, and diagnostics.
 
 There is no network reconnaissance or outbound discovery request. Local socket information is read from the kernel; LASA does not try connecting to each service. The optional sensor observes a finite event window and is requested explicitly through the sensor profile.
 
