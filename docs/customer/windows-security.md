@@ -14,7 +14,9 @@ Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -
 powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
 ```
 
-See [Install LASA](installation.md) for checksum verification, archive installation, and WinGet manifest details.
+WinGet package `jasonachkar.LASA` has also been submitted to `microsoft/winget-pkgs` (PR #512716); once accepted by Microsoft, install and upgrade natively with `winget install jasonachkar.LASA`.
+
+See [Install LASA](installation.md) for checksum verification, archive installation, and WinGet details.
 
 ## Run a Windows scan
 

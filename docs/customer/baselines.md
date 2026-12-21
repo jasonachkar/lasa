@@ -13,8 +13,11 @@ LASA separates **collection profiles** (`--profile standard`, `deep`, `container
 | `hardened` | High-assurance hardened hosts | Full server baseline plus kernel lockdown, module signature enforcement, `kexec` lock, `noexec` mounts, AppArmor complain elimination, immutable `auditd`, Secure Boot, and AIDE/IMA. |
 | `container` | Linux container workloads | Tailored to container boundaries (capabilities, seccomp, non-root UID, mounted runtime sockets, package trust, file integrity) without flagging host-only boot or kernel controls. |
 | `wsl` | Windows Subsystem for Linux (WSL1/WSL2) | Linux guest hardening plus WSL-specific controls for Windows interop, PATH inheritance, and DrvFs metadata permissions. |
+| `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-high-security` | Native Windows desktops & managed endpoints | Secure Boot, Defender/ASR, Firewall, UAC, LSA/WDigest, BitLocker, and enterprise hardening policies. |
+| `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-cloud-server`, `windows-vm`, `windows-container-host` | Native Windows servers, DCs, and container hosts | Server SMB/TLS/RDP/WinRM hardening, SCM service ACLs, AD DC/ADCS controls, and Hyper-V container isolation. |
+| `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-apple-silicon` | Native macOS Apple Silicon hosts | SIP/Secure Boot, Gatekeeper/XProtect, FileVault, Application Firewall, launchd/app entitlements, and managed endpoint posture. |
 
-LASA baselines are original, evidence-backed Linux security policies inspired by official Linux kernel, OpenSSH, systemd, distribution, and Microsoft WSL security guidance. LASA does not claim CIS Benchmark certification.
+LASA baselines are original, evidence-backed security policies inspired by official Linux kernel, OpenSSH, systemd, distribution, Microsoft Windows/WSL, and Apple macOS security guidance. LASA does not claim CIS Benchmark certification.
 
 ## Selecting a baseline
 

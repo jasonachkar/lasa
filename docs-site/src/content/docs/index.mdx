@@ -1,9 +1,9 @@
 ---
-title: Inspect your Linux attack surface.
-description: Scan a Linux system and see the findings, evidence, and limits of its collection.
+title: Inspect your local attack surface.
+description: Read-only local security assessment for Linux, macOS, and Windows — showing findings, evidence, and collection boundaries.
 template: splash
 hero:
-  tagline: Scan processes, sockets, file permissions, and kernel controls. Review findings and the evidence behind them from a read-only scan.
+  tagline: Inspect processes, sockets, permissions, persistence, OS hardening controls, and offline CVEs across Linux, macOS, and Windows from a strictly read-only scan.
 ---
 
 import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
@@ -12,43 +12,55 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ## Install LASA
 
-Install LASA with the universal Linux installer or configure a signed native package repository for **Debian, Ubuntu, Fedora, RHEL/Rocky/AlmaLinux, Amazon Linux 2023, openSUSE, Arch, Alpine, Linux Homebrew**, or a verified standalone archive.
+Install LASA on **Linux** (APT, DNF, Zypper, Pacman, APK, Homebrew, or standalone), **macOS** (Homebrew tap or `install.sh`), or **Windows** (`install.ps1` or WinGet).
 
-```bash title="Download, inspect, and run the universal Linux installer"
+```bash title="Linux — universal installer (inspect before running)"
 curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
 less install-lasa.sh
 bash install-lasa.sh
 ```
 
+```bash title="macOS (Apple Silicon) & Linux — Homebrew tap"
+brew install jasonachkar/lasa/lasa
+```
+
+```powershell title="Windows (AMD64) — PowerShell installer (inspect before running)"
+Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
+powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
+```
+
 <CardGrid>
   <Card title="1. Install and check">
-    [Install LASA](./installation/) on Linux AMD64 or ARM64. Run `lasa doctor` to check what the scanner can access.
+    [Install LASA](./installation/) on Linux, macOS (Apple Silicon), or Windows. Run `lasa doctor` to inspect host visibility.
   </Card>
-  <Card title="2. Scan your system">
-    Run `lasa scan`. The terminal shows the highest-priority findings and any gaps in collection.
+  <Card title="2. Sync CVEs (optional) & scan">
+    Optionally run `lasa db update --platform auto`, then `lasa scan`. Ordinary scans remain 100% offline and read-only.
   </Card>
-  <Card title="3. Review and update">
-    [Review findings](./results/) in terminal, JSON, HTML, or SARIF. Keep LASA current with `lasa update`.
+  <Card title="3. Investigate and update">
+    [Review findings](./results/) in terminal, interactive TUI, JSON, HTML, SARIF, or CycloneDX. Keep LASA current with `lasa update`.
   </Card>
 </CardGrid>
 
 ```bash title="Get started and stay updated"
 lasa doctor
+lasa db update --platform auto
 lasa scan
 lasa scan --format json --output first.report.json
-lasa report --input first.report.json --format html --output first.report.html
+lasa report --input first.report.json --interactive
 lasa update --check
 ```
 
 ## Choose your next step
 
 <CardGrid>
-  <LinkCard title="Install by distribution" description="APT, DNF, Zypper, Pacman, APK, Homebrew, and standalone archives." href="./installation/#install-by-distribution" />
-  <LinkCard title="Deep scan guide" description="Elevated host metadata budgets, scoped roots, and coverage limits." href="./deep-scan/" />
+  <LinkCard title="Install by OS & distribution" description="Linux (APT/DNF/Zypper/Pacman/APK), macOS (Homebrew/install.sh), Windows (install.ps1/WinGet), and standalone." href="./installation/#install-by-distribution" />
+  <LinkCard title="Windows security" description="252 LASA-WIN-* controls, 10 native zero-subprocess collectors, NTFS ACL engine, and MSRC CVE matching." href="./windows-security/" />
+  <LinkCard title="macOS security" description="252 LASA-MACOS-* controls, 6 native collectors, XNU ACL engine, Gatekeeper/XProtect, and Apple GDMF matching." href="./macos-security/" />
+  <LinkCard title="Offline vulnerability scanning" description="Sync Linux OSV, Windows MSRC CVRF v3.0, and macOS GDMF v2 databases for offline scans." href="./vulnerability-scanning/" />
   <LinkCard title="Interactive explorer" description="Keyboard-driven terminal dashboard, search, and attack-path diagrams." href="./interactive-explorer/" />
   <LinkCard title="Attack-path visualization" description="Evidence-backed graphs separating observed facts from conditional risk." href="./attack-path-visualization/" />
-  <LinkCard title="Configure a scan" description="Set scope, profiles, report formats, and exit codes." href="./cli-reference/" />
-  <LinkCard title="Troubleshoot" description="Diagnose installation, update, permissions, and missing evidence." href="./troubleshooting/" />
+  <LinkCard title="CLI reference" description="Every command, flag, baseline, exit code, and automation example." href="./cli-reference/" />
+  <LinkCard title="Compatibility & limits" description="Full OS matrix, evidence tiers, and explicit visibility boundaries." href="./compatibility/" />
 </CardGrid>
 
 <span id="know-what-runs-on-your-machine" class="legacy-heading-anchor" />
@@ -65,13 +77,13 @@ lasa update --check
 | How do I automate scans and retention? | [Operations](./operations/) |
 | Why did a collection, install, or update fail? | [Troubleshooting](./troubleshooting/) |
 
-<Aside title="Linux is required for scanning">
-  LASA runs on Linux AMD64 and ARM64 with `openat2`, usually kernel 5.6 or later (including Enterprise Linux 9/10). The Linux package can also run inside a compatible WSL2 distribution. Ordinary scans never make network requests.
+<Aside title="Supported operating systems">
+  LASA runs natively on **Linux** (AMD64/ARM64 with `openat2`, kernel 5.6+, including Enterprise Linux 9/10 and WSL2), **macOS** (Apple Silicon `arm64`), and **Windows** (`amd64`). Ordinary scans are strictly read-only, zero-subprocess, and offline — missing or inaccessible evidence always reports `UNKNOWN`, never `PASS`.
 </Aside>
 
 ## Packages and documentation versions
 
-Releases supply reproducible Linux AMD64/ARM64 binaries, signed `.deb`, `.rpm`, Arch `.pkg.tar.zst`, and Alpine `.apk` packages, verified `.tar.gz` archives, checksums, SBOMs, and GitHub build attestations. See [installation](./installation/) for verification and update commands.
+Releases supply reproducible Linux AMD64/ARM64 binaries, signed `.deb`, `.rpm`, Arch `.pkg.tar.zst`, and Alpine `.apk` packages, macOS Apple Silicon `.tar.gz` archives, Windows AMD64 `.zip` archives, Homebrew tap updates (`jasonachkar/lasa/lasa`), checksums, SBOMs, and GitHub build attestations. See [installation](./installation/) for verification and update commands.
 
 The version selector keeps documentation for published releases. `latest` follows the newest release; report schema versions are separate from executable versions. Choose the documentation matching `lasa version` when operating an older installation.
 

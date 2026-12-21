@@ -35,8 +35,8 @@ lasa doctor
 # Run a read-only local scan
 lasa scan
 
-# Evaluate against a macOS baseline
-lasa scan --baseline macos-workstation
+# Evaluate against a macOS baseline (macos-personal, macos-developer, macos-enterprise, macos-high-security)
+lasa scan --baseline macos-personal
 ```
 
 LASA never prompts for or disables System Integrity Protection (SIP) or Transparency, Consent, and Control (TCC) protections. Any file, database, or directory blocked by TCC or missing Full Disk Access is explicitly reported as `UNKNOWN`.

@@ -4,20 +4,40 @@
 
 ## Requirements
 
-Use little-endian Linux on **AMD64** (`x86_64`) or **ARM64** (`aarch64`) with procfs mounted and `openat2` available (Linux 5.6+, or enterprise kernels such as Enterprise Linux 9/10 that support `openat2`). Seccomp and container policies can block `openat2` on newer kernels. LASA scans locally without a database, account, or telemetry service.
+LASA runs locally without a database, account, or telemetry service across three native platforms:
 
-Native macOS (Apple Silicon) and native Windows (AMD64) scanning also exist, both newer and narrower than the Linux engine above. On Windows, you can alternatively install LASA inside a supported WSL2 Linux distribution where `openat2` and procfs are available. See [compatibility and limits](compatibility.md) for the full distribution matrix and exactly what the macOS/Windows engines cover today.
+- **Linux (`amd64`, `arm64`)**: Little-endian Linux with procfs mounted and `openat2` available (Linux 5.6+, or Enterprise Linux 9/10 kernels). Seccomp and container policies can block `openat2` on newer kernels.
+- **macOS (Apple Silicon `arm64`)**: Native read-only scanning using BSD `sysctl`, plist, Mach-O, and POSIX/ACL APIs. Intel macOS is unsupported (outside Apple's active support window).
+- **Windows (`amd64`)**: Native read-only scanning using Win32 Registry, SCM, IP Helper, Event Log, and NTFS security descriptor APIs (zero PowerShell/CMD execution). You can also install the Linux package inside a supported WSL2 Linux distribution where `openat2` and procfs are available.
 
-To build from source, use Go 1.27.4. Release binaries disable CGO and include the optional eBPF CO-RE object.
+See [compatibility and limits](compatibility.md) for the full distribution and platform support matrices.
 
-## Universal Linux installer
+To build from source, use Go **1.27.5**. Release binaries disable CGO and Linux builds include the optional eBPF CO-RE object.
 
-Download the installer, inspect it according to your organization's policy, and run it. It detects your Linux distribution, version, architecture, and native package manager via `/etc/os-release`, pins and verifies LASA's signing key fingerprint before trusting any repository, and installs LASA through your native package manager.
+## Quick install (Linux, macOS, and Windows)
+
+Download the official installer, inspect it according to your organization's policy, and run it.
+
+**Linux & macOS (`install.sh`):** Detects your OS, distribution, architecture, and native package manager (APT, DNF, Zypper, Pacman, APK, Homebrew, or signed standalone), pins and verifies LASA's signing key fingerprint before trusting any repository, and installs LASA cleanly.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
 less install-lasa.sh
 bash install-lasa.sh
+```
+
+**macOS & Linux via Homebrew tap:**
+
+```bash
+brew install jasonachkar/lasa/lasa
+```
+
+**Windows (`install.ps1`):** Downloads the release archive over TLS 1.2+, verifies its SHA-256 against LASA's release manifest, installs `lasa.exe`, and updates your user `PATH`.
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
+# Inspect install-lasa.ps1 before running
+powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
 ```
 
 Useful installer options:
@@ -169,10 +189,68 @@ sudo apk add lasa
 sudo apk del lasa
 ```
 
+<!-- lasa:tab:macOS -->
+### macOS
+
+Supported: macOS on Apple Silicon (`arm64`). Intel macOS (`x86_64`) is unsupported.
+
+**1. Homebrew tap (recommended — updates automatically on every release):**
+
+```bash
+brew install jasonachkar/lasa/lasa
+lasa doctor
+```
+
+**2. Universal installer (uses Homebrew if present, or signed standalone archive):**
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
+less install-lasa.sh
+bash install-lasa.sh
+```
+
+**3. Upgrade and uninstall:**
+
+```bash
+brew upgrade jasonachkar/lasa/lasa
+brew uninstall lasa
+```
+
+See [macOS security assessment](macos-security.md) for TCC/SIP visibility boundaries and `lasa db update --platform macos`.
+
+<!-- lasa:tab:Windows -->
+### Windows
+
+Supported: Windows 10/11 and Windows Server (`amd64`).
+
+**1. Official PowerShell installer (SHA-256 verified over TLS):**
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
+# Inspect install-lasa.ps1 before running
+powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
+lasa doctor
+```
+
+**2. WinGet (community package index):**
+
+Package `jasonachkar.LASA` has been submitted to `microsoft/winget-pkgs` (PR #512716). Once Microsoft completes review and merges the package, install and upgrade natively with:
+
+```powershell
+winget install jasonachkar.LASA
+winget upgrade jasonachkar.LASA
+```
+
+**3. Portable ZIP archive (manual verification):**
+
+Download `lasa-<VERSION>-windows-amd64.zip` and `SHA256SUMS` from GitHub Releases, verify the SHA-256 with `Get-FileHash`, extract `lasa.exe`, and add its directory to `PATH`.
+
+See [Windows security assessment](windows-security.md) for elevated vs. standard visibility, baselines, and `lasa db update --platform windows`.
+
 <!-- lasa:tab:Homebrew -->
 ### Homebrew
 
-Supported on Linux AMD64 and ARM64. Never run Homebrew as root.
+Supported on **macOS (Apple Silicon `arm64`)** and **Linux (`amd64` and `arm64`)**. Never run Homebrew as root.
 
 **Install:**
 
@@ -188,7 +266,7 @@ brew upgrade jasonachkar/lasa/lasa
 brew uninstall lasa
 ```
 
-The formula verifies exact archive SHA-256 checksums and installs the `lasa(1)` manual page, shell completions, and documentation.
+The formula verifies exact archive SHA-256 checksums and installs the `lasa(1)` manual page, bash/zsh/fish shell completions, and documentation.
 
 <!-- lasa:tab:Standalone -->
 ### Standalone
@@ -266,7 +344,7 @@ gpgv --keyring ./lasa-keyring.gpg stable.json.asc stable.json
 ## Build from source
 
 ```sh
-go version                         # should report go1.27.4
+go version                         # should report go1.27.5
 make build
 ./bin/lasa version
 ./bin/lasa doctor
