@@ -143,18 +143,30 @@ if ! $skip_brew_audit && command -v brew >/dev/null 2>&1; then
     ruby -c "$formula_path"
   fi
   if [[ -z $override_sha256 ]]; then
-    echo "[homebrew-core] Running brew style check..."
-    brew style "$formula_path" || true
-    echo "[homebrew-core] Running brew audit --strict --formula..."
-    if $new_formula; then
-      brew audit --strict --new --formula "$formula_path" || {
-        echo "[homebrew-core] Notice: brew audit --new flagged issues above; resolve before submitting." >&2
+    audit_tap="lasa-local/audit-$$"
+    brew tap-new --no-git "$audit_tap" >/dev/null 2>&1 || true
+    tap_repo="$(brew --repository "$audit_tap" 2>/dev/null || true)"
+    if [[ -n $tap_repo && -d $tap_repo ]]; then
+      mkdir -p "${tap_repo}/Formula"
+      cp "$formula_path" "${tap_repo}/Formula/lasa.rb"
+      echo "[homebrew-core] Running brew style --formula ${audit_tap}/lasa..."
+      brew style --formula "${audit_tap}/lasa" || true
+      echo "[homebrew-core] Running brew audit --strict --formula ${audit_tap}/lasa..."
+      brew trust "$audit_tap" >/dev/null 2>&1 || true
+      audit_rc=0
+      if $new_formula; then
+        brew audit --strict --new --formula "${audit_tap}/lasa" || audit_rc=$?
+      else
+        brew audit --strict --formula "${audit_tap}/lasa" || audit_rc=$?
+      fi
+      brew untrust "$audit_tap" >/dev/null 2>&1 || true
+      brew untap "$audit_tap" >/dev/null 2>&1 || rm -rf "$tap_repo"
+      if (( audit_rc != 0 )); then
+        echo "[homebrew-core] Notice: brew audit flagged issues above; resolve before submitting." >&2
         if ! $dry_run && ! $force_notability; then
           exit 1
         fi
-      }
-    else
-      brew audit --strict --formula "$formula_path"
+      fi
     fi
   else
     echo "[homebrew-core] Skipping brew audit download because --sha256 override was supplied"
