@@ -210,6 +210,13 @@ for arch, linux_arch in [("amd64", "x86_64"), ("arm64", "aarch64")]:
         "components": [{"name": module} for module in sorted(modules)],
     }
     (root / f"lasa-{arch}.cdx.json").write_text(json.dumps(sbom))
+for name in [
+    "lasa-1.2.3-darwin-arm64",
+    "lasa-1.2.3-darwin-arm64.tar.gz",
+    "lasa-1.2.3-windows-amd64.exe",
+    "lasa-1.2.3-windows-amd64.zip",
+]:
+    (root / name).write_text(name)
 PY
 manifest() { python3 "$root/scripts/security/verify-release-assets.py" "$@" "$temp/assets" 1.2.3; }
 manifest --write

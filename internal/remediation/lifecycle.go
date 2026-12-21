@@ -481,6 +481,12 @@ func hasValidSuccessorGrant(j ExecutionJournal, originalKeyID, successorKeyID st
 
 // appendSignedLifecycleEvent appends exactly one actual transition.
 // It never synthesizes intermediate events.
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func appendSignedLifecycleEvent(j *ExecutionJournal, rec ExecutionRecord, kp *evidence.KeyPair, now time.Time, scope HostBinding) error {
 	if j == nil {
 		return fmt.Errorf("journal unavailable")
@@ -501,6 +507,12 @@ func appendSignedLifecycleEvent(j *ExecutionJournal, rec ExecutionRecord, kp *ev
 	return appendOneLifecycleEvent(j, rec, kp, now, scope)
 }
 
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func appendOneLifecycleEvent(j *ExecutionJournal, rec ExecutionRecord, kp *evidence.KeyPair, now time.Time, scope HostBinding) error {
 	seq := uint64(len(j.Events) + 1)
 	prevDigest := ""
@@ -533,6 +545,12 @@ func appendOneLifecycleEvent(j *ExecutionJournal, rec ExecutionRecord, kp *evide
 	return nil
 }
 
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func scrubEventForState(ev ExecutionLifecycleEvent) ExecutionLifecycleEvent {
 	switch ev.State {
 	case "pending", "preconditions_verified":
@@ -547,6 +565,12 @@ func scrubEventForState(ev ExecutionLifecycleEvent) ExecutionLifecycleEvent {
 	return ev
 }
 
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func buildLifecycleEvent(j ExecutionJournal, rec ExecutionRecord, seq uint64, prevDigest string, now time.Time, scope HostBinding) ExecutionLifecycleEvent {
 	bundleFile := ""
 	if rec.RollbackBundle != "" {
@@ -604,6 +628,12 @@ func latestAttemptState(j ExecutionJournal, attemptID string) string {
 	return ""
 }
 
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if strings.TrimSpace(v) != "" {
@@ -613,6 +643,12 @@ func firstNonEmpty(vals ...string) string {
 	return ""
 }
 
+// Only called from executor_linux.go (//go:build linux) and the Linux-only
+// remediation test files -- genuinely exercised there, not production-dead
+// on other platforms; this package has no executor_windows.go/executor_darwin.go
+// yet (see docs/maintainer/windows-completion-ledger.md).
+//
+//lint:ignore U1000 only called from executor_linux.go and Linux-only tests
 func filepathBase(p string) string {
 	p = strings.ReplaceAll(p, "\\", "/")
 	if i := strings.LastIndex(p, "/"); i >= 0 {

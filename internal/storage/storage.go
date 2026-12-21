@@ -1,4 +1,5 @@
-// Package storage persists private files using directory-relative atomic operations.
+//go:build linux
+
 package storage
 
 import (
@@ -7,10 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
@@ -187,36 +186,4 @@ func (s *State) Lock() (*os.File, error) {
 		return nil, fmt.Errorf("another daemon holds this state directory: %w", e)
 	}
 	return h, nil
-}
-
-// ownerAllowed reports whether a directory owner is trusted for private
-// output: the scanner user, root, or, for a root scan started through sudo,
-// the invoking user. That user already controls a root session, so writing
-// into their own private directory does not cross a trust boundary; the
-// directory must still not be writable by group or other users.
-func ownerAllowed(owner uint32, euid int, sudoUID string) bool {
-	if int64(owner) == int64(euid) || owner == 0 {
-		return true
-	}
-	if euid != 0 || sudoUID == "" {
-		return false
-	}
-	invoking, e := strconv.ParseUint(sudoUID, 10, 32)
-	return e == nil && uint32(invoking) == owner
-}
-
-// invokingOwner returns the sudo invoking user and group when running as root
-// and the destination directory belongs to that user.
-func invokingOwner(dirOwner uint32) (int, int, bool) {
-	if os.Geteuid() != 0 || dirOwner == 0 {
-		return 0, 0, false
-	}
-	uid, e1 := strconv.ParseUint(os.Getenv("SUDO_UID"), 10, 32)
-	gid, e2 := strconv.ParseUint(os.Getenv("SUDO_GID"), 10, 32)
-	// IDs above MaxInt32 are invalid; the bound also keeps the int
-	// conversion exact on 32-bit platforms, where -1 would mean "unchanged".
-	if e1 != nil || e2 != nil || uid > math.MaxInt32 || gid > math.MaxInt32 || uint32(uid) != dirOwner {
-		return 0, 0, false
-	}
-	return int(uid), int(gid), true
 }

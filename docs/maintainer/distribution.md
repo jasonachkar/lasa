@@ -2,7 +2,7 @@
 
 [Maintainer index](README.md)
 
-For the implemented package pipeline, Mac bootstrap command, APT signing model, Linux Homebrew tap and recovery procedures, see [automated publishing](publishing.md).
+For the implemented package pipeline, Mac bootstrap command, APT signing model, Homebrew tap (Linux and macOS/Apple Silicon) and recovery procedures, see [automated publishing](publishing.md).
 
 ## Existing license
 

@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"path"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -128,14 +130,25 @@ func (c Config) Validate() error {
 	if c.MaxRead < 1024 || c.MaxRead > 16<<20 {
 		return fmt.Errorf("metadata read limit must be 1KiB..16MiB")
 	}
-	if !filepath.IsAbs(c.Proc) {
+	// c.Proc is always a POSIX procfs-style path (the only real consumer is
+	// internal/application/collectors_linux.go's linux.FS reader), never a
+	// native Windows path -- checked with a GOOS-invariant "/"-prefix test,
+	// not filepath.IsAbs, which rejects "/proc" on windows (no drive letter)
+	// and made config.Default() fail its own Validate() on every real
+	// Windows run, confirmed failing by an actual windows-latest CI run.
+	if !strings.HasPrefix(c.Proc, "/") {
 		return fmt.Errorf("proc root must be absolute")
 	}
 	if len(c.Roots) > 128 {
 		return fmt.Errorf("--roots accepts at most 128 paths, got %d", len(c.Roots))
 	}
 	for _, p := range c.Roots {
-		if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+		// path.IsAbs/path.Clean, not filepath's: c.Roots is always a POSIX
+		// path (StandardRoots' own /usr/bin, /etc/ssh, ...) regardless of
+		// host OS, and filepath.Clean rewrites "/" to "\" on Windows, which
+		// made config.Default()'s own StandardRoots fail this exact check
+		// on a real windows-latest run.
+		if !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
 			return fmt.Errorf("--roots entry %q must be an absolute, normalized path narrower than / (for example /etc/ssh)", p)
 		}
 	}

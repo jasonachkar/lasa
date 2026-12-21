@@ -1,3 +1,5 @@
+//go:build linux
+
 package application
 
 import (
@@ -38,6 +40,10 @@ import (
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
 	"github.com/jasonachkar/lasa/internal/rules"
 )
+
+func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
+	return Linux(c, pack)
+}
 
 func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "amd64" && runtime.GOARCH != "arm64") {

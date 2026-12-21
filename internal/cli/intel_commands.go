@@ -1,21 +1,11 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
-	"github.com/jasonachkar/lasa/internal/assessment"
-	"github.com/jasonachkar/lasa/internal/collector/filesystem"
-	"github.com/jasonachkar/lasa/internal/config"
-	"github.com/jasonachkar/lasa/internal/domain"
-	"github.com/jasonachkar/lasa/internal/monitor/fim"
 	"github.com/jasonachkar/lasa/internal/policy"
 	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/jasonachkar/lasa/internal/report"
@@ -148,7 +138,7 @@ func remediateCommand() *cobra.Command {
 	// Subcommand: lasa remediate verify
 	var beforePath, afterPath, verifyPlanPath, verifyActionID, verifyJournalPath, controlID, verifyOut string
 	var verifyAttemptID, verifyTrustedKey, verifyTrustStore, verifyMinAssurance, verifyRecoveryDir string
-	var verifyRequireAuth bool
+	var verifyRequireAuth, verifyRequireEndToEnd bool
 	verifyCmd := &cobra.Command{
 		Use:   "verify",
 		Short: "Verify planned remediation operations or run historical control posture comparisons (read-only)",
@@ -169,11 +159,11 @@ func remediateCommand() *cobra.Command {
 			if verifyJournalPath != "" && verifyPlanPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--journal", fmt.Errorf("--journal requires --plan"))
 			}
-			if verifyRequireAuth && verifyJournalPath == "" {
-				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --journal"))
+			if (verifyRequireAuth || verifyRequireEndToEnd) && verifyJournalPath == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated and --require-end-to-end-authenticated require --journal"))
 			}
-			if verifyRequireAuth && verifyTrustedKey == "" && verifyTrustStore == "" {
-				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated requires --trusted-key or --trust-store-dir"))
+			if (verifyRequireAuth || verifyRequireEndToEnd) && verifyTrustedKey == "" && verifyTrustStore == "" {
+				return failure("CONFIG_INVALID", "validate", "--require-authenticated", fmt.Errorf("--require-authenticated and --require-end-to-end-authenticated require --trusted-key or --trust-store-dir"))
 			}
 			if verifyAttemptID != "" && verifyJournalPath == "" {
 				return failure("CONFIG_INVALID", "validate", "--attempt", fmt.Errorf("--attempt requires --journal"))
@@ -202,14 +192,15 @@ func remediateCommand() *cobra.Command {
 					return failure("REMEDIATION_REJECTED", "load_plan", verifyPlanPath, perr)
 				}
 				planResults, verr := remediation.VerifyPlanWithOptions(&before, &after, plan, remediation.VerifyOptions{
-					ActionFilter:         verifyActionID,
-					JournalPath:          verifyJournalPath,
-					AttemptID:            verifyAttemptID,
-					RequireAuthenticated: verifyRequireAuth,
-					TrustedKeyPath:       verifyTrustedKey,
-					TrustStoreDir:        verifyTrustStore,
-					RecoveryDir:          verifyRecoveryDir,
-					MinAssurance:         verifyMinAssurance,
+					ActionFilter:                 verifyActionID,
+					JournalPath:                  verifyJournalPath,
+					AttemptID:                    verifyAttemptID,
+					RequireAuthenticated:         verifyRequireAuth,
+					RequireEndToEndAuthenticated: verifyRequireEndToEnd,
+					TrustedKeyPath:               verifyTrustedKey,
+					TrustStoreDir:                verifyTrustStore,
+					RecoveryDir:                  verifyRecoveryDir,
+					MinAssurance:                 verifyMinAssurance,
 				})
 				if verr != nil {
 					return failure("CONFIG_INVALID", "verify_plan", verifyActionID, verr)
@@ -237,12 +228,17 @@ func remediateCommand() *cobra.Command {
 			}
 			// Strict workflows return nonzero when requested assurance is not met,
 			// while still emitting complete JSON results above.
-			if verifyPlanPath != "" && (verifyRequireAuth || verifyMinAssurance != "") {
+			if verifyPlanPath != "" && (verifyRequireAuth || verifyRequireEndToEnd || verifyMinAssurance != "") {
 				if len(results) == 0 {
 					return failure("VERIFICATION_FAILED", "min_assurance", verifyPlanPath, fmt.Errorf("no verification results produced; cannot satisfy strict assurance requirement"))
 				}
-				wantAuthMin := verifyRequireAuth || strings.EqualFold(strings.TrimSpace(verifyMinAssurance), "authenticated")
+				minNorm := strings.ToLower(strings.TrimSpace(verifyMinAssurance))
+				wantAuthMin := verifyRequireAuth || verifyRequireEndToEnd || minNorm == "authenticated" || minNorm == "end_to_end_authenticated"
+				wantEndToEnd := verifyRequireEndToEnd || minNorm == "end_to_end_authenticated"
 				for _, r := range results {
+					if wantEndToEnd && (r.Status != remediation.VerifyAuthenticated || r.Decision.EndToEndAuthenticated != remediation.DimVerified) {
+						return failure("VERIFICATION_FAILED", "require_end_to_end_authenticated", r.ActionID, fmt.Errorf("status=%s scope=%s e2e=%s: %s", r.Status, r.Decision.VerificationScopeClass, r.Decision.EndToEndAuthenticated, r.Detail))
+					}
 					if wantAuthMin && r.Status != remediation.VerifyAuthenticated {
 						return failure("VERIFICATION_FAILED", "require_authenticated", r.ActionID, fmt.Errorf("status=%s mode=%s signature=%s: %s", r.Status, r.VerificationMode, r.SignatureStatus, r.Detail))
 					}
@@ -259,10 +255,11 @@ func remediateCommand() *cobra.Command {
 	verifyCmd.Flags().StringVar(&verifyJournalPath, "journal", "", "optional read-only lasa.remediation-journal/v1 JSON path for local execution correlation")
 	verifyCmd.Flags().StringVar(&verifyAttemptID, "attempt", "", "optional execution attempt ID when a journal contains multiple attempts")
 	verifyCmd.Flags().BoolVar(&verifyRequireAuth, "require-authenticated", false, "require a valid Ed25519 journal signature against an independently trusted public key")
+	verifyCmd.Flags().BoolVar(&verifyRequireEndToEnd, "require-end-to-end-authenticated", false, "require authenticated journal provenance, trusted signatures on BOTH before and after snapshots, verified current state, and same-boot continuity")
 	verifyCmd.Flags().StringVar(&verifyTrustedKey, "trusted-key", "", "path to a lasa.evidence-pubkey/v1 JSON public key trusted for this verification")
 	verifyCmd.Flags().StringVar(&verifyTrustStore, "trust-store-dir", "", "absolute 0700 directory containing trusted_keys.json")
 	verifyCmd.Flags().StringVar(&verifyRecoveryDir, "recovery-dir", "", "trusted 0700 recovery directory for strict recovery-artifact verification (never uses absolute paths from imported journals)")
-	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated")
+	verifyCmd.Flags().StringVar(&verifyMinAssurance, "min-assurance", "", "minimum assurance: planned_operation | exact_postcondition | journal_correlated | authenticated | end_to_end_authenticated")
 	verifyCmd.Flags().StringVar(&beforePath, "before", "", "pre-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&afterPath, "after", "", "post-remediation JSON snapshot")
 	verifyCmd.Flags().StringVar(&controlID, "control", "", "optional specific control ID for historical control-level comparison (without --plan)")
@@ -431,238 +428,5 @@ func policyCommand() *cobra.Command {
 	_ = check.MarkFlagRequired("policy")
 	_ = check.MarkFlagRequired("input")
 	root.AddCommand(check)
-	return root
-}
-
-const maxFIMReassessPaths = 32
-
-// runFIMReassessment executes bounded opt-in post-session targeted filesystem
-// reassessment over changed paths strictly within authorizedRoots. It reports
-// >32 path truncation, out-of-root rejections, unassessed non-filesystem
-// controls, cancellation, time-budget exhaustion, and errors explicitly.
-func runFIMReassessment(ctx context.Context, authorizedRoots []string, events []fim.Event, budget time.Duration) *fim.ReassessmentResult {
-	cleanAuthRoots := make([]string, 0, len(authorizedRoots))
-	for _, r := range authorizedRoots {
-		if strings.TrimSpace(r) == "" {
-			continue
-		}
-		abs, err := filepath.Abs(r)
-		if err == nil {
-			cleanAuthRoots = append(cleanAuthRoots, filepath.Clean(abs))
-		} else {
-			cleanAuthRoots = append(cleanAuthRoots, filepath.Clean(r))
-		}
-	}
-
-	var result *fim.ReassessmentResult
-	schedRes, rerr := fim.ScheduleReassessment(ctx, events, budget, func(rctx context.Context, domains, controls []string) (string, error) {
-		if err := rctx.Err(); err != nil {
-			return "", err
-		}
-
-		// Filter changed paths strictly within authorized roots (also validating
-		// symlink/move resolution so escaped paths are never reassessed).
-		seenPaths := map[string]bool{}
-		var validPaths []string
-		rejectedOutOfScope := 0
-		for _, ev := range events {
-			if strings.TrimSpace(ev.Path) == "" {
-				continue
-			}
-			cleanPath := filepath.Clean(ev.Path)
-			if abs, err := filepath.Abs(cleanPath); err == nil {
-				cleanPath = abs
-			}
-			if !fim.IsWithinAuthorizedRoots(cleanPath, cleanAuthRoots) {
-				rejectedOutOfScope++
-				continue
-			}
-			if info, lerr := os.Lstat(cleanPath); lerr == nil {
-				if info.Mode()&os.ModeSymlink != 0 {
-					rejectedOutOfScope++
-					continue
-				}
-				if resolved, eerr := filepath.EvalSymlinks(cleanPath); eerr == nil {
-					if !fim.IsWithinAuthorizedRoots(resolved, cleanAuthRoots) {
-						rejectedOutOfScope++
-						continue
-					}
-				}
-			}
-			if !seenPaths[cleanPath] {
-				seenPaths[cleanPath] = true
-				validPaths = append(validPaths, cleanPath)
-			}
-		}
-		sort.Strings(validPaths)
-
-		truncated := false
-		omitted := 0
-		targetRoots := validPaths
-		if len(validPaths) > maxFIMReassessPaths {
-			truncated = true
-			omitted = len(validPaths) - maxFIMReassessPaths
-			targetRoots = validPaths[:maxFIMReassessPaths]
-		}
-
-		// Partition requested controls: filesystem-only collection can only
-		// meaningfully reevaluate LASA-FS-* controls; auth/network/service/ssh/etc.
-		// MUST be reported as unassessed!
-		wantFS := map[string]bool{}
-		var unassessed []string
-		for _, cid := range controls {
-			if fim.IsFilesystemReassessableControl(cid) {
-				wantFS[cid] = true
-			} else {
-				unassessed = append(unassessed, cid)
-			}
-		}
-		sort.Strings(unassessed)
-
-		var limitations []string
-		if len(unassessed) > 0 {
-			limitations = append(limitations, fmt.Sprintf("filesystem-only post-session reassessment cannot provide a complete authentication, network, kernel, or service assessment (%d requested control(s) unassessed; run a full lasa scan)", len(unassessed)))
-		}
-		if truncated {
-			limitations = append(limitations, fmt.Sprintf("changed path count (%d) exceeded bounded reassessment cap (%d); %d path(s) omitted", len(validPaths), maxFIMReassessPaths, omitted))
-		}
-		if rejectedOutOfScope > 0 {
-			limitations = append(limitations, fmt.Sprintf("%d event path(s) rejected because they resolved outside authorized --paths roots", rejectedOutOfScope))
-		}
-
-		var evalIDs, failIDs, unkIDs []string
-		filesCollected := 0
-		var collectErr error
-		if len(targetRoots) > 0 && len(wantFS) > 0 {
-			cfg := config.Config{
-				Roots:    targetRoots,
-				MaxFiles: 256,
-				MaxDepth: 1,
-			}
-			hostID := domain.Hash("lasa.fim-reassess/v1", strings.Join(cleanAuthRoots, ","))
-			batch := (filesystem.Collector{Config: cfg, HostID: hostID}).Collect(rctx)
-			filesCollected = len(batch.Files)
-			if err := rctx.Err(); err != nil {
-				collectErr = err
-			} else if !batch.Coverage.Complete && (batch.Coverage.Inconclusive > 0 || len(batch.Diagnostics) > 0) {
-				collectErr = fmt.Errorf("filesystem reassessment incomplete (inconclusive=%d diagnostics=%d)", batch.Coverage.Inconclusive, len(batch.Diagnostics))
-			}
-			snap := domain.Snapshot{
-				Host:         domain.Host{ID: hostID, OS: "linux"},
-				Platform:     &domain.PlatformInfo{Environment: "native"},
-				Files:        batch.Files,
-				Observations: batch.Observations,
-				Coverage:     []domain.Coverage{batch.Coverage},
-			}
-			ctrlRes, _, _ := assessment.Evaluate(&snap, assessment.Options{Baseline: "server"})
-			for _, cr := range ctrlRes {
-				if !wantFS[cr.ID] {
-					continue
-				}
-				evalIDs = append(evalIDs, cr.ID)
-				switch cr.Status {
-				case domain.ControlFail:
-					failIDs = append(failIDs, cr.ID)
-				case domain.ControlUnknown, domain.ControlError:
-					unkIDs = append(unkIDs, cr.ID)
-				}
-			}
-		}
-
-		detail := fmt.Sprintf("filesystem-only post-session reassessment over %d/%d in-scope path(s) (%d file(s) collected): evaluated=%d failed=%d unknown=%d unassessed=%d",
-			len(targetRoots), len(validPaths), filesCollected, len(evalIDs), len(failIDs), len(unkIDs), len(unassessed))
-		result = &fim.ReassessmentResult{
-			TriggeredAt:        time.Now().UTC(),
-			Scope:              "filesystem_only_targeted_post_session",
-			EventCount:         len(events),
-			Domains:            domains,
-			Controls:           controls,
-			EvaluatedIDs:       evalIDs,
-			FailedIDs:          failIDs,
-			UnknownIDs:         unkIDs,
-			UnassessedControls: unassessed,
-			AssessedPaths:      len(targetRoots),
-			TruncatedPaths:     truncated,
-			OmittedPaths:       omitted,
-			RejectedOutOfScope: rejectedOutOfScope,
-			Limitations:        limitations,
-			Detail:             detail,
-		}
-		return detail, collectErr
-	})
-	if result == nil {
-		cp := schedRes
-		result = &cp
-	}
-	if schedRes.BudgetExhausted || errors.Is(rerr, context.DeadlineExceeded) {
-		result.BudgetExhausted = true
-	}
-	if schedRes.Cancelled || errors.Is(rerr, context.Canceled) {
-		result.Cancelled = true
-	}
-	if rerr != nil {
-		result.Error = rerr.Error()
-	}
-	return result
-}
-
-func monitorCommand() *cobra.Command {
-	root := &cobra.Command{
-		Use:   "monitor",
-		Short: "Bounded opt-in file integrity monitoring with targeted post-session reassessment (never enabled during ordinary scans)",
-	}
-	var paths []string
-	var duration, coalesce time.Duration
-	var maxEvents, maxWatches int
-	var recursive, sameDevice, reassess bool
-	var checkpointPath, output string
-	fimCmd := &cobra.Command{
-		Use:     "fim",
-		Short:   "Bounded opt-in Linux inotify file integrity monitoring with targeted post-session filesystem reassessment",
-		Long:    "Runs a time-bounded, opt-in Linux inotify monitoring session (not a persistent background daemon) with optional read-only post-session filesystem reassessment restricted strictly to authorized --paths roots.",
-		Example: "  lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --recursive --reassess --duration 30s --checkpoint /var/lib/lasa/fim.cp --output fim.json",
-		Args:    cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			if len(paths) == 0 {
-				return failure("CONFIG_INVALID", "validate", "--paths", fmt.Errorf("specify at least one path to monitor"))
-			}
-			if duration <= 0 || duration > 24*time.Hour {
-				return failure("CONFIG_INVALID", "validate", "--duration", fmt.Errorf("--duration must be between 1ms and 24h"))
-			}
-			sum, err := fim.Watch(c.Context(), fim.Options{
-				Paths:          paths,
-				Duration:       duration,
-				MaxWatches:     maxWatches,
-				MaxEvents:      maxEvents,
-				Recursive:      recursive,
-				SameDeviceOnly: sameDevice,
-				CoalesceWindow: coalesce,
-				CheckpointPath: checkpointPath,
-			})
-			if err != nil {
-				return failure("MONITOR_FAILED", "watch", strings.Join(paths, ","), err)
-			}
-			// Bounded opt-in post-session targeted filesystem reassessment (read-only; strictly within --paths).
-			if reassess && len(sum.Events) > 0 {
-				sum.Reassessment = runFIMReassessment(c.Context(), paths, sum.Events, 10*time.Second)
-			}
-			raw, merr := json.MarshalIndent(sum, "", "  ")
-			if merr != nil {
-				return merr
-			}
-			return write(c, raw, output)
-		},
-	}
-	fimCmd.Flags().StringSliceVar(&paths, "paths", nil, "comma-separated directories or files to monitor via inotify")
-	fimCmd.Flags().DurationVar(&duration, "duration", 10*time.Second, "bounded monitoring duration (e.g., 10s, 5m)")
-	fimCmd.Flags().BoolVar(&recursive, "recursive", true, "recursively watch subdirectories and dynamically watch newly created or moved-in directories")
-	fimCmd.Flags().BoolVar(&sameDevice, "same-device", true, "do not cross mount boundaries when recursing")
-	fimCmd.Flags().IntVar(&maxWatches, "max-watches", fim.DefaultMaxWatches, "maximum inotify watch descriptors before reporting coverage gap")
-	fimCmd.Flags().IntVar(&maxEvents, "max-events", fim.DefaultMaxEvents, "maximum recorded inotify events before flagging backpressure gap")
-	fimCmd.Flags().DurationVar(&coalesce, "coalesce", 0, "optional debounce window to coalesce burst writes to the same path")
-	fimCmd.Flags().BoolVar(&reassess, "reassess", false, "run bounded read-only targeted control reassessment over changed paths when events occur")
-	fimCmd.Flags().StringVar(&checkpointPath, "checkpoint", "", "optional persistent private checkpoint path for restart recovery")
-	fimCmd.Flags().StringVar(&output, "output", "", "private atomic JSON destination")
-	root.AddCommand(fimCmd)
 	return root
 }

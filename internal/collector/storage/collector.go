@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package storage audits Linux mount options, filesystem isolation, WSL DrvFs
 // mounts, disk encryption indicators, Secure Boot, GRUB configuration
 // permissions, and strictly allowlisted non-secret kernel boot flags.

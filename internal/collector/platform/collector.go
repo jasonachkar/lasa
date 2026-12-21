@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package platform detects Linux distribution, init system, virtualization,
 // container boundaries, package manager, and WSL1/WSL2 environment metadata
 // from local read-only kernel and configuration sources.

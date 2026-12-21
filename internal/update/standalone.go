@@ -2,6 +2,7 @@ package update
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -18,7 +19,6 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/deploy"
-	"golang.org/x/sys/unix"
 )
 
 const (
@@ -171,349 +171,119 @@ func (u standaloneUpdater) Apply(ctx context.Context, inst Installation, check C
 		return fmt.Errorf("invalid standalone executable path %q", targetPath)
 	}
 	if check.RequiresRoot && u.env.EUID != 0 {
-		return fmt.Errorf("executable %s requires root privileges; re-run `sudo lasa update` so signature verification and atomic replacement execute inside a single privileged boundary", targetPath)
+		return fmt.Errorf("executable %s requires elevated privileges; re-run with administrator/root privileges so signature verification and atomic replacement execute inside a single privileged boundary", targetPath)
 	}
+	return u.applyStandalone(ctx, inst, targetPath)
+}
 
-	// 1. Validate destination directory and target executable BEFORE downloading.
-	parentDir, baseName, targetOwner, err := openValidatedTargetDir(targetPath, u.env.EUID)
-	if err != nil {
-		return err
-	}
-	defer parentDir.Close()
-
-	// 2. Acquire exclusive update lock to prevent concurrent self-updates.
-	lockFile, err := acquireUpdateLock(parentDir, u.env.EUID)
-	if err != nil {
-		return err
-	}
-	defer releaseUpdateLock(parentDir, lockFile)
-
-	// 3. Re-fetch and cryptographically verify the release manifest under lock.
+func (u standaloneUpdater) fetchAndExtractVerifiedBinary(ctx context.Context, inst Installation) (ReleaseManifest, []byte, error) {
 	manifest, _, err := u.fetchManifest(ctx)
 	if err != nil {
-		return err
+		return ReleaseManifest{}, nil, err
 	}
 	curV, err := ParseVersion(inst.Version)
 	if err != nil {
-		return fmt.Errorf("parse installed version %q: %w", inst.Version, err)
+		return ReleaseManifest{}, nil, fmt.Errorf("parse installed version %q: %w", inst.Version, err)
 	}
 	candV, err := ParseStableVersion(manifest.Version)
 	if err != nil {
-		return fmt.Errorf("parse release version %q: %w", manifest.Version, err)
+		return ReleaseManifest{}, nil, fmt.Errorf("parse release version %q: %w", manifest.Version, err)
 	}
 	if candV.Compare(curV) <= 0 {
-		return nil // Already up to date or newer; never downgrade.
+		return manifest, nil, nil
 	}
 	if manifest.MinimumUpdaterVersion != "" {
 		if minV, err := ParseStableVersion(manifest.MinimumUpdaterVersion); err == nil && curV.Compare(minV) < 0 {
-			return fmt.Errorf("release %s requires updater >= %s; upgrade manually from %s", manifest.Version, manifest.MinimumUpdaterVersion, manifest.ReleaseNotesURL)
+			return ReleaseManifest{}, nil, fmt.Errorf("release %s requires updater >= %s; upgrade manually from %s", manifest.Version, manifest.MinimumUpdaterVersion, manifest.ReleaseNotesURL)
 		}
 	}
 
-	artifact, ok := manifest.FindArtifact(inst.OS, inst.Arch, "tar.gz")
+	archiveFmt := "tar.gz"
+	if inst.OS == "windows" {
+		archiveFmt = "zip"
+	}
+	artifact, ok := manifest.FindArtifact(inst.OS, inst.Arch, archiveFmt)
 	if !ok {
-		return fmt.Errorf("verified manifest for %s lacks %s/%s tar.gz artifact", manifest.Version, inst.OS, inst.Arch)
+		return ReleaseManifest{}, nil, fmt.Errorf("verified manifest for %s lacks %s/%s %s artifact", manifest.Version, inst.OS, inst.Arch, archiveFmt)
 	}
 
-	// 4. Download archive into memory/private temp dir with bounded size & timeout.
 	archiveBytes, err := u.fetcher.Fetch(ctx, artifact.URL, min(artifact.Size+1024, MaxArchiveBytes))
 	if err != nil {
-		return fmt.Errorf("download release archive: %w", err)
+		return ReleaseManifest{}, nil, fmt.Errorf("download release archive: %w", err)
 	}
 	if int64(len(archiveBytes)) != artifact.Size {
-		return fmt.Errorf("downloaded archive size %d does not match authenticated manifest size %d", len(archiveBytes), artifact.Size)
+		return ReleaseManifest{}, nil, fmt.Errorf("downloaded archive size %d does not match authenticated manifest size %d", len(archiveBytes), artifact.Size)
 	}
-
-	// 5. Verify SHA-256 digest of the downloaded archive.
 	gotArchiveSum := sha256Hex(archiveBytes)
 	if !strings.EqualFold(gotArchiveSum, artifact.SHA256) {
-		return fmt.Errorf("archive SHA-256 mismatch: expected %s, got %s", artifact.SHA256, gotArchiveSum)
+		return ReleaseManifest{}, nil, fmt.Errorf("archive SHA-256 mismatch: expected %s, got %s", artifact.SHA256, gotArchiveSum)
 	}
 
-	// 6. Safely extract bin/lasa from tar.gz (no path traversal, no links, bounded size).
-	binaryBytes, err := extractBinaryFromTarGz(archiveBytes)
+	var binaryBytes []byte
+	if archiveFmt == "zip" {
+		binaryBytes, err = extractBinaryFromZip(archiveBytes)
+	} else {
+		binaryBytes, err = extractBinaryFromTarGz(archiveBytes)
+	}
 	if err != nil {
-		return fmt.Errorf("extract verified archive: %w", err)
+		return ReleaseManifest{}, nil, fmt.Errorf("extract verified archive: %w", err)
 	}
 	if artifact.BinarySHA256 != "" {
 		gotBinSum := sha256Hex(binaryBytes)
 		if !strings.EqualFold(gotBinSum, artifact.BinarySHA256) {
-			return fmt.Errorf("extracted binary SHA-256 mismatch: expected %s, got %s", artifact.BinarySHA256, gotBinSum)
+			return ReleaseManifest{}, nil, fmt.Errorf("extracted binary SHA-256 mismatch: expected %s, got %s", artifact.BinarySHA256, gotBinSum)
 		}
 	}
-
-	// 7. Verify sufficient free disk space on the destination filesystem.
-	needed := uint64(len(binaryBytes))*2 + diskSpaceMarginBytes
-	if err := checkFreeSpace(parentDir, needed); err != nil {
-		return err
-	}
-
-	// 8. Stage new executable on the SAME filesystem with safe 0755 permissions (no SUID/SGID).
-	token, err := randomHex(8)
-	if err != nil {
-		return err
-	}
-	stagedName := ".lasa-update-" + token + ".tmp"
-	backupName := ".lasa-backup-" + token + ".prev"
-
-	stagedFD, err := unix.Openat(int(parentDir.Fd()), stagedName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0700)
-	if err != nil {
-		return fmt.Errorf("create staged executable: %w", err)
-	}
-	stagedFile := os.NewFile(uintptr(stagedFD), filepath.Join(filepath.Dir(targetPath), stagedName))
-	stagedUnlinked := false
-	cleanupStaged := func() {
-		_ = stagedFile.Close()
-		if !stagedUnlinked {
-			_ = unix.Unlinkat(int(parentDir.Fd()), stagedName, 0)
-			stagedUnlinked = true
-		}
-	}
-	defer cleanupStaged()
-
-	if _, err := stagedFile.Write(binaryBytes); err != nil {
-		return fmt.Errorf("write staged executable: %w", err)
-	}
-	// Strip any special bits and enforce 0755 (never SUID/SGID).
-	if err := unix.Fchmod(stagedFD, 0755); err != nil {
-		return fmt.Errorf("set staged permissions: %w", err)
-	}
-	if u.env.EUID == 0 {
-		_ = unix.Fchown(stagedFD, int(targetOwner.uid), int(targetOwner.gid))
-	}
-	if err := stagedFile.Sync(); err != nil {
-		return fmt.Errorf("sync staged executable: %w", err)
-	}
-	if err := stagedFile.Close(); err != nil {
-		return fmt.Errorf("close staged executable: %w", err)
-	}
-
-	// 9. Verify the staged executable runs and reports the exact expected version
-	// BEFORE replacing the existing binary.
-	stagedPath := filepath.Join(filepath.Dir(targetPath), stagedName)
-	if err := verifyBinaryVersion(ctx, u.env.Runner, stagedPath, manifest.Version); err != nil {
-		return fmt.Errorf("staged executable verification failed (existing installation preserved): %w", err)
-	}
-
-	// 10. Copy current known-good executable to backup on the same filesystem
-	// so we can recover cleanly if post-replacement verification fails.
-	hasBackup := false
-	if err := copyExistingBackup(parentDir, baseName, backupName, targetOwner, u.env.EUID); err == nil {
-		hasBackup = true
-		defer func() {
-			if hasBackup {
-				_ = unix.Unlinkat(int(parentDir.Fd()), backupName, 0)
-			}
-		}()
-	}
-
-	// 11. Re-validate target is still a regular file with no SUID/SGID just before swap.
-	if err := validateTargetRegular(parentDir, baseName, u.env.EUID); err != nil {
-		return fmt.Errorf("target changed before replacement (existing installation preserved): %w", err)
-	}
-
-	// 12. Atomically replace the executable on the same filesystem.
-	if err := unix.Renameat(int(parentDir.Fd()), stagedName, int(parentDir.Fd()), baseName); err != nil {
-		return fmt.Errorf("atomic executable replacement failed (existing installation preserved): %w", err)
-	}
-	stagedUnlinked = true
-	_ = parentDir.Sync()
-
-	// 13. Post-replacement verification of the live executable path.
-	if err := verifyBinaryVersion(ctx, u.env.Runner, targetPath, manifest.Version); err != nil {
-		// Attempt to restore the previous known-good binary (never an arbitrary older version).
-		if hasBackup {
-			if restoreErr := unix.Renameat(int(parentDir.Fd()), backupName, int(parentDir.Fd()), baseName); restoreErr == nil {
-				hasBackup = false
-				_ = parentDir.Sync()
-				return fmt.Errorf("post-update verification failed; restored previous known-good executable: %w", err)
-			}
-		}
-		return fmt.Errorf("post-update verification failed: %w", err)
-	}
-
-	// Best-effort update of standalone metadata receipt if one exists.
-	updateStandaloneReceipt(u.env, targetPath, manifest.Version, inst.Arch, u.clock())
-	return nil
+	return manifest, binaryBytes, nil
 }
 
-type uidgid struct {
-	uid uint32
-	gid uint32
-}
-
-func openValidatedTargetDir(targetPath string, euid int) (*os.File, string, uidgid, error) {
-	clean := filepath.Clean(targetPath)
-	dirPath := filepath.Dir(clean)
-	baseName := filepath.Base(clean)
-	if baseName == "" || baseName == "." || baseName == ".." || strings.ContainsRune(baseName, '/') {
-		return nil, "", uidgid{}, fmt.Errorf("unsafe executable basename %q", baseName)
-	}
-
-	// Walk from "/" using O_NOFOLLOW at every component to defeat symlink races.
-	fd, err := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+func extractBinaryFromZip(archive []byte) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
 	if err != nil {
-		return nil, "", uidgid{}, fmt.Errorf("open root directory: %w", err)
+		return nil, fmt.Errorf("open zip stream: %w", err)
 	}
-	for _, part := range strings.Split(strings.TrimPrefix(dirPath, "/"), "/") {
-		if part == "" {
+	if len(zr.File) > 256 {
+		return nil, fmt.Errorf("archive contains too many entries")
+	}
+	var binary []byte
+	for _, f := range zr.File {
+		if strings.ContainsRune(f.Name, 0) || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, `\`) {
+			return nil, fmt.Errorf("unsafe archive entry path %q", f.Name)
+		}
+		clean := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./")))
+		if clean == ".." || strings.HasPrefix(clean, "../") || strings.Contains(clean, "/../") {
+			return nil, fmt.Errorf("path traversal detected in archive entry %q", f.Name)
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("unexpected symlink entry %q in release archive", f.Name)
+		}
+		if clean != "bin/lasa.exe" && clean != "lasa.exe" {
 			continue
 		}
-		next, err := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-		if err != nil {
-			_ = unix.Close(fd)
-			return nil, "", uidgid{}, fmt.Errorf("unsafe or inaccessible parent directory component %q in %s: %w", part, dirPath, err)
+		if binary != nil {
+			return nil, fmt.Errorf("archive contains duplicate lasa.exe entries")
 		}
-		_ = unix.Close(fd)
-		fd = next
+		if f.UncompressedSize64 == 0 || f.UncompressedSize64 > maxExtractedBinaryBytes {
+			return nil, fmt.Errorf("archive lasa.exe size %d is out of bounds", f.UncompressedSize64)
+		}
+		rc, err := f.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, rerr := io.ReadAll(io.LimitReader(rc, maxExtractedBinaryBytes+1))
+		_ = rc.Close()
+		if rerr != nil {
+			return nil, fmt.Errorf("read lasa.exe from archive: %w", rerr)
+		}
+		if uint64(len(data)) != f.UncompressedSize64 {
+			return nil, fmt.Errorf("truncated lasa.exe entry in archive")
+		}
+		binary = data
 	}
-
-	dirFile := os.NewFile(uintptr(fd), dirPath)
-	var dirStat unix.Stat_t
-	if err := unix.Fstat(fd, &dirStat); err != nil {
-		_ = dirFile.Close()
-		return nil, "", uidgid{}, err
+	if len(binary) == 0 {
+		return nil, fmt.Errorf("release archive does not contain lasa.exe")
 	}
-	// Refuse group/world-writable parent directories without sticky bit.
-	if dirStat.Mode&0022 != 0 && dirStat.Mode&unix.S_ISVTX == 0 {
-		_ = dirFile.Close()
-		return nil, "", uidgid{}, fmt.Errorf("refusing to update in group- or world-writable directory %s (mode %04o)", dirPath, dirStat.Mode&07777)
-	}
-	if euid != 0 && int(dirStat.Uid) != euid {
-		_ = dirFile.Close()
-		return nil, "", uidgid{}, fmt.Errorf("directory %s is owned by uid %d (current uid %d); run with appropriate privileges", dirPath, dirStat.Uid, euid)
-	}
-	if err := validateTargetRegular(dirFile, baseName, euid); err != nil {
-		_ = dirFile.Close()
-		return nil, "", uidgid{}, err
-	}
-	var st unix.Stat_t
-	if err := unix.Fstatat(fd, baseName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		_ = dirFile.Close()
-		return nil, "", uidgid{}, err
-	}
-	return dirFile, baseName, uidgid{uid: st.Uid, gid: st.Gid}, nil
-}
-
-func validateTargetRegular(dir *os.File, baseName string, euid int) error {
-	var st unix.Stat_t
-	if err := unix.Fstatat(int(dir.Fd()), baseName, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
-		return fmt.Errorf("stat target executable %s: %w", baseName, err)
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return fmt.Errorf("target %s is not a regular file", baseName)
-	}
-	if st.Nlink > 1 {
-		return fmt.Errorf("refusing to replace hard-linked executable %s (links=%d)", baseName, st.Nlink)
-	}
-	if st.Mode&(unix.S_ISUID|unix.S_ISGID) != 0 {
-		return fmt.Errorf("refusing to replace executable %s with SUID/SGID bits set", baseName)
-	}
-	if euid != 0 && int(st.Uid) != euid {
-		return fmt.Errorf("executable %s is owned by uid %d (current uid %d)", baseName, st.Uid, euid)
-	}
-	return nil
-}
-
-func targetRequiresRoot(targetPath string, euid int) (bool, error) {
-	var st unix.Stat_t
-	if err := unix.Lstat(targetPath, &st); err != nil {
-		return false, fmt.Errorf("inspect target executable %s: %w", targetPath, err)
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG {
-		return false, fmt.Errorf("target %s is not a regular file", targetPath)
-	}
-	if st.Mode&(unix.S_ISUID|unix.S_ISGID) != 0 {
-		return false, fmt.Errorf("target %s has SUID/SGID bits set; refusing to update", targetPath)
-	}
-	if euid == 0 {
-		return false, nil
-	}
-	if st.Uid == 0 {
-		return true, nil
-	}
-	if int(st.Uid) != euid {
-		return false, fmt.Errorf("target %s is owned by uid %d (current uid %d)", targetPath, st.Uid, euid)
-	}
-	return false, nil
-}
-
-const updateLockName = ".lasa-update.lock"
-
-func acquireUpdateLock(dir *os.File, euid int) (*os.File, error) {
-	fd, err := unix.Openat(int(dir.Fd()), updateLockName, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("open update lock: %w", err)
-	}
-	f := os.NewFile(uintptr(fd), updateLockName)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFREG || int(st.Uid) != euid || st.Mode&0077 != 0 || st.Nlink != 1 {
-		_ = f.Close()
-		return nil, fmt.Errorf("unsafe update lock file detected")
-	}
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, fmt.Errorf("another lasa update is already in progress: %w", err)
-	}
-	return f, nil
-}
-
-func releaseUpdateLock(dir *os.File, lock *os.File) {
-	if lock == nil {
-		return
-	}
-	_ = unix.Unlinkat(int(dir.Fd()), updateLockName, 0)
-	_ = unix.Flock(int(lock.Fd()), unix.LOCK_UN)
-	_ = lock.Close()
-}
-
-func checkFreeSpace(dir *os.File, needed uint64) error {
-	var fs unix.Statfs_t
-	if err := unix.Fstatfs(int(dir.Fd()), &fs); err != nil {
-		return nil // Best-effort on filesystems where fstatfs is unsupported.
-	}
-	if fs.Bsize <= 0 {
-		return nil
-	}
-	avail := uint64(fs.Bavail) * uint64(fs.Bsize)
-	if avail < needed {
-		return fmt.Errorf("insufficient disk space in %s: %d bytes available, %d bytes required", dir.Name(), avail, needed)
-	}
-	return nil
-}
-
-func copyExistingBackup(dir *os.File, baseName, backupName string, owner uidgid, euid int) error {
-	srcFD, err := unix.Openat(int(dir.Fd()), baseName, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	src := os.NewFile(uintptr(srcFD), baseName)
-	defer src.Close()
-
-	dstFD, err := unix.Openat(int(dir.Fd()), backupName, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0700)
-	if err != nil {
-		return err
-	}
-	dst := os.NewFile(uintptr(dstFD), backupName)
-	if _, err := io.Copy(dst, io.LimitReader(src, maxExtractedBinaryBytes+1)); err != nil {
-		_ = dst.Close()
-		_ = unix.Unlinkat(int(dir.Fd()), backupName, 0)
-		return err
-	}
-	_ = unix.Fchmod(dstFD, 0755)
-	if euid == 0 {
-		_ = unix.Fchown(dstFD, int(owner.uid), int(owner.gid))
-	}
-	if err := dst.Sync(); err != nil {
-		_ = dst.Close()
-		_ = unix.Unlinkat(int(dir.Fd()), backupName, 0)
-		return err
-	}
-	return dst.Close()
+	return binary, nil
 }
 
 // extractBinaryFromTarGz safely locates and extracts bin/lasa from a verified

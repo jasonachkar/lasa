@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package sudo safely parses /etc/sudoers and included drop-in files to
 // assess privilege escalation policy, Defaults hardening, and file permissions.
 // It never executes sudo or privileged commands.

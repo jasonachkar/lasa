@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package firewall performs strictly read-only native Linux firewall inspection
 // using kernel Netlink (nftables), kernel getsockopt (legacy iptables/ip6tables),
 // and persistent configuration parsing, with conservative IPv4/IPv6 policy

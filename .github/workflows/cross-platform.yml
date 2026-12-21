@@ -1,0 +1,90 @@
+name: Cross-platform native verification (Windows, macOS)
+# Separate from ci.yml's required gate on purpose: the Windows and macOS engines
+# are not yet release-qualified (see docs/maintainer/windows-completion-ledger.md
+# and docs/maintainer/macos-completion-ledger.md), and GitHub's hosted macOS
+# runners are subject to capacity queue timeouts (see the existing
+# macos-publishing-bootstrap job in ci.yml for the same reasoning). This gives
+# real native-run evidence -- actual go build/vet/test execution on real
+# Windows and macOS hosts, not cross-compilation -- without making either
+# platform's current state block merges to main.
+on:
+  workflow_dispatch:
+  push:
+    branches: [features/cross-platform-windows-macos]
+permissions:
+  contents: read
+jobs:
+  windows-verify:
+    name: Windows native build, vet, test
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go build (native windows/amd64)
+        run: go build -trimpath -buildvcs=false -o bin\lasa.exe .\cmd\lasa
+      - name: go vet
+        run: go vet ./...
+      - name: gofmt check
+        shell: bash
+        run: |
+          unformatted=$(find cmd internal rules test -name '*.go' -exec gofmt -l {} +)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go test (native execution on real Windows)
+        run: go test ./...
+      - name: staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          govulncheck ./...
+      - name: lasa doctor on the real host
+        run: .\bin\lasa.exe doctor --format json
+  macos-verify:
+    # macos-latest is Apple Silicon (arm64) on GitHub's hosted runners as of this
+    # writing; no hosted Intel macOS image is confirmed available, so Intel
+    # native-run coverage is NOT provided by this job (recorded as an open gap
+    # in docs/maintainer/macos-completion-ledger.md, not silently assumed).
+    name: macOS native build, vet, test
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: go build (native arm64)
+        run: go build -trimpath -buildvcs=false -o bin/lasa ./cmd/lasa
+      - run: go vet ./...
+      - name: gofmt check
+        run: |
+          unformatted=$(find cmd internal rules test -name '*.go' -exec gofmt -l {} +)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
+          fi
+      - name: go test (native execution on real macOS)
+        run: go test ./...
+      - name: staticcheck
+        run: |
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          staticcheck ./...
+      - name: govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+          govulncheck ./...
+      - name: lasa doctor on the real host
+        run: ./bin/lasa doctor --format json

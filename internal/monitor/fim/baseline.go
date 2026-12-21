@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -135,13 +134,7 @@ func CaptureBaseline(roots []string, trust TrustSource, maxFiles int) (Baseline,
 				Size: info.Size(),
 				Mode: uint32(info.Mode().Perm()),
 			}
-			if st, ok := info.Sys().(*syscall.Stat_t); ok {
-				entry.Mode = st.Mode & 0o7777
-				entry.UID = st.Uid
-				entry.GID = st.Gid
-				entry.Inode = st.Ino
-				entry.Device = uint64(st.Dev)
-			}
+			fillBaselineStat(info, &entry)
 			if info.Size() > maxHashFileBytes {
 				entry.DigestSkippedReason = "exceeds_max_hash_bytes"
 			} else {
@@ -490,7 +483,7 @@ func LoadCheckpoint(path string) (Checkpoint, error) {
 // sha256RegularNoFollow opens a regular file without following symlinks and
 // refuses to return a partial digest if the file grew beyond maxHashFileBytes.
 func sha256RegularNoFollow(p string) (string, error) {
-	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0) // #nosec G304 -- baseline root file
+	f, err := openRegularNoFollow(p)
 	if err != nil {
 		return "", err
 	}

@@ -1,3 +1,5 @@
+//go:build unix
+
 package update
 
 import (
@@ -1007,8 +1009,10 @@ func TestPackageManagerUpdatersAndStandaloneSecurityPaths(t *testing.T) {
 	suidExe := filepath.Join(secDir, "suid-lasa")
 	_ = os.WriteFile(suidExe, []byte("x"), 0o755)
 	_ = os.Chmod(suidExe, 0o755|os.ModeSetuid)
-	if _, err := targetRequiresRoot(suidExe, 0); err == nil {
-		t.Fatal("expected SUID target error")
+	if info, serr := os.Stat(suidExe); serr == nil && info.Mode()&os.ModeSetuid != 0 {
+		if _, err := targetRequiresRoot(suidExe, 0); err == nil {
+			t.Fatal("expected SUID target error")
+		}
 	}
 	if needsRoot, err := targetRequiresRoot(exeFile, 1000); err != nil || !needsRoot {
 		// In Docker tests run as uid 0 so exeFile is owned by uid 0 -> needsRoot == true for euid 1000!

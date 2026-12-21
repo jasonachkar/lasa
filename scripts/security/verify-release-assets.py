@@ -47,6 +47,15 @@ def asset_names(version):
             f"lasa-{version}-r0-{linux_arch}.apk",
             f"lasa-{go_arch}.cdx.json",
         ))
+    # macOS (Apple Silicon only -- Intel is out of Apple's own support window)
+    # and Windows amd64, cross-compiled from the same Linux build host as the
+    # Linux assets above. See docs/maintainer/{windows,macos}-completion-ledger.md.
+    names.extend((
+        f"lasa-{version}-darwin-arm64",
+        f"lasa-{version}-darwin-arm64.tar.gz",
+        f"lasa-{version}-windows-amd64.exe",
+        f"lasa-{version}-windows-amd64.zip",
+    ))
     return sorted(names)
 
 

@@ -60,42 +60,49 @@ def main() -> None:
     gh_base = f"https://github.com/{args.repository}/releases/download/{tag}"
 
     binary_hashes = {}
-    for arch in ("amd64", "arm64"):
-        bin_path = assets_dir / f"lasa-{args.version}-linux-{arch}"
+    for os_name, arch, ext in (("linux", "amd64", ""), ("linux", "arm64", ""), ("darwin", "arm64", ""), ("windows", "amd64", ".exe")):
+        bin_path = assets_dir / f"lasa-{args.version}-{os_name}-{arch}{ext}"
         if bin_path.is_file():
-            binary_hashes[arch] = sha256_file(bin_path)
+            binary_hashes[(os_name, arch)] = sha256_file(bin_path)
 
     artifacts = []
+    # (os, arch, format, filename, required). darwin/windows are required once
+    # produced by the build job (same rigor as linux's own tar.gz/binary rows)
+    # -- not an optional extra like the conditionally-built rpm/pkg/apk rows.
     specs = [
-        ("amd64", "tar.gz", f"lasa-{args.version}-linux-amd64.tar.gz", True),
-        ("arm64", "tar.gz", f"lasa-{args.version}-linux-arm64.tar.gz", True),
-        ("amd64", "binary", f"lasa-{args.version}-linux-amd64", True),
-        ("arm64", "binary", f"lasa-{args.version}-linux-arm64", True),
-        ("amd64", "deb", f"lasa_{args.version}_amd64.deb", True),
-        ("arm64", "deb", f"lasa_{args.version}_arm64.deb", True),
-        ("amd64", "rpm", f"lasa-{args.version}-1.x86_64.rpm", False),
-        ("arm64", "rpm", f"lasa-{args.version}-1.aarch64.rpm", False),
-        ("amd64", "pkg.tar.zst", f"lasa-{args.version}-1-x86_64.pkg.tar.zst", False),
-        ("arm64", "pkg.tar.zst", f"lasa-{args.version}-1-aarch64.pkg.tar.zst", False),
-        ("amd64", "apk", f"lasa-{args.version}-r0-x86_64.apk", False),
-        ("arm64", "apk", f"lasa-{args.version}-r0-aarch64.apk", False),
+        ("linux", "amd64", "tar.gz", f"lasa-{args.version}-linux-amd64.tar.gz", True),
+        ("linux", "arm64", "tar.gz", f"lasa-{args.version}-linux-arm64.tar.gz", True),
+        ("linux", "amd64", "binary", f"lasa-{args.version}-linux-amd64", True),
+        ("linux", "arm64", "binary", f"lasa-{args.version}-linux-arm64", True),
+        ("linux", "amd64", "deb", f"lasa_{args.version}_amd64.deb", True),
+        ("linux", "arm64", "deb", f"lasa_{args.version}_arm64.deb", True),
+        ("linux", "amd64", "rpm", f"lasa-{args.version}-1.x86_64.rpm", False),
+        ("linux", "arm64", "rpm", f"lasa-{args.version}-1.aarch64.rpm", False),
+        ("linux", "amd64", "pkg.tar.zst", f"lasa-{args.version}-1-x86_64.pkg.tar.zst", False),
+        ("linux", "arm64", "pkg.tar.zst", f"lasa-{args.version}-1-aarch64.pkg.tar.zst", False),
+        ("linux", "amd64", "apk", f"lasa-{args.version}-r0-x86_64.apk", False),
+        ("linux", "arm64", "apk", f"lasa-{args.version}-r0-aarch64.apk", False),
+        ("darwin", "arm64", "tar.gz", f"lasa-{args.version}-darwin-arm64.tar.gz", True),
+        ("darwin", "arm64", "binary", f"lasa-{args.version}-darwin-arm64", True),
+        ("windows", "amd64", "zip", f"lasa-{args.version}-windows-amd64.zip", True),
+        ("windows", "amd64", "binary", f"lasa-{args.version}-windows-amd64.exe", True),
     ]
-    for arch, fmt, filename, required in specs:
+    for os_name, arch, fmt, filename, required in specs:
         p = assets_dir / filename
         if not p.is_file():
             if required:
                 sys.exit(f"Missing required release asset for manifest: {filename}")
             continue
         entry = {
-            "os": "linux",
+            "os": os_name,
             "arch": arch,
             "format": fmt,
             "url": f"{gh_base}/{filename}",
             "size": p.stat().st_size,
             "sha256": sha256_file(p),
         }
-        if fmt == "tar.gz" and arch in binary_hashes:
-            entry["binary_sha256"] = binary_hashes[arch]
+        if fmt in ("tar.gz", "zip") and (os_name, arch) in binary_hashes:
+            entry["binary_sha256"] = binary_hashes[(os_name, arch)]
         artifacts.append(entry)
 
     now = datetime.now(timezone.utc).replace(microsecond=0)

@@ -1,0 +1,8 @@
+# Public Microsoft Defender Attack Surface Reduction (ASR) rule GUIDs in
+# historical commit 2d13d8c05af801b44aeb56e5d9507a56ee1d49bf falsely matched
+# gitleaks generic-api-key because the adjacent observation key names contain
+# "credential" and "api":
+# - 9E6C4E1F-7D60-472F-BA1A-A39EF669E4B2 (Block credential stealing from LSASS)
+# - 92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B (Block Win32 API calls from Office macros)
+2d13d8c05af801b44aeb56e5d9507a56ee1d49bf:internal/collector/windows/defender_exec_audit.go:generic-api-key:197
+2d13d8c05af801b44aeb56e5d9507a56ee1d49bf:internal/collector/windows/defender_exec_audit.go:generic-api-key:200

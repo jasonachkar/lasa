@@ -4,10 +4,25 @@
 
 ## Current support boundary
 
-- **Native host scanning**: Linux (`amd64`, `arm64`) **only**.
-- **Portable offline report consumption**: Linux, macOS, and Windows (validating, rendering, diffing, policy checking, and simulating remediation over saved `lasa.report/v1` snapshots — explicitly NOT host assessment on Windows or macOS). Note: compiling pure-Go Linux packages such as `internal/authz` on macOS establishes Go build portability only, NOT cross-platform authorization semantics (Linux UID/GID/capabilities/POSIX ACLs remain Linux-specific).
+**Updated 19 December 2026 (`3df5013`) — supersedes the "explicitly unimplemented"
+line this replaced.** Native Windows and macOS collectors, authorization engines,
+control catalogs (252 controls each), FIM, and vulnerability-matching logic now
+exist and are implemented, not placeholders. They are **not yet qualified**: see
+[windows-completion-ledger.md](windows-completion-ledger.md) and
+[macos-completion-ledger.md](macos-completion-ledger.md) for exactly which evidence
+tier each piece has reached. In short — macOS has run natively on one unprivileged
+Apple Silicon machine; Windows has only been cross-compiled and vetted, never run on
+an actual Windows host. **Do not advertise either as supported scanning** until a
+real Windows/macOS CI runner and the native authorization-oracle tests in section 6/9
+of the implementation brief close that gap.
+
+- **Native host scanning**: Linux (`amd64`, `arm64`) is release-qualified. Windows and
+  macOS engines exist in code (see ledgers above) but have not reached native
+  qualification — treat as "implemented, unverified on the real OS" until the ledgers
+  say otherwise.
+- **Portable offline report consumption**: Linux, macOS, and Windows (validating, rendering, diffing, policy checking, and simulating remediation over saved `lasa.report/v1` snapshots). This was always separate from host assessment and remains so.
 - **SecureObs export scope**: `--format secureobs` is a local, offline JSON renderer (`lasa.secureobs-host/v1`); LASA does not include a live upload client and does not claim live SecureObs backend ingestion without a separate SecureObs-side endpoint.
-- **Explicitly unimplemented**: Native Windows and native macOS host scanning, collectors, authorization engines, and runtime sensors. Do not advertise Windows or macOS scanning as supported until natively implemented and verified.
+- **Not yet done regardless of platform**: CI runners for `windows-latest`/`macos-latest`, native authorization-oracle tests, populated vulnerability databases, packaging (MSI/WinGet/Homebrew), public documentation, fuzzing, and performance benchmarks. See the ledgers for the complete, itemized list.
 
 ## Shared vs OS-specific component boundaries
 

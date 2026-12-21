@@ -15,6 +15,20 @@ const (
 	DimUnauthenticated = "unauthenticated"
 )
 
+// Explicit verification scope classifications distinguishing authenticated
+// journal provenance, authenticated snapshots, end-to-end authentication,
+// historical evidence, current-state verification, post-reboot reassessment,
+// and aggregate control compliance.
+const (
+	ScopeClassEndToEndAuthenticated    = "end_to_end_authenticated"
+	ScopeClassJournalAuthenticatedOnly = "journal_authenticated_only"
+	ScopeClassHistoricalAuthenticated  = "historical_authenticated_evidence"
+	ScopeClassPostRebootReassessment   = "post_reboot_reassessment"
+	ScopeClassCurrentStateUnauth       = "current_state_unauthenticated"
+	ScopeClassAggregateControlOnly     = "aggregate_control_compliance"
+	ScopeClassUnverified               = "unverified"
+)
+
 // VerificationDecision holds independent typed verification dimensions.
 // Cryptographic authentication never erases failures from other dimensions.
 type VerificationDecision struct {
@@ -32,36 +46,50 @@ type VerificationDecision struct {
 	CurrentStateEstablished    string `json:"current_state_established"`
 	SecurityAssessmentPassed   string `json:"security_assessment_passed"`
 	// SnapshotSignatureTrusted is independent of journal SignatureTrusted.
-	// A signed journal never authenticates otherwise unsigned snapshot contents.
-	SnapshotSignatureTrusted string `json:"snapshot_signature_trusted"`
+	// It is DimVerified only when BOTH before and after snapshot manifests
+	// are cryptographically verified against the configured trust store.
+	SnapshotSignatureTrusted       string `json:"snapshot_signature_trusted"`
+	BeforeSnapshotSignatureTrusted string `json:"before_snapshot_signature_trusted,omitempty"`
+	AfterSnapshotSignatureTrusted  string `json:"after_snapshot_signature_trusted,omitempty"`
+	// EndToEndAuthenticated is DimVerified only when journal provenance,
+	// BOTH before and after snapshot manifests, same-boot scope, chronology,
+	// recovery binding, exact postcondition, current state, and security
+	// assessment are all independently verified without disqualifying limitations.
+	EndToEndAuthenticated  string `json:"end_to_end_authenticated,omitempty"`
+	VerificationScopeClass string `json:"verification_scope_class,omitempty"`
 }
 
 // VerificationRequirements describes what the selected workflow must establish.
 type VerificationRequirements struct {
-	RequireExactPostcondition bool
-	RequireJournalCorrelation bool
-	RequireAuthenticated      bool
-	AllowLegacyLimited        bool
-	AllowPostReboot           bool
-	MinAssurance              string
+	RequireExactPostcondition    bool
+	RequireJournalCorrelation    bool
+	RequireAuthenticated         bool
+	RequireEndToEndAuthenticated bool
+	AllowLegacyLimited           bool
+	AllowPostReboot              bool
+	MinAssurance                 string
 }
 
 func emptyDecision() VerificationDecision {
 	return VerificationDecision{
-		ScopeComparable:            DimUnknown,
-		PolicyComparable:           DimUnknown,
-		SnapshotBindingVerified:    DimUnknown,
-		ResourceIdentityVerified:   DimUnknown,
-		BeforeStateVerified:        DimUnknown,
-		ExactPostconditionVerified: DimUnknown,
-		ExecutionCorrelated:        DimNotApplicable,
-		SignatureTrusted:           DimNotApplicable,
-		LifecycleVerified:          DimNotApplicable,
-		RecoveryBindingVerified:    DimNotApplicable,
-		ChronologyVerified:         DimUnknown,
-		CurrentStateEstablished:    DimUnknown,
-		SecurityAssessmentPassed:   DimUnknown,
-		SnapshotSignatureTrusted:   DimNotApplicable,
+		ScopeComparable:                DimUnknown,
+		PolicyComparable:               DimUnknown,
+		SnapshotBindingVerified:        DimUnknown,
+		ResourceIdentityVerified:       DimUnknown,
+		BeforeStateVerified:            DimUnknown,
+		ExactPostconditionVerified:     DimUnknown,
+		ExecutionCorrelated:            DimNotApplicable,
+		SignatureTrusted:               DimNotApplicable,
+		LifecycleVerified:              DimNotApplicable,
+		RecoveryBindingVerified:        DimNotApplicable,
+		ChronologyVerified:             DimUnknown,
+		CurrentStateEstablished:        DimUnknown,
+		SecurityAssessmentPassed:       DimUnknown,
+		SnapshotSignatureTrusted:       DimNotApplicable,
+		BeforeSnapshotSignatureTrusted: DimNotApplicable,
+		AfterSnapshotSignatureTrusted:  DimNotApplicable,
+		EndToEndAuthenticated:          DimNotApplicable,
+		VerificationScopeClass:         ScopeClassUnverified,
 	}
 }
 
@@ -94,6 +122,11 @@ func finalizeVerification(res VerificationResult, req VerificationRequirements) 
 	lifeOK := d.LifecycleVerified == DimVerified
 	recovOK := d.RecoveryBindingVerified == DimVerified
 	secOK := dimOK(d.SecurityAssessmentPassed)
+	currentStateOK := d.CurrentStateEstablished == DimVerified
+	postRebootLimited := hasPostRebootLimitation(res.Limitations) || res.VerificationMode == ModePostRebootReassessment
+	bothSnapshotsTrusted := d.SnapshotSignatureTrusted == DimVerified &&
+		d.BeforeSnapshotSignatureTrusted == DimVerified &&
+		d.AfterSnapshotSignatureTrusted == DimVerified
 
 	// Authenticated provenance updates provenance only; it never forces success.
 	if authOK {
@@ -105,7 +138,63 @@ func finalizeVerification(res VerificationResult, req VerificationRequirements) 
 		corrOK && authOK && lifeOK && recovOK && chronoOK && secOK && !priorFailure &&
 		!hasDisqualifyingLimitation(res.Limitations)
 
+	// End-to-end authenticated verification additionally requires BOTH before
+	// and after snapshot signatures, positively established current state,
+	// non-failed security assessment, and no post-reboot continuity break.
+	endToEndSuccess := authenticatedSuccess && bothSnapshotsTrusted && currentStateOK &&
+		d.SecurityAssessmentPassed == DimVerified && !postRebootLimited
+
 	switch {
+	case endToEndSuccess:
+		res.Decision.EndToEndAuthenticated = DimVerified
+		res.Decision.VerificationScopeClass = ScopeClassEndToEndAuthenticated
+	case d.SignatureTrusted == DimFailed || d.SnapshotSignatureTrusted == DimFailed ||
+		d.BeforeSnapshotSignatureTrusted == DimFailed || d.AfterSnapshotSignatureTrusted == DimFailed:
+		res.Decision.EndToEndAuthenticated = DimFailed
+		if postRebootLimited {
+			res.Decision.VerificationScopeClass = ScopeClassPostRebootReassessment
+		} else {
+			res.Decision.VerificationScopeClass = ScopeClassUnverified
+		}
+	case postRebootLimited:
+		res.Decision.EndToEndAuthenticated = DimLimited
+		res.Decision.VerificationScopeClass = ScopeClassPostRebootReassessment
+	case authenticatedSuccess && !bothSnapshotsTrusted:
+		res.Decision.EndToEndAuthenticated = DimLimited
+		res.Decision.VerificationScopeClass = ScopeClassJournalAuthenticatedOnly
+	case authOK && (priorFailure || !currentStateOK || !exactOK || !scopeOK || !identOK || !lifeOK || !recovOK || !chronoOK):
+		res.Decision.EndToEndAuthenticated = DimLimited
+		res.Decision.VerificationScopeClass = ScopeClassHistoricalAuthenticated
+	case req.RequireEndToEndAuthenticated:
+		res.Decision.EndToEndAuthenticated = DimFailed
+		res.Decision.VerificationScopeClass = ScopeClassUnverified
+	case exactOK && currentStateOK && !priorFailure:
+		res.Decision.EndToEndAuthenticated = DimUnauthenticated
+		res.Decision.VerificationScopeClass = ScopeClassCurrentStateUnauth
+	case res.VerificationMode == ModeHistoricalControlComparison || res.VerificationMode == ModeResourcePostureComparison:
+		res.Decision.EndToEndAuthenticated = DimNotApplicable
+		res.Decision.VerificationScopeClass = ScopeClassAggregateControlOnly
+	default:
+		if authOK || bothSnapshotsTrusted {
+			res.Decision.EndToEndAuthenticated = DimLimited
+		} else {
+			res.Decision.EndToEndAuthenticated = DimUnauthenticated
+		}
+		res.Decision.VerificationScopeClass = ScopeClassUnverified
+	}
+
+	switch {
+	case req.RequireEndToEndAuthenticated:
+		if endToEndSuccess {
+			res.VerificationMode = ModeAuthenticatedProvenance
+			res.Status = VerifyAuthenticated
+			if res.Detail == "" {
+				res.Detail = "end-to-end authenticated exact planned postcondition established"
+			}
+		} else {
+			res.Status = VerifyIncomparable
+			res.Detail = prependDetail(endToEndFailureReason(res), res.Detail)
+		}
 	case req.RequireAuthenticated:
 		if authenticatedSuccess {
 			res.VerificationMode = ModeAuthenticatedProvenance
@@ -164,6 +253,49 @@ func hasDisqualifyingLimitation(lims []string) bool {
 		}
 	}
 	return false
+}
+
+func hasPostRebootLimitation(lims []string) bool {
+	for _, l := range lims {
+		if strings.Contains(l, "post_reboot:") {
+			return true
+		}
+	}
+	return false
+}
+
+func endToEndFailureReason(res VerificationResult) string {
+	d := res.Decision
+	switch {
+	case d.SignatureTrusted != DimVerified:
+		return "end-to-end authenticated verification requires a trusted execution journal signature"
+	case d.BeforeSnapshotSignatureTrusted != DimVerified:
+		return "end-to-end authenticated verification requires a trusted before-snapshot evidence manifest signature"
+	case d.AfterSnapshotSignatureTrusted != DimVerified:
+		return "end-to-end authenticated verification requires a trusted after-snapshot evidence manifest signature"
+	case d.SnapshotSignatureTrusted != DimVerified:
+		return "end-to-end authenticated verification requires trusted signatures on both before and after snapshots"
+	case hasPostRebootLimitation(res.Limitations) || res.VerificationMode == ModePostRebootReassessment:
+		return "end-to-end authenticated verification cannot be satisfied across a post-reboot reassessment"
+	case d.CurrentStateEstablished != DimVerified:
+		return "end-to-end authenticated verification requires positively established current resource state"
+	case d.ExactPostconditionVerified != DimVerified:
+		return "end-to-end authenticated verification requires exact planned postcondition verification"
+	case d.SecurityAssessmentPassed != DimVerified:
+		return "end-to-end authenticated verification requires passing post-remediation security assessment"
+	case d.LifecycleVerified != DimVerified:
+		return "end-to-end authenticated verification requires verified lifecycle history"
+	case d.RecoveryBindingVerified != DimVerified:
+		return "end-to-end authenticated verification requires verified recovery artifact binding"
+	case d.ChronologyVerified != DimVerified:
+		return "end-to-end authenticated verification requires verified chronology"
+	case d.ScopeComparable != DimVerified:
+		return "end-to-end authenticated verification requires comparable execution scope"
+	case d.ResourceIdentityVerified != DimVerified:
+		return "end-to-end authenticated verification requires verified resource identity"
+	default:
+		return "end-to-end authenticated verification requirements not satisfied"
+	}
 }
 
 func prependDetail(prefix, detail string) string {
@@ -241,6 +373,23 @@ func enforceMinAssuranceStrict(res VerificationResult, req VerificationRequireme
 		}
 		if res.Status != VerifyAuthenticated {
 			return fmt.Errorf("min-assurance authenticated not satisfied: status=%s", res.Status)
+		}
+		return nil
+	case "end_to_end_authenticated":
+		if res.Decision.EndToEndAuthenticated != DimVerified {
+			return fmt.Errorf("min-assurance end_to_end_authenticated not established: %s", endToEndFailureReason(res))
+		}
+		if res.Decision.BeforeSnapshotSignatureTrusted != DimVerified || res.Decision.AfterSnapshotSignatureTrusted != DimVerified || res.Decision.SnapshotSignatureTrusted != DimVerified {
+			return fmt.Errorf("min-assurance end_to_end_authenticated requires trusted signatures on both before and after snapshots")
+		}
+		if res.Decision.CurrentStateEstablished != DimVerified {
+			return fmt.Errorf("min-assurance end_to_end_authenticated requires established current resource state")
+		}
+		if hasPostRebootLimitation(res.Limitations) || res.VerificationMode == ModePostRebootReassessment {
+			return fmt.Errorf("min-assurance end_to_end_authenticated cannot be satisfied by post_reboot_reassessment")
+		}
+		if res.Status != VerifyAuthenticated {
+			return fmt.Errorf("min-assurance end_to_end_authenticated not satisfied: status=%s", res.Status)
 		}
 		return nil
 	default:

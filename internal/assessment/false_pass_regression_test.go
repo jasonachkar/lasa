@@ -1,3 +1,5 @@
+//go:build linux
+
 package assessment
 
 import (
@@ -12,7 +14,6 @@ import (
 // insufficient assurance NEVER produce a false PASS across any control domain.
 func TestSystematicFalsePassPreventionAcrossAllDomains(t *testing.T) {
 	now := time.Now().UTC()
-	specs := Catalog()
 
 	scenarios := []struct {
 		name string
@@ -80,6 +81,7 @@ func TestSystematicFalsePassPreventionAcrossAllDomains(t *testing.T) {
 
 	for _, sc := range scenarios {
 		t.Run(sc.name, func(t *testing.T) {
+			specs := CatalogForOS(sc.snap.Host.OS)
 			results, assess, _ := Evaluate(sc.snap, sc.opts)
 			if len(results) != len(specs) {
 				t.Fatalf("expected %d control results, got %d", len(specs), len(results))

@@ -12,13 +12,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func validBaseName(base string) error {
-	if base == "" || base == "." || base == ".." || strings.ContainsAny(base, `/\`) || strings.ContainsRune(base, 0) {
-		return fmt.Errorf("invalid base filename %q", base)
-	}
-	return nil
-}
-
 // LockExclusive acquires a non-blocking exclusive flock directly on the pinned
 // state directory descriptor (never reopening a replaceable path).
 func (s *State) LockExclusive() error {
@@ -84,15 +77,6 @@ func (s *State) ReadFile(base string, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("state file %q exceeds %d byte cap", base, limit)
 	}
 	return raw, nil
-}
-
-// PrivateFilePolicy constrains ownership and permission bits for sensitive
-// descriptor-relative reads (signing keys, trust stores).
-type PrivateFilePolicy struct {
-	// MaxModeBits are the permission bits that may be set (e.g. 0o600).
-	MaxModeBits uint32
-	// RequireOwnerEUID requires the opened file to be owned by the caller.
-	RequireOwnerEUID bool
 }
 
 // ReadPrivateFile reads a bounded regular file beneath the pinned directory

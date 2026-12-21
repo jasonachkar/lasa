@@ -113,10 +113,39 @@ func Build(s *domain.Snapshot) (*Index, error) {
 	return BuildContext(context.Background(), s)
 }
 
-// BuildContext constructs the provenance-backed security trust graph with
-// context cancellation, namespace-scoped resource identities, MAC-aware
-// effective authorization edges, and explicit truncation statistics.
+// BuildContext is the one production entry point (internal/application/scan.go,
+// internal/remediation/remediation.go) and dispatches by s.Host.OS: darwin and
+// windows snapshots get their OS-native trust-graph enrichment on top of the
+// shared base graph; anything else (linux, or OS left unset for backward
+// compatibility with pre-cross-platform snapshots) gets the base graph alone,
+// exactly as before this dispatch existed.
+//
+// Before this existed, every snapshot -- Linux, Darwin, Windows alike -- went
+// through buildLinuxGraph directly, which labels the host node "visible Linux
+// host scope" unconditionally. BuildDarwin was reachable only from its own
+// tests, never from a real scan.
 func BuildContext(ctx context.Context, s *domain.Snapshot) (*Index, error) {
+	switch s.Host.OS {
+	case "darwin":
+		return BuildDarwin(s)
+	case "windows":
+		return BuildWindows(s)
+	default:
+		return buildLinuxGraph(ctx, s)
+	}
+}
+
+// buildLinuxGraph constructs the provenance-backed security trust graph with
+// context cancellation, namespace-scoped resource identities, MAC-aware
+// effective authorization edges, and explicit truncation statistics. Despite
+// the name, this is also the shared foundation BuildDarwin and BuildWindows
+// layer their OS-native enrichment on top of (see the comment on those
+// functions): the node/edge-building logic below operates on the portable
+// domain.Observation/domain.Node contract, not Linux-specific types. Only the
+// host-node label and the SELinux/AppArmor correlation below are genuinely
+// Linux-specific, and the latter is a no-op when those observation keys are
+// absent, as they always are for a non-Linux snapshot.
+func buildLinuxGraph(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 	g := New()
 	g.AddNode(domain.Node{ID: s.Host.ID, StableID: s.Host.ID, Kind: "host", Label: "visible Linux host scope"})
 	facts := map[string]map[string][]domain.Observation{}
@@ -559,13 +588,25 @@ func BuildContext(ctx context.Context, s *domain.Snapshot) (*Index, error) {
 			}
 		}
 		allAncestorsKnown := !ancACLUnknown
-		for cur := filepath.Dir(clean); allAncestorsKnown && cur != "/" && cur != "."; cur = filepath.Dir(cur) {
+		// Walk up to the root, stopping at the fixed point filepath.Dir reaches
+		// there (itself) rather than comparing against the literal "/": on
+		// Windows, filepath.Dir normalizes to backslash, so cur never equals
+		// "/" and this loop ran forever -- a real 10-minute CI hang caught by
+		// the first actual windows-latest run, not a cross-compile artifact.
+		// filepath.Dir("/") == "/" on POSIX already, so this is a no-op change
+		// for Linux/Darwin.
+		for cur := filepath.Dir(clean); allAncestorsKnown && cur != "."; {
 			if _, ok := fileMetas[nsPathKey(f.MountNamespace, cur)]; !ok {
 				if _, ok2 := fileMetas[nsPathKey("", cur)]; !ok2 {
 					allAncestorsKnown = false
 					break
 				}
 			}
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				break
+			}
+			cur = parent
 		}
 		_ = ancKeys
 		writableParent := len(writableAncs) > 0

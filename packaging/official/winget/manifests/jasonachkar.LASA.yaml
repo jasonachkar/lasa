@@ -1,0 +1,8 @@
+# WinGet version manifest template. Not submitted by any automation in this
+# repository -- see ../README.md. Copy this directory, fill in the
+# placeholders below, and submit per that README before each release.
+PackageIdentifier: jasonachkar.LASA
+PackageVersion: "<VERSION>"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.6.0

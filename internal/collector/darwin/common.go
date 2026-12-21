@@ -1,0 +1,318 @@
+// Package darwin implements strictly read-only, offline-first, zero-subprocess
+// native macOS security collectors backed by internal/platform/darwin.HostReader
+// and internal/authz/darwin.
+package darwin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	darwinauthz "github.com/jasonachkar/lasa/internal/authz/darwin"
+	"github.com/jasonachkar/lasa/internal/domain"
+	darwinplat "github.com/jasonachkar/lasa/internal/platform/darwin"
+)
+
+const (
+	// MaxConfigBytes caps configuration file reads across macOS collectors.
+	MaxConfigBytes int64 = 1 << 20 // 1 MiB
+	// MaxLaunchItems bounds launchd plist enumeration per directory.
+	MaxLaunchItems = 512
+	// MaxAppBundles bounds /Applications bundle inspection.
+	MaxAppBundles = 256
+	// MaxUsers bounds /Users home directory and dslocal user enumeration.
+	MaxUsers = 128
+	// MaxReceipts bounds /var/db/receipts package receipt enumeration.
+	MaxReceipts = 2048
+	// MaxHomebrewPkgs bounds Homebrew Cellar/Caskroom package enumeration.
+	MaxHomebrewPkgs = 2048
+	// MaxLocalBinInspect bounds Mach-O signature inspection in local bin dirs.
+	MaxLocalBinInspect = 64
+	// MaxProcesses bounds KERN_PROC_ALL process enumeration.
+	MaxProcesses = 2048
+)
+
+// obsObserved emits an observed canonical macOS observation.
+func obsObserved(subject, key, value, source, collectorID string, at time.Time) domain.Observation {
+	o := domain.Fact(subject, key, value, source, collectorID, domain.Observed, at)
+	o.OSScope = "darwin"
+	o.Confidence = "high"
+	o.Assurance = domain.AssuranceRuntimeObserved
+	return o
+}
+
+// obsBool emits an observed boolean canonical macOS observation.
+func obsBool(subject, key string, val bool, source, collectorID string, at time.Time) domain.Observation {
+	return obsObserved(subject, key, strconv.FormatBool(val), source, collectorID, at)
+}
+
+// obsInt emits an observed integer canonical macOS observation.
+func obsInt(subject, key string, val int, source, collectorID string, at time.Time) domain.Observation {
+	return obsObserved(subject, key, strconv.Itoa(val), source, collectorID, at)
+}
+
+// obsUnknown emits an honest Unknown observation when evidence is missing,
+// unreadable, or restricted by TCC/permissions/privacy blocklist.
+func obsUnknown(subject, key, source, collectorID, reason string, err error, at time.Time) domain.Observation {
+	o := domain.Fact(subject, key, "", source, collectorID, domain.Unknown, at)
+	o.OSScope = "darwin"
+	o.Confidence = "low"
+	o.Assurance = domain.AssuranceNone
+	if reason != "" {
+		o.Limitations = []string{reason}
+	}
+	if err != nil {
+		switch {
+		case errors.Is(err, darwinplat.ErrPrivacyBlocked):
+			o.ErrorCode = "PRIVACY_BLOCKED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		case errors.Is(err, os.ErrPermission):
+			o.ErrorCode = "EACCES"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		case errors.Is(err, os.ErrNotExist):
+			o.ErrorCode = "ENOENT"
+			o.ReasonCode = domain.ReasonMissingEvidence
+		default:
+			o.ErrorCode = "UNAVAILABLE"
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+	} else {
+		o.ReasonCode = domain.ReasonMissingEvidence
+	}
+	return o
+}
+
+// obsNA emits an explicit NotApplicable observation when a control prerequisite
+// is observed as absent (e.g., Intel-only checks on Apple Silicon).
+func obsNA(subject, key, value, source, collectorID string, at time.Time) domain.Observation {
+	o := domain.Fact(subject, key, value, source, collectorID, domain.NotApplicable, at)
+	o.OSScope = "darwin"
+	o.Confidence = "high"
+	o.ReasonCode = domain.ReasonNotApplicable
+	return o
+}
+
+// plistBoolAny reads a plist boolean value that may be stored as bool or 0/1 integer.
+func plistBoolAny(dict map[string]any, key string) (bool, bool) {
+	if dict == nil {
+		return false, false
+	}
+	if b, ok := darwinplat.PlistBool(dict, key); ok {
+		return b, true
+	}
+	if n, ok := darwinplat.PlistInt(dict, key); ok {
+		return n != 0, true
+	}
+	if s, ok := darwinplat.PlistString(dict, key); ok {
+		switch strings.ToLower(strings.TrimSpace(s)) {
+		case "yes", "true", "1", "on":
+			return true, true
+		case "no", "false", "0", "off":
+			return false, true
+		}
+	}
+	return false, false
+}
+
+// readPlistWithManaged checks Managed Preferences first, then falls back to
+// standard preference paths. Returns the merged dictionary (managed overrides
+// local), the primary source path read, and any error if none were readable.
+func readPlistWithManaged(host darwinplat.HostReader, managedPath, localPath string) (map[string]any, string, error) {
+	var merged map[string]any
+	var src string
+	var lastErr error
+
+	if localPath != "" {
+		if d, err := host.ReadPlist(localPath); err == nil {
+			merged = make(map[string]any, len(d))
+			for k, v := range d {
+				merged[k] = v
+			}
+			src = localPath
+		} else {
+			lastErr = err
+		}
+	}
+	if managedPath != "" {
+		if d, err := host.ReadPlist(managedPath); err == nil {
+			if merged == nil {
+				merged = make(map[string]any, len(d))
+			}
+			for k, v := range d {
+				merged[k] = v
+			}
+			src = managedPath
+		} else if lastErr == nil {
+			lastErr = err
+		}
+	}
+	if merged != nil {
+		return merged, src, nil
+	}
+	return nil, localPath, lastErr
+}
+
+// toAuthzFileMeta converts a darwinplat.FileStat into a darwinauthz.FileMeta
+// without fabricating missing ACL or SIP state.
+func toAuthzFileMeta(st darwinplat.FileStat, sipUnknown bool) darwinauthz.FileMeta {
+	meta := darwinauthz.FileMeta{
+		Path:            st.Path,
+		Device:          st.Device,
+		Inode:           st.Inode,
+		Mode:            st.Mode & 0o7777,
+		UID:             st.UID,
+		GID:             st.GID,
+		IsDir:           st.IsDir,
+		BSDFlags:        st.BSDFlags,
+		MountFlags:      st.MountFlags,
+		ACLKnown:        st.ACLKnown,
+		SIPProtected:    (st.BSDFlags & darwinauthz.FlagSFRestricted) != 0,
+		SIPStateUnknown: sipUnknown,
+		QuarantineXattr: st.Quarantine,
+		SymlinkTarget:   st.SymlinkTarget,
+	}
+	if st.ACLText != "" {
+		if aces, err := darwinauthz.ParseDarwinACLText(st.ACLText); err == nil {
+			meta.ACL = aces
+			meta.ACLKnown = true
+		} else {
+			meta.ACLKnown = false
+		}
+	}
+	return meta
+}
+
+// ancestorsMeta collects outermost-to-immediate-parent FileMeta entries for p so
+// authz/darwin.NonAdminCanModifyPath evaluates parent directory replacement.
+func ancestorsMeta(host darwinplat.HostReader, p string, sipUnknown bool) []darwinauthz.FileMeta {
+	clean := path.Clean(p)
+	var dirs []string
+	cur := path.Dir(clean)
+	for cur != "." && cur != "" {
+		dirs = append(dirs, cur)
+		if cur == "/" {
+			break
+		}
+		next := path.Dir(cur)
+		if next == cur {
+			break
+		}
+		cur = next
+	}
+	// Reverse to outermost-first order ("/", "/Library", ...).
+	for i, j := 0, len(dirs)-1; i < j; i, j = i+1, j-1 {
+		dirs[i], dirs[j] = dirs[j], dirs[i]
+	}
+	out := make([]darwinauthz.FileMeta, 0, len(dirs))
+	for _, d := range dirs {
+		st, err := host.Stat(d)
+		if err != nil {
+			continue
+		}
+		out = append(out, toAuthzFileMeta(st, sipUnknown))
+	}
+	return out
+}
+
+// toDomainFile creates a deterministic domain.File from a darwinplat.FileStat.
+func toDomainFile(hostID, kind string, st darwinplat.FileStat) domain.File {
+	clean := path.Clean(st.Path)
+	aclState := domain.Unknown
+	if st.ACLKnown {
+		if st.ACLText != "" {
+			aclState = domain.Observed
+		} else {
+			aclState = domain.NotObserved
+		}
+	}
+	roState := domain.NotObserved
+	if (st.MountFlags & darwinauthz.MntReadOnly) != 0 {
+		roState = domain.Observed
+	}
+	return domain.File{
+		ID:     domain.Hash(hostID, "darwin-file", clean),
+		Path:   clean,
+		Inode:  st.Inode,
+		Device: st.Device,
+		Mode:   st.Mode,
+		UID:    st.UID,
+		GID:    st.GID,
+		OwnerPrincipal: &domain.Principal{
+			Scheme: "darwin_uid",
+			ID:     strconv.FormatUint(uint64(st.UID), 10),
+		},
+		ACL:        aclState,
+		ReadOnly:   roState,
+		Immutable:  (st.BSDFlags & (darwinauthz.FlagSFImmutable | darwinauthz.FlagUFImmutable)) != 0,
+		AppendOnly: (st.BSDFlags & (darwinauthz.FlagSFAppend | darwinauthz.FlagUFAppend)) != 0,
+		Kind:       kind,
+	}
+}
+
+// fileMetadataObs creates the provenance observation required by internal/graph
+// for a collected domain.File.
+func fileMetadataObs(f domain.File, collectorID string, at time.Time) domain.Observation {
+	val := fmt.Sprintf("mode=%04o uid=%d gid=%d", f.Mode&0o7777, f.UID, f.GID)
+	return obsObserved(f.ID, "file.metadata", val, f.Path, collectorID, at)
+}
+
+// userHomeDirs returns bounded non-system user home directories under /Users.
+func userHomeDirs(host darwinplat.HostReader) ([]string, error) {
+	entries, _, err := host.ReadDir("/Users", MaxUsers)
+	if err != nil {
+		return nil, err
+	}
+	var homes []string
+	for _, name := range entries {
+		if name == "" || strings.HasPrefix(name, ".") || name == "Shared" || name == "Guest" {
+			continue
+		}
+		p := path.Join("/Users", name)
+		st, err := host.Stat(p)
+		if err != nil || !st.IsDir || st.IsSymlink {
+			continue
+		}
+		homes = append(homes, p)
+	}
+	sort.Strings(homes)
+	return homes, nil
+}
+
+// isSupportedMacOSVersion checks whether a macOS marketing version (e.g. "15.3.1",
+// "14.7", "26.0") is within Apple's actively security-maintained release window.
+func isSupportedMacOSVersion(ver string) (bool, bool) {
+	v := strings.TrimSpace(ver)
+	if v == "" {
+		return false, false
+	}
+	majorStr, _, _ := strings.Cut(v, ".")
+	major, err := strconv.Atoi(majorStr)
+	if err != nil || major <= 0 {
+		return false, false
+	}
+	// macOS 13 (Ventura), 14 (Sonoma), 15 (Sequoia), 26+ (Tahoe) are actively maintained.
+	return major >= 13, true
+}
+
+func cancelled(ctx context.Context) bool {
+	return ctx != nil && ctx.Err() != nil
+}
+
+// recordCoverage updates coverage counters based on observation state.
+func recordCoverage(cov *domain.Coverage, st domain.State) {
+	cov.Attempted++
+	switch st {
+	case domain.Observed:
+		cov.Successful++
+	case domain.NotApplicable:
+		cov.Unsupported++
+	default:
+		cov.Inconclusive++
+	}
+}

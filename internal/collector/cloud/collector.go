@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package cloud detects cloud-provider Linux host context strictly from local
 // DMI/sysfs and local cloud-init/agent configuration files.
 //

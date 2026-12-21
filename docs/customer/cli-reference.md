@@ -146,11 +146,13 @@ Lists LASA's implemented security controls with their domain, severity, mandator
 ```sh
 lasa db update
 lasa db update --ecosystems Ubuntu,Debian,Alpine
+lasa db update --platform windows --max-releases 6
+lasa db update --platform macos
 lasa db status
-lasa db status --format json
+lasa db status --platform auto --format json
 ```
 
-Manages LASA's local offline vulnerability advisory database. `lasa db update` downloads official Linux distribution OSV bundles over HTTPS and writes them atomically with a `.sha256` integrity sidecar. Ordinary `lasa scan` invocations remain strictly offline and read only the local database.
+Manages LASA's local offline vulnerability advisory databases across Linux (OSV + optional `--vendor-feed`), Windows (Microsoft MSRC CVRF v3.0 / CSAF v2 via `--platform windows`), and macOS (Apple GDMF v2 PMV / structured JSON via `--platform macos`). Databases are written atomically with a `.sha256` integrity sidecar and rollback protection. Ordinary `lasa scan` invocations remain strictly offline and read only the local database.
 
 ## `lasa remediate`
 
@@ -176,7 +178,7 @@ Evaluates a declarative, non-executing YAML policy (`lasa.policy/v1`) offline ag
 lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --duration 30s --output fim.json
 ```
 
-Opt-in bounded Linux `inotify` file integrity monitor. Never runs during ordinary `lasa scan` invocations. Explicitly records `queue_overflow` and `gap_detected` when kernel `IN_Q_OVERFLOW` or event caps occur.
+Opt-in bounded native file integrity monitor (`inotify` on Linux, `kqueue` `EVFILT_VNODE` on macOS, `ReadDirectoryChangesW` on Windows). Never runs during ordinary `lasa scan` invocations. Explicitly records `queue_overflow` and `gap_detected` when kernel event overflows or watch/event caps occur.
 
 ## `lasa daemon`
 

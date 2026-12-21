@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package anomalies implements defensive compromise indicators and host
 // anomaly assessment using strictly read-only evidence.
 //

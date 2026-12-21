@@ -1,3 +1,5 @@
+//go:build linux
+
 package storage
 
 import (
@@ -6,15 +8,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
 	"golang.org/x/sys/unix"
 )
-
-var snapshotName = regexp.MustCompile(`^scan-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[a-f0-9]{32}\.json$`)
 
 // Prune keeps the newest keep managed snapshots in path and returns the names
 // it removed.

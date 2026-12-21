@@ -208,8 +208,9 @@ func TestSecurityLinuxExportAndTrustStoreLifecycle(t *testing.T) {
 	if err := TrustPublicKey(storeDir, badPub); err == nil {
 		t.Fatal("expected error trusting invalid public key hex")
 	}
+	otherFP := kp2.Record.KeyID
 	badID := kp1.Record
-	badID.KeyID = kp2.Record.KeyID
+	badID.KeyID = otherFP
 	if err := TrustPublicKey(storeDir, badID); err == nil {
 		t.Fatal("expected error trusting mismatched key_id")
 	}

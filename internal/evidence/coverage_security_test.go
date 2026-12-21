@@ -212,8 +212,9 @@ func TestSecurityKeysCommonValidationAndHelpers(t *testing.T) {
 	if err := validateKeyPairConsistency(&KeyPair{Private: kp.Private, Public: kp2.Public, Record: kp.Record}); err == nil {
 		t.Fatal("expected error when Public does not match Private")
 	}
+	otherFP := kp2.Record.KeyID
 	badIDRec := kp.Record
-	badIDRec.KeyID = kp2.Record.KeyID
+	badIDRec.KeyID = otherFP
 	if err := validateKeyPairConsistency(&KeyPair{Private: kp.Private, Public: kp.Public, Record: badIDRec}); err == nil {
 		t.Fatal("expected error when Record.KeyID mismatches")
 	}

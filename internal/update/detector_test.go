@@ -1,54 +1,13 @@
+//go:build linux
+
 package update
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
-	"time"
 )
-
-type fakeCall struct {
-	name string
-	args []string
-}
-
-type fakeRunner struct {
-	paths     map[string]string
-	responses map[string]CommandResult
-	errors    map[string]error
-	handler   func(name string, args []string) (CommandResult, error)
-	calls     []fakeCall
-}
-
-func (f *fakeRunner) LookPath(name string) (string, error) {
-	if f.paths != nil {
-		if p, ok := f.paths[name]; ok {
-			return p, nil
-		}
-	}
-	if filepath.IsAbs(name) {
-		return name, nil
-	}
-	return "", fmt.Errorf("not found: %s", name)
-}
-
-func (f *fakeRunner) Run(_ context.Context, name string, args []string, _ RunOptions) (CommandResult, error) {
-	f.calls = append(f.calls, fakeCall{name: name, args: append([]string(nil), args...)})
-	if f.handler != nil {
-		return f.handler(name, args)
-	}
-	key := name + " " + strings.Join(args, " ")
-	if err, ok := f.errors[key]; ok {
-		return f.responses[key], err
-	}
-	if res, ok := f.responses[key]; ok {
-		return res, nil
-	}
-	return CommandResult{ExitCode: 1}, fmt.Errorf("unexpected command: %s", key)
-}
 
 func TestParseOSReleaseMatrix(t *testing.T) {
 	cases := []struct {
@@ -271,18 +230,6 @@ func TestDetectOwnershipMatrix(t *testing.T) {
 		})
 	}
 }
-
-type fakeFileInfo struct {
-	name string
-	mode os.FileMode
-}
-
-func (f fakeFileInfo) Name() string       { return f.name }
-func (f fakeFileInfo) Size() int64        { return 100 }
-func (f fakeFileInfo) Mode() os.FileMode  { return f.mode }
-func (f fakeFileInfo) ModTime() time.Time { return time.Time{} }
-func (f fakeFileInfo) IsDir() bool        { return f.mode.IsDir() }
-func (f fakeFileInfo) Sys() any           { return nil }
 
 func FuzzParseStandaloneReceipt(f *testing.F) {
 	f.Add([]byte(`{"schema":"lasa.install/v1","method":"standalone","binary_path":"/usr/local/bin/lasa","version":"0.2.2","arch":"amd64"}`))

@@ -21,7 +21,7 @@
    - File integrity monitoring (`lasa monitor fim`) remains a **bounded opt-in `inotify` session**, not a persistent monitoring daemon.
    - SecureObs output (`--format secureobs`) remains an **offline local JSON renderer**, not a live ingestion client.
 3. **First Windows/macOS PR Prerequisites**: Before adding native Windows/macOS collectors, split the 3 remaining Linux-coupled wrapper packages (`internal/storage`, `internal/application/linux.go`, and Linux-only CLI subcommands in `internal/cli`) behind OS build tags, and implement dedicated OS-native authorization packages (`internal/authz/winacl`, `internal/authz/darwin`) and OS-scoped controls (`SupportedOS: []string{"windows"}` / `[]string{"darwin"}`) using `domain.Principal` without forcing Windows SIDs/DACLs or macOS TCC into Linux UID/GID/capability models.
-4. **Known Tracked Linux Limitations**: openSUSE Leap 15.6 RPM NDB (`Packages.db`) native package inventory currently yields `0` packages and safely degrades `LASA-PKG-004` to `UNKNOWN` (no false `PASS`); bare-metal UEFI Secure Boot, hardware TPM, LUKS hardware, host SELinux/AppArmor binary policy enforcement, and live Windows-hosted WSL2 runtime remain explicitly classified `Externally blocked`.
+4. **Known Tracked Linux Limitations**: Bare-metal UEFI Secure Boot, hardware TPM, LUKS hardware, host SELinux/AppArmor binary policy enforcement, and live Windows-hosted WSL2 runtime remain explicitly classified `Externally blocked`. (Note: openSUSE Leap 15.6 RPM NDB `Packages.db` support was subsequently implemented and verified in Phase 0 stabilization below.)
 
 ---
 
@@ -127,7 +127,7 @@ Distinguishing **Native VM**, **Container (`linux/arm64` static binary)**, **Fix
 | **Amazon Linux** | `amazonlinux:2023` | `0` | `amzn:2023` (`container`) | `106` (RPM SQLite) | `252` | `pass=56 fail=3 unk=2 na=191` | Container (`arm64`) | Production-qualified |
 | **Alpine** | `alpine:3.21` | `0` | `alpine:3.21.10` (`container`) | `15` (APK) | `252` | `pass=37 fail=2 unk=2 na=211` | Container (`arm64`) | Production-qualified |
 | **Arch Linux** | `archlinux:latest` (`amd64` rootfs on `arm64` host w/ `arm64` static `lasa`) | `0` | `arch:20261206.0.635019` (`container`) | `137` (Pacman) | `252` | `pass=48 fail=7 unk=6 na=191` | Container (`arm64` binary / `amd64` rootfs) | Production-qualified |
-| **openSUSE** | `opensuse/leap:15.6` | `0` | `opensuse-leap:15.6` (`container`) | **`0`** (RPM NDB `Packages.db`) | `252` | `pass=52 fail=5 unk=7 na=188` | Container (`arm64`) | **Limited (package inventory)**: Leap 15.6 uses RPM NDB (`Packages.db`) rather than `rpmdb.sqlite`; LASA degrades safely to `LASA-PKG-004 = UNKNOWN` (no false `PASS`). |
+| **openSUSE** | `opensuse/leap:15.6` | `0` | `opensuse-leap:15.6` (`container`) | **`141`** (native pure-Go RPM NDB `Packages.db`, exact `141/141` match vs `rpm -qa`) | `252` | `285/285` SHA-256 package binaries verified (`fim.pkg_provider=rpm-ndb`) | Container (`arm64`) | **Production-qualified (Phase 0)**: Native bounded read-only RPM NDB parser (`internal/platform/rpmdb/ndb.go`) verified byte-for-byte against `rpm -qa` with Adler-32 integrity validation and zero subprocesses. |
 | **WSL2** | Windows-hosted WSL2 guest | — | Fixture-verified (`wsl1`/`wsl2`) | Fixture-verified | `252` | Fixture-verified (`LASA-WSL-001..007`) | **Fixtures only / Externally blocked** | Live Windows host running WSL2 not available in this macOS/Linux environment. Reproduce on WSL2 via `lasa scan --profile deep --baseline wsl --format json`. |
 | **Privileged eBPF VM Kernel** | `Linux 7.0.14-linuxkit` (`aarch64`, BTF + `tracefs`) | `0` | Native kernel | — | — | `7/7` tracepoints attached/cleaned | **Disposable Linux VM kernel** | Verified live attachment, event delivery, cleanup, and unprivileged degradation. Bare-metal x86_64/ARM64 VMs remain outside local hardware. |
 
@@ -190,3 +190,33 @@ go test -v -race ./internal/remediation -run "TestNativeAuthenticatedRemediation
 # 4. WSL2 native guest assessment (run inside Windows-hosted WSL2 distro)
 sudo lasa scan --profile deep --baseline wsl --format json --output wsl2-scan.json
 ```
+
+---
+
+## 8. Phase 0 Stabilization Addendum (`features/linux-phase0-stabilization`)
+
+Before introducing cross-platform Windows and macOS architecture changes, five final Linux stabilization items were completed and verified:
+
+1. **SecureObs Security Gate Resolution (Run `50437956757`)**:
+   - Eliminated both blocking Gitleaks false-positive test assignments in `internal/evidence/coverage_security_test.go` and `internal/evidence/coverage_security_linux_test.go` (`GITLEAKS_CLEAN=0` verified against `docker.io/secureobs/scanner@sha256:83f97272260f2d1faf1acd05960fd975b44f9baa3fb1cf50adf4077e27f5892a`).
+   - Remediated `CVE-2026-137201` / `GHSA-rfgr-cjwv-66j6` (`semver@7.8.5`) in `docs-site/package-lock.json` (`npm --prefix docs-site audit` = `0 vulnerabilities`, SecureObs `osv-scanner` = `0` issues across 448 npm + 24 Go packages, `bash test/docs.sh` PASS).
+   - Verified all 28 Bandit findings are `LOW` (`B404`/`B603`) in maintainer/test Python scripts using `shell=False` argument lists; no broad suppressions added.
+2. **Tightened End-to-End Authenticated Verification (`internal/remediation/verification_decision.go`, `remediation.go`, `internal/cli/intel_commands.go`)**:
+   - Added independent `BeforeSnapshotSignatureTrusted`, `AfterSnapshotSignatureTrusted`, `EndToEndAuthenticated`, and `VerificationScopeClass` dimensions plus `--require-end-to-end-authenticated` / `--min-assurance end_to_end_authenticated`.
+   - Partial snapshot signatures now classify `SnapshotSignatureTrusted = limited` rather than `verified`; missing snapshot signatures, incomplete current state, failed required dimensions, or post-reboot limitations never satisfy end-to-end authenticated verification.
+   - Covered all 16 negative/positive dimension cases in `TestEndToEndAuthenticatedVerificationDimensions` and `TestVerificationScopeClassDistinctions`.
+3. **Full Production-Path Remediation E2E Without Manual Overrides**:
+   - Added native `LASA-FS-002` resource outcome evaluation in `internal/assessment/resource_outcomes.go`.
+   - Added `TestFullProductionPathRemediationWithoutManualOverride` executing real native filesystem collection -> real `assessment.Evaluate` -> signed before snapshot -> plan/approval -> permitted chmod -> independent recollection -> real `assessment.Evaluate` -> signed after snapshot -> `end_to_end_authenticated` verification -> rollback -> final independent recollection confirming `LASA-FS-002` returns to `FAIL`.
+4. **Native Pure-Go RPM NDB (`Packages.db`) Support (`internal/platform/rpmdb/ndb.go`)**:
+   - Implemented bounded read-only RPM NDB parser matching upstream `rpmpkg.c` layout and Adler-32 checksum verification (`openat2` regular-file reads, zero subprocesses, fuzz-tested via `FuzzExtractNDBHeaderBlobs`).
+   - Verified on live `opensuse/leap:15.6` container: **`141/141` exact Name-Version-Release match** against `rpm -qa` and **`285/285` SHA-256 package file integrity checks** (`fim.pkg_provider=rpm-ndb`, `fim.pkg_complete=true`).
+5. **Linux 252-Control Freeze Contract (`internal/assessment/linux_freeze_contract_test.go`)**:
+   - Pinned all 252 Linux controls, metadata invariants, `SupportedOS` non-Linux `NOT_APPLICABLE` isolation, 6-baseline determinism, and `lasa.report/v1` schema stability.
+6. **Phase 0 Verification Summary**:
+   - `make fmt vet deps`: PASS
+   - `staticcheck ./...`: PASS (`0` issues)
+   - `gosec -severity high -confidence medium -exclude-generated ./...`: PASS (`0` issues)
+   - `make race` (with `/etc/machine-id`): PASS (44/44 packages, 0 races)
+   - `make coverage` (unprivileged): PASS (**`88.6%`** overall >= `85%`; **`96.7%`** core security engines `7347/7599` >= `95%`)
+   - `bash scripts/security/scan-history.sh`: PASS

@@ -11,7 +11,7 @@ BIN := bin/lasa
 LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools security-tools bpf fuzz notices sbom packages verify-packages test-packages distribution-dry-run print-version clean
+.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools security-tools bpf fuzz notices sbom packages verify-packages test-packages distribution-dry-run print-version clean cross-platform-binaries cross-platform-packages
 all: build
 build:
 	@mkdir -p bin
@@ -70,8 +70,23 @@ fuzz:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseMSRCAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseAppleAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz -run '^$$' -fuzz '^FuzzParsePOSIXACLXattr$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseSDDL$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseBinarySD$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzCleanWinPath$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzExtractServiceBinaryPath$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzExpandWindowsEnv$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzParseTaskActionXML$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/authz/darwin -run '^$$' -fuzz '^FuzzParseDarwinACL$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParsePlist$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzInspectMachO$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParseCodeSignatureSuperBlob$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzLaunchdPlistSemantics$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzDarwinTextAndReceiptParsers$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/monitor/fim -run '^$$' -fuzz '^FuzzFIMCheckpointDecode$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices
@@ -85,6 +100,18 @@ verify-packages:
 	bash scripts/verify-packages.sh $(VERSION)
 test-packages: packages verify-packages
 	bash test/distribution.sh
+# macOS (Apple Silicon only -- Intel is out of Apple's own support window, see
+# docs/maintainer/macos-completion-ledger.md) and Windows amd64 binaries.
+# Deliberately separate from release-binaries/packages: those build the
+# mature, signed Linux APT/RPM/Arch/Alpine pipeline that real users already
+# depend on, and this target must never be able to break it.
+cross-platform-binaries:
+	@mkdir -p dist
+	CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 $(GO) build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o dist/lasa-$(VERSION)-darwin-arm64 ./cmd/lasa
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 $(GO) build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o dist/lasa-$(VERSION)-windows-amd64.exe ./cmd/lasa
+	cd dist && sha256sum lasa-$(VERSION)-darwin-arm64 lasa-$(VERSION)-windows-amd64.exe > CROSS_PLATFORM_SHA256SUMS
+cross-platform-packages: cross-platform-binaries
+	bash scripts/package-cross-platform.sh $(VERSION)
 distribution-dry-run:
 	bash scripts/distribution-dry-run.sh $(VERSION)
 print-version:

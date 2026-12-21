@@ -71,9 +71,49 @@ type ExcludedEntry struct {
 	Expires string `yaml:"expires,omitempty"`
 }
 
-// NamedOverlayControls maps composable workload/environment overlays to extra
-// mandatory control IDs across all 12 standard Linux host profiles.
+// ValidBaselines enumerates all built-in security baselines across Linux (6),
+// Windows (10), and macOS (8), plus the "auto" selector.
+var ValidBaselines = map[string]bool{
+	"auto": true,
+	// Linux baselines (6)
+	"general":     true,
+	"workstation": true,
+	"server":      true,
+	"hardened":    true,
+	"container":   true,
+	"wsl":         true,
+	// Windows baselines (10)
+	"windows-workstation":       true,
+	"windows-developer":         true,
+	"windows-enterprise":        true,
+	"windows-server":            true,
+	"windows-server-core":       true,
+	"windows-domain-controller": true,
+	"windows-high-security":     true,
+	"windows-cloud-server":      true,
+	"windows-vm":                true,
+	"windows-container-host":    true,
+	// macOS baselines (8)
+	"macos-personal":      true,
+	"macos-developer":     true,
+	"macos-enterprise":    true,
+	"macos-high-security": true,
+	"macos-build-agent":   true,
+	"macos-vm":            true,
+	"macos-intel":         true,
+	"macos-apple-silicon": true,
+}
+
+// IsValidBaseline reports whether name is a recognized built-in baseline.
+func IsValidBaseline(name string) bool {
+	return ValidBaselines[strings.ToLower(strings.TrimSpace(name))]
+}
+
+// NamedOverlayControls maps composable workload/environment overlays and
+// cross-platform baseline overlays to extra mandatory control IDs across Linux,
+// Windows, and macOS profiles.
 var NamedOverlayControls = map[string][]string{
+	// Linux workload/environment overlays (12)
 	"general":         {"LASA-KRN-001", "LASA-SSH-001", "LASA-SUDO-001", "LASA-AUTH-013"},
 	"hardened":        {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-SVC-010", "LASA-SVC-011", "LASA-MAC-007", "LASA-MAC-009"},
 	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-WKL-009", "LASA-WKL-012", "LASA-SSH-017", "LASA-SSH-018"},
@@ -86,6 +126,26 @@ var NamedOverlayControls = map[string][]string{
 	"k8s-node":        {"LASA-CRED-001", "LASA-CRED-002", "LASA-KRN-021", "LASA-KRN-026", "LASA-ELF-001"},
 	"wsl":             {"LASA-WSL-001", "LASA-WSL-002", "LASA-WSL-007"},
 	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-KRN-030", "LASA-KRN-032", "LASA-BOOT-005", "LASA-MAC-006", "LASA-MAC-009", "LASA-LOG-008"},
+	// Windows baseline overlays (10)
+	"windows-workstation":       {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-001", "LASA-WIN-FW-002", "LASA-WIN-FW-003", "LASA-WIN-ACCT-014", "LASA-WIN-STOR-001"},
+	"windows-developer":         {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-003", "LASA-WIN-ACCT-014", "LASA-WIN-AUTH-005", "LASA-WIN-SMB-001"},
+	"windows-enterprise":        {"LASA-WIN-BOOT-001", "LASA-WIN-BOOT-004", "LASA-WIN-BOOT-005", "LASA-WIN-DEF-002", "LASA-WIN-DEF-005", "LASA-WIN-AUTH-005", "LASA-WIN-AUTH-006", "LASA-WIN-AUD-013"},
+	"windows-server":            {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-001", "LASA-WIN-REM-002", "LASA-WIN-SMB-001", "LASA-WIN-SMB-003", "LASA-WIN-SVC-001", "LASA-WIN-SVC-004", "LASA-WIN-TLS-002", "LASA-WIN-TLS-003"},
+	"windows-server-core":       {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-001", "LASA-WIN-SMB-001", "LASA-WIN-SMB-003", "LASA-WIN-SVC-004", "LASA-WIN-AUD-013"},
+	"windows-domain-controller": {"LASA-WIN-BOOT-001", "LASA-WIN-BOOT-005", "LASA-WIN-AUTH-005", "LASA-WIN-AUTH-006", "LASA-WIN-SMB-001", "LASA-WIN-SMB-003", "LASA-WIN-SVC-007", "LASA-WIN-AUD-013"},
+	"windows-high-security":     {"LASA-WIN-BOOT-001", "LASA-WIN-BOOT-004", "LASA-WIN-BOOT-005", "LASA-WIN-DEF-002", "LASA-WIN-DEF-005", "LASA-WIN-AUTH-005", "LASA-WIN-AUTH-006", "LASA-WIN-EXEC-001", "LASA-WIN-STOR-001", "LASA-WIN-TLS-002", "LASA-WIN-TLS-003"},
+	"windows-cloud-server":      {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-003", "LASA-WIN-REM-002", "LASA-WIN-SMB-001", "LASA-WIN-TLS-002", "LASA-WIN-TLS-003"},
+	"windows-vm":                {"LASA-WIN-DEF-002", "LASA-WIN-FW-002", "LASA-WIN-FW-003", "LASA-WIN-AUTH-005", "LASA-WIN-SMB-001", "LASA-WIN-SVC-001"},
+	"windows-container-host":    {"LASA-WIN-DEF-002", "LASA-WIN-FW-001", "LASA-WIN-SMB-001", "LASA-WIN-VIRT-007", "LASA-WIN-VIRT-008"},
+	// macOS baseline overlays (8)
+	"macos-personal":      {"LASA-MACOS-BOOT-010", "LASA-MACOS-GK-001", "LASA-MACOS-STOR-001", "LASA-MACOS-FW-001", "LASA-MACOS-BRW-001"},
+	"macos-developer":     {"LASA-MACOS-BOOT-010", "LASA-MACOS-GK-001", "LASA-MACOS-STOR-001", "LASA-MACOS-FW-001", "LASA-MACOS-WKL-007", "LASA-MACOS-WKL-008"},
+	"macos-enterprise":    {"LASA-MACOS-BOOT-010", "LASA-MACOS-BOOT-015", "LASA-MACOS-GK-001", "LASA-MACOS-STOR-001", "LASA-MACOS-FW-001", "LASA-MACOS-FW-002", "LASA-MACOS-LOG-003", "LASA-MACOS-LOG-012"},
+	"macos-high-security": {"LASA-MACOS-BOOT-006", "LASA-MACOS-BOOT-010", "LASA-MACOS-BOOT-015", "LASA-MACOS-GK-001", "LASA-MACOS-STOR-001", "LASA-MACOS-FW-001", "LASA-MACOS-FW-002", "LASA-MACOS-SSH-002", "LASA-MACOS-SSH-003", "LASA-MACOS-SHR-001", "LASA-MACOS-SHR-010"},
+	"macos-build-agent":   {"LASA-MACOS-BOOT-010", "LASA-MACOS-GK-001", "LASA-MACOS-FW-001", "LASA-MACOS-SSH-002", "LASA-MACOS-SSH-003", "LASA-MACOS-LNCH-001", "LASA-MACOS-WKL-010"},
+	"macos-vm":            {"LASA-MACOS-BOOT-010", "LASA-MACOS-GK-001", "LASA-MACOS-FW-001", "LASA-MACOS-SSH-002", "LASA-MACOS-FS-001"},
+	"macos-intel":         {"LASA-MACOS-BOOT-007", "LASA-MACOS-BOOT-008", "LASA-MACOS-BOOT-009", "LASA-MACOS-BOOT-010", "LASA-MACOS-STOR-001"},
+	"macos-apple-silicon": {"LASA-MACOS-BOOT-006", "LASA-MACOS-BOOT-010", "LASA-MACOS-BOOT-015", "LASA-MACOS-GK-001", "LASA-MACOS-STOR-001", "LASA-MACOS-FW-001"},
 }
 
 // ParseExpiry parses YYYY-MM-DD or RFC3339 expiry timestamps on ExcludedEntry.
@@ -175,13 +235,35 @@ func LoadPolicyFile(path string) (*PolicyFile, error) {
 }
 
 // ResolveBaseline selects the effective security baseline from an explicit
-// user request or platform auto-detection.
+// user request or OS- and platform-aware auto-detection.
 func ResolveBaseline(requested string, p *domain.PlatformInfo) (name string, autoDetected bool) {
 	req := strings.ToLower(strings.TrimSpace(requested))
 	if req != "" && req != "auto" {
 		return req, false
 	}
 	if p != nil {
+		fam := strings.ToLower(strings.TrimSpace(p.DistroFamily))
+		id := strings.ToLower(strings.TrimSpace(p.DistroID))
+		ver := strings.ToLower(strings.TrimSpace(p.DistroVersion))
+		env := strings.ToLower(strings.TrimSpace(p.Environment))
+		initSys := strings.ToLower(strings.TrimSpace(p.InitSystem))
+		arch := strings.ToLower(strings.TrimSpace(p.Arch))
+
+		if fam == "windows" || strings.HasPrefix(id, "windows") || initSys == "scm" {
+			if strings.Contains(id, "server") || strings.Contains(ver, "server") ||
+				strings.Contains(env, "server") || strings.Contains(env, "domain-controller") || env == "dc" {
+				return "windows-server", true
+			}
+			return "windows-workstation", true
+		}
+
+		if fam == "darwin" || id == "macos" || id == "darwin" || strings.HasPrefix(id, "macos") || initSys == "launchd" {
+			if arch == "arm64" || arch == "aarch64" {
+				return "macos-apple-silicon", true
+			}
+			return "macos-personal", true
+		}
+
 		switch p.Environment {
 		case "wsl1", "wsl2":
 			return "wsl", true

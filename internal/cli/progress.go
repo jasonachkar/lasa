@@ -24,7 +24,13 @@ type collectorStatus struct {
 }
 
 // scanProgress preserves the phase-callback signature for tests while delegating
-// to the richer live event progress renderer.
+// to the richer live event progress renderer. Its only callers are in
+// terminal_linux_test.go, which Go's implicit _linux_test.go suffix excludes
+// from any non-Linux build -- so a staticcheck run on windows-latest/
+// macos-latest sees this as unused even though it is genuinely exercised on
+// Linux. Not dead code; a cross-platform static-analysis visibility artifact.
+//
+//lint:ignore U1000 only called from the Linux-only terminal_linux_test.go -- see comment above
 func scanProgress(c *cobra.Command, format, output string) (func(application.ScanPhase), func()) {
 	onEvent, stop := scanEventProgress(c, format, output)
 	if onEvent == nil {

@@ -1,3 +1,5 @@
+//go:build linux
+
 package integrity
 
 import (
@@ -500,12 +502,12 @@ func TestDPKGAPKPacmanAndRPMProviderEdgeCases(t *testing.T) {
 	}
 
 	// --- RPM edge cases ---
-	// detectNonSQLiteRPMBackend on RootPath (NDB, BDB, none) and Reader (NDB, BDB, none)
+	// Corrupt NDB Packages.db returns rpm-ndb parse error (never false PASS or unsupported skip).
 	ndbRoot := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(ndbRoot, "usr", "lib", "sysimage", "rpm"), 0o755)
 	_ = os.WriteFile(filepath.Join(ndbRoot, "usr", "lib", "sysimage", "rpm", "Packages.db"), []byte("ndb"), 0o644)
-	if b, _ := detectNonSQLiteRPMBackend(ndbRoot, nil); b != "rpm-ndb-unsupported" {
-		t.Fatalf("expected rpm-ndb-unsupported, got %q", b)
+	if res := verifyRPM(ctx, ndbRoot, nil, LinuxFileVerifier{}, 10); res.Provider != "rpm-ndb" || res.Error == "" || res.Complete {
+		t.Fatalf("expected rpm-ndb parse error on corrupt Packages.db, got %+v", res)
 	}
 	bdbRoot := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(bdbRoot, "var", "lib", "rpm"), 0o755)
@@ -516,8 +518,8 @@ func TestDPKGAPKPacmanAndRPMProviderEdgeCases(t *testing.T) {
 	if b, _ := detectNonSQLiteRPMBackend(t.TempDir(), nil); b != "rpm-unsupported-db" {
 		t.Fatalf("expected rpm-unsupported-db, got %q", b)
 	}
-	if b, _ := detectNonSQLiteRPMBackend("", mockReader{files: map[string][]byte{"var/lib/rpm/Packages.db": []byte("x")}}); b != "rpm-ndb-unsupported" {
-		t.Fatalf("expected reader rpm-ndb-unsupported, got %q", b)
+	if res := verifyRPM(ctx, "", mockReader{files: map[string][]byte{"var/lib/rpm/Packages.db": []byte("x")}}, LinuxFileVerifier{}, 10); res.Provider != "rpm-ndb" || res.Error == "" {
+		t.Fatalf("expected reader rpm-ndb parse error, got %+v", res)
 	}
 	if b, _ := detectNonSQLiteRPMBackend("", mockReader{files: map[string][]byte{"usr/lib/sysimage/rpm/Packages": []byte("x")}}); b != "rpm-bdb-unsupported" {
 		t.Fatalf("expected reader rpm-bdb-unsupported, got %q", b)

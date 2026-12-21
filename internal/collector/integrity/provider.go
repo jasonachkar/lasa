@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package integrity implements bounded, streaming, cross-distribution read-only
 // package integrity verification (dpkg, RPM SQLite, Alpine APK, Arch Pacman)
 // and hardened custom integrity baseline verification without subprocesses.

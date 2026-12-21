@@ -1,8 +1,11 @@
+//go:build linux
+
 package application
 
 import (
 	"context"
 	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/collector"
@@ -45,6 +48,9 @@ func TestOrchestrator(t *testing.T) {
 	}
 }
 func TestMissingProcIsFatalAndActionable(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux /proc prerequisite test runs on Linux only")
+	}
 	c := config.Default()
 	c.Proc = t.TempDir()
 	_, e := Linux(c, nil)

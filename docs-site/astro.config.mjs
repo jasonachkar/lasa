@@ -15,7 +15,7 @@ export default defineConfig({
   publicDir: '../.build/docs-public',
   integrations: [starlight({
     title: 'LASA',
-    description: 'Install LASA, scan a Linux system, and review the findings and collection coverage.',
+    description: 'Install LASA, scan a Linux, Windows, or macOS system, and review the findings and collection coverage.',
     disable404Route: true,
     logo: { src: './src/assets/logo.svg', replacesTitle: false },
     favicon: '/assets/logo.svg',
@@ -39,6 +39,8 @@ export default defineConfig({
         { label: 'Standard scan', slug: 'standard-scan' },
         { label: 'Deep scan', slug: 'deep-scan' },
         { label: 'Container scan', slug: 'container-scan' },
+        { label: 'Windows security', slug: 'windows-security' },
+        { label: 'macOS security', slug: 'macos-security' },
         { label: 'WSL security', slug: 'wsl-security' },
         { label: 'Runtime sensor', slug: 'runtime-sensor' },
         { label: 'Custom scan configuration', slug: 'custom-scan-configuration' },

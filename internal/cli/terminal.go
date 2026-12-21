@@ -12,7 +12,6 @@ import (
 	"github.com/jasonachkar/lasa/internal/tui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sys/unix"
 )
 
 func renderReport(c *cobra.Command, snapshot domain.Snapshot, format, output string) ([]byte, error) {
@@ -199,16 +198,4 @@ func terminalHelp(c *cobra.Command, fallback func(*cobra.Command, []string), arg
 		}
 	}
 	_ = show(c, c.CommandPath(), c.Short, sections...)
-}
-
-func terminalWidth(stdout io.Writer) (int, bool) {
-	file, ok := stdout.(*os.File)
-	if !ok {
-		return 0, false
-	}
-	size, err := unix.IoctlGetWinsize(int(file.Fd()), unix.TIOCGWINSZ)
-	if err != nil {
-		return 0, false
-	}
-	return int(size.Col), true
 }

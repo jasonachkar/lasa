@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -168,7 +169,18 @@ func TestDoctorReportsOpenat2AndEnvironment(t *testing.T) {
 	cmd := New(&out, &errOut)
 	cmd.SetArgs([]string{"doctor", "--format", "json"})
 	_ = cmd.ExecuteContext(context.Background())
-	for _, want := range []string{`"name": "openat2"`, `"name": "environment"`} {
+	var wants []string
+	switch runtime.GOOS {
+	case "linux":
+		wants = []string{`"name": "openat2"`, `"name": "environment"`}
+	case "darwin":
+		wants = []string{`"name": "sysctl_visibility"`, `"name": "tcc_boundary"`}
+	case "windows":
+		wants = []string{`"name": "token_visibility"`, `"name": "os_version"`}
+	default:
+		wants = []string{`"name": "platform"`}
+	}
+	for _, want := range wants {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("doctor output is missing %s", want)
 		}

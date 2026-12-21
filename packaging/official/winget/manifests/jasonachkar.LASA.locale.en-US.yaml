@@ -1,0 +1,24 @@
+# WinGet default-locale manifest template. Not submitted by any automation in
+# this repository -- see ../README.md.
+PackageIdentifier: jasonachkar.LASA
+PackageVersion: "<VERSION>"
+PackageLocale: en-US
+Publisher: Jason Achkar Diab
+PublisherUrl: "https://github.com/jasonachkar"
+PublisherSupportUrl: "https://github.com/jasonachkar/lasa/issues"
+PackageName: LASA
+PackageUrl: "https://github.com/jasonachkar/lasa"
+License: MIT
+LicenseUrl: "https://github.com/jasonachkar/lasa/blob/main/LICENSE"
+ShortDescription: Read-only local attack surface analyzer
+Description: >-
+  LASA inspects a host's local attack surface -- accounts, services,
+  persistence mechanisms, network exposure, and OS security posture -- and
+  reports evidence-backed conditional risks. It is strictly read-only and
+  never starts a service or performs a scan on install.
+Tags:
+  - security
+  - security-tools
+  - attack-surface
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

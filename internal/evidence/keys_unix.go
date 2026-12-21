@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package evidence
 
@@ -382,11 +382,11 @@ func requireExistingKeyDir(dir string) (string, error) {
 	if err := unix.Lstat(clean, &st); err != nil {
 		return "", fmt.Errorf("key directory %q unavailable: %w", clean, err)
 	}
-	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+	if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
 		return "", fmt.Errorf("key path %q is not a directory", clean)
 	}
-	if st.Mode&0o077 != 0 {
-		return "", fmt.Errorf("key directory %q must be mode 0700 (got %04o)", clean, st.Mode&0o777)
+	if uint32(st.Mode)&0o077 != 0 {
+		return "", fmt.Errorf("key directory %q must be mode 0700 (got %04o)", clean, uint32(st.Mode)&0o777)
 	}
 	if int(st.Uid) != os.Geteuid() {
 		return "", fmt.Errorf("key directory %q must be owned by the calling user", clean)

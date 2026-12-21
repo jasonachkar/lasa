@@ -150,17 +150,37 @@ func TestQualificationFalsePassRegressions(t *testing.T) {
 		t.Fatalf("obsVal must return empty string for Unknown state, got %q", got)
 	}
 
-	// 8. Cross-platform OS-scoping: Windows snapshot marks all Linux controls NOT_APPLICABLE.
+	// 8. Cross-platform OS-scoping:
+	//    - All 252 Linux controls report AppliesToOS("windows") == false.
+	//    - Evaluating an empty Windows snapshot evaluates all 252 Windows controls
+	//      with 0 false PASS and 0 FAIL (every control UNKNOWN or NOT_APPLICABLE).
+	linuxSpecs := CatalogForOS("linux")
+	if len(linuxSpecs) != 252 {
+		t.Fatalf("expected 252 Linux controls, got %d", len(linuxSpecs))
+	}
+	for _, sp := range linuxSpecs {
+		if ok, _ := sp.AppliesToOS("windows"); ok {
+			t.Fatalf("Linux control %s must report AppliesToOS(\"windows\") == false", sp.ID)
+		}
+	}
 	winSnap := &domain.Snapshot{
 		Host:      domain.Host{ID: "win-1", OS: "windows"},
 		Completed: now,
 	}
-	res, assess, _ := Evaluate(winSnap, Options{Baseline: "general"})
-	if assess.Unknown != 0 || assess.Failed != 0 || assess.NotApplicable != len(Catalog()) {
-		t.Fatalf("Windows snapshot must classify all %d Linux controls as NOT_APPLICABLE (0 unknown/failed), got na=%d unk=%d fail=%d",
-			len(Catalog()), assess.NotApplicable, assess.Unknown, assess.Failed)
+	res, assess, _ := Evaluate(winSnap, Options{Baseline: "windows-workstation"})
+	winSpecs := CatalogForOS("windows")
+	if len(res) != len(winSpecs) || len(winSpecs) != 252 {
+		t.Fatalf("expected %d Windows control results (252), got %d", len(winSpecs), len(res))
 	}
-	_ = res
+	if assess.Passed != 0 || assess.Failed != 0 || assess.Unknown+assess.NotApplicable != len(winSpecs) {
+		t.Fatalf("Windows snapshot with missing evidence must yield 0 PASS, 0 FAIL, and %d UNKNOWN+NOT_APPLICABLE; got pass=%d fail=%d unk=%d na=%d err=%d",
+			len(winSpecs), assess.Passed, assess.Failed, assess.Unknown, assess.NotApplicable, assess.Errors)
+	}
+	for _, r := range res {
+		if r.Status == domain.ControlPass {
+			t.Fatalf("Windows control %s produced FALSE PASS with missing evidence", r.ID)
+		}
+	}
 }
 
 func TestLoadPolicyFileRejectsInvalidAssuranceAndNormalizesKeys(t *testing.T) {

@@ -151,7 +151,7 @@ func WriteCommandError(c *cobra.Command, e error) {
 }
 
 func New(out, errOut io.Writer) *cobra.Command {
-	root := &cobra.Command{Use: "lasa", Short: "Inspect the attack surface of a Linux system", Example: "  lasa doctor\n  lasa scan\n  lasa scan --format json --output scan.json", SilenceErrors: true, SilenceUsage: true, Version: domain.Version}
+	root := &cobra.Command{Use: "lasa", Short: "Inspect a host's local attack surface", Example: "  lasa doctor\n  lasa scan\n  lasa scan --format json --output scan.json", SilenceErrors: true, SilenceUsage: true, Version: domain.Version}
 	root.SetOut(out)
 	root.SetErr(errOut)
 	defaultHelp := root.HelpFunc()
@@ -293,7 +293,7 @@ func prepare(c *config.Config, path string) (application.Engine, error) {
 	if e != nil {
 		return application.Engine{}, e
 	}
-	engine, e := application.Linux(*c, pack)
+	engine, e := application.DefaultEngine(*c, pack)
 	if e != nil {
 		var diagnostic domain.Diagnostic
 		if errors.As(e, &diagnostic) {

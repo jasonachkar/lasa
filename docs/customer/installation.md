@@ -6,7 +6,7 @@
 
 Use little-endian Linux on **AMD64** (`x86_64`) or **ARM64** (`aarch64`) with procfs mounted and `openat2` available (Linux 5.6+, or enterprise kernels such as Enterprise Linux 9/10 that support `openat2`). Seccomp and container policies can block `openat2` on newer kernels. LASA scans locally without a database, account, or telemetry service.
 
-Native macOS and Windows scanning are not supported. On Windows, install LASA inside a supported WSL2 Linux distribution where `openat2` and procfs are available. See [compatibility and limits](compatibility.md) for the full distribution matrix.
+Native macOS (Apple Silicon) and native Windows (AMD64) scanning also exist, both newer and narrower than the Linux engine above. On Windows, you can alternatively install LASA inside a supported WSL2 Linux distribution where `openat2` and procfs are available. See [compatibility and limits](compatibility.md) for the full distribution matrix and exactly what the macOS/Windows engines cover today.
 
 To build from source, use Go 1.27.4. Release binaries disable CGO and include the optional eBPF CO-RE object.
 

@@ -1,3 +1,5 @@
+//go:build linux
+
 // Package packages implements read-only native package inventory and repository
 // trust assessment across APT/dpkg, RPM/DNF/Zypper, Pacman, and Alpine APK.
 package packages
@@ -120,7 +122,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// 4. Try RPM (Fedora, RHEL, Rocky, Alma, CentOS, Amazon Linux, openSUSE)
-	// Uses pure-Go read-only rpmdb.sqlite parser (zero subprocess execve!).
+	// Uses pure-Go read-only rpmdb.sqlite and RPM NDB (Packages.db) parsers (zero subprocess execve!).
 	if manager == "unknown" {
 		b.Coverage.Attempted++
 		rpmChecked := false
@@ -132,9 +134,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				pkgs = parseRPMQuery(string(out), manager, distro, release)
 			}
 		} else {
-			dbData, dbPath, dbErr := rpmdb.ReadSQLiteDB(c.RootPath, pkgRoot)
+			dbData, dbFmt, dbPath, dbErr := rpmdb.ReadRPMDB(c.RootPath, pkgRoot)
 			if dbPath != "" {
-				if blobs, perr := rpmdb.ExtractSQLiteHeaderBlobs(ctx, dbData); perr == nil {
+				if blobs, perr := rpmdb.ExtractHeaderBlobs(ctx, dbFmt, dbData); perr == nil {
 					rpmChecked = true
 					b.Coverage.Successful++
 					manager = detectRPMManager(c.Root, distro)
