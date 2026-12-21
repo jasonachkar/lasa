@@ -117,3 +117,62 @@ func TestTerminalASCIIAndPlainModes(t *testing.T) {
 		t.Fatalf("Plain mode must emit no ANSI escapes or Unicode box borders:\n%s", plainOut)
 	}
 }
+
+func TestLongCrossPlatformCollectorTableAllWidthsAndLightTheme(t *testing.T) {
+	s := terminalFixture()
+	s.Host.OS = "darwin"
+	s.Coverage = []domain.Coverage{
+		{Collector: "darwin-accounts-storage-privacy", Complete: false, Attempted: 43, Successful: 4, Inconclusive: 39, Scope: "macOS local accounts, sudo policy, FileVault/APFS storage, Time Machine, and MDM privacy preferences"},
+		{Collector: "darwin-certs-logs-mdm-software", Complete: false, Attempted: 86, Successful: 29, Inconclusive: 45, Unsupported: 12, Scope: "macOS certificates, audit/logging, MDM profiles, package inventory, browser policies, dev workloads, processes, and integrity"},
+		{Collector: "win-workstation-policy-storage", Complete: true, Attempted: 36, Successful: 36, Scope: "Windows desktop/browser/Office policies, filesystem hardening, storage, TLS, GPO/MDM, and runtimes"},
+		{Collector: "darwin-vulnerability", Complete: true, Attempted: 0, Successful: 0, Scope: "macOS product/build version correlation against an offline Apple security-release advisory database"},
+	}
+
+	for _, width := range []int{32, 44, 60, 72, 80, 90, 100, 110, 120, 140, 160, 180, 220} {
+		plain := string(RenderTerminal(s, TerminalOptions{Width: width, Compact: true}))
+		dark := string(RenderTerminal(s, TerminalOptions{Width: width, Compact: true, Color: true, TrueColor: true}))
+		light := string(RenderTerminal(s, TerminalOptions{Width: width, Compact: true, Color: true, TrueColor: true, LightBackground: true}))
+
+		if stripSGR(dark) != plain {
+			t.Fatalf("width %d: dark color altered visible layout", width)
+		}
+		if stripSGR(light) != plain {
+			t.Fatalf("width %d: light color altered visible layout", width)
+		}
+		if strings.Contains(light, "38;2;241;245;249") || strings.Contains(dark, "38;2;241;245;249") {
+			t.Fatalf("width %d: output must not force near-white #F1F5F9 body text", width)
+		}
+		if !strings.Contains(light, "38;2;3;105;161") {
+			t.Fatalf("width %d: expected high-contrast light-mode brand ink (#0369A1)", width)
+		}
+
+		inCovTable := false
+		covTableWidth := -1
+		for _, line := range strings.Split(plain, "\n") {
+			w := visible(line)
+			if w > width {
+				t.Errorf("width %d: line exceeds terminal width (%d > %d): %q", width, w, width, line)
+			}
+			if strings.Contains(line, "COLLECTOR COVERAGE") {
+				inCovTable = true
+				covTableWidth = -1
+				continue
+			}
+			if inCovTable {
+				if strings.HasPrefix(line, "┌") || strings.HasPrefix(line, "│") || strings.HasPrefix(line, "├") || strings.HasPrefix(line, "└") {
+					if covTableWidth < 0 {
+						covTableWidth = w
+					} else if w != covTableWidth {
+						t.Errorf("width %d: misaligned collector coverage border (%d != %d): %q", width, w, covTableWidth, line)
+					}
+					if strings.HasPrefix(line, "└") {
+						inCovTable = false
+					}
+				}
+			}
+		}
+		if covTableWidth <= 0 {
+			t.Errorf("width %d: collector coverage table was not rendered", width)
+		}
+	}
+}

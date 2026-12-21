@@ -102,10 +102,21 @@ func (c Config) Validate() error {
 	default:
 		return fmt.Errorf("--profile %q is not supported; use standard, deep, container or sensor", c.Profile)
 	}
-	switch c.Baseline {
-	case "", "auto", "general", "workstation", "server", "hardened", "container", "wsl":
+	switch strings.ToLower(strings.TrimSpace(c.Baseline)) {
+	case "", "auto",
+		// Linux baselines
+		"general", "workstation", "server", "hardened", "container", "wsl",
+		// Windows baselines
+		"windows-workstation", "windows-developer", "windows-enterprise",
+		"windows-server", "windows-server-core", "windows-domain-controller",
+		"windows-high-security", "windows-cloud-server", "windows-vm",
+		"windows-container-host",
+		// macOS baselines
+		"macos-personal", "macos-developer", "macos-enterprise",
+		"macos-high-security", "macos-build-agent", "macos-vm",
+		"macos-intel", "macos-apple-silicon":
 	default:
-		return fmt.Errorf("--baseline %q is not supported; use auto, general, workstation, server, hardened, container or wsl", c.Baseline)
+		return fmt.Errorf("--baseline %q is not supported; use auto, Linux (general, workstation, server, hardened, container, wsl), Windows (windows-workstation, windows-server, windows-enterprise, windows-high-security, windows-domain-controller, ...), or macOS (macos-personal, macos-developer, macos-enterprise, macos-high-security, ...)", c.Baseline)
 	}
 	if c.MaxDepth < 0 || c.MaxDepth > 6 {
 		return fmt.Errorf("filesystem traversal depth must be between 0 and 6, got %d", c.MaxDepth)

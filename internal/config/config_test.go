@@ -41,3 +41,29 @@ func TestProfileDefaultsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformBaselinesValidation(t *testing.T) {
+	valid := []string{
+		"", "auto",
+		"general", "workstation", "server", "hardened", "container", "wsl",
+		"windows-workstation", "windows-developer", "windows-enterprise",
+		"windows-server", "windows-server-core", "windows-domain-controller",
+		"windows-high-security", "windows-cloud-server", "windows-vm",
+		"windows-container-host",
+		"macos-personal", "macos-developer", "macos-enterprise",
+		"macos-high-security", "macos-build-agent", "macos-vm",
+		"macos-intel", "macos-apple-silicon",
+	}
+	for _, b := range valid {
+		cfg := ForProfile("standard")
+		cfg.Baseline = b
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("expected baseline %q to be valid, got error: %v", b, err)
+		}
+	}
+	bad := ForProfile("standard")
+	bad.Baseline = "plan9-unknown"
+	if err := bad.Validate(); err == nil {
+		t.Fatal("expected unknown baseline to fail validation")
+	}
+}
