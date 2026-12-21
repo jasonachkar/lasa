@@ -99,13 +99,7 @@ func obsUnknown(subject, key, source, collectorID, reason string, err error, at 
 }
 
 // obsNA emits an explicit NotApplicable observation when a Windows role or
-// feature prerequisite is observed as absent on this host. Not yet called:
-// no current catalog_windows_{1,2}.go control has needed a windows-specific
-// NotApplicable path distinct from the shared obsUnknown/obsBool path. Kept
-// for the collector that eventually needs one, matching darwin/common.go's
-// obsNA (which IS used, extensively) rather than re-adding it later.
-//
-//lint:ignore U1000 prepared helper, not yet called -- see comment above
+// feature prerequisite is observed as absent on this host.
 func obsNA(subject, key, value, source, collectorID string, at time.Time) domain.Observation {
 	o := domain.Fact(subject, key, value, source, collectorID, domain.NotApplicable, at)
 	o.OSScope = "windows"
@@ -411,9 +405,6 @@ func isLocalSystemAccount(account string) bool {
 		strings.EqualFold(a, winacl.LocalSystemSID)
 }
 
-// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
-//
-//lint:ignore U1000 prepared helper, not yet called
 func isStandardWindowsBinaryDir(binPath string) bool {
 	if binPath == "" {
 		return false
@@ -430,9 +421,6 @@ func isStandardWindowsBinaryDir(binPath string) bool {
 	return false
 }
 
-// Not yet called -- a prepared helper for Windows collector work not yet written (see the per-resource writability gap noted on evalPathNonAdminModify above).
-//
-//lint:ignore U1000 prepared helper, not yet called
 func isLoopbackAddr(addr string) bool {
 	a := strings.TrimSpace(addr)
 	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")

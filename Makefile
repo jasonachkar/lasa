@@ -71,6 +71,7 @@ fuzz:
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseMSRCAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseAppleAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz -run '^$$' -fuzz '^FuzzParsePOSIXACLXattr$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseSDDL$$' -fuzztime=$(FUZZTIME) -parallel=2
@@ -83,6 +84,9 @@ fuzz:
 	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParsePlist$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzInspectMachO$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParseCodeSignatureSuperBlob$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzLaunchdPlistSemantics$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzDarwinTextAndReceiptParsers$$' -fuzztime=$(FUZZTIME) -parallel=2
+	$(GO) test ./internal/monitor/fim -run '^$$' -fuzz '^FuzzFIMCheckpointDecode$$' -fuzztime=$(FUZZTIME) -parallel=2
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices

@@ -111,11 +111,20 @@ func (c WritableResourceCollector) Collect(ctx context.Context) domain.Batch {
 func (c WritableResourceCollector) collectRegistryKeys(b *domain.Batch, hostID string, at time.Time) {
 	const cid = "win-writable-resources"
 
+	const maxPerResourceObs = 64
+
 	evalKeys := func(keys [][2]string) evidenceCounter {
 		var ec evidenceCounter
+		emitted := 0
 		for _, k := range keys {
 			writable, ok, _ := evalKeyNonAdminModify(c.Provider, k[0], k[1])
 			ec.record(ok, writable)
+			if ok && writable && emitted < maxPerResourceObs {
+				fullKey := regSource(k[0], k[1], "")
+				subj := "win-reg:" + strings.ToLower(fullKey)
+				recordObs(b, obsObserved(subj, "win.resource.writable_regkey", fullKey, fullKey, cid, at))
+				emitted++
+			}
 		}
 		return ec
 	}
@@ -156,26 +165,51 @@ func (c WritableResourceCollector) collectServices(b *domain.Batch, hostID strin
 		svcs = svcs[:MaxServicesInspect]
 	}
 
+	const maxPerResourceObs = 64
 	var binCnt, dirCnt, daclCnt, unquotedCnt evidenceCounter
+	svcResourceEmitted := 0
 	for _, svc := range svcs {
+		svcHit := false
+		svcLabel := svc.Name
 		binPath := winplat.ExtractServiceBinaryPath(svc.BinaryPath)
 		if binPath != "" {
 			direct, ancestor, ok := evalPathNonAdminModify(c.Provider, binPath, false)
 			binCnt.record(ok, direct || ancestor)
+			if ok && (direct || ancestor) {
+				svcHit = true
+				svcLabel = svc.Name + " (" + binPath + ")"
+			}
 
 			if parents := winParentDirs(binPath); len(parents) > 0 {
 				dirDirect, _, dirOK := evalPathNonAdminModify(c.Provider, parents[0], true)
 				dirCnt.record(dirOK, dirDirect)
+				if dirOK && dirDirect {
+					svcHit = true
+					svcLabel = svc.Name + " (" + parents[0] + ")"
+				}
 			}
 
-			unquotedCnt.record(true, winplat.IsUnquotedServicePath(svc.BinaryPath))
+			unq := winplat.IsUnquotedServicePath(svc.BinaryPath)
+			unquotedCnt.record(true, unq)
+			if unq {
+				svcHit = true
+				svcLabel = svc.Name + " (" + binPath + ")"
+			}
 		}
 
 		if svc.SDError == "" && len(svc.RawSD) > 0 {
 			if sd, perr := winacl.ParseBinarySD(svc.RawSD); perr == nil {
 				dec := winacl.NonAdminCanModifyService(sd)
 				daclCnt.record(dec.Outcome != winacl.Unknown, dec.Outcome == winacl.Allow)
+				if dec.Outcome == winacl.Allow {
+					svcHit = true
+				}
 			}
+		}
+		if svcHit && svc.Name != "" && svcResourceEmitted < maxPerResourceObs {
+			subj := "win-service:" + strings.ToLower(strings.TrimSpace(svc.Name))
+			recordObs(b, obsObserved(subj, "win.resource.writable_service", svcLabel, src+`\`+svc.Name, cid, at))
+			svcResourceEmitted++
 		}
 	}
 
@@ -206,6 +240,7 @@ func (c WritableResourceCollector) collectPathAndSystemDirs(b *domain.Batch, hos
 		if len(entries) > MaxPathDirs {
 			entries = entries[:MaxPathDirs]
 		}
+		dirResourceEmitted := 0
 		for _, entry := range entries {
 			dir := expandWindowsEnv(entry, systemRoot)
 			if dir == "" || seen[strings.ToLower(dir)] {
@@ -214,6 +249,11 @@ func (c WritableResourceCollector) collectPathAndSystemDirs(b *domain.Batch, hos
 			seen[strings.ToLower(dir)] = true
 			direct, ancestor, ok := evalPathNonAdminModify(c.Provider, dir, true)
 			pathCnt.record(ok, direct || ancestor)
+			if ok && (direct || ancestor) && dirResourceEmitted < 64 {
+				subj := "win-dir:" + strings.ToLower(dir)
+				recordObs(b, obsObserved(subj, "win.resource.writable_exec_dir", dir, pathSrc, cid, at))
+				dirResourceEmitted++
+			}
 		}
 		emitWinCount(b, hostID, "win.fs.writable_path_dirs_count", pathSrc, cid, at, pathCnt, "no machine PATH directories were evaluable", nil)
 	}
@@ -228,6 +268,10 @@ func (c WritableResourceCollector) collectPathAndSystemDirs(b *domain.Batch, hos
 	} {
 		direct, ancestor, ok := evalPathNonAdminModify(c.Provider, dir, true)
 		sysCnt.record(ok, direct || ancestor)
+		if ok && (direct || ancestor) {
+			subj := "win-dir:" + strings.ToLower(dir)
+			recordObs(b, obsObserved(subj, "win.resource.writable_exec_dir", dir, sysSrc, cid, at))
+		}
 	}
 	emitWinCount(b, hostID, "win.fs.writable_system_program_dirs_count", sysSrc, cid, at, sysCnt, "no core system directories were evaluable", nil)
 }
@@ -286,29 +330,41 @@ func (c WritableResourceCollector) collectScheduledTasks(b *domain.Batch, hostID
 
 	var xmlCnt, binCnt evidenceCounter
 	anyTaskContentRead := false
+	taskResourceEmitted := 0
 	for _, f := range files {
+		taskHit := false
+		taskLabel := f.Path
 		direct, ancestor, ok := evalPathNonAdminModify(c.Provider, f.Path, false)
 		xmlCnt.record(ok, direct || ancestor)
+		if ok && (direct || ancestor) {
+			taskHit = true
+		}
 
 		raw, rerr := c.Provider.ReadFileBounded(f.Path, MaxConfigFileBytes)
-		if rerr != nil || len(raw) == 0 {
-			continue
-		}
-		var t taskAction
-		if xml.Unmarshal(raw, &t) != nil {
-			continue
-		}
-		anyTaskContentRead = true
-		if !taskRunsPrivileged(t) {
-			continue
-		}
-		for _, exec := range t.Actions.Exec {
-			cmd := winplat.ExtractServiceBinaryPath(exec.Command)
-			if cmd == "" {
-				continue
+		if rerr == nil && len(raw) > 0 {
+			var t taskAction
+			if xml.Unmarshal(raw, &t) == nil {
+				anyTaskContentRead = true
+				if taskRunsPrivileged(t) {
+					for _, exec := range t.Actions.Exec {
+						cmd := winplat.ExtractServiceBinaryPath(exec.Command)
+						if cmd == "" {
+							continue
+						}
+						bDirect, bAncestor, bOK := evalPathNonAdminModify(c.Provider, cmd, false)
+						binCnt.record(bOK, bDirect || bAncestor)
+						if bOK && (bDirect || bAncestor) {
+							taskHit = true
+							taskLabel = f.Path + " -> " + cmd
+						}
+					}
+				}
 			}
-			bDirect, bAncestor, bOK := evalPathNonAdminModify(c.Provider, cmd, false)
-			binCnt.record(bOK, bDirect || bAncestor)
+		}
+		if taskHit && taskResourceEmitted < 64 {
+			subj := "win-task:" + strings.ToLower(winplat.CleanWinPath(f.Path))
+			recordObs(b, obsObserved(subj, "win.resource.writable_task", taskLabel, f.Path, cid, at))
+			taskResourceEmitted++
 		}
 	}
 

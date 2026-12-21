@@ -22,17 +22,19 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 
 // platformEngine builds the native, read-only, zero-subprocess Windows engine.
 //
-// Seven collectors are wired across two stages:
+// Ten collectors are wired across two stages covering all 20 Windows security
+// domains (272 catalog observation keys):
 //   - Stage 1: PlatformBootCollector, AuthAccountsCollector,
-//     DefenderExecAuditCollector, NetworkRemoteTLSCollector
+//     DefenderExecAuditCollector, NetworkRemoteTLSCollector,
+//     PersistenceIntegritySSHCollector
 //   - Stage 2: WritableResourceCollector, HardeningStorageServicesCollector,
+//     WorkstationPolicyStorageCollector, WorkloadsVirtAccountsCollector,
 //     VulnerabilityCollector
 //
-// Missing or access-denied registry/SCM/IPHelper evidence always emits
-// domain.Unknown rather than a fabricated passing result. Remaining uncollected
-// domains (for example Active Directory DC/ADCS, IIS/SQL workload adapters, and
-// NetUserModals/LSA user-rights enumeration) continue to evaluate honestly as
-// Unknown until dedicated collectors are added; see
+// Missing or access-denied registry/SCM/IPHelper evidence — and checks whose
+// authoritative native Win32 APIs (WinVerifyTrust, EvtQuery, NetLocalGroupGetMembers,
+// BitLocker FVE, IWbemServices) are not yet bound — always emit domain.Unknown
+// rather than a fabricated passing result. See
 // docs/maintainer/windows-completion-ledger.md.
 //
 // VulnerabilityCollector uses vuln.WindowsDefaultDBPath() rather than
@@ -64,12 +66,15 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 				wincol.AuthAccountsCollector{Provider: provider, HostID: hostID},
 				wincol.DefenderExecAuditCollector{Provider: provider, HostID: hostID},
 				wincol.NetworkRemoteTLSCollector{Provider: provider, HostID: hostID},
+				wincol.PersistenceIntegritySSHCollector{Provider: provider, HostID: hostID},
 			}
 		},
 		func(*domain.Snapshot) []collector.Collector {
 			return []collector.Collector{
 				wincol.WritableResourceCollector{Provider: provider, HostID: hostID},
 				wincol.HardeningStorageServicesCollector{Provider: provider, HostID: hostID},
+				wincol.WorkstationPolicyStorageCollector{Provider: provider, HostID: hostID},
+				wincol.WorkloadsVirtAccountsCollector{Provider: provider, HostID: hostID},
 				wincol.VulnerabilityCollector{Provider: provider, HostID: hostID},
 			}
 		},

@@ -15,6 +15,8 @@ const (
 	EdgeCanModifyServiceSurface   = "canModifyServiceSurface"
 	EdgeCanModifyExecutionPath    = "canModifyExecutionPath"
 	EdgeCanModifyScheduledTask    = "canModifyScheduledTask"
+	EdgeCanModifyRegistrySurface  = "canModifyRegistrySurface"
+	EdgeTargetsPrivilegeBoundary  = "targetsPrivilegeBoundary"
 	EdgeWeakenedPlatformIntegrity = "weakenedPlatformIntegrity"
 )
 
@@ -27,19 +29,11 @@ const (
 // BuildWindows constructs the base trust graph (via the shared buildLinuxGraph
 // foundation, not Build/BuildContext, which dispatches to BuildWindows for a
 // windows snapshot and would recurse) and enriches it with Windows-native
-// trust relationships, re-exporting s.Graph deterministically. Reachable from
-// a real scan via BuildContext's OS-aware dispatch in graph.go.
-//
-// Narrower than BuildDarwin by design, not oversight: internal/collector/windows
-// and internal/assessment/catalog_windows_{1,2}.go currently emit host-scoped
-// aggregate counts (win.svc.writable_binaries_count, win.fs.writable_path_dirs_count,
-// ...), not per-resource observations keyed by an individual service, path, or
-// task identity the way internal/collector/darwin emits per-launchd-job and
-// per-app-bundle facts. So these edges connect the host node to a boundary
-// node when the aggregate is nonzero, rather than naming the specific writable
-// service or task the way BuildDarwinExtensions names a specific LaunchAgent.
-// Recorded as an open gap in docs/maintainer/windows-completion-ledger.md:
-// per-resource Windows graph edges need per-resource observation keys first.
+// trust relationships — both host-scoped aggregate boundary edges and concrete
+// per-resource nodes/edges for specific writable services, execution
+// directories, scheduled tasks, and sensitive registry keys — re-exporting
+// s.Graph deterministically. Reachable from a real scan via BuildContext's
+// OS-aware dispatch in graph.go.
 func BuildWindows(s *domain.Snapshot) (*Index, error) {
 	g, err := buildLinuxGraph(context.Background(), s)
 	if err != nil {
@@ -144,6 +138,33 @@ func BuildWindowsExtensions(g *Index, s *domain.Snapshot) error {
 	}
 	for _, key := range []string{"win.boot.secure_boot_enabled", "win.boot.vbs_running", "win.boot.hvci_running", "win.boot.credential_guard_running"} {
 		addBooleanOffEdge(key)
+	}
+
+	// Concrete per-resource trust-graph nodes & edges emitted by
+	// WritableResourceCollector (specific writable services, execution PATH/system
+	// directories, scheduled tasks, and sensitive registry keys).
+	resourceSpec := map[string]struct {
+		kind     string
+		edgeType string
+	}{
+		"win.resource.writable_service":  {kind: "service", edgeType: EdgeCanModifyServiceSurface},
+		"win.resource.writable_exec_dir": {kind: "directory", edgeType: EdgeCanModifyExecutionPath},
+		"win.resource.writable_task":     {kind: "scheduled_task", edgeType: EdgeCanModifyScheduledTask},
+		"win.resource.writable_regkey":   {kind: "registry_key", edgeType: EdgeCanModifyRegistrySurface},
+	}
+	for _, o := range s.Observations {
+		spec, known := resourceSpec[o.Key]
+		if !known || o.State != domain.Observed || o.ID == "" || o.Subject == "" || o.Subject == s.Host.ID {
+			continue
+		}
+		label := o.Value
+		if label == "" {
+			label = o.Subject
+		}
+		g.AddNode(domain.Node{ID: o.Subject, StableID: o.Subject, Kind: spec.kind, Label: label})
+		g.AddNode(domain.Node{ID: windowsPrivilegeBoundaryID, StableID: windowsPrivilegeBoundaryID, Kind: "boundary", Label: "privileged execution boundary"})
+		_ = g.AddEdge(domain.Edge{From: s.Host.ID, To: o.Subject, Type: spec.edgeType, Evidence: []string{o.ID}}, obsIDs)
+		_ = g.AddEdge(domain.Edge{From: o.Subject, To: windowsPrivilegeBoundaryID, Type: EdgeTargetsPrivilegeBoundary, Evidence: []string{o.ID}}, obsIDs)
 	}
 
 	return nil

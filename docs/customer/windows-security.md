@@ -19,6 +19,9 @@ See [Install LASA](installation.md) for checksum verification, archive installat
 ## Run a Windows scan
 
 ```powershell
+# Optional: sync Microsoft MSRC CVRF v3.0 advisories for offline CVE matching
+lasa db update --platform windows
+
 # Check host readiness and visibility
 lasa doctor
 
@@ -33,7 +36,7 @@ Run from an elevated Administrator terminal when you want full read visibility i
 
 ## What LASA collects and evaluates on Windows
 
-LASA includes 252 `LASA-WIN-*` controls across 20 security domains and seven read-only native collectors wired into every Windows scan:
+LASA includes 252 `LASA-WIN-*` controls across all 20 security domains and ten read-only native collectors wired into every Windows scan (covering all 272 canonical catalog observation keys):
 
 | Collector | Domains covered | Native read-only sources |
 | --- | --- | --- |
@@ -41,14 +44,19 @@ LASA includes 252 `LASA-WIN-*` controls across 20 security domains and seven rea
 | `win-auth-accounts` | UAC, LAPS, blank-password limits, NTLM/LM compatibility, WDigest, LSA RunAsPPL, Kerberos AES, LDAP signing/channel binding, CredSSP, anonymous access | HKLM `Control\Lsa`, `Policies\System`, `WDigest`, `LDAP`, `CredSSP` |
 | `win-defender-exec-audit` | WinDefend service, Real-Time/Behavior/Cloud/Tamper/IOAV/PUA/Network Protection, CFA, 7 ASR rules, broad exclusions, signature freshness, SmartScreen, DLL search, WDAC/KMCI, AppLocker, audit & PowerShell logging, Event Log sizes | HKLM Defender/CI/SrpV2/PowerShell policy keys, SCM, Event Log channels |
 | `win-network-remote-tls` | Windows Firewall profiles & defaults, LLMNR, exposed non-loopback SMB/RDP/WinRM/DB sockets, SMBv1/signing/encryption/null sessions, Schannel SSL/TLS/ciphers/MD5/DH, RDP & WinRM hardening | HKLM FirewallPolicy/LanmanServer/SCHANNEL/Terminal Services/WinRM, IP Helper |
-| `win-writable-resources` | Unquoted service paths, writable service binaries & parent dirs, weak service DACLs, writable `PATH` & system directories, weak Services/LSA/autorun registry ACLs, SYSTEM scheduled tasks & task XML ACLs | SCM, NTFS/Registry binary security descriptors, Task Scheduler XML |
+| `win-persistence-integrity-ssh` | Run/RunOnce autoruns, Winlogon Notify/GPExtensions, LSA packages, HKCU COM overrides, Print Monitors & Netsh helpers, `hosts` file, WinINET proxy settings, `AppCertDlls`/`KnownDLLs`, WinRM HTTP & OpenSSH Server (`sshd_config` + key ACLs) | HKLM/HKCU persistence & proxy keys, SCM, bounded file reads, NTFS SDs |
+| `win-writable-resources` | Unquoted service paths, writable service binaries & parent dirs, weak service DACLs, writable `PATH` & system directories, weak Services/LSA/autorun registry ACLs, SYSTEM scheduled tasks & task XML ACLs, plus concrete per-resource trust-graph nodes/edges | SCM, NTFS/Registry binary security descriptors, Task Scheduler XML |
 | `win-hardening-storage-services` | Print Spooler, RemoteRegistry, legacy & discovery services, `AppInit_DLLs`, Winlogon `Shell`/`Userinit`, IFEO & `SilentProcessExit`, pagefile/8dot3/MOTW, AutoRun/AutoPlay, `AlwaysInstallElevated`, WSH, pending reboot, privacy/telemetry, WSL v1/v2 inventory | SCM, HKLM hardening & policy keys, `HKCU\...\Lxss` |
+| `win-workstation-policy-storage` | Edge/Chrome/Firefox & Microsoft Office/Outlook policies, NTFS symlink evaluation, `C:\` & temp drop-zone ACLs, Exploit Protection & Driver Signature Enforcement, BitLocker recovery policy, removable storage, Kernel DMA, hibernation/EFS, LocalMachine Root CA & `MachineKeys` ACLs, domain GPO/MDM/Wi-Fi Sense, OS servicing & EOL .NET/Python/Java/OpenSSL, Store/Winget & HTA policies | HKLM/HKCU policy keys, CryptoAPI certificate blobs, NTFS SDs, Uninstall inventory |
+| `win-workloads-virt-accounts` | Broad inbound firewall allow rules, SMB share ACLs, LocalSystem non-standard paths & failure recovery commands, GPO `audit.csv` subcategories, GPO `GptTmpl.inf` account/lockout/user-rights policies, Active Directory DC & ADCS ESC indicators, IIS, SQL Server, DNS, DHCP, Docker, Hyper-V, Windows Sandbox, WSL policy, and Container Host isolation | HKLM firewall/share/workload keys, SCM, IP Helper, bounded GPO/config reads |
 | `win-vulnerability` | OS build/UBR & installed KB matching against offline MSRC CSAF v2 or MSRC CVRF v3.0 JSON databases (`LASA-WIN-PKG-002`, `LASA-WIN-PKG-003`) | OS build/UBR, hotfix registry inventory, local Windows advisory DB |
+
+LASA's Windows trust graph models both host-level privilege/integrity boundaries and concrete per-resource nodes and edges naming each vulnerable service, execution directory, scheduled task, and sensitive registry key backed by observed evidence.
 
 ## Explicit scope and current limits
 
 - **No false assurance**: Missing, unreadable, or access-denied evidence always produces `UNKNOWN`, never `PASS`.
-- **Uncollected catalog domains**: Controls requiring domain-controller/ADCS inspection, IIS/SQL workload adapters, or NetUserModals/LSA user-rights enumeration evaluate as `UNKNOWN` until dedicated collectors are added.
-- **Offline vulnerability database**: LASA parses both MSRC CSAF v2 and MSRC CVRF v3.0 JSON locally, but does not bundle pre-populated MSRC advisories in the binary. An empty or stale database reports `UNKNOWN`.
+- **Unbound Win32 APIs stay `UNKNOWN`**: Checks whose authoritative runtime verification requires native Win32 API bindings not yet exposed (`WinVerifyTrust` Authenticode/catalog checks, `EvtQuery` Event ID 1102/104 history, `NetLocalGroupGetMembers`/`LookupAccountSid` local Administrators & orphaned SID resolution, live BitLocker FVE volume status, and `IWbemServices` CIM WMI permanent event subscriptions) explicitly report `UNKNOWN` rather than fabricating zero counts.
+- **Offline vulnerability database**: Run `lasa db update --platform windows` to populate the local MSRC CVRF v3.0 database with SHA-256 integrity verification. Ordinary `lasa scan` invocations remain strictly offline; a missing or stale database reports `UNKNOWN`.
 - **Read-only scanning**: Ordinary Windows scans never modify registry keys, services, firewall rules, or ACLs, and never read `SAM`, `SECURITY`, or `LSA\Secrets` hives.
 - **No `--offline-root` on Windows**: Offline root-directory scanning currently applies to Linux hosts only.

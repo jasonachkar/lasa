@@ -2,11 +2,14 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
-Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions in this round (pending CI confirmation on push):
-- Fixed all macOS-side `gosec` G115 integer-overflow findings (`internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with overflow-safe conversions and zero `#nosec` suppressions.
-- Wired four macOS fuzz targets into `Makefile` (`FuzzParseDarwinACL`, `FuzzParsePlist`, `FuzzInspectMachO`, plus new `FuzzParseCodeSignatureSuperBlob`) and ran them locally on `darwin/arm64` (1.3M+ combined executions, 0 crashes).
-- Added real macOS performance benchmarks (`internal/authz/darwin/bench_test.go`, `internal/platform/darwin/bench_test.go`, `internal/vuln/apple_bench_test.go`) and measured them on Apple M5 (`darwin/arm64`): `ParseDarwinACLText` 608.8 ns/op, `EvaluateDarwinACL` 101.6 ns/op, `ParsePlistXML` 5.2 µs/op, `ParsePlistBinary` 15.0 ns/op, `InspectMachOMalformedReject` 156.9 ns/op, `MatchMacOSLargeDB` (2,000 advisories) 1.74 ms/op.
-- Added customer documentation (`docs/customer/macos-security.md`, wired into `docs-site/astro.config.mjs`).
+Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions across Rounds 1 & 2:
+- Fixed all macOS-side `gosec` G115 integer-overflow findings (`internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with overflow-safe conversions and zero `#nosec` suppressions; confirmed **15/15 CI checks green** on `396cc93`.
+- Wired **`lasa db update --platform macos`** and **`lasa db status --platform macos`** (`internal/vuln/fetch_crossplatform.go`, `internal/cli/db.go`) supporting Apple's public **GDMF v2 PMV** feed (`https://gdmf.apple.com/v2/pmv`) and structured Apple advisory JSON feeds with atomic `.sha256` sidecars and rollback protection, plus `FuzzParseAppleAdvisories` (125,828 local execs, 0 crashes).
+- Wired **eight** macOS/cross-platform fuzz targets into `Makefile` (`FuzzParseDarwinACL`, `FuzzParsePlist`, `FuzzInspectMachO`, `FuzzParseCodeSignatureSuperBlob`, `FuzzLaunchdPlistSemantics`, `FuzzDarwinTextAndReceiptParsers`, `FuzzFIMCheckpointDecode`, `FuzzParseAppleAdvisories`) and ran all locally on `darwin/arm64` (1.6M+ combined executions, 0 crashes).
+- Audited `LASA-MACOS-GK-001..012` (Gatekeeper, XProtect bundle/remediator/behavioral/MRT, `LC_CODE_SIGNATURE` unsigned/ad-hoc detection, honest `UNKNOWN` for offline Stapler notarization and `CodeResources` seals) and confirmed all **264 / 264** macOS catalog observation keys are emitted by the 6 wired collectors.
+- Verified and expanded the native XNU authorization oracle (`internal/authz/darwin/oracle_darwin_test.go`: live POSIX modes vs `unix.Access`/`O_WRONLY`, live `UF_IMMUTABLE`/`UF_APPEND` via `unix.Chflags`, live sticky dirs & APFS `Statfs("/")`, plus new `TestOracleLiveDirectoryPermissions` comparing `0500`/`0700` dirs against XNU).
+- Added real macOS performance benchmarks (`internal/authz/darwin/bench_test.go`, `internal/platform/darwin/bench_test.go`, `internal/vuln/apple_bench_test.go`) measured on Apple M5 (`darwin/arm64`).
+- Updated customer documentation (`docs/customer/macos-security.md`, `vulnerability-scanning.md`, `cli-reference.md`, wired into `docs-site/astro.config.mjs`).
 
 Earlier status as of commit `55304e0`: `macos-verify` has now passed cleanly on GitHub's
 hosted `macos-latest` runner across twenty independent runs this session
@@ -68,7 +71,7 @@ access-check oracle.
 | Collectors | `78816a7` | `internal/collector/darwin`: platform/boot, accounts/storage/privacy (FileVault state, TCC-*visible* grants only, local accounts), certs/logs/MDM/software inventory, network/sharing/SSH, persistence (launchd/LaunchAgents)/filesystem/applications |
 | Control catalog | `f965538` | `internal/assessment/catalog_darwin_1.go` + `catalog_darwin_2.go`: **252** `LASA-MACOS-*` controls across ACCT, APP, BOOT, BRW, CERT, FS, FW, GK, INT, LNCH, LOG, MDM, PKG, PRIV, SBX, SHR, SSH, STOR, STRT, WKL |
 | Trust graph | `b807edd` | `internal/graph/darwin.go`: processes, files, launchd services, applications and privilege boundaries as typed nodes/edges in the shared `graph.Index` |
-| FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_darwin.go`: bounded FSEvents monitor — event IDs, checkpoints, recursive roots, coalesced/dropped-event handling, baseline reconciliation, cancellation |
+| FIM monitoring | `a7ab08b` | `internal/monitor/fim/fim_darwin.go`: bounded native BSD `kqueue` (`EVFILT_VNODE`, `O_EVTONLY|O_NOFOLLOW|O_CLOEXEC`) monitor — watch/event caps, dynamic directory discovery, rename correlation, root invalidation, atomic checkpoints, baseline reconciliation, cancellation |
 | Vulnerability intelligence | `3df5013`, `8fe0f9a` (collector wiring) | `internal/vuln/apple_advisories.go`: macOS release/build matching against Apple security-release data, Intel/Apple Silicon applicability, explicit unknown states; `VulnerabilityCollector` now actually calls `MatchMacOS` on a real scan, native-run confirmed in CI run `50662759454`; database content itself is still empty -- see gap 4 |
 
 Control count, verified on this machine:
@@ -112,20 +115,22 @@ see the Windows ledger for why that matters less than it sounds).
    the degrade-path logic, not a run against an actual FDA-granted process to
    confirm the *positive* path (the full-access collection) also works. It
    has never been tried.
-3. **No native authorization oracle.** Same gap as Windows, same reason:
-   `internal/authz/darwin`'s tests construct ACL/mode-bit fixtures in Go and
-   check the evaluator's output; nothing compares that output against the
-   kernel's own access decision for the same disposable file.
-4. ~~`vuln.MatchMacOS` has no caller.~~ **Done.** `VulnerabilityCollector`
+3. ~~No native authorization oracle.~~ **Done (4 live XNU oracle test suites verified on Apple Silicon & `macos-latest`).**
+   `internal/authz/darwin/oracle_darwin_test.go` compares `Evaluate()` directly
+   against real XNU kernel enforcement (`unix.Access`, `os.OpenFile(O_WRONLY)`,
+   `unix.Chflags(UF_IMMUTABLE|UF_APPEND)`, `os.ReadDir`/`os.WriteFile` on
+   `0500`/`0700` directories, sticky directories, and `unix.Statfs("/")`).
+   Live extended-ACL (`chmod +a`) and root-user oracle cases remain future work.
+4. ~~`vuln.MatchMacOS` has no caller / no updater CLI.~~ **Done (collector + Apple GDMF v2 updater CLI wired).** `VulnerabilityCollector`
    (`internal/collector/darwin/vulnerability.go`) reads the real product/
    build version via `HostReader.Sysctl()` and calls `MatchMacOS` --
-   `LASA-MACOS-PKG-001/002` can now genuinely evaluate on a real scan.
-   **The database itself is still empty** -- `apple_advisories.go`
-   implements the matching logic; no actual Apple security-release
-   content ships with it, and populating it with real data was not
-   attempted (the Windows ledger's MSRC CVRF-vs-CSAF finding suggests
-   Apple's real feed format should be verified directly, not assumed,
-   before writing an ingester).
+   `LASA-MACOS-PKG-001/002` genuinely evaluate on real scans.
+   `lasa db update --platform macos` and `lasa db status --platform macos`
+   populate and inspect the offline Apple database from Apple's public GDMF v2
+   PMV feed (`https://gdmf.apple.com/v2/pmv`) or a structured Apple advisory
+   JSON feed (`--source`), with `.sha256` sidecars and rollback protection.
+   LASA intentionally does not embed stale advisories in the binary; a missing
+   or stale database reports `UNKNOWN`.
 5. ~~No packaging.~~ **Partially done.** The existing Homebrew tap now ships
    a real `on_macos`/`on_arm` block pointing at a real
    `lasa-X.Y.Z-darwin-arm64.tar.gz` (built by the new `make
@@ -146,18 +151,20 @@ see the Windows ledger for why that matters less than it sounds).
    explicit TCC/architecture/signing limitations, and is wired into
    `docs-site/astro.config.mjs`. `docs/customer/installation.md` and
    `compatibility.md` also reflect native macOS support.
-7. ~~No fuzzing.~~ **Partially done.** Four macOS fuzz targets are now wired
-   into `make fuzz` and verified locally (`FuzzParseDarwinACL` 421k execs,
-   `FuzzParsePlist` 65k execs, `FuzzInspectMachO` 289k execs,
-   `FuzzParseCodeSignatureSuperBlob` 534k execs — 0 crashes). Additional
-   targets for `launchd` plist semantics, package receipts, and FSEvents
-   serialization remain future work.
-8. **Gatekeeper/notarization/XProtect checks are not yet in the catalog** as
-   their own verified-state controls distinct from code-signing checks already
-   present — the `GK` domain exists but its depth against section 10.2's full
-   list (notarization evidence, XProtect update freshness, automatic
-   security-data update policy) has not been audited item-by-item in this
-   session.
+7. ~~No fuzzing.~~ **Done (8 macOS & FIM fuzz targets wired in `make fuzz`).**
+   `FuzzParseDarwinACL`, `FuzzParsePlist`, `FuzzInspectMachO`,
+   `FuzzParseCodeSignatureSuperBlob`, `FuzzLaunchdPlistSemantics`,
+   `FuzzDarwinTextAndReceiptParsers`, `FuzzFIMCheckpointDecode`, and
+   `FuzzParseAppleAdvisories` are all wired into `make fuzz` and verified
+   locally with 1.6M+ combined executions and 0 crashes.
+8. ~~Gatekeeper/notarization/XProtect checks not audited.~~ **Audited & verified (`LASA-MACOS-GK-001..012`).**
+   All 12 `macos-gatekeeper` controls are implemented and collected honestly:
+   Gatekeeper policy/quarantine plists, `XProtect.bundle` presence/freshness,
+   `XProtect.app` remediator presence, `XProtect` behavioral service (honest
+   `UNKNOWN` when not observed running), `MRT` metadata validity, and Mach-O
+   `LC_CODE_SIGNATURE` unsigned/ad-hoc app detection. Online Stapler
+   notarization ticket verification (`macos.gatekeeper.apps.unnotarized_count`)
+   and full `CodeResources` seal hashing intentionally report `UNKNOWN` offline.
 9. **MDM/Intune-managed-device posture** (section 10.16) is represented only
    at the level the `MDM` domain's current controls reach; a managed device
    was never available to confirm the managed-vs-user-precedence logic

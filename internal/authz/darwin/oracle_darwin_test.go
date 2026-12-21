@@ -223,3 +223,40 @@ func TestOracleLiveStickyDirAndStatfsMounts(t *testing.T) {
 		t.Fatalf("expected temp dir mount to be writable, flags=%#x", stickyMeta.MountFlags)
 	}
 }
+
+func TestOracleLiveDirectoryPermissions(t *testing.T) {
+	p := livePrincipal(t)
+	tmp := t.TempDir()
+
+	// Compare real XNU directory read/write enforcement on 0500 (read+search only)
+	// vs 0700 (read+write+search) against LASA's authorization model.
+	roDir := filepath.Join(tmp, "ro-dir")
+	if err := os.Mkdir(roDir, 0o700); err != nil {
+		t.Fatalf("Mkdir: %v", err)
+	}
+	if err := os.Chmod(roDir, 0o500); err != nil {
+		t.Fatalf("Chmod 0500: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(roDir, 0o700) })
+
+	roMeta := statMeta(t, roDir)
+	_, readDirErr := os.ReadDir(roDir)
+	createErr := os.WriteFile(filepath.Join(roDir, "probe"), []byte("x"), 0o600)
+
+	if d := Evaluate(p, roMeta, OpRead); (d.Outcome == Allow) != (readDirErr == nil) {
+		t.Errorf("0500 dir OpRead mismatch: readDirErr=%v model=%+v", readDirErr, d)
+	}
+	if d := Evaluate(p, roMeta, OpWrite); (d.Outcome == Allow) != (createErr == nil) {
+		t.Errorf("0500 dir OpWrite mismatch: createErr=%v model=%+v", createErr, d)
+	}
+
+	rwDir := filepath.Join(tmp, "rw-dir")
+	if err := os.Mkdir(rwDir, 0o700); err != nil {
+		t.Fatalf("Mkdir rw: %v", err)
+	}
+	rwMeta := statMeta(t, rwDir)
+	rwCreateErr := os.WriteFile(filepath.Join(rwDir, "probe"), []byte("x"), 0o600)
+	if d := Evaluate(p, rwMeta, OpWrite); (d.Outcome == Allow) != (rwCreateErr == nil) {
+		t.Errorf("0700 dir OpWrite mismatch: createErr=%v model=%+v", rwCreateErr, d)
+	}
+}

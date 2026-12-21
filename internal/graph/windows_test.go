@@ -162,3 +162,63 @@ func TestBuildDarwinStillReachableAndUnaffectedByWindowsDispatch(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildWindowsExtensionsEmitsPerResourceNodesAndEdges(t *testing.T) {
+	hostID := "win-host-per-res"
+	now := time.Now().UTC()
+
+	obs := []domain.Observation{
+		domain.Fact("win-service:vulnapp", "win.resource.writable_service", `VulnApp (C:\Apps\vuln.exe)`, `SCM\VulnApp`, "win-writable-resources", domain.Observed, now),
+		domain.Fact("win-dir:c:\\tools", "win.resource.writable_exec_dir", `C:\Tools`, "PATH", "win-writable-resources", domain.Observed, now),
+		domain.Fact("win-task:c:\\windows\\system32\\tasks\\nightly", "win.resource.writable_task", `C:\Windows\System32\Tasks\Nightly`, "Tasks", "win-writable-resources", domain.Observed, now),
+		domain.Fact(`win-reg:hklm\system\currentcontrolset\services`, "win.resource.writable_regkey", "", "HKLM", "win-writable-resources", domain.Observed, now),
+		// Unknown per-resource observation must NOT produce a node or edge.
+		domain.Fact("win-service:ignored", "win.resource.writable_service", "Ignored", "SCM", "win-writable-resources", domain.Unknown, now),
+	}
+	snap := mustWinSnapshot(t, hostID, obs)
+
+	g, err := BuildWindows(snap)
+	if err != nil {
+		t.Fatalf("BuildWindows: %v", err)
+	}
+	exported := g.Export()
+
+	nodes := map[string]domain.Node{}
+	for _, n := range exported.Nodes {
+		nodes[n.ID] = n
+	}
+	for _, want := range []string{
+		"win-service:vulnapp",
+		"win-dir:c:\\tools",
+		"win-task:c:\\windows\\system32\\tasks\\nightly",
+		`win-reg:hklm\system\currentcontrolset\services`,
+		windowsPrivilegeBoundaryID,
+	} {
+		if _, ok := nodes[want]; !ok {
+			t.Errorf("missing expected per-resource node %q", want)
+		}
+	}
+	if _, ok := nodes["win-service:ignored"]; ok {
+		t.Fatal("Unknown per-resource observation must not create a graph node")
+	}
+	if nodes[`win-reg:hklm\system\currentcontrolset\services`].Label != `win-reg:hklm\system\currentcontrolset\services` {
+		t.Errorf("empty value should fall back to subject label, got %q", nodes[`win-reg:hklm\system\currentcontrolset\services`].Label)
+	}
+
+	targetEdges := 0
+	regEdges := 0
+	for _, e := range exported.Edges {
+		if e.Type == EdgeTargetsPrivilegeBoundary && e.To == windowsPrivilegeBoundaryID {
+			targetEdges++
+		}
+		if e.Type == EdgeCanModifyRegistrySurface && e.From == hostID {
+			regEdges++
+		}
+	}
+	if targetEdges != 4 {
+		t.Errorf("expected 4 targetsPrivilegeBoundary edges, got %d", targetEdges)
+	}
+	if regEdges != 1 {
+		t.Errorf("expected 1 canModifyRegistrySurface edge, got %d", regEdges)
+	}
+}
