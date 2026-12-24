@@ -67,7 +67,6 @@ var controls = []control{
 	{"sys/kernel/core_uses_pid", "kernel.core_uses_pid", false, "sys/kernel", "core dump PID suffix"},
 	{"sys/kernel/ftrace_enabled", "kernel.ftrace_enabled", false, "sys/kernel", "kernel ftrace"},
 	{"sys/kernel/bpf_stats_enabled", "kernel.bpf_stats_enabled", false, "sys/kernel", "BPF statistics"},
-	{"sys/kernel/tainted", "kernel.tainted", false, "sys/kernel", "kernel taint flags"},
 	{"sys/abi/vsyscall32", "abi.vsyscall32", false, "sys/abi", "legacy 32-bit vsyscall"},
 	{"sys/kernel/apparmor_restrict_unprivileged_userns", "kernel.apparmor_restrict_unprivileged_userns", false, "sys/kernel", "AppArmor unprivileged userns restriction"},
 	{"sys/kernel/apparmor_restrict_unprivileged_unconfined", "kernel.apparmor_restrict_unprivileged_unconfined", false, "sys/kernel", "AppArmor unconfined userns restriction"},
