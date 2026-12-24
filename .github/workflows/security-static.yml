@@ -58,3 +58,17 @@ jobs:
           CGO_ENABLED: '0'
         run: |
           "$(go env GOPATH)/bin/staticcheck" ./...
+  bandit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      # Bandit 1.9.4. SecureObs runs it after merge; this catches findings first.
+      - name: Scan Python scripts at every severity
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$PWD,dst=/src,readonly" \
+            ghcr.io/pycqa/bandit/bandit@sha256:aa842134352f256ccbf7718bf12262af09b12c0f3cef0999eea66d0f58bff42b \
+            -r /src

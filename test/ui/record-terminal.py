@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import pty
 import struct
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import termios
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -23,7 +23,7 @@ if not command:
 master, slave = pty.openpty()
 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", options.rows, options.columns, 0, 0))
 options.output.parent.mkdir(parents=True, exist_ok=True)
-with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:
+with subprocess.Popen(command, stdin=slave, stdout=slave, stderr=slave) as child:  # nosec B603 # argv list, no shell; test-only inputs
     os.close(slave)
     with options.output.open("wb") as output:
         while True:

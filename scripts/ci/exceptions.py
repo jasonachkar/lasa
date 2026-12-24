@@ -8,10 +8,13 @@ suppression fails. Whole-file ignore lists are not allowed at all.
 import argparse
 import collections
 import datetime
+import io
 import json
 import re
-import subprocess
+import shutil
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
+import tokenize
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,16 +32,31 @@ MARKERS = (
     ("gitleaks", re.compile(r"gitleaks:allow()")),
     ("trivy", re.compile(r"trivy:ignore:?([\w-]*)")),
 )
+# Bandit's marker is only meaningful in a Python comment.
+BANDIT = ("bandit", re.compile(r"#\s*nosec\b:?[ \t]*((?:B\d+[ \t,]*)*)"))
 # Gitleaks history false positives: one commit:path:rule:line fingerprint each.
 FINGERPRINT = re.compile(r"[0-9a-f]{40}:[^:]+:([\w-]+):\d+")
 SCANNED = (".go", ".sh", ".yml", ".yaml", ".py", ".ps1", "Dockerfile")
 
 
 def tracked(root):
-    out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root,
+    out = subprocess.run([shutil.which("git") or sys.exit("git not found on PATH"), "ls-files", "-co", "--exclude-standard", "-z"], cwd=root,  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
                          check=True, capture_output=True).stdout.decode()
     # An unmerged path is listed once per index stage.
     return sorted({name for name in out.split("\0") if name})
+
+
+def candidate_lines(name, text):
+    """Yield (number, line, markers). Python is read by comment token, so marker
+    text inside a string is not mistaken for a suppression."""
+    if not name.endswith(".py"):
+        for number, line in enumerate(text.splitlines(), 1):
+            yield number, line, MARKERS
+        return
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type == tokenize.COMMENT:
+            # In Python this marker belongs to bandit, not gosec.
+            yield token.start[0], token.string, [m for m in MARKERS if m[0] != "gosec"] + [BANDIT]
 
 
 def inventory(files, root):
@@ -55,12 +73,13 @@ def inventory(files, root):
                 elif not line.startswith("#"):
                     problems.append(f"{name}: only exact commit fingerprints are permitted")
             continue
-        if not name.endswith(SCANNED) or name.startswith("scripts/ci/") or name.startswith("test/ci/"):
+        if not name.endswith(SCANNED):
             continue
         if not path.is_file():
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
-            for tool, pattern in MARKERS:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        for number, line, markers in candidate_lines(name, text):
+            for tool, pattern in markers:
                 for match in pattern.finditer(line):
                     rules = re.findall(r"[\w-]+", match.group(1) or "")
                     if not rules:

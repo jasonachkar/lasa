@@ -18,7 +18,7 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 from typing import Any
 
@@ -100,7 +100,7 @@ def _git_bin() -> str:
 
 
 def git(repo: Path, *args: str, check: bool = True) -> str:
-    proc = subprocess.run(
+    proc = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
         [_git_bin(), "-C", str(repo), *args],
         capture_output=True,
         text=True,
@@ -119,7 +119,7 @@ def resolve_commit(repo: Path, ref: str) -> str:
 
 
 def is_ancestor(repo: Path, ancestor: str, descendant: str) -> bool:
-    proc = subprocess.run(
+    proc = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
         [_git_bin(), "-C", str(repo), "merge-base", "--is-ancestor", ancestor, descendant],
         capture_output=True,
         check=False,
@@ -152,7 +152,7 @@ def list_version_tags(repo: Path) -> dict[tuple[int, int, int], str]:
 
 
 def changelog_newest_version(repo: Path, commit: str) -> tuple[int, int, int] | None:
-    proc = subprocess.run(
+    proc = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
         [_git_bin(), "-C", str(repo), "show", f"{commit}:CHANGELOG.md"],
         capture_output=True,
         text=True,

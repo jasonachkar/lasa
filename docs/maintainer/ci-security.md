@@ -9,7 +9,7 @@ depends on that name and on the gate job names, so do not rename them.
 |---|---|
 | `quality.yml` | build, format, vet, staticcheck, dependency allowlist, unit, race, coverage (85% overall, 95% core), reproducibility, SBOMs, container smoke test and image scan, eBPF objects |
 | `fuzz.yml` | every discovered fuzz target, 30s each, six shards on amd64 and arm64 |
-| `security-static.yml` | gosec (medium and high) and staticcheck for `linux`, `windows` and `darwin` |
+| `security-static.yml` | gosec (medium and high) and staticcheck for `linux`, `windows` and `darwin`; Bandit (all severities) on Python |
 | `security-dependencies.yml` | govulncheck (source per OS, and every shipped binary), OSV (Go and npm lockfiles), Trivy (filesystem, secrets, Dockerfiles), dependency review, module integrity |
 | `security-secrets.yml` | Gitleaks over full history, commit messages and the tree |
 | `security-supply-chain.yml` | actionlint, zizmor, hadolint, workflow policy, exception registry, CI self-tests |

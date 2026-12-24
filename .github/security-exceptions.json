@@ -404,6 +404,213 @@
       "reason": "read-only pointers to fixed local buffers for the XNU csrctl and proc_info syscalls",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/ci/exceptions.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/ci/exceptions.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/ci/fuzz.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/ci/fuzz.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 3,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/generate-release-manifest.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/generate-release-manifest.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/prepare-docs.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/prepare-docs.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/notes.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/notes.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/plan.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/plan.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 3,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/verify-version-consistency.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/release/verify-version-consistency.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 2,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/security/repository-settings.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/security/repository-settings.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; arguments are fixed, local paths or workflow-provided revisions",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/fixtures/gh-mock.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/fixtures/gh-mock.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 6,
+      "reason": "argv list without a shell; test-only inputs",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/release-planner.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/release-planner.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 3,
+      "reason": "argv list without a shell; test-only inputs",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/ui/record-terminal.py",
+      "tool": "bandit",
+      "rule": "B404",
+      "count": 1,
+      "reason": "subprocess runs fixed tools with argument lists",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/ui/record-terminal.py",
+      "tool": "bandit",
+      "rule": "B603",
+      "count": 1,
+      "reason": "argv list without a shell; test-only inputs",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/ui/fixtures.py",
+      "tool": "bandit",
+      "rule": "B104",
+      "count": 2,
+      "reason": "addresses inside a synthetic JSON report fixture; nothing binds a socket",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
     }
   ]
 }
