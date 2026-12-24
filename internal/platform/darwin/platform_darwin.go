@@ -63,7 +63,7 @@ func (h *LiveHost) Sysctl() (SysctlInfo, error) {
 		info.SafeBoot = v != 0
 	}
 	if v, err := unix.SysctlUint32("kern.securelevel"); err == nil {
-		info.SecureLevel = int32(v)
+		info.SecureLevel = int32(v) // #nosec G115 -- the kernel value is a signed int (-1..3) returned as uint32
 	}
 	info.HostID = h.HostID()
 	return info, nil
@@ -154,7 +154,7 @@ func (h *LiveHost) Stat(p string) (FileStat, error) {
 	fileType := st.Mode & unix.S_IFMT
 	fs := FileStat{
 		Path:      p,
-		Device:    uint64(st.Dev),
+		Device:    uint64(st.Dev), // #nosec G115 -- dev_t is an opaque identifier; bit reinterpretation is intended
 		Inode:     st.Ino,
 		Mode:      uint32(st.Mode),
 		UID:       st.Uid,

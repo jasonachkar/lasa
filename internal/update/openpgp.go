@@ -5,7 +5,7 @@ import (
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rsa"
-	"crypto/sha1"
+	"crypto/sha1" // #nosec G505 -- RFC 4880 v4 fingerprints are defined as SHA-1; not used for signing
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
@@ -464,7 +464,7 @@ func parsePublicKeyBody(body []byte) (pgpKey, error) {
 	if bodyLen < 0 || bodyLen > math.MaxUint16 {
 		return pgpKey{}, errors.New("public key packet too large")
 	}
-	h := sha1.New()
+	h := sha1.New() // #nosec G401 -- RFC 4880 v4 key fingerprint format
 	var prefix [3]byte
 	prefix[0] = 0x99
 	prefix[1] = byte((bodyLen >> 8) & 0xFF)
