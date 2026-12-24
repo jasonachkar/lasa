@@ -29,16 +29,70 @@ jobs:
           cache: false
       - run: make tools
       - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: make check fuzz reproducible sbom
+      - run: make check reproducible sbom
       - if: matrix.runner == 'ubuntu-24.04'
         run: make coverage
       - run: python3 scripts/security/verify-release-assets.py --sboms dist "$VERSION"
+      - name: Real container view smoke test
+        run: |
+          version=$(make -s print-version)
+          if [ "$(uname -m)" = aarch64 ]; then binary="dist/lasa-$version-linux-arm64"; else binary="dist/lasa-$version-linux-amd64"; fi
+          docker build --build-arg LASA_BINARY="$binary" -t lasa-ci -f deploy/container/Dockerfile .
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci doctor --format json
+          report_dir=$(mktemp -d)
+          trap 'rm -rf "$report_dir"' EXIT
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci scan --profile container --format json > "$report_dir/report.json"
+          ./bin/lasa report --input "$report_dir/report.json" --format html --output "$report_dir/report.html"
+  # Each shard runs the original 15-second, two-worker fuzz targets on a
+  # separate native runner. Keep the matrix in sync with Makefile's fuzz target.
+  fuzz:
+    env:
+      VERSION: '0.0.0'
+      FUZZTIME: '15s'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        shard: [1, 2, 3]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run fuzz shard
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: make "fuzz-shard-$SHARD"
+
+  # Packaging and its stateful signing tests run in isolation from Go checks.
+  # Installed-package consumers only need this job's verified DEB artifact.
+  package-integration:
+    env:
+      VERSION: '0.0.0'
+      FUZZTIME: '15s'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make sbom-tool
+      - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Package and signed repository integration
-        if: matrix.runner == 'ubuntu-24.04'
         run: |
           sudo apt-get update -o APT::Update::Error-Mode=any
           sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv shellcheck rpm libarchive-tools zstd createrepo-c openssl zip
           LASA_ALL_PACKAGES=1 make packages verify-packages
+          python3 scripts/security/verify-release-assets.py --sboms dist "$VERSION"
           make cross-platform-packages
           bash test/distribution.sh
           bash test/versioning.sh
@@ -52,24 +106,14 @@ jobs:
           bash test/bootstrap-distribution.sh
           shellcheck scripts/bootstrap-distribution.sh scripts/configure-domain.sh scripts/next-version.sh scripts/package-release.sh scripts/package-rpm.sh scripts/package-arch.sh scripts/package-alpine.sh scripts/package-cross-platform.sh scripts/repo-rpm.sh scripts/repo-arch.sh scripts/repo-alpine.sh scripts/verify-packages.sh scripts/distribution-dry-run.sh scripts/setup-alpine-signing.sh scripts/publish-distribution.sh scripts/publish-docs.sh scripts/install-apt-body.sh scripts/install-body.sh scripts/setup-ci-publishing.sh scripts/release/*.sh scripts/security/*.sh test/release-security.sh test/release-automation.sh test/docs-only-publish.sh test/setup-ci-publishing.sh test/publish-site.sh test/distribution.sh test/distro-matrix.sh test/bootstrap-distribution.sh test/domain.sh test/versioning.sh test/docs.sh test/installed-smoke.sh test/scan-boundaries.sh scripts/generate-bpf.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: matrix.runner == 'ubuntu-24.04'
         with:
           name: installed-test-packages
           path: dist/lasa_0.0.0_*.deb
           if-no-files-found: error
           retention-days: 1
-      - name: Real container view smoke test
-        run: |
-          version=$(make -s print-version)
-          if [ "$(uname -m)" = aarch64 ]; then binary="dist/lasa-$version-linux-arm64"; else binary="dist/lasa-$version-linux-amd64"; fi
-          docker build --build-arg LASA_BINARY="$binary" -t lasa-ci -f deploy/container/Dockerfile .
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci doctor --format json
-          report_dir=$(mktemp -d)
-          trap 'rm -rf "$report_dir"' EXIT
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci scan --profile container --format json > "$report_dir/report.json"
-          ./bin/lasa report --input "$report_dir/report.json" --format html --output "$report_dir/report.html"
+
   installed-packages:
-    needs: checks
+    needs: package-integration
     strategy:
       fail-fast: false
       matrix:
@@ -133,11 +177,9 @@ jobs:
           docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" lasa-bpf
           git diff --exit-code -- internal/collector/ebpf/sensor_bpfel.go internal/collector/ebpf/sensor_bpfel.o
   macos-publishing-bootstrap:
-    # GitHub's hosted macOS runners are subject to capacity queue timeouts; run
-    # the macOS Bash 3.2 compatibility sweep on the weekly schedule while the
-    # same 5 bootstrap/release test suites remain required on every PR/push in
-    # `checks (ubuntu-24.04)`.
-    if: github.event_name == 'schedule'
+    # Run the system Bash 3.2 compatibility sweep on every verification run.
+    # Keep it outside the required Linux gate as before: hosted macOS runners
+    # can experience capacity queue delays.
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -208,11 +250,11 @@ jobs:
   gate:
     name: LASA verification gate
     if: always()
-    needs: [checks, installed-packages, bpf-build, security, docs]
+    needs: [checks, fuzz, package-integration, installed-packages, bpf-build, security, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
     env:
       CHECK_RESULTS: ${{ join(needs.*.result, ' ') }}
     steps:
-      - run: test "$CHECK_RESULTS" = 'success success success success success'
+      - run: test "$CHECK_RESULTS" = 'success success success success success success success'
