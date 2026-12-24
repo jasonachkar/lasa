@@ -136,6 +136,19 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 
 	if v, ok := plistBoolAny(suDict, "AutomaticCheckEnabled"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", v, suSrc, cid, now))
+	} else if suDict != nil {
+		// On modern macOS (Sequoia/Tahoe), AutomaticCheckEnabled is omitted when left
+		// at its default enabled state while LastFullSuccessfulDate / LastBackgroundSuccessfulDate
+		// proves background checks are actively running alongside AutomaticDownload.
+		_, hasFull := suDict["LastFullSuccessfulDate"]
+		_, hasBG := suDict["LastBackgroundSuccessfulDate"]
+		_, hasMSU := suDict["LastSuccessfulMSUScanDate"]
+		autoDL, autoDLOK := plistBoolAny(suDict, "AutomaticDownload")
+		if (hasFull || hasBG || hasMSU) && (!autoDLOK || autoDL) {
+			emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", true, suSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.platform.autoupdate.check_enabled", suSrc, cid, "AutomaticCheckEnabled key not observed in SoftwareUpdate preferences", suErr, now))
+		}
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.autoupdate.check_enabled", suSrc, cid, "AutomaticCheckEnabled key not observed in SoftwareUpdate preferences", suErr, now))
 	}
@@ -181,18 +194,51 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsUnknown(hostID, "macos.platform.efi.firmware_password_enabled", "efi:firmwarepasswd", cid, "EFI firmware password state requires privileged firmware inspection", nil, now))
 	}
 
-	// 4. SIP & boot-args: XNU does not expose csr_get_active_config or NVRAM
-	// boot-args via standard sysctl without private syscalls or subprocesses.
-	// Never fabricate passing SIP values.
-	for _, k := range []string{
-		"macos.platform.sip.enabled",
-		"macos.platform.sip.fs_protection",
-		"macos.platform.sip.kext_signing",
-		"macos.platform.sip.debug_restrictions",
-		"macos.platform.sip.dtrace_nvram_protected",
-		"macos.platform.boot_args.unsafe_count",
-	} {
-		emit(obsUnknown(hostID, k, "xnu:csr_config", cid, "SIP csr_config and NVRAM boot-args require privileged XNU/IOKit inspection unavailable offline without subprocesses", nil, now))
+	// 4. SIP & boot-args via native unprivileged XNU csrctl(GET_ACTIVE_CONFIG)
+	// and sysctl kern.bootargs. Never fabricate passing SIP values when unavailable.
+	if sysErr == nil && sys.CSRConfigKnown {
+		const (
+			csrAllowUntrustedKexts    uint32 = 1 << 0
+			csrAllowUnrestrictedFS    uint32 = 1 << 1
+			csrAllowTaskForPID        uint32 = 1 << 2
+			csrAllowUnrestrictedDTr   uint32 = 1 << 5
+			csrAllowUnrestrictedNVRAM uint32 = 1 << 6
+		)
+		cfg := sys.CSRConfig
+		fsProt := (cfg & csrAllowUnrestrictedFS) == 0
+		kextSign := (cfg & csrAllowUntrustedKexts) == 0
+		dbgRestrict := (cfg & csrAllowTaskForPID) == 0
+		dtraceNVRAM := (cfg & (csrAllowUnrestrictedDTr | csrAllowUnrestrictedNVRAM)) == 0
+		sipEnabled := fsProt && kextSign && dbgRestrict && dtraceNVRAM
+		emit(obsBool(hostID, "macos.platform.sip.enabled", sipEnabled, "syscall:csrctl", cid, now))
+		emit(obsBool(hostID, "macos.platform.sip.fs_protection", fsProt, "syscall:csrctl", cid, now))
+		emit(obsBool(hostID, "macos.platform.sip.kext_signing", kextSign, "syscall:csrctl", cid, now))
+		emit(obsBool(hostID, "macos.platform.sip.debug_restrictions", dbgRestrict, "syscall:csrctl", cid, now))
+		emit(obsBool(hostID, "macos.platform.sip.dtrace_nvram_protected", dtraceNVRAM, "syscall:csrctl", cid, now))
+	} else {
+		for _, k := range []string{
+			"macos.platform.sip.enabled",
+			"macos.platform.sip.fs_protection",
+			"macos.platform.sip.kext_signing",
+			"macos.platform.sip.debug_restrictions",
+			"macos.platform.sip.dtrace_nvram_protected",
+		} {
+			emit(obsUnknown(hostID, k, "xnu:csr_config", cid, "SIP csr_config could not be queried from XNU", sysErr, now))
+		}
+	}
+
+	if sysErr == nil && sys.BootArgsKnown {
+		unsafeCount := countUnsafeBootArgs(sys.BootArgs)
+		emit(obsInt(hostID, "macos.platform.boot_args.unsafe_count", unsafeCount, "sysctl:kern.bootargs", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", sysErr, now))
+	}
+
+	// Emit live XNU kernel/MACF/AMFI/network-stack sysctl observations when available.
+	if sysErr == nil && len(sys.IntSysctls) > 0 {
+		for k, v := range sys.IntSysctls {
+			b.Observations = append(b.Observations, obsObserved(hostID, "macos.sysctl."+k, strconv.FormatInt(v, 10), "sysctl:"+k, cid, now))
+		}
 	}
 
 	// 5. Mounts & Signed System Volume (SSV) check.
@@ -284,11 +330,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// Quarantine enforcement (com.apple.LaunchServices LSQuarantine).
-	lsDict, lsSrc, lsErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.LaunchServices.plist",
-		"/Library/Preferences/com.apple.LaunchServices.plist",
-	)
+	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.gatekeeper.quarantine_enforced", qv, lsSrc, cid, now))
 	} else {
@@ -453,6 +495,30 @@ func parseGatekeeperPolicy(dict map[string]any, enabled bool) string {
 		}
 	}
 	return "identified_developers"
+}
+
+func countUnsafeBootArgs(raw string) int {
+	unsafeTokens := []string{
+		"amfi_get_out_of_my_way",
+		"cs_enforcement_disable",
+		"amfi_allow_any_signature",
+		"amfi_unrestrict_task_for_pid",
+		"kext-dev-mode",
+		"rootless=0",
+		"debug=",
+		"ipc_control_port_options=0",
+		"cs_debug=",
+	}
+	count := 0
+	for _, tok := range strings.Fields(strings.ToLower(raw)) {
+		for _, bad := range unsafeTokens {
+			if strings.HasPrefix(tok, bad) || strings.Contains(tok, bad) {
+				count++
+				break
+			}
+		}
+	}
+	return count
 }
 
 // formatOSLabel builds a clean human-readable macOS distribution label.

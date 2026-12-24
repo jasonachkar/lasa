@@ -164,7 +164,14 @@ func (t uiTheme) renderAssessmentPanels(s domain.Snapshot) []string {
 			case db.Stale:
 				badge = "DB STALE"
 				border = t.warnFg
-				pairs = append(pairs, kvPair{Label: "Advisory DB", Value: fmt.Sprintf("Stale (%d hours old; %d advisories) - run 'lasa db update'", db.AgeHours, db.AdvisoryCount)})
+				updateCmd := "lasa db update"
+				switch strings.ToLower(strings.TrimSpace(s.Host.OS)) {
+				case "darwin":
+					updateCmd = "lasa db update --platform macos"
+				case "windows":
+					updateCmd = "lasa db update --platform windows"
+				}
+				pairs = append(pairs, kvPair{Label: "Advisory DB", Value: fmt.Sprintf("Stale (%d hours old; %d advisories) - run '%s'", db.AgeHours, db.AdvisoryCount, updateCmd)})
 			case !db.DistroCovered:
 				badge = "UNCOVERED"
 				border = t.warnFg

@@ -93,8 +93,11 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 				},
 			}
 			b.Processes = append(b.Processes, dp)
-			// Provenance observation required by internal/graph.Build for RUNS_AS edge.
-			b.Observations = append(b.Observations, obsObserved(dp.ID, "identity.euid", strconv.FormatUint(uint64(p.UID), 10), "sysctl:kern.proc.all", cid, now))
+			// Provenance observations required by internal/graph.Build for RUNS_AS and LISTENS_ON edges.
+			b.Observations = append(b.Observations,
+				obsObserved(dp.ID, "identity.euid", strconv.FormatUint(uint64(p.UID), 10), "sysctl:kern.proc.all", cid, now),
+				obsObserved(dp.ID, "process.identity", dp.Name, "sysctl:kern.proc.all", cid, now),
+			)
 		}
 		if procTrunc {
 			b.Coverage.Skipped++
@@ -137,7 +140,7 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 		return b
 	}
 
-	c.collectIntegrity(hostID, cid, now, emit)
+	c.collectIntegrity(hostID, cid, now, procs, procErr == nil, procSet, emit)
 	return b
 }
 
@@ -255,28 +258,48 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 			b.Observations = append(b.Observations, fileMetadataObs(df, cid, now))
 			valid := st.UID == 0 && (st.Mode&0o037) == 0
 			emit(obsBool(hostID, "macos.logging.audit_control.perm_valid", valid, "/etc/security/audit_control", cid, now))
-		} else {
-			emit(obsUnknown(hostID, "macos.logging.audit_control.perm_valid", "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable", err, now))
-		}
 
-		if raw, err := c.Host.ReadFile("/etc/security/audit_control", MaxConfigBytes); err == nil {
-			authFlags, adminFlags, retentionOK, minfree, minfreeOK := parseAuditControl(string(raw))
-			emit(obsBool(hostID, "macos.logging.audit_control.flags_auth_enabled", authFlags, "/etc/security/audit_control", cid, now))
-			emit(obsBool(hostID, "macos.logging.audit_control.flags_admin_file_enabled", adminFlags, "/etc/security/audit_control", cid, now))
-			emit(obsBool(hostID, "macos.logging.audit_control.retention_compliant", retentionOK, "/etc/security/audit_control", cid, now))
-			if minfreeOK {
-				emit(obsInt(hostID, "macos.logging.audit_control.minfree_pct", minfree, "/etc/security/audit_control", cid, now))
+			if raw, rerr := c.Host.ReadFile("/etc/security/audit_control", MaxConfigBytes); rerr == nil {
+				authFlags, adminFlags, retentionOK, minfree, minfreeOK := parseAuditControl(string(raw))
+				emit(obsBool(hostID, "macos.logging.audit_control.flags_auth_enabled", authFlags, "/etc/security/audit_control", cid, now))
+				emit(obsBool(hostID, "macos.logging.audit_control.flags_admin_file_enabled", adminFlags, "/etc/security/audit_control", cid, now))
+				emit(obsBool(hostID, "macos.logging.audit_control.retention_compliant", retentionOK, "/etc/security/audit_control", cid, now))
+				if minfreeOK {
+					emit(obsInt(hostID, "macos.logging.audit_control.minfree_pct", minfree, "/etc/security/audit_control", cid, now))
+				} else {
+					emit(obsUnknown(hostID, "macos.logging.audit_control.minfree_pct", "/etc/security/audit_control", cid, "minfree directive missing in audit_control", nil, now))
+				}
 			} else {
-				emit(obsUnknown(hostID, "macos.logging.audit_control.minfree_pct", "/etc/security/audit_control", cid, "minfree directive missing in audit_control", nil, now))
+				for _, k := range []string{
+					"macos.logging.audit_control.flags_auth_enabled",
+					"macos.logging.audit_control.flags_admin_file_enabled",
+					"macos.logging.audit_control.retention_compliant",
+					"macos.logging.audit_control.minfree_pct",
+				} {
+					emit(obsUnknown(hostID, k, "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable without elevated privileges", rerr, now))
+				}
 			}
-		} else {
+		} else if os.IsNotExist(err) && !procSet["auditd"] {
+			// On macOS 14+ (Sonoma/Sequoia/Tahoe), OpenBSM auditd is deprecated and
+			// /etc/security/audit_control is absent by default until explicitly enabled.
 			for _, k := range []string{
+				"macos.logging.audit_control.perm_valid",
 				"macos.logging.audit_control.flags_auth_enabled",
 				"macos.logging.audit_control.flags_admin_file_enabled",
 				"macos.logging.audit_control.retention_compliant",
 				"macos.logging.audit_control.minfree_pct",
 			} {
-				emit(obsUnknown(hostID, k, "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable without elevated privileges", err, now))
+				emit(obsNA(hostID, k, "auditd_not_configured", "/etc/security/audit_control", cid, now))
+			}
+		} else {
+			for _, k := range []string{
+				"macos.logging.audit_control.perm_valid",
+				"macos.logging.audit_control.flags_auth_enabled",
+				"macos.logging.audit_control.flags_admin_file_enabled",
+				"macos.logging.audit_control.retention_compliant",
+				"macos.logging.audit_control.minfree_pct",
+			} {
+				emit(obsUnknown(hostID, k, "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable", err, now))
 			}
 		}
 
@@ -293,6 +316,8 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 				}
 			}
 			emit(obsInt(hostID, "macos.logging.audit_files.perm_issues", issues, "/var/audit", cid, now))
+		} else if !procSet["auditd"] && os.IsNotExist(err) {
+			emit(obsNA(hostID, "macos.logging.audit_files.perm_issues", "auditd_not_configured", "/var/audit", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.logging.audit_files.perm_issues", "/var/audit", cid, "/var/audit unreadable without root privileges", err, now))
 		}
@@ -326,7 +351,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 		emit(obsUnknown(hostID, "macos.logging.crash_reports.exposure_issues", "/Library/Logs/DiagnosticReports", cid, "DiagnosticReports directory unavailable", err, now))
 	}
 
-	// Time synchronization (timed / ntp.conf).
+	// Time synchronization (timed / timezone.auto / ntp.conf).
 	timedDict, timedSrc, timedErr := readPlistWithManaged(
 		c.Host,
 		"/Library/Managed Preferences/com.apple.timed.plist",
@@ -344,6 +369,8 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 			}
 		}
 		emit(obsBool(hostID, "macos.logging.ntp.enabled", hasServer, "/etc/ntp.conf", cid, now))
+	} else if procSet["timed"] {
+		emit(obsBool(hostID, "macos.logging.ntp.enabled", true, "sysctl:kern.proc.all(timed)", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.logging.ntp.enabled", timedSrc, cid, "NTP/timed configuration not observed", timedErr, now))
 	}
@@ -381,11 +408,11 @@ func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.T
 			"macos.mdm.policy.gatekeeper_managed",
 			"macos.mdm.policy.update_deferral_days",
 			"macos.mdm.profile_non_removable",
+			"macos.mdm.unmanaged_profile_drift_count",
 		} {
 			emit(obsNA(hostID, k, "mdm_not_enrolled", "/Library/Managed Preferences", cid, now))
 		}
 		emit(obsUnknown(hostID, "macos.mdm.unsigned_profiles_count", "/var/db/ConfigurationProfiles", cid, "profile signature verification requires privileged ConfigurationProfiles inspection", nil, now))
-		emit(obsUnknown(hostID, "macos.mdm.unmanaged_profile_drift_count", "/var/db/ConfigurationProfiles", cid, "profile drift verification requires privileged ConfigurationProfiles inspection", nil, now))
 		return
 	}
 
@@ -537,8 +564,29 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		} else {
 			emit(obsUnknown(hostID, "macos.software.homebrew.untrusted_taps_count", tapsDir, cid, "Homebrew Taps directory unreadable", err, now))
 		}
-		emit(obsUnknown(hostID, "macos.software.homebrew.analytics_disabled", "homebrew:config", cid, "Homebrew analytics setting requires inspecting user shell environment or git config", nil, now))
-		emit(obsUnknown(hostID, "macos.software.homebrew.autoupdate_enabled", "homebrew:config", cid, "Homebrew auto-update configuration not determinable from static files alone", nil, now))
+		// Inspect Homebrew analytics & auto-update configuration from git config and environment.
+		// Only read process environment variables on live hosts so MemoryHost fixtures are
+		// never polluted by ambient CI runner env vars (e.g., HOMEBREW_NO_AUTO_UPDATE=1).
+		_, isMemory := c.Host.(*darwinplat.MemoryHost)
+		brewGitCfgPath := path.Join(brewPrefix, ".git", "config")
+		if brewPrefix == "/usr/local" {
+			brewGitCfgPath = "/usr/local/Homebrew/.git/config"
+		}
+		brewGitRaw, brewGitErr := c.Host.ReadFile(brewGitCfgPath, MaxConfigBytes)
+		analyticsDisabled, analyticsKnown := parseHomebrewAnalytics(string(brewGitRaw), brewGitErr == nil, !isMemory)
+		if analyticsKnown {
+			emit(obsBool(hostID, "macos.software.homebrew.analytics_disabled", analyticsDisabled, brewGitCfgPath, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.software.homebrew.analytics_disabled", brewGitCfgPath, cid, "Homebrew analytics setting not observable", brewGitErr, now))
+		}
+		if !isMemory && os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "" {
+			emit(obsBool(hostID, "macos.software.homebrew.autoupdate_enabled", false, "env:HOMEBREW_NO_AUTO_UPDATE", cid, now))
+		} else if brewGitErr == nil {
+			// Homebrew enables auto-update by default unless HOMEBREW_NO_AUTO_UPDATE is set.
+			emit(obsBool(hostID, "macos.software.homebrew.autoupdate_enabled", true, brewGitCfgPath, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.software.homebrew.autoupdate_enabled", brewGitCfgPath, cid, "Homebrew auto-update configuration not determinable", brewGitErr, now))
+		}
 		emit(obsUnknown(hostID, "macos.software.homebrew.vulnerable_pkg_count", "vuln-db", cid, "Homebrew vulnerability matching requires populated offline advisory database", nil, now))
 	} else {
 		emit(obsNA(hostID, "macos.software.homebrew.analytics_disabled", "homebrew_not_installed", "/opt/homebrew/Cellar", cid, now))
@@ -547,12 +595,63 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		emit(obsNA(hostID, "macos.software.homebrew.vulnerable_pkg_count", "homebrew_not_installed", "/opt/homebrew/Cellar", cid, now))
 	}
 
+	// Read /Library/Preferences/com.apple.SoftwareUpdate.plist RecommendedUpdates for offline
+	// pending macOS security updates, Safari updates, and Xcode CLT updates.
+	suDict, suSrc, _ := readPlistWithManaged(
+		c.Host,
+		"/Library/Managed Preferences/com.apple.SoftwareUpdate.plist",
+		"/Library/Preferences/com.apple.SoftwareUpdate.plist",
+	)
+	suScanKnown := false
+	pendingSecUpdates := 0
+	xcodePending := false
+	safariPending := false
+	if suDict != nil {
+		_, hasFull := suDict["LastFullSuccessfulDate"]
+		_, hasMSU := suDict["LastSuccessfulMSUScanDate"]
+		_, hasRec := suDict["RecommendedUpdates"]
+		if hasFull || hasMSU || hasRec {
+			suScanKnown = true
+			if recs, ok := suDict["RecommendedUpdates"].([]any); ok {
+				for _, item := range recs {
+					m, ok := item.(map[string]any)
+					if !ok {
+						continue
+					}
+					name, _ := darwinplat.PlistString(m, "Display Name")
+					ident, _ := darwinplat.PlistString(m, "Identifier")
+					combined := strings.ToLower(name + " " + ident)
+					switch {
+					case strings.Contains(combined, "command line tools") || strings.Contains(combined, "xcode"):
+						xcodePending = true
+					case strings.Contains(combined, "safari"):
+						safariPending = true
+						pendingSecUpdates++
+					case strings.Contains(combined, "macos") || strings.Contains(combined, "security") || strings.Contains(combined, "xprotect"):
+						pendingSecUpdates++
+					}
+				}
+			}
+			if autoKeys, ok := suDict["AutoInstallProductKeys"].([]any); ok {
+				for _, k := range autoKeys {
+					if s, ok := k.(string); ok && strings.HasPrefix(s, "MSU_UPDATE_") {
+						pendingSecUpdates++
+					}
+				}
+			}
+		}
+	}
+
 	// Xcode Command Line Tools.
 	_, cltErr := c.Host.Stat("/Library/Developer/CommandLineTools")
 	cltInstalled := cltErr == nil
 	emit(obsBool(hostID, "macos.software.xcode_clt.installed", cltInstalled, "/Library/Developer/CommandLineTools", cid, now))
 	if cltInstalled {
-		emit(obsUnknown(hostID, "macos.software.xcode_clt.up_to_date", "/Library/Developer/CommandLineTools", cid, "offline Xcode CLT freshness requires Apple update catalog comparison", nil, now))
+		if suScanKnown {
+			emit(obsBool(hostID, "macos.software.xcode_clt.up_to_date", !xcodePending, suSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.software.xcode_clt.up_to_date", "/Library/Developer/CommandLineTools", cid, "offline Xcode CLT freshness requires SoftwareUpdate scan catalog", nil, now))
+		}
 	} else {
 		emit(obsNA(hostID, "macos.software.xcode_clt.up_to_date", "xcode_clt_not_installed", "/Library/Developer/CommandLineTools", cid, now))
 	}
@@ -568,24 +667,27 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		emit(obsNA(hostID, "macos.software.alt_pkgmgr.vulnerable_count", "alt_pkgmgr_not_installed", "/opt/local", cid, now))
 	}
 
-	// Offline Apple CVE & pending update counts cannot be fabricated without an offline feed.
+	if suScanKnown {
+		emit(obsBool(hostID, "macos.software.safari.up_to_date", !safariPending, suSrc, cid, now))
+		emit(obsInt(hostID, "macos.software.pending_security_updates_count", pendingSecUpdates, suSrc, cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.software.safari.up_to_date", "softwareupdate:offline", cid, "offline Safari update status requires local SoftwareUpdate catalog", nil, now))
+		emit(obsUnknown(hostID, "macos.software.pending_security_updates_count", "softwareupdate:offline", cid, "offline pending update status requires local SoftwareUpdate catalog", nil, now))
+	}
+
+	// Offline Apple CVE counts are populated by VulnerabilityCollector (darwin-vulnerability)
+	// when the offline Apple advisory DB is present; keep honest fallback here only if not overridden.
 	for _, k := range []string{
 		"macos.software.apple_cve.critical_count",
 		"macos.software.apple_cve.high_count",
-		"macos.software.safari.up_to_date",
-		"macos.software.pending_security_updates_count",
 	} {
-		emit(obsUnknown(hostID, k, "softwareupdate:offline", cid, "offline Apple CVE/update status requires local advisory feed", nil, now))
+		emit(obsUnknown(hostID, k, "softwareupdate:offline", cid, "offline Apple CVE status requires local advisory feed (run 'lasa db update --platform macos')", nil, now))
 	}
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	// Safari managed preferences (NEVER reading history/bookmarks/cookies!).
-	safDict, safSrc, safErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.Safari.plist",
-		"/Library/Preferences/com.apple.Safari.plist",
-	)
+	// Safari managed/user preferences (NEVER reading history/bookmarks/cookies!).
+	safDict, safSrc, safErr := readPlistHierarchy(c.Host, "com.apple.Safari")
 	if v, ok := plistBoolAny(safDict, "AutoOpenSafeDownloads"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.auto_open_safe_files", v, safSrc, cid, now))
 	} else {
@@ -621,7 +723,7 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	thirdParty := chromeInstalled || firefoxInstalled || edgeInstalled || pathExists(c.Host, "/Applications/Brave Browser.app")
 	emit(obsBool(hostID, "macos.browser.third_party.installed", thirdParty, "/Applications", cid, now))
 
-	chromeDict, chromeSrc, _ := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.google.Chrome.plist", "/Library/Preferences/com.google.Chrome.plist")
+	chromeDict, chromeSrc, _ := readPlistHierarchy(c.Host, "com.google.Chrome")
 	if !thirdParty {
 		emit(obsNA(hostID, "macos.browser.third_party.security_policy_compliant", "no_third_party_browser", "/Applications", cid, now))
 	} else if chromeDict != nil {
@@ -655,15 +757,15 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 		emit(obsUnknown(hostID, "macos.browser.password_autofill_restricted", safSrc, cid, "browser password autofill policy not observed", nil, now))
 	}
 
-	// Download quarantine preservation & Mail remote content blocking (managed prefs only, never reading Mail!).
-	lsDict, lsSrc, lsErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.LaunchServices.plist", "/Library/Preferences/com.apple.LaunchServices.plist")
+	// Download quarantine preservation & Mail remote content blocking (prefs only, never reading Mail!).
+	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.browser.quarantine_preserved", qv, lsSrc, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.quarantine_preserved", lsSrc, cid, "browser download quarantine policy not explicitly observed", lsErr, now))
 	}
 
-	mailDict, mailSrc, mailErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.mail-shared.plist", "/Library/Preferences/com.apple.mail-shared.plist")
+	mailDict, mailSrc, mailErr := readPlistHierarchy(c.Host, "com.apple.mail-shared")
 	if v, ok := plistBoolAny(mailDict, "DisableURLLoading"); ok {
 		emit(obsBool(hostID, "macos.browser.mail.remote_content_blocked", v, mailSrc, cid, now))
 	} else {
@@ -717,7 +819,8 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		} else {
 			emit(obsUnknown(hostID, "macos.workloads.container.socket_perm_issues", "/var/run/docker.sock", cid, "container runtime app installed but no active socket observed", nil, now))
 		}
-		// Check ~/.docker/daemon.json for tcp:// exposure.
+		// Check ~/.docker/daemon.json and live sockets for tcp:// exposure.
+		liveSocks, _, liveSockErr := c.Host.ListSockets(MaxSockets)
 		tcpExposed := false
 		daemonJSONRead := false
 		for _, h := range homes {
@@ -736,14 +839,26 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 				}
 			}
 		}
-		if daemonJSONRead {
-			emit(obsBool(hostID, "macos.workloads.container.tcp_exposed", tcpExposed, "~/.docker/daemon.json", cid, now))
+		if liveSockErr == nil {
+			for _, s := range liveSocks {
+				if s.State == "LISTEN" && (s.LocalPort == 2375 || s.LocalPort == 2376) && !darwinplat.IsLoopbackAddr(s.LocalAddr) {
+					tcpExposed = true
+				}
+			}
+		}
+		if daemonJSONRead || liveSockErr == nil {
+			src := "~/.docker/daemon.json"
+			if !daemonJSONRead {
+				src = "sysctl:pcblist_n"
+			}
+			emit(obsBool(hostID, "macos.workloads.container.tcp_exposed", tcpExposed, src, cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.workloads.container.tcp_exposed", "~/.docker/daemon.json", cid, "container daemon TCP listener configuration not observed", nil, now))
 		}
 	}
 
-	// 2. Local SQL / NoSQL / CI runner detection from process table.
+	// 2. Local SQL / NoSQL / CI runner detection from process table + live sockets.
+	workloadSocks, _, workloadSockErr := c.Host.ListSockets(MaxSockets)
 	if procsOK {
 		sqlPresent := procSet["postgres"] || procSet["mysqld"] || procSet["mariadbd"]
 		nosqlPresent := procSet["redis-server"] || procSet["mongod"]
@@ -752,15 +867,21 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		emit(obsBool(hostID, "macos.workloads.db.sql_present", sqlPresent, "sysctl:kern.proc.all", cid, now))
 		if !sqlPresent {
 			emit(obsNA(hostID, "macos.workloads.db.sql_exposed_count", "no_sql_db", "sysctl:kern.proc.all", cid, now))
+		} else if workloadSockErr == nil {
+			sqlExp := countNonLoopbackPorts(workloadSocks, 3306, 5432, 1433)
+			emit(obsInt(hostID, "macos.workloads.db.sql_exposed_count", sqlExp, "sysctl:pcblist_n", cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.db.sql_exposed_count", "xnu:sockets", cid, "local SQL listener bind addresses require socket table inspection", nil, now))
+			emit(obsUnknown(hostID, "macos.workloads.db.sql_exposed_count", "xnu:sockets", cid, "local SQL listener bind addresses require socket table inspection", workloadSockErr, now))
 		}
 
 		emit(obsBool(hostID, "macos.workloads.db.nosql_present", nosqlPresent, "sysctl:kern.proc.all", cid, now))
 		if !nosqlPresent {
 			emit(obsNA(hostID, "macos.workloads.db.nosql_exposed_count", "no_nosql_db", "sysctl:kern.proc.all", cid, now))
+		} else if workloadSockErr == nil {
+			nosqlExp := countNonLoopbackPorts(workloadSocks, 6379, 27017, 11211, 9200)
+			emit(obsInt(hostID, "macos.workloads.db.nosql_exposed_count", nosqlExp, "sysctl:pcblist_n", cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.db.nosql_exposed_count", "xnu:sockets", cid, "local NoSQL listener bind addresses require socket table inspection", nil, now))
+			emit(obsUnknown(hostID, "macos.workloads.db.nosql_exposed_count", "xnu:sockets", cid, "local NoSQL listener bind addresses require socket table inspection", workloadSockErr, now))
 		}
 
 		emit(obsBool(hostID, "macos.workloads.ci_runner.present", ciPresent, "sysctl:kern.proc.all", cid, now))
@@ -782,7 +903,12 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		}
 	}
 
-	emit(obsUnknown(hostID, "macos.workloads.dev_http.non_loopback_count", "xnu:sockets", cid, "dev HTTP server listener addresses require socket table inspection", nil, now))
+	if workloadSockErr == nil {
+		devHTTPExp := countNonLoopbackPorts(workloadSocks, 3000, 3001, 4000, 4200, 5000, 5173, 8000, 8080, 8081, 8888, 9000)
+		emit(obsInt(hostID, "macos.workloads.dev_http.non_loopback_count", devHTTPExp, "sysctl:pcblist_n", cid, now))
+	} else {
+		emit(obsUnknown(hostID, "macos.workloads.dev_http.non_loopback_count", "xnu:sockets", cid, "dev HTTP server listener addresses require socket table inspection", workloadSockErr, now))
+	}
 
 	// 3. SSH client ForwardAgent & ~/.ssh permissions (NEVER reading private keys!).
 	fwdAgentGlobal := false
@@ -968,7 +1094,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 	}
 }
 
-func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now time.Time, procs []darwinplat.ProcessEntry, procsOK bool, procSet map[string]bool, emit func(domain.Observation)) {
 	// 1. /etc/hosts hijack check.
 	if raw, err := c.Host.ReadFile("/etc/hosts", MaxConfigBytes); err == nil {
 		unexpected := countUnexpectedHostsEntries(string(raw))
@@ -1041,9 +1167,30 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.integrity.local_bin.unsigned_count", "/usr/local/bin", cid, "local bin directories not present", nil, now))
 	}
 
+	// 5. Running processes executing from deleted binaries (using native proc_pidpath + Stat).
+	if procsOK {
+		deletedExecs := 0
+		checkedExecs := 0
+		for _, p := range procs {
+			if !strings.HasPrefix(p.Executable, "/") {
+				continue
+			}
+			checkedExecs++
+			if _, serr := c.Host.Stat(p.Executable); os.IsNotExist(serr) {
+				deletedExecs++
+			}
+		}
+		if checkedExecs > 0 {
+			emit(obsInt(hostID, "macos.integrity.deleted_running_exec_count", deletedExecs, "syscall:proc_pidpath", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.integrity.deleted_running_exec_count", "syscall:proc_pidpath", cid, "running process executable paths unavailable", nil, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.integrity.deleted_running_exec_count", "sysctl:kern.proc.all", cid, "process enumeration unavailable", nil, now))
+	}
+
 	// Remaining runtime/baseline-drift integrity controls require baseline history or kernel hooks -> Unknown.
 	for _, k := range []string{
-		"macos.integrity.deleted_running_exec_count",
 		"macos.integrity.clock_skew_anomalies_count",
 		"macos.integrity.launchdaemon_hash_drift_count",
 		"macos.integrity.privileged_helper_tamper_count",
@@ -1052,6 +1199,50 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 	} {
 		emit(obsUnknown(hostID, k, "integrity:baseline", cid, "requires prior integrity baseline or privileged kernel inspection", nil, now))
 	}
+}
+
+func countNonLoopbackPorts(socks []darwinplat.SocketEntry, ports ...uint16) int {
+	want := make(map[uint16]bool, len(ports))
+	for _, p := range ports {
+		want[p] = true
+	}
+	count := 0
+	for _, s := range socks {
+		if s.State == "LISTEN" && want[s.LocalPort] && !darwinplat.IsLoopbackAddr(s.LocalAddr) {
+			count++
+		}
+	}
+	return count
+}
+
+func parseHomebrewAnalytics(gitCfg string, gitReadable, allowEnv bool) (disabled bool, known bool) {
+	if allowEnv {
+		if v := strings.TrimSpace(os.Getenv("HOMEBREW_NO_ANALYTICS")); v != "" && v != "0" {
+			return true, true
+		}
+	}
+	if !gitReadable {
+		return false, false
+	}
+	inBrew := false
+	for _, raw := range strings.Split(gitCfg, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			inBrew = strings.EqualFold(strings.TrimSpace(line[1:len(line)-1]), "homebrew")
+			continue
+		}
+		if inBrew {
+			if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "analyticsdisabled") {
+				val := strings.ToLower(strings.TrimSpace(v))
+				return val == "true" || val == "1" || val == "yes", true
+			}
+		}
+	}
+	// Homebrew enables analytics by default when git config is present and analyticsdisabled is not set.
+	return false, true
 }
 
 func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool, minfree int, minfreeOK bool) {

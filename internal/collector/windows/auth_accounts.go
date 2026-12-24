@@ -68,6 +68,19 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 		credsspKey  = `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\CredSSP\Parameters`
 	)
 
+	// Detect whether host registry parents are genuinely readable so absent
+	// optional policy values with documented insecure Windows defaults produce
+	// honest FAIL observations instead of avoidable Unknowns, while empty
+	// fixtures or access-denied hives remain strictly Unknown.
+	sysPolReadable := parentKeyReadable(p, winplat.HKLM, sysPolicies)
+	lsaReadable := parentKeyReadable(p, winplat.HKLM, lsaKey)
+	msvReadable := parentKeyReadable(p, winplat.HKLM, msv10Key)
+	productType, _, ptErr := readRegString(p, [][3]string{
+		{winplat.HKLM, `SYSTEM\CurrentControlSet\Control\ProductOptions`, "ProductType"},
+	})
+	isDCKnown := ptErr == nil && productType != ""
+	isDC := strings.EqualFold(strings.TrimSpace(productType), "LanmanNT")
+
 	// --- Account & UAC Controls (win.acct.*) ---
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, lsaKey, "LimitBlankPasswordUse"}}); err == nil {
@@ -96,12 +109,17 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, sysPolicies, "FilterAdministratorToken"}}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.acct.uac_filter_admin_token", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		// Documented Windows default when FilterAdministratorToken is absent is 0 (insecure).
+		recordObs(&b, obsBool(hostID, "win.acct.uac_filter_admin_token", false, src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.acct.uac_filter_admin_token", src, cid, "UAC FilterAdministratorToken not observed", err, at))
 	}
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, sysPolicies, "ValidateAdminCodeSignatures"}}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.acct.uac_validate_admin_signatures", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(&b, obsBool(hostID, "win.acct.uac_validate_admin_signatures", false, src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.acct.uac_validate_admin_signatures", src, cid, "UAC ValidateAdminCodeSignatures not observed", err, at))
 	}
@@ -112,6 +130,8 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 		{winplat.HKLM, `SOFTWARE\Policies\Microsoft Services\AdmPwd`, "AdmPwdEnabled"},
 	}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.acct.laps_enabled", v >= 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(&b, obsBool(hostID, "win.acct.laps_enabled", false, src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.acct.laps_enabled", src, cid, "Windows LAPS policy not observed", err, at))
 	}
@@ -137,12 +157,16 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, msv10Key, "RestrictSendingNTLMTraffic"}}); err == nil {
 		recordObs(&b, obsObserved(hostID, "win.auth.restrict_sending_ntlm_traffic", strconv.FormatUint(uint64(v), 10), src, cid, at))
+	} else if (msvReadable || lsaReadable) && isNotExistError(err) {
+		recordObs(&b, obsObserved(hostID, "win.auth.restrict_sending_ntlm_traffic", "0", src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.auth.restrict_sending_ntlm_traffic", src, cid, "RestrictSendingNTLMTraffic not observed", err, at))
 	}
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, msv10Key, "RestrictReceivingNTLMTraffic"}}); err == nil {
 		recordObs(&b, obsObserved(hostID, "win.auth.restrict_receiving_ntlm_traffic", strconv.FormatUint(uint64(v), 10), src, cid, at))
+	} else if (msvReadable || lsaReadable) && isNotExistError(err) {
+		recordObs(&b, obsObserved(hostID, "win.auth.restrict_receiving_ntlm_traffic", "0", src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.auth.restrict_receiving_ntlm_traffic", src, cid, "RestrictReceivingNTLMTraffic not observed", err, at))
 	}
@@ -158,6 +182,8 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 		{winplat.HKLM, lsaKey, "RunAsPPLBoot"},
 	}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.auth.lsa_run_as_ppl", v == 1 || v == 2, src, cid, at))
+	} else if lsaReadable && isNotExistError(err) {
+		recordObs(&b, obsBool(hostID, "win.auth.lsa_run_as_ppl", false, src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.auth.lsa_run_as_ppl", src, cid, "LSA RunAsPPL not observed", err, at))
 	}
@@ -198,6 +224,8 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, ntdsKey, "LdapEnforceChannelBinding"}}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.auth.ldap_channel_binding_hardened", v >= 1, src, cid, at))
+	} else if isDCKnown && !isDC && isNotExistError(err) {
+		recordObs(&b, obsNA(hostID, "win.auth.ldap_channel_binding_hardened", "not_domain_controller", src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.auth.ldap_channel_binding_hardened", src, cid, "LdapEnforceChannelBinding not observed", err, at))
 	}
@@ -214,6 +242,8 @@ func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, lsaKey, "DisableDomainCreds"}}); err == nil {
 		recordObs(&b, obsBool(hostID, "win.auth.disable_domain_creds", v == 1, src, cid, at))
+	} else if lsaReadable && isNotExistError(err) {
+		recordObs(&b, obsBool(hostID, "win.auth.disable_domain_creds", false, src, cid, at))
 	} else {
 		recordObs(&b, obsUnknown(hostID, "win.auth.disable_domain_creds", src, cid, "DisableDomainCreds not observed", err, at))
 	}

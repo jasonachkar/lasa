@@ -36,6 +36,8 @@ const (
 	MaxLocalBinInspect = 64
 	// MaxProcesses bounds KERN_PROC_ALL process enumeration.
 	MaxProcesses = 2048
+	// MaxSockets bounds XNU pcblist_n socket enumeration.
+	MaxSockets = 4096
 )
 
 // obsObserved emits an observed canonical macOS observation.
@@ -156,6 +158,110 @@ func readPlistWithManaged(host darwinplat.HostReader, managedPath, localPath str
 		return merged, src, nil
 	}
 	return nil, localPath, lastErr
+}
+
+// readPlistHierarchy merges preference plists from lowest to highest precedence:
+// user ByHost -> user Preferences -> system Preferences -> Managed Preferences.
+// Strictly uses host.ReadPlist so the privacy blocklist and fixture isolation
+// are always enforced.
+func readPlistHierarchy(host darwinplat.HostReader, domainName string, extraSystemPaths ...string) (map[string]any, string, error) {
+	var paths []string
+	// User-scoped preferences for the invoking user (never reads other users' homes
+	// when running unprivileged, and never reads TCC-protected data).
+	if home, err := os.UserHomeDir(); err == nil && home != "" && strings.HasPrefix(home, "/Users/") {
+		byHostDir := path.Join(home, "Library", "Preferences", "ByHost")
+		prefix := domainName + "."
+		if entries, _, derr := host.ReadDir(byHostDir, 256); derr == nil {
+			for _, name := range entries {
+				if strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".plist") {
+					paths = append(paths, path.Join(byHostDir, name))
+				}
+			}
+		}
+		paths = append(paths, path.Join(home, "Library", "Preferences", domainName+".plist"))
+	}
+	paths = append(paths, extraSystemPaths...)
+	paths = append(paths,
+		path.Join("/Library/Preferences", domainName+".plist"),
+		path.Join("/Library/Managed Preferences", domainName+".plist"),
+	)
+
+	var merged map[string]any
+	var src string
+	var lastErr error
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		d, err := host.ReadPlist(p)
+		if err == nil && d != nil {
+			if merged == nil {
+				merged = make(map[string]any, len(d))
+			}
+			for k, v := range d {
+				merged[k] = v
+			}
+			src = p
+		} else if err != nil && !os.IsNotExist(err) {
+			lastErr = err
+		} else if lastErr == nil {
+			lastErr = err
+		}
+	}
+	if merged != nil {
+		return merged, src, nil
+	}
+	return nil, path.Join("/Library/Preferences", domainName+".plist"), lastErr
+}
+
+// readPowerManagementDict loads and merges macOS PowerManagement plists,
+// including host-UUID-qualified plists under /Library/Preferences.
+func readPowerManagementDict(host darwinplat.HostReader) (map[string]any, string, error) {
+	var paths []string
+	if entries, _, err := host.ReadDir("/Library/Preferences", 512); err == nil {
+		for _, name := range entries {
+			if strings.HasPrefix(name, "com.apple.PowerManagement.") && strings.HasSuffix(name, ".plist") && name != "com.apple.PowerManagement.plist" {
+				paths = append(paths, path.Join("/Library/Preferences", name))
+			}
+		}
+	}
+	paths = append(paths,
+		"/Library/Preferences/com.apple.PowerManagement.plist",
+		"/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist",
+		"/Library/Managed Preferences/com.apple.PowerManagement.plist",
+	)
+
+	var merged map[string]any
+	var src string
+	var lastErr error
+	for _, p := range paths {
+		d, err := host.ReadPlist(p)
+		if err != nil || d == nil {
+			if err != nil {
+				lastErr = err
+			}
+			continue
+		}
+		if merged == nil {
+			merged = make(map[string]any, len(d))
+		}
+		for k, v := range d {
+			if subNew, ok := v.(map[string]any); ok {
+				if subOld, okOld := merged[k].(map[string]any); okOld {
+					for sk, sv := range subNew {
+						subOld[sk] = sv
+					}
+					continue
+				}
+			}
+			merged[k] = v
+		}
+		src = p
+	}
+	if merged != nil {
+		return merged, src, nil
+	}
+	return nil, "/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist", lastErr
 }
 
 // toAuthzFileMeta converts a darwinplat.FileStat into a darwinauthz.FileMeta
