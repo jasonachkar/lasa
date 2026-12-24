@@ -64,7 +64,7 @@ func RenderDiff(previous, current domain.Snapshot, d DiffView, options TerminalO
 		rows := make([]tableRow, 0, limit)
 		for _, f := range sorted[:limit] {
 			id := nonEmptyStr(ids[f.ID], short(f.ID))
-			sevPlain := strings.ToUpper(f.Severity)
+			sevPlain := strings.ToUpper(Safe(f.Severity))
 			switch f.Severity {
 			case "critical":
 				sevPlain = "CRIT"

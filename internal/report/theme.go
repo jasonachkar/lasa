@@ -243,7 +243,8 @@ func (t uiTheme) severityColor(sev string) color.Color {
 // severityBadge renders a concise, consistent severity tag whose visible text
 // is identical in color and monochrome modes so color never alters layout.
 func (t uiTheme) severityBadge(sev string, compact bool) string {
-	s := strings.ToLower(sev)
+	// Severity is report data: a loaded report can put anything in it.
+	s := strings.ToLower(Safe(sev))
 	label := strings.ToUpper(s)
 	if compact {
 		switch s {

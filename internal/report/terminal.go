@@ -114,7 +114,7 @@ func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domai
 		}
 		meta = append(meta, kvPair{Label: "Status", Value: status})
 	}
-	blocks = append(blocks, t.renderBanner("Finding Explanation · "+Safe(f.Title), scannerVersion(s), strings.ToUpper(f.Severity), meta))
+	blocks = append(blocks, t.renderBanner("Finding Explanation · "+Safe(f.Title), scannerVersion(s), strings.ToUpper(Safe(f.Severity)), meta))
 
 	// 2. What was detected & Affected resource
 	innerW := max(24, t.width-4)
