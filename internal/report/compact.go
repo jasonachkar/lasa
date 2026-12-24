@@ -343,12 +343,12 @@ func (t uiTheme) renderCoverageSection(heading string, coverage []domain.Coverag
 	}
 	header := t.sectionHeader(heading, fmt.Sprintf("%d/%d complete", completeCount, len(coverage)))
 	cols := []tableColumn{
-		{Header: "Collector", MinWidth: 10, MaxWidth: 14, Priority: 0},
+		{Header: "Collector", MinWidth: 10, MaxWidth: 34, Priority: 0, Wrap: true},
 		{Header: "Status", MinWidth: 9, MaxWidth: 12, Priority: 0},
 		{Header: "Checked", MinWidth: 7, MaxWidth: 8, Align: lipgloss.Right, Priority: 2},
 		{Header: "OK", MinWidth: 4, MaxWidth: 8, Align: lipgloss.Right, Priority: 1},
 		{Header: "Gaps", MinWidth: 4, MaxWidth: 8, Align: lipgloss.Right, Priority: 1},
-		{Header: "Scope", MinWidth: 16, MaxWidth: 58, Weight: 4, Priority: 3, Wrap: true},
+		{Header: "Scope", MinWidth: 16, MaxWidth: 72, Weight: 4, Priority: 3, Wrap: true},
 	}
 	if compact && t.width < 88 {
 		cols[5].Priority = 5

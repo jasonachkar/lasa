@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"charm.land/lipgloss/v2"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/tui"
@@ -63,6 +64,8 @@ func terminalAppearance(w io.Writer, mode string) report.TerminalOptions {
 	width, tty := terminalWidth(w)
 	if tty {
 		options.Width = width
+	} else if cols, err := strconv.Atoi(strings.TrimSpace(os.Getenv("COLUMNS"))); err == nil && cols >= 20 {
+		options.Width = cols
 	}
 	term := strings.ToLower(os.Getenv("TERM"))
 	dumb := term == "dumb"
@@ -84,12 +87,23 @@ func terminalAppearance(w io.Writer, mode string) report.TerminalOptions {
 	options.TrueColor = colorTerm == "truecolor" || colorTerm == "24bit" || strings.HasSuffix(term, "-direct")
 	options.ANSI256 = options.TrueColor || strings.Contains(term, "256color")
 
-	if theme := strings.ToLower(strings.TrimSpace(os.Getenv("LASA_THEME"))); theme == "light" {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LASA_THEME"))) {
+	case "light":
 		options.LightBackground = true
-	} else if fgbg := os.Getenv("COLORFGBG"); fgbg != "" {
-		palette := strings.Split(fgbg, ";")
-		if background, err := strconv.Atoi(palette[len(palette)-1]); err == nil {
-			options.LightBackground = background == 7 || background >= 9 && background <= 15 || background >= 244
+	case "dark":
+		options.LightBackground = false
+	default:
+		if fgbg := os.Getenv("COLORFGBG"); fgbg != "" {
+			palette := strings.Split(fgbg, ";")
+			if background, err := strconv.Atoi(palette[len(palette)-1]); err == nil {
+				options.LightBackground = background == 7 || background >= 9 && background <= 15 || background >= 244
+			}
+		} else if options.Color && tty {
+			if outFile, ok := w.(*os.File); ok && outFile == os.Stdout {
+				if _, inTTY := terminalWidth(os.Stdin); inTTY {
+					options.LightBackground = !lipgloss.HasDarkBackground(os.Stdin, outFile)
+				}
+			}
 		}
 	}
 

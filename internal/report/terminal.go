@@ -543,7 +543,7 @@ func wrapLines(value string, width int) []string {
 	var out []string
 	for {
 		end, next := len(value), len(value)
-		space, column, offset := -1, 0, 0
+		space, hyphen, column, offset := -1, -1, 0, 0
 		graphemes := displaywidth.StringGraphemes(value)
 		for graphemes.Next() {
 			cluster := graphemes.Value()
@@ -554,6 +554,8 @@ func wrapLines(value string, width int) []string {
 					next++
 				} else if space > 0 {
 					end, next = space, space+1
+				} else if hyphen > 0 {
+					end, next = hyphen, hyphen
 				} else if offset == 0 {
 					// Single grapheme wider than width; take it to guarantee progress.
 					end, next = len(cluster), len(cluster)
@@ -562,6 +564,8 @@ func wrapLines(value string, width int) []string {
 			}
 			if cluster == " " {
 				space = offset
+			} else if cluster == "-" && offset > 0 && column+gw <= width {
+				hyphen = offset + len(cluster)
 			}
 			offset += len(cluster)
 			column += gw

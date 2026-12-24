@@ -116,7 +116,7 @@ func (t uiTheme) renderAssessmentPanels(s domain.Snapshot) []string {
 		if len(attention) > 0 {
 			maxShow := min(12, len(attention))
 			cols := []tableColumn{
-				{Header: "ID", MinWidth: 12, Weight: 0, Priority: 0},
+				{Header: "ID", MinWidth: 12, MaxWidth: 22, Weight: 1, Priority: 0, Wrap: true},
 				{Header: "STATUS", MinWidth: 7, Weight: 0, Priority: 0},
 				{Header: "SEV", MinWidth: 6, Weight: 0, Priority: 2},
 				{Header: "CONTROL", MinWidth: 16, Weight: 4, Priority: 0, Wrap: true},

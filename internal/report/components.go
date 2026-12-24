@@ -522,8 +522,10 @@ func (t uiTheme) renderTable(cols []tableColumn, rows []tableRow, width int) str
 	}
 	if sumW > avail {
 		excess := sumW - avail
-		// Shrink columns with weight > 0 first, down to MinWidth.
-		for pass := 0; pass < 2 && excess > 0; pass++ {
+		// Shrink columns with weight > 0 first, down to MinWidth, then fixed
+		// columns down to 4, and finally clamp any remaining column down to 1
+		// so tables NEVER overflow narrow terminals.
+		for pass := 0; pass < 3 && excess > 0; pass++ {
 			for i, idx := range active {
 				if pass == 0 && cols[idx].Weight == 0 {
 					continue
@@ -531,6 +533,8 @@ func (t uiTheme) renderTable(cols []tableColumn, rows []tableRow, width int) str
 				floor := cols[idx].MinWidth
 				if pass == 1 {
 					floor = min(floor, 4)
+				} else if pass == 2 {
+					floor = 1
 				}
 				if widths[i] > floor && excess > 0 {
 					take := min(excess, widths[i]-floor)
@@ -615,11 +619,7 @@ func (t uiTheme) renderTable(cols []tableColumn, rows []tableRow, width int) str
 			formatted := make([]string, len(wrapped))
 			for li, line := range wrapped {
 				aligned := alignCell(line, widths[i], cols[idx].Align)
-				if idx < len(row.Styled) && row.Styled[idx] != "" && li == 0 && len(wrapped) == 1 {
-					formatted[li] = alignStyledCell(row.Styled[idx], widths[i], cols[idx].Align)
-				} else {
-					formatted[li] = t.styled(t.text, false, aligned)
-				}
+				formatted[li] = t.styled(t.text, false, aligned)
 			}
 			cellLines[i] = formatted
 			if len(formatted) > maxLines {
