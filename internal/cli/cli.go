@@ -220,7 +220,7 @@ func configFlags(c *cobra.Command, cfg *config.Config) {
 	f.IntVar(&cfg.MaxFiles, "max-files", cfg.MaxFiles, "maximum scoped filesystem entries (profile default: 4096 standard, 16384 deep)")
 	f.IntVar(&cfg.MaxDepth, "max-depth", cfg.MaxDepth, "maximum filesystem traversal depth beneath each root (0..6; default: 2 standard, 3 deep)")
 	f.StringSliceVar(&cfg.Roots, "roots", cfg.Roots, "explicit metadata roots (replaces profile defaults; comma-separated)")
-	f.StringVar(&cfg.Baseline, "baseline", cfg.Baseline, "security baseline: auto, general, workstation, server, hardened, container or wsl")
+	f.StringVar(&cfg.Baseline, "baseline", cfg.Baseline, "security baseline: auto, Linux (general/workstation/server/hardened/container/wsl), Windows (windows-*), or macOS (macos-*)")
 	f.StringVar(&cfg.BaselineFile, "baseline-file", cfg.BaselineFile, "optional custom organizational baseline YAML policy (lasa.baseline/v1)")
 	f.StringVar(&cfg.VulnDBPath, "vuln-db", cfg.VulnDBPath, "path to local offline vulnerability advisory DB (default: ~/.cache/lasa/vulndb.json)")
 	f.StringVar(&cfg.IntegrityBaseline, "integrity-baseline", cfg.IntegrityBaseline, "optional local SHA-256 file integrity baseline JSON manifest")

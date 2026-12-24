@@ -165,11 +165,14 @@ func newTheme(opts TerminalOptions) uiTheme {
 
 	t.brand = t.pick("#38BDF8", "#0369A1", "6", "4")
 	t.brandSub = t.pick("#2DD4BF", "#0F766E", "6", "6")
-	t.border = t.pick("#475569", "#94A3B8", "8", "8")
+	t.border = t.pick("#475569", "#64748B", "8", "8")
 	t.borderStrong = t.pick("#38BDF8", "#0284C7", "6", "4")
-	t.text = t.pick("#F1F5F9", "#0F172A", "15", "0")
-	t.muted = t.pick("#94A3B8", "#475569", "7", "8")
-	t.dim = t.pick("#64748B", "#64748B", "8", "8")
+	// Leave primary body text on the terminal's native foreground color so body
+	// text stays readable in both dark and light terminals even when OSC 11 /
+	// COLORFGBG background detection is unavailable.
+	t.text = nil
+	t.muted = t.pick("#94A3B8", "#334155", "7", "8")
+	t.dim = t.pick("#94A3B8", "#475569", "8", "8")
 	t.surface = t.pick("#1E293B", "#F1F5F9", "0", "7")
 	t.pillBg = t.pick("#1E293B", "#E2E8F0", "0", "7")
 
@@ -177,9 +180,9 @@ func newTheme(opts TerminalOptions) uiTheme {
 	t.criticalBg = t.pick("#E11D48", "#BE123C", "1", "1")
 	t.highFg = t.pick("#FB923C", "#C2410C", "1", "1")
 	t.highBg = t.pick("#7C2D12", "#FFEDD5", "1", "1")
-	t.mediumFg = t.pick("#FACC15", "#A16207", "3", "3")
+	t.mediumFg = t.pick("#FACC15", "#92400E", "3", "3")
 	t.lowFg = t.pick("#38BDF8", "#0369A1", "6", "4")
-	t.infoFg = t.pick("#94A3B8", "#475569", "7", "8")
+	t.infoFg = t.pick("#94A3B8", "#334155", "7", "8")
 
 	t.passFg = t.pick("#34D399", "#047857", "2", "2")
 	t.warnFg = t.pick("#FBBF24", "#B45309", "3", "3")
