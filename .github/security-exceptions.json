@@ -202,8 +202,8 @@
       "path": "internal/platform/darwin/platform_darwin.go",
       "tool": "gosec",
       "rule": "G115",
-      "count": 2,
-      "reason": "the kernel value is a signed int (-1..3) returned as uint32; dev_t is an opaque identifier; bit reinterpretation is intended",
+      "count": 1,
+      "reason": "dev_t is an opaque identifier; bit reinterpretation is intended",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -393,6 +393,15 @@
       "rule": "DL3008",
       "count": 1,
       "reason": "test-only tools come from the selected distribution's signed archive",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/darwin/sockets_darwin.go",
+      "tool": "gosec",
+      "rule": "G103",
+      "count": 2,
+      "reason": "read-only pointers to fixed local buffers for the XNU csrctl and proc_info syscalls",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     }

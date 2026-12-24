@@ -69,6 +69,8 @@ def check_workflow(name, text, called_by_gate=False):
                 fail(f"job {job_id}: setup-go must set cache: false")
             if action.startswith("actions/setup-node@") and options.get("package-manager-cache") is not False:
                 fail(f"job {job_id}: setup-node must set package-manager-cache: false")
+            if action.startswith("actions/upload-artifact@") and re.search(r"(^|/|\n)\.\w", str(options.get("path", ""))):
+                fail(f"job {job_id}: upload-artifact silently skips hidden paths")
             if action.startswith("actions/cache"):
                 fail(f"job {job_id}: caching is disabled by policy")
     return problems

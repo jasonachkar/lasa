@@ -126,6 +126,23 @@ func cancelled(ctx context.Context) bool {
 	return ctx != nil && ctx.Err() != nil
 }
 
+// parentKeyReadable reports whether a known HKLM parent registry key exists and
+// exposes at least one readable value, distinguishing an unconfigured optional
+// policy value on a real Windows host from an empty fixture or access-denied hive.
+func parentKeyReadable(p winplat.SystemProvider, hive, subkey string) bool {
+	if p == nil {
+		return false
+	}
+	vals, err := p.EnumValues(hive, subkey)
+	return err == nil && len(vals) > 0
+}
+
+// isNotExistError reports whether err indicates a genuinely absent registry
+// value or key (and specifically NOT access denied / privilege denial).
+func isNotExistError(err error) bool {
+	return err != nil && !isAccessDenied(err) && (errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "not found") || strings.Contains(strings.ToLower(err.Error()), "not exist"))
+}
+
 func isAccessDenied(err error) bool {
 	if err == nil {
 		return false

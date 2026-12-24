@@ -85,6 +85,12 @@ class PolicyTest(unittest.TestCase):
             with self.subTest(fragment=fragment):
                 self.assertFlags(text, fragment)
 
+    def test_hidden_artifact_path_is_rejected(self):
+        upload = WORKFLOW + "      - uses: actions/upload-artifact@" + "a" * 40 + "\n        with:\n          path: PATH\n"
+        self.assertFlags(upload.replace("PATH", ".build/report.json"), "hidden paths")
+        self.assertFlags(upload.replace("PATH", "out/.cache/report.json"), "hidden paths")
+        self.assertEqual(policy.check_workflow("t.yml", upload.replace("PATH", "reports/report.json")), [])
+
     def test_secret_workflow_may_not_run_for_pull_requests(self):
         found = policy.check_workflow("release.yml", WORKFLOW)
         self.assertTrue(any("must not run for pull requests" in p for p in found), found)

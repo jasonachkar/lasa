@@ -8,6 +8,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -213,37 +214,43 @@ func (e Engine) analyzeWithConfig(s *domain.Snapshot, c config.Config, emit func
 		// followed by runtime exposure and privilege context enrichment BEFORE
 		// building the trust graph so vulnerability nodes and verifiedAgainst
 		// edges are populated in s.Graph.
-		dbPath := c.VulnDBPath
-		if dbPath == "" {
-			dbPath = vuln.DefaultDBPath()
-		}
-		var db *vuln.AdvisoryDB
-		var loadErr error
-		pubKeyHex := c.VulnPubKey
-		if pubKeyHex == "" {
-			pubKeyHex = os.Getenv("LASA_VULN_PUBKEY")
-		}
-		if pubKeyHex != "" {
-			pubKey, kerr := vuln.ParseTrustedEd25519KeyHex(pubKeyHex)
-			if kerr != nil {
-				loadErr = kerr
-			} else {
-				// Strictly enforces Ed25519 signed manifest with ZERO fallback to unsigned DB!
-				db, loadErr = vuln.LoadDBWithTrust(dbPath, pubKey)
-			}
+		hostOS := strings.ToLower(strings.TrimSpace(s.Host.OS))
+		if c.VulnDBPath == "" && (hostOS == "darwin" || hostOS == "windows") {
+			dbStatus := offlinePlatformVulnDBStatus(hostOS, time.Now().UTC(), vuln.DefaultMaxAge)
+			s.VulnDB = &dbStatus
 		} else {
-			db, loadErr = vuln.LoadDB(dbPath)
+			dbPath := c.VulnDBPath
+			if dbPath == "" {
+				dbPath = vuln.DefaultDBPath()
+			}
+			var db *vuln.AdvisoryDB
+			var loadErr error
+			pubKeyHex := c.VulnPubKey
+			if pubKeyHex == "" {
+				pubKeyHex = os.Getenv("LASA_VULN_PUBKEY")
+			}
+			if pubKeyHex != "" {
+				pubKey, kerr := vuln.ParseTrustedEd25519KeyHex(pubKeyHex)
+				if kerr != nil {
+					loadErr = kerr
+				} else {
+					// Strictly enforces Ed25519 signed manifest with ZERO fallback to unsigned DB!
+					db, loadErr = vuln.LoadDBWithTrust(dbPath, pubKey)
+				}
+			} else {
+				db, loadErr = vuln.LoadDB(dbPath)
+			}
+			distro, release := "", ""
+			if s.Platform != nil {
+				distro = s.Platform.DistroID
+				release = s.Platform.DistroVersion
+			}
+			vulns, dbStatus := vuln.Match(s.Packages, distro, release, db, loadErr, time.Now().UTC(), vuln.DefaultMaxAge)
+			s.Vulnerabilities = vulns
+			s.VulnDB = &dbStatus
+			intel := vuln.LoadThreatIntelCatalog(dbPath)
+			vuln.EnrichSnapshot(s, intel)
 		}
-		distro, release := "", ""
-		if s.Platform != nil {
-			distro = s.Platform.DistroID
-			release = s.Platform.DistroVersion
-		}
-		vulns, dbStatus := vuln.Match(s.Packages, distro, release, db, loadErr, time.Now().UTC(), vuln.DefaultMaxAge)
-		s.Vulnerabilities = vulns
-		s.VulnDB = &dbStatus
-		intel := vuln.LoadThreatIntelCatalog(dbPath)
-		vuln.EnrichSnapshot(s, intel)
 	}
 	if _, err := graph.Build(s); err != nil {
 		if emit != nil {
@@ -367,4 +374,59 @@ func merge(s *domain.Snapshot, b domain.Batch) {
 	s.Diagnostics = append(s.Diagnostics, b.Diagnostics...)
 	s.Coverage = append(s.Coverage, b.Coverage)
 	s.Complete = s.Complete && b.Coverage.Complete
+}
+
+func offlinePlatformVulnDBStatus(hostOS string, now time.Time, maxAge time.Duration) domain.VulnDBStatus {
+	var (
+		source   string
+		updated  time.Time
+		count    int
+		loadErr  error
+		flagName string
+	)
+	switch hostOS {
+	case "darwin":
+		flagName = "macos"
+		db, err := vuln.LoadAppleAdvisoryDB(vuln.AppleDefaultDBPath())
+		loadErr = err
+		source = db.Source
+		updated = db.UpdatedAt
+		count = len(db.Advisories)
+	case "windows":
+		flagName = "windows"
+		db, err := vuln.LoadWindowsAdvisoryDB(vuln.WindowsDefaultDBPath())
+		loadErr = err
+		source = db.Source
+		updated = db.UpdatedAt
+		count = len(db.Advisories)
+	}
+	if loadErr != nil || count == 0 {
+		return domain.VulnDBStatus{
+			Available: false,
+			Reason:    fmt.Sprintf("local %s advisory database not found; run 'lasa db update --platform %s' to populate offline advisory intelligence", flagName, flagName),
+		}
+	}
+	ageHours := 0
+	stale := false
+	if !updated.IsZero() {
+		age := now.Sub(updated)
+		if age > 0 {
+			ageHours = int(age.Hours())
+			stale = maxAge > 0 && age > maxAge
+		}
+	}
+	reason := ""
+	if stale {
+		reason = fmt.Sprintf("advisory database is stale (%d hours old); run 'lasa db update --platform %s'", ageHours, flagName)
+	}
+	return domain.VulnDBStatus{
+		Available:     true,
+		Stale:         stale,
+		Source:        source,
+		UpdatedAt:     updated,
+		AgeHours:      ageHours,
+		AdvisoryCount: count,
+		DistroCovered: true,
+		Reason:        reason,
+	}
 }

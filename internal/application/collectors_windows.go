@@ -75,6 +75,7 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 				wincol.HardeningStorageServicesCollector{Provider: provider, HostID: hostID},
 				wincol.WorkstationPolicyStorageCollector{Provider: provider, HostID: hostID},
 				wincol.WorkloadsVirtAccountsCollector{Provider: provider, HostID: hostID},
+				wincol.ExtendedHardeningCollector{Provider: provider, HostID: hostID},
 				wincol.VulnerabilityCollector{Provider: provider, HostID: hostID},
 			}
 		},

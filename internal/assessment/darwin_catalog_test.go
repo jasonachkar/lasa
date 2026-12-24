@@ -10,25 +10,25 @@ import (
 
 func darwinTestExpectedDomains() map[string]int {
 	return map[string]int{
-		"macos-platform":   18,
+		"macos-platform":   36,
 		"macos-gatekeeper": 12,
-		"macos-accounts":   18,
-		"macos-storage":    12,
+		"macos-accounts":   32,
+		"macos-storage":    22,
 		"macos-privacy":    12,
-		"macos-firewall":   14,
-		"macos-sharing":    14,
-		"macos-ssh":        14,
+		"macos-firewall":   30,
+		"macos-sharing":    22,
+		"macos-ssh":        28,
 		"macos-launch":     12,
 		"macos-startup":    10,
-		"macos-filesystem": 14,
-		"macos-apps":       14,
+		"macos-filesystem": 28,
+		"macos-apps":       24,
 		"macos-sandbox":    10,
 		"macos-certs":      10,
-		"macos-logging":    12,
+		"macos-logging":    20,
 		"macos-mdm":        10,
-		"macos-software":   12,
+		"macos-software":   20,
 		"macos-browser":    10,
-		"macos-workloads":  12,
+		"macos-workloads":  20,
 		"macos-integrity":  12,
 	}
 }
@@ -356,6 +356,136 @@ func darwinSecureValues() map[string]string {
 		"macos.integrity.privileged_helper_tamper_count":     "0",
 		"macos.integrity.kext_cache_tamper_count":            "0",
 		"macos.integrity.unverified_root_ca_injection_count": "0",
+
+		// Extended Part 3 macOS Controls (128)
+		"macos.sysctl.security.mac.amfi.force_policy":                "0",
+		"macos.sysctl.security.mac.amfi.developer_mode_status":       "0",
+		"macos.sysctl.security.mac.amfi.launch_constraints_enforced": "1",
+		"macos.sysctl.security.mac.amfi.hsp_enable":                  "1",
+		"macos.sysctl.security.mac.amfi.allow_only_platform_code":    "1",
+		"macos.sysctl.security.mac.lockdown_mode_state_public":       "1",
+		"macos.sysctl.security.mac.vnode_enforce":                    "1",
+		"macos.sysctl.security.mac.proc_enforce":                     "1",
+		"macos.sysctl.security.mac.socket_enforce":                   "1",
+		"macos.sysctl.security.mac.vm_enforce":                       "1",
+		"macos.sysctl.security.mac.system_enforce":                   "1",
+		"macos.sysctl.security.mac.device_enforce":                   "1",
+		"macos.sysctl.security.mac.pipe_enforce":                     "1",
+		"macos.sysctl.security.mac.posixshm_enforce":                 "1",
+		"macos.sysctl.security.mac.sysvshm_enforce":                  "1",
+		"macos.sysctl.kern.safeboot":                                 "0",
+		"macos.platform.rapid_security_response_enabled":             "true",
+		"macos.platform.boot_plist_flags_clean":                      "true",
+		"macos.sysctl.net.inet.ip.forwarding":                        "0",
+		"macos.sysctl.net.inet6.ip6.forwarding":                      "0",
+		"macos.sysctl.net.inet.ip.redirect":                          "0",
+		"macos.sysctl.net.inet6.ip6.redirect":                        "0",
+		"macos.sysctl.net.inet.icmp.drop_redirect":                   "1",
+		"macos.sysctl.net.inet.ip.sourceroute":                       "0",
+		"macos.sysctl.net.inet.ip.accept_sourceroute":                "0",
+		"macos.sysctl.net.inet.tcp.blackhole":                        "2",
+		"macos.sysctl.net.inet.udp.blackhole":                        "1",
+		"macos.sysctl.net.inet.tcp.randomize_timestamps":             "1",
+		"macos.sysctl.net.inet.tcp.rfc1323":                          "1",
+		"macos.firewall.pf.scrub_configured":                         "true",
+		"macos.firewall.pf.antispoof_configured":                     "true",
+		"macos.firewall.pf.conf_perm_valid":                          "true",
+		"macos.firewall.sockets.telnet_ftp_rsh_count":                "0",
+		"macos.firewall.sockets.vnc_rdp_exposed_count":               "0",
+		"macos.ssh.allow_agent_forwarding_no":                        "true",
+		"macos.ssh.permit_tunnel_no":                                 "true",
+		"macos.ssh.compression_no":                                   "true",
+		"macos.ssh.hostbased_auth_no":                                "true",
+		"macos.ssh.ignore_rhosts_yes":                                "true",
+		"macos.ssh.strict_modes_yes":                                 "true",
+		"macos.ssh.permit_user_env_no":                               "true",
+		"macos.ssh.use_pam_yes":                                      "true",
+		"macos.ssh.disable_forwarding_yes":                           "true",
+		"macos.ssh.banner_configured":                                "true",
+		"macos.ssh.max_sessions":                                     "4",
+		"macos.ssh.login_grace_time":                                 "60",
+		"macos.ssh.sshd_config_perm_valid":                           "true",
+		"macos.ssh.log_level_info_or_verbose":                        "true",
+		"macos.pam.sudo_local_perm_valid":                            "true",
+		"macos.pam.authorization_perm_valid":                         "true",
+		"macos.pam.no_pam_permit_in_sudo":                            "true",
+		"macos.pam.no_nullok_in_auth":                                "true",
+		"macos.accounts.loginwindow_console_disabled":                "true",
+		"macos.accounts.loginwindow_banner_set":                      "true",
+		"macos.accounts.etc_passwd_perm_valid":                       "true",
+		"macos.accounts.etc_group_perm_valid":                        "true",
+		"macos.accounts.etc_shells_valid":                            "true",
+		"macos.accounts.sudo_use_pty":                                "true",
+		"macos.accounts.sudo_logfile_configured":                     "true",
+		"macos.accounts.sudo_env_reset":                              "true",
+		"macos.accounts.sudoers_perm_valid":                          "true",
+		"macos.accounts.sudoers_d_perm_valid":                        "true",
+		"macos.storage.pmset.display_sleep_min":                      "10",
+		"macos.storage.pmset.system_sleep_configured":                "true",
+		"macos.storage.pmset.standby_enabled":                        "true",
+		"macos.storage.pmset.tcp_keepalive_off":                      "true",
+		"macos.storage.pmset.prioritize_net_sleep_off":               "true",
+		"macos.storage.root_readonly":                                "true",
+		"macos.storage.data_volume_apfs":                             "true",
+		"macos.storage.tmp_sticky_bit":                               "true",
+		"macos.storage.var_tmp_sticky_bit":                           "true",
+		"macos.storage.cores_dir_not_world_writable":                 "true",
+		"macos.fs.etc_hosts_perm_valid":                              "true",
+		"macos.fs.etc_resolv_perm_valid":                             "true",
+		"macos.fs.newsyslog_conf_perm_valid":                         "true",
+		"macos.fs.asl_conf_perm_valid":                               "true",
+		"macos.fs.cupsd_conf_perm_valid":                             "true",
+		"macos.fs.lib_prefs_perm_valid":                              "true",
+		"macos.fs.lib_appsupport_perm_valid":                         "true",
+		"macos.fs.lib_extensions_perm_valid":                         "true",
+		"macos.fs.lib_launchdaemons_perm_valid":                      "true",
+		"macos.fs.lib_launchagents_perm_valid":                       "true",
+		"macos.fs.lib_helpers_perm_valid":                            "true",
+		"macos.fs.lib_security_perm_valid":                           "true",
+		"macos.fs.applications_dir_perm_valid":                       "true",
+		"macos.fs.usr_local_bin_perm_valid":                          "true",
+		"macos.logging.newsyslog_configured":                         "true",
+		"macos.logging.newsyslog_d_perm_valid":                       "true",
+		"macos.logging.asl_retention_configured":                     "true",
+		"macos.logging.auto_timezone_enabled":                        "true",
+		"macos.logging.logd_running":                                 "true",
+		"macos.logging.syslogd_running":                              "true",
+		"macos.logging.timed_running":                                "true",
+		"macos.logging.var_log_perm_valid":                           "true",
+		"macos.sharing.ftp_disabled":                                 "true",
+		"macos.sharing.tftp_disabled":                                "true",
+		"macos.sharing.nfsd_disabled":                                "true",
+		"macos.sharing.httpd_disabled":                               "true",
+		"macos.sharing.cups_web_interface_disabled":                  "true",
+		"macos.sharing.cups_localhost_only":                          "true",
+		"macos.sharing.smb_netbios_restricted":                       "true",
+		"macos.sharing.vnc_not_listening":                            "true",
+		"macos.apps.system_core_daemons_signed":                      "true",
+		"macos.apps.homebrew_bin_world_writable_count":               "0",
+		"macos.apps.homebrew_cellar_world_writable_count":            "0",
+		"macos.apps.finder_show_all_extensions":                      "true",
+		"macos.apps.terminal_secure_keyboard_entry":                  "true",
+		"macos.apps.xprotect_meta_perm_valid":                        "true",
+		"macos.apps.xcode_tools_perm_valid":                          "true",
+		"macos.apps.safari_app_signed":                               "true",
+		"macos.apps.safari_pie_enabled":                              "true",
+		"macos.apps.applications_symlink_escape_count":               "0",
+		"macos.workloads.docker_api_unexposed":                       "true",
+		"macos.workloads.k8s_api_unexposed":                          "true",
+		"macos.workloads.elasticsearch_unexposed":                    "true",
+		"macos.workloads.memcached_unexposed":                        "true",
+		"macos.workloads.mongodb_unexposed":                          "true",
+		"macos.workloads.postgres_unexposed":                         "true",
+		"macos.workloads.redis_unexposed":                            "true",
+		"macos.workloads.mysql_unexposed":                            "true",
+		"macos.software.update_prefs_perm_valid":                     "true",
+		"macos.software.recent_update_scan":                          "true",
+		"macos.software.last_update_session_ok":                      "true",
+		"macos.software.xprotect_daemon_present":                     "true",
+		"macos.software.rosetta_runtime_perm_valid":                  "true",
+		"macos.software.homebrew_prefix_perm_valid":                  "true",
+		"macos.software.python_eol_absent":                           "true",
+		"macos.software.node_eol_absent":                             "true",
 	}
 }
 
@@ -369,8 +499,15 @@ func darwinInsecureValues() map[string]string {
 			m[k] = "true"
 		case "0":
 			m[k] = "3"
+		case "1":
+			m[k] = "0"
+		case "2":
+			m[k] = "0"
 		}
 	}
+	m["macos.ssh.max_sessions"] = "10"
+	m["macos.ssh.login_grace_time"] = "120"
+	m["macos.storage.pmset.display_sleep_min"] = "60"
 	// Restore applicability gates to true so dependent controls evaluate to FAIL
 	// rather than NOT_APPLICABLE.
 	for _, gate := range []string{
@@ -434,8 +571,8 @@ func makeObsMap(vals map[string]string, state domain.State) map[string]domain.Ob
 
 func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 	specs := DarwinCatalog()
-	if len(specs) != 252 {
-		t.Fatalf("expected exactly 252 macOS controls, got %d", len(specs))
+	if len(specs) != 380 {
+		t.Fatalf("expected exactly 380 macOS controls, got %d", len(specs))
 	}
 
 	expectedDomains := darwinTestExpectedDomains()
@@ -600,13 +737,13 @@ func TestDarwinCatalogAllSecurePassAndAllInsecureFail(t *testing.T) {
 		}
 	}
 
-	if len(passed) != 252 {
+	if len(passed) != 380 {
 		for _, c := range specs {
 			if !passed[c.ID] {
 				t.Errorf("control %s was never verified to reach PASS", c.ID)
 			}
 		}
-		t.Fatalf("expected all 252 controls to reach PASS, got %d", len(passed))
+		t.Fatalf("expected all 380 controls to reach PASS, got %d", len(passed))
 	}
 
 	// Fail Pass 1: Insecure snapshot with ssh enabled & mdm enrolled (so SSH-001..014 & MDM-002..010 fail)
@@ -642,13 +779,13 @@ func TestDarwinCatalogAllSecurePassAndAllInsecureFail(t *testing.T) {
 		}
 	}
 
-	if len(failed) != 252 {
+	if len(failed) != 380 {
 		for _, c := range specs {
 			if !failed[c.ID] {
 				t.Errorf("control %s was never verified to reach FAIL", c.ID)
 			}
 		}
-		t.Fatalf("expected all 252 controls to reach FAIL, got %d", len(failed))
+		t.Fatalf("expected all 380 controls to reach FAIL, got %d", len(failed))
 	}
 }
 

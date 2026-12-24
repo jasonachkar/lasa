@@ -37,7 +37,8 @@ SCANNED = (".go", ".sh", ".yml", ".yaml", ".py", ".ps1", "Dockerfile")
 def tracked(root):
     out = subprocess.run(["git", "ls-files", "-co", "--exclude-standard", "-z"], cwd=root,
                          check=True, capture_output=True).stdout.decode()
-    return [name for name in out.split("\0") if name]
+    # An unmerged path is listed once per index stage.
+    return sorted({name for name in out.split("\0") if name})
 
 
 def inventory(files, root):

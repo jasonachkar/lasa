@@ -20,6 +20,8 @@ const (
 	DefaultMaxDirEntries = 4096
 	// DefaultMaxProcesses is the default bounded entry limit for HostReader.Processes.
 	DefaultMaxProcesses = 4096
+	// DefaultMaxSockets is the default bounded entry limit for HostReader.ListSockets.
+	DefaultMaxSockets = 4096
 	// DefaultMaxXattrBytes is the default bounded read size for HostReader.ReadXattr.
 	DefaultMaxXattrBytes = 64 << 10 // 64 KiB
 )
@@ -34,16 +36,25 @@ var (
 
 // SysctlInfo holds core macOS kernel and hardware sysctl telemetry.
 type SysctlInfo struct {
-	OSProductVersion string    `json:"os_product_version"`
-	OSVersion        string    `json:"os_version"`
-	OSRelease        string    `json:"os_release"`
-	Machine          string    `json:"machine"`
-	Model            string    `json:"model"`
-	ARM64            bool      `json:"arm64"`
-	BootTime         time.Time `json:"boot_time,omitempty"`
-	SafeBoot         bool      `json:"safe_boot"`
-	SecureLevel      int32     `json:"secure_level"`
-	HostID           string    `json:"host_id"`
+	OSProductVersion string           `json:"os_product_version"`
+	OSVersion        string           `json:"os_version"`
+	OSRelease        string           `json:"os_release"`
+	Machine          string           `json:"machine"`
+	Model            string           `json:"model"`
+	ARM64            bool             `json:"arm64"`
+	BootTime         time.Time        `json:"boot_time,omitempty"`
+	SafeBoot         bool             `json:"safe_boot"`
+	SecureLevel      int32            `json:"secure_level"`
+	HostID           string           `json:"host_id"`
+	CSRConfig        uint32           `json:"csr_config,omitempty"`
+	CSRConfigKnown   bool             `json:"csr_config_known,omitempty"`
+	BootArgs         string           `json:"boot_args,omitempty"`
+	BootArgsKnown    bool             `json:"boot_args_known,omitempty"`
+	CoreDump         int32            `json:"core_dump,omitempty"`
+	CoreDumpKnown    bool             `json:"core_dump_known,omitempty"`
+	SwapEncrypted    bool             `json:"swap_encrypted,omitempty"`
+	SwapKnown        bool             `json:"swap_known,omitempty"`
+	IntSysctls       map[string]int64 `json:"int_sysctls,omitempty"`
 }
 
 // MountInfo describes a mounted macOS filesystem returned by Getfsstat.
@@ -181,6 +192,7 @@ type HostReader interface {
 	ReadXattr(p, name string, maxBytes int64) ([]byte, error)
 	InspectMachO(p string) (MachOSecurityInfo, error)
 	Processes(maxEntries int) ([]ProcessEntry, bool, error)
+	ListSockets(maxEntries int) ([]SocketEntry, bool, error)
 	HostID() string
 }
 
@@ -485,6 +497,27 @@ func (m *MemoryHost) Processes(maxEntries int) ([]ProcessEntry, bool, error) {
 	}
 	out := make([]ProcessEntry, n)
 	copy(out, m.ProcessList[:n])
+	return out, truncated, nil
+}
+
+// ListSockets returns bounded socket entries from the fixture.
+// When Sockets is nil (unset on an empty MemoryHost fixture), it returns
+// ErrUnsupportedPlatform so callers treat unpopulated fixtures as unknown
+// rather than falsely claiming zero exposed sockets.
+func (m *MemoryHost) ListSockets(maxEntries int) ([]SocketEntry, bool, error) {
+	if m.Sockets == nil {
+		return nil, false, ErrUnsupportedPlatform
+	}
+	if maxEntries <= 0 {
+		maxEntries = DefaultMaxSockets
+	}
+	truncated := len(m.Sockets) > maxEntries
+	n := len(m.Sockets)
+	if truncated {
+		n = maxEntries
+	}
+	out := make([]SocketEntry, n)
+	copy(out, m.Sockets[:n])
 	return out, truncated, nil
 }
 

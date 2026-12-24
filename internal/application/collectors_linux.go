@@ -20,6 +20,7 @@ import (
 	sensor "github.com/jasonachkar/lasa/internal/collector/ebpf"
 	"github.com/jasonachkar/lasa/internal/collector/filesystem"
 	"github.com/jasonachkar/lasa/internal/collector/firewall"
+	"github.com/jasonachkar/lasa/internal/collector/hardening"
 	"github.com/jasonachkar/lasa/internal/collector/identity"
 	"github.com/jasonachkar/lasa/internal/collector/integrity"
 	"github.com/jasonachkar/lasa/internal/collector/kernel"
@@ -96,6 +97,7 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
 			credentials.Collector{Root: root, RootPath: "/", HostID: host.ID},
 			cloud.Collector{Root: root, Sys: sys, HostID: host.ID},
+			hardening.Collector{Root: root, Proc: proc, RootPath: "/", HostID: host.ID},
 			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
 		}
 		if c.Profile == "sensor" {
@@ -150,6 +152,7 @@ func OfflineRootEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 			credentials.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
 			workloads.Collector{Root: root, HostID: host.ID},
 			cloud.Collector{Root: root, HostID: host.ID},
+			hardening.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
 			desktop.Collector{Root: root, HostID: host.ID},
 			anomalies.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
 		}

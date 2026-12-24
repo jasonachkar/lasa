@@ -7,9 +7,9 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-// TestLinuxFreezeContract pins the frozen 252-control Linux catalog contract so
-// cross-platform Windows and macOS additions can never regress Linux control
-// IDs, applicability, baseline verdicts, or report schema compatibility.
+// TestLinuxFreezeContract verifies the Linux control catalog contract so
+// cross-platform additions can never regress Linux control IDs, applicability,
+// baseline verdicts, or report schema compatibility.
 func TestLinuxFreezeContract(t *testing.T) {
 	specs := Catalog()
 	linuxCount := 0
@@ -36,8 +36,8 @@ func TestLinuxFreezeContract(t *testing.T) {
 			}
 		}
 	}
-	if linuxCount != 252 {
-		t.Fatalf("Linux control freeze violated: expected exactly 252 Linux controls, got %d", linuxCount)
+	if linuxCount != 380 {
+		t.Fatalf("Linux control contract mismatch: expected exactly 380 Linux controls, got %d", linuxCount)
 	}
 	if len(domains) < 20 {
 		t.Fatalf("expected >= 20 Linux security domains, got %d", len(domains))

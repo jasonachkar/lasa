@@ -61,11 +61,11 @@ jobs:
       - name: Run benchmarks six times
         run: |
           set -o pipefail
-          mkdir -p .build
-          go test -run '^$' -bench . -benchmem -count 6 ./... | tee .build/benchmarks.txt
+          mkdir -p reports
+          go test -run '^$' -bench . -benchmem -count 6 ./... | tee reports/benchmarks.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: benchmarks-${{ runner.arch }}
-          path: .build/benchmarks.txt
+          path: reports/benchmarks.txt
           if-no-files-found: error
           retention-days: 90

@@ -62,11 +62,71 @@ func (h *LiveHost) Sysctl() (SysctlInfo, error) {
 	if v, err := unix.SysctlUint32("kern.safeboot"); err == nil {
 		info.SafeBoot = v != 0
 	}
-	if v, err := unix.SysctlUint32("kern.securelevel"); err == nil {
-		info.SecureLevel = int32(v) // #nosec G115 -- the kernel value is a signed int (-1..3) returned as uint32
+	if v, err := unix.SysctlUint32("kern.securelevel"); err == nil && v <= 0x7fffffff {
+		info.SecureLevel = int32(v)
 	}
+	if cfg, ok := readCSRConfig(); ok {
+		info.CSRConfig = cfg
+		info.CSRConfigKnown = true
+	}
+	if ba, err := unix.Sysctl("kern.bootargs"); err == nil {
+		info.BootArgs = strings.TrimSpace(ba)
+		info.BootArgsKnown = true
+	}
+	if v, err := unix.SysctlUint32("kern.coredump"); err == nil && v <= 0x7fffffff {
+		info.CoreDump = int32(v)
+		info.CoreDumpKnown = true
+	}
+	if enc, ok := readSwapEncrypted(); ok {
+		info.SwapEncrypted = enc
+		info.SwapKnown = true
+	}
+	info.IntSysctls = readDarwinSecuritySysctls()
 	info.HostID = h.HostID()
 	return info, nil
+}
+
+// readDarwinSecuritySysctls collects read-only XNU kernel, network-stack, MACF,
+// AMFI, and Lockdown Mode integer sysctls without root privileges or subprocesses.
+func readDarwinSecuritySysctls() map[string]int64 {
+	keys := []string{
+		"kern.coredump",
+		"kern.safeboot",
+		"kern.securelevel",
+		"net.inet.ip.forwarding",
+		"net.inet6.ip6.forwarding",
+		"net.inet.ip.redirect",
+		"net.inet6.ip6.redirect",
+		"net.inet.icmp.drop_redirect",
+		"net.inet.ip.sourceroute",
+		"net.inet.ip.accept_sourceroute",
+		"net.inet.tcp.blackhole",
+		"net.inet.udp.blackhole",
+		"net.inet.tcp.randomize_timestamps",
+		"net.inet.tcp.rfc1323",
+		"security.mac.amfi.force_policy",
+		"security.mac.amfi.developer_mode_status",
+		"security.mac.amfi.launch_constraints_enforced",
+		"security.mac.amfi.hsp_enable",
+		"security.mac.amfi.allow_only_platform_code",
+		"security.mac.lockdown_mode_state_public",
+		"security.mac.vnode_enforce",
+		"security.mac.proc_enforce",
+		"security.mac.socket_enforce",
+		"security.mac.vm_enforce",
+		"security.mac.system_enforce",
+		"security.mac.device_enforce",
+		"security.mac.pipe_enforce",
+		"security.mac.posixshm_enforce",
+		"security.mac.sysvshm_enforce",
+	}
+	out := make(map[string]int64, len(keys))
+	for _, k := range keys {
+		if v, err := unix.SysctlUint32(k); err == nil {
+			out[k] = int64(v)
+		}
+	}
+	return out
 }
 
 // HostID returns a stable SHA-256 derived host identifier without exposing raw
@@ -349,13 +409,15 @@ func (h *LiveHost) Processes(maxEntries int) ([]ProcessEntry, bool, error) {
 	out := make([]ProcessEntry, 0, n)
 	for i := 0; i < n; i++ {
 		kp := kprocs[i]
+		exe, _ := procPIDPath(kp.Proc.P_pid)
 		out = append(out, ProcessEntry{
-			PID:       kp.Proc.P_pid,
-			PPID:      kp.Eproc.Ppid,
-			UID:       kp.Eproc.Ucred.Uid,
-			GID:       kp.Eproc.Pcred.P_rgid,
-			Comm:      cStringBytes(kp.Proc.P_comm[:]),
-			StartTime: time.Unix(kp.Proc.P_starttime.Sec, int64(kp.Proc.P_starttime.Usec)*1000).UTC(),
+			PID:        kp.Proc.P_pid,
+			PPID:       kp.Eproc.Ppid,
+			UID:        kp.Eproc.Ucred.Uid,
+			GID:        kp.Eproc.Pcred.P_rgid,
+			Comm:       cStringBytes(kp.Proc.P_comm[:]),
+			Executable: exe,
+			StartTime:  time.Unix(kp.Proc.P_starttime.Sec, int64(kp.Proc.P_starttime.Usec)*1000).UTC(),
 		})
 	}
 	return out, truncated, nil

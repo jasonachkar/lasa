@@ -414,8 +414,11 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	}
 	if periodicChecked > 0 {
 		emit(obsInt(hostID, "macos.startup.periodic.perm_issues", periodicIssues, "/etc/periodic", cid, now))
+	} else if _, perr := c.Host.Stat("/etc/periodic"); os.IsNotExist(perr) {
+		// Apple removed the legacy periodic(8) subsystem in macOS 15 Sequoia+.
+		emit(obsNA(hostID, "macos.startup.periodic.perm_issues", "periodic_removed_in_macos", "/etc/periodic", cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.startup.periodic.perm_issues", "/etc/periodic", cid, "/etc/periodic directories not found", nil, now))
+		emit(obsUnknown(hostID, "macos.startup.periodic.perm_issues", "/etc/periodic", cid, "/etc/periodic directories unavailable", nil, now))
 	}
 
 	// System shell profiles (/etc/profile, /etc/zprofile, /etc/zshrc, /etc/bashrc).

@@ -93,7 +93,7 @@ jobs:
           cache: false
       - run: make tools
       - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: make reproducible sbom
+      - run: make build reproducible sbom
       - run: python3 scripts/security/verify-release-assets.py --sboms dist "$VERSION"
       - name: Real container view smoke test
         run: |
