@@ -366,14 +366,16 @@ var (
 
 const macMissingEvidenceReason = "required macOS evidence not observed or restricted by TCC/permissions"
 
-// DarwinCatalog returns the complete 252-control macOS security catalog across
+// DarwinCatalog returns the complete 380-control macOS security catalog across
 // all 20 macOS security domains.
 func DarwinCatalog() []ControlSpec {
 	p1 := darwinCatalogPart1()
 	p2 := darwinCatalogPart2()
-	out := make([]ControlSpec, 0, len(p1)+len(p2))
+	p3 := darwinCatalogPart3()
+	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3))
 	out = append(out, p1...)
 	out = append(out, p2...)
+	out = append(out, p3...)
 	return out
 }
 

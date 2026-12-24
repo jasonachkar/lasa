@@ -1,0 +1,945 @@
+//go:build linux
+
+// Package hardening collects extended, strictly read-only Linux host hardening
+// telemetry covering kernel module blacklists, deep OpenSSH directives, PAM and
+// login/pwquality/faillock/limits configuration, systemd daemon hardening,
+// granular auditd rule categories, mount flags, critical /etc file modes,
+// sudo deep defaults, OpenSSL/crypto-policy settings, and package GPG/update posture.
+package hardening
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/domain"
+	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+)
+
+type Collector struct {
+	Root     linux.Reader
+	Proc     linux.Reader // optional: nil in offline-root mode
+	RootPath string
+	HostID   string
+}
+
+func (c Collector) Descriptor() collector.Descriptor {
+	return collector.Descriptor{
+		ID:       "hardening",
+		Version:  "1",
+		Features: []string{"modprobe", "ssh-deep", "pam-pwquality", "systemd-conf", "audit-rules", "mounts-deep", "etc-perms", "sudo-deep", "crypto-policy", "pkg-updates"},
+	}
+}
+
+func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin("hardening", "read-only Linux module blacklists, SSH, PAM, systemd, auditd, mount, filesystem, sudo, TLS, and update hardening")
+	defer collector.Finish(&b)
+	if ctx.Err() != nil || c.Root == nil {
+		b.Coverage.Inconclusive++
+		return b
+	}
+	at := time.Now().UTC()
+	fact := func(key, val, src string, st domain.State) {
+		b.Coverage.Attempted++
+		switch st {
+		case domain.Observed:
+			b.Coverage.Successful++
+		case domain.NotApplicable:
+			b.Coverage.Unsupported++
+		default:
+			b.Coverage.Inconclusive++
+		}
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, val, src, "hardening", st, at))
+	}
+
+	c.collectModprobe(fact)
+	c.collectSSHDeep(fact)
+	c.collectAuthDeep(fact)
+	c.collectSystemdDeep(fact)
+	c.collectAuditDeep(fact)
+	c.collectMountsDeep(fact)
+	c.collectEtcPerms(fact)
+	c.collectSudoDeep(fact)
+	c.collectTLSDeep(fact)
+	c.collectPkgDeep(fact)
+
+	return b
+}
+
+func (c Collector) collectModprobe(fact func(string, string, string, domain.State)) {
+	modules := []string{
+		"cramfs", "freevxfs", "hfs", "hfsplus", "jffs2", "squashfs", "udf", "usb-storage",
+		"dccp", "sctp", "rds", "tipc", "firewire-core", "thunderbolt",
+	}
+	loaded := map[string]bool{}
+	procModsReadable := false
+	if c.Proc != nil {
+		if raw, err := c.Proc.Read("modules"); err == nil {
+			procModsReadable = true
+			for _, line := range strings.Split(string(raw), "\n") {
+				if fields := strings.Fields(line); len(fields) > 0 {
+					loaded[strings.ReplaceAll(strings.ToLower(fields[0]), "_", "-")] = true
+				}
+			}
+		}
+	}
+
+	blacklisted := map[string]bool{}
+	modprobeReadable := false
+	if names, _, err := c.Root.Names("etc/modprobe.d", 256); err == nil {
+		modprobeReadable = true
+		sort.Strings(names)
+		for _, n := range names {
+			if !strings.HasSuffix(n, ".conf") {
+				continue
+			}
+			raw, rerr := c.Root.Read("etc/modprobe.d/" + n)
+			if rerr != nil {
+				continue
+			}
+			for _, line := range strings.Split(string(raw), "\n") {
+				l := strings.TrimSpace(line)
+				if l == "" || strings.HasPrefix(l, "#") {
+					continue
+				}
+				fields := strings.Fields(strings.ToLower(l))
+				if len(fields) >= 2 && fields[0] == "blacklist" {
+					blacklisted[strings.ReplaceAll(fields[1], "_", "-")] = true
+				}
+				if len(fields) >= 3 && fields[0] == "install" && (strings.Contains(l, "/bin/true") || strings.Contains(l, "/bin/false")) {
+					blacklisted[strings.ReplaceAll(fields[1], "_", "-")] = true
+				}
+			}
+		}
+	}
+
+	for _, mod := range modules {
+		key := "kernel.modprobe." + strings.ReplaceAll(mod, "-", "_") + "_disabled"
+		if loaded[mod] {
+			fact(key, "0", "/proc/modules", domain.Observed)
+		} else if blacklisted[mod] {
+			fact(key, "1", "/etc/modprobe.d", domain.Observed)
+		} else if modprobeReadable || procModsReadable {
+			fact(key, "0", "/etc/modprobe.d", domain.Observed)
+		} else {
+			fact(key, "", "/etc/modprobe.d", domain.Unknown)
+		}
+	}
+}
+
+func (c Collector) collectSSHDeep(fact func(string, string, string, domain.State)) {
+	opts := map[string]string{}
+	readAny := false
+	parse := func(raw string) {
+		inMatch := false
+		for _, line := range strings.Split(raw, "\n") {
+			l := strings.TrimSpace(line)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			if idx := strings.IndexByte(l, '#'); idx > 0 {
+				l = strings.TrimSpace(l[:idx])
+			}
+			fields := strings.Fields(l)
+			if len(fields) < 2 {
+				continue
+			}
+			k := strings.ToLower(fields[0])
+			if k == "match" {
+				inMatch = true
+				continue
+			}
+			if inMatch {
+				continue
+			}
+			if _, exists := opts[k]; !exists {
+				opts[k] = strings.Join(fields[1:], " ")
+			}
+		}
+	}
+	if raw, err := c.Root.Read("etc/ssh/sshd_config"); err == nil {
+		readAny = true
+		parse(string(raw))
+	} else if errors.Is(err, os.ErrNotExist) {
+		for _, k := range []string{
+			"ssh.allow_agent_forwarding_no", "ssh.permit_tunnel_no", "ssh.compression_no",
+			"ssh.hostbased_auth_no", "ssh.ignore_rhosts_yes", "ssh.strict_modes_yes",
+			"ssh.permit_user_env_no", "ssh.use_pam_yes", "ssh.disable_forwarding_yes",
+			"ssh.banner_configured", "ssh.max_sessions", "ssh.login_grace_time",
+		} {
+			fact(k, "sshd_not_installed", "/etc/ssh/sshd_config", domain.NotApplicable)
+		}
+		return
+	}
+	if names, _, err := c.Root.Names("etc/ssh/sshd_config.d", 128); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasSuffix(n, ".conf") {
+				if raw, rerr := c.Root.Read("etc/ssh/sshd_config.d/" + n); rerr == nil {
+					readAny = true
+					parse(string(raw))
+				}
+			}
+		}
+	}
+	if !readAny {
+		for _, k := range []string{
+			"ssh.allow_agent_forwarding_no", "ssh.permit_tunnel_no", "ssh.compression_no",
+			"ssh.hostbased_auth_no", "ssh.ignore_rhosts_yes", "ssh.strict_modes_yes",
+			"ssh.permit_user_env_no", "ssh.use_pam_yes", "ssh.disable_forwarding_yes",
+			"ssh.banner_configured", "ssh.max_sessions", "ssh.login_grace_time",
+		} {
+			fact(k, "", "/etc/ssh/sshd_config", domain.Unknown)
+		}
+		return
+	}
+	get := func(k, def string) string {
+		if v, ok := opts[k]; ok && v != "" {
+			return strings.ToLower(strings.TrimSpace(v))
+		}
+		return def
+	}
+	b01 := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+	const src = "/etc/ssh/sshd_config"
+	fact("ssh.allow_agent_forwarding_no", b01(get("allowagentforwarding", "yes") == "no"), src, domain.Observed)
+	fact("ssh.permit_tunnel_no", b01(get("permittunnel", "no") == "no"), src, domain.Observed)
+	fact("ssh.compression_no", b01(get("compression", "delayed") == "no"), src, domain.Observed)
+	fact("ssh.hostbased_auth_no", b01(get("hostbasedauthentication", "no") == "no"), src, domain.Observed)
+	fact("ssh.ignore_rhosts_yes", b01(get("ignorerhosts", "yes") == "yes"), src, domain.Observed)
+	fact("ssh.strict_modes_yes", b01(get("strictmodes", "yes") == "yes"), src, domain.Observed)
+	fact("ssh.permit_user_env_no", b01(get("permituserenvironment", "no") == "no"), src, domain.Observed)
+	fact("ssh.use_pam_yes", b01(get("usepam", "no") == "yes"), src, domain.Observed)
+	fact("ssh.disable_forwarding_yes", b01(get("disableforwarding", "no") == "yes"), src, domain.Observed)
+	banner := get("banner", "none")
+	fact("ssh.banner_configured", b01(banner != "" && banner != "none"), src, domain.Observed)
+	if n, err := strconv.Atoi(get("maxsessions", "10")); err == nil {
+		fact("ssh.max_sessions", strconv.Itoa(n), src, domain.Observed)
+	} else {
+		fact("ssh.max_sessions", "", src, domain.Unknown)
+	}
+	lgt := parseSSHDurationSeconds(get("logingracetime", "120"))
+	if lgt >= 0 {
+		fact("ssh.login_grace_time", strconv.Itoa(lgt), src, domain.Observed)
+	} else {
+		fact("ssh.login_grace_time", "", src, domain.Unknown)
+	}
+}
+
+func parseSSHDurationSeconds(s string) int {
+	s = strings.TrimSpace(strings.ToLower(s))
+	if s == "" {
+		return -1
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		return n
+	}
+	if strings.HasSuffix(s, "m") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(s, "m")); err == nil {
+			return n * 60
+		}
+	}
+	if strings.HasSuffix(s, "s") {
+		if n, err := strconv.Atoi(strings.TrimSuffix(s, "s")); err == nil {
+			return n
+		}
+	}
+	return -1
+}
+
+func (c Collector) collectAuthDeep(fact func(string, string, string, domain.State)) {
+	// 1. /etc/security/pwquality.conf (+ pwquality.conf.d)
+	pw := parseINIKeyVal(c.readText("etc/security/pwquality.conf"))
+	if names, _, err := c.Root.Names("etc/security/pwquality.conf.d", 64); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasSuffix(n, ".conf") {
+				for k, v := range parseINIKeyVal(c.readText("etc/security/pwquality.conf.d/" + n)) {
+					pw[k] = v
+				}
+			}
+		}
+	}
+	emitIntOrUnk := func(m map[string]string, mKey, obsKey, src string) {
+		if v, ok := m[mKey]; ok {
+			if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+				fact(obsKey, strconv.Itoa(n), src, domain.Observed)
+				return
+			}
+		}
+		fact(obsKey, "", src, domain.Unknown)
+	}
+	const pwSrc = "/etc/security/pwquality.conf"
+	emitIntOrUnk(pw, "minlen", "auth.pwquality.minlen", pwSrc)
+	emitIntOrUnk(pw, "minclass", "auth.pwquality.minclass", pwSrc)
+	emitIntOrUnk(pw, "maxrepeat", "auth.pwquality.maxrepeat", pwSrc)
+	emitIntOrUnk(pw, "maxsequence", "auth.pwquality.maxsequence", pwSrc)
+	emitFlag := func(m map[string]string, mKey, obsKey, src string, trueVals ...string) {
+		if v, ok := m[mKey]; ok {
+			low := strings.ToLower(strings.TrimSpace(v))
+			matched := false
+			for _, tv := range trueVals {
+				if low == tv {
+					matched = true
+				}
+			}
+			if matched {
+				fact(obsKey, "1", src, domain.Observed)
+			} else {
+				fact(obsKey, "0", src, domain.Observed)
+			}
+			return
+		}
+		fact(obsKey, "", src, domain.Unknown)
+	}
+	emitFlag(pw, "dictcheck", "auth.pwquality.dictcheck", pwSrc, "1", "true", "yes")
+	emitFlag(pw, "enforcing", "auth.pwquality.enforcing", pwSrc, "1", "true", "yes")
+	emitFlag(pw, "usercheck", "auth.pwquality.usercheck", pwSrc, "1", "true", "yes")
+
+	// 2. /etc/security/faillock.conf
+	flText, flOK := c.readTextOK("etc/security/faillock.conf")
+	fl := parseINIKeyVal(flText)
+	const flSrc = "/etc/security/faillock.conf"
+	emitIntOrUnk(fl, "deny", "auth.faillock.deny", flSrc)
+	emitIntOrUnk(fl, "unlock_time", "auth.faillock.unlock_time", flSrc)
+	if flOK {
+		hasEvenDeny := false
+		for _, line := range strings.Split(flText, "\n") {
+			l := strings.TrimSpace(line)
+			if l == "even_deny_root" || strings.HasPrefix(l, "even_deny_root ") || strings.HasPrefix(l, "even_deny_root=") {
+				hasEvenDeny = true
+			}
+		}
+		if hasEvenDeny {
+			fact("auth.faillock.even_deny_root", "1", flSrc, domain.Observed)
+		} else {
+			fact("auth.faillock.even_deny_root", "0", flSrc, domain.Observed)
+		}
+	} else {
+		fact("auth.faillock.even_deny_root", "", flSrc, domain.Unknown)
+	}
+
+	// 3. /etc/login.defs
+	ldText, ldOK := c.readTextOK("etc/login.defs")
+	const ldSrc = "/etc/login.defs"
+	if ldOK {
+		ld := parseWhitespaceKV(ldText)
+		emitIntOrUnk(ld, "pass_min_days", "auth.login_defs.pass_min_days", ldSrc)
+		emitIntOrUnk(ld, "pass_max_days", "auth.login_defs.pass_max_days", ldSrc)
+		emitIntOrUnk(ld, "pass_warn_age", "auth.login_defs.pass_warn_age", ldSrc)
+		if u, ok := ld["umask"]; ok {
+			if n, err := strconv.ParseInt(strings.TrimSpace(u), 8, 32); err == nil {
+				// 027 or 077 -> group write/other access restricted
+				if (n & 0o027) == 0o027 {
+					fact("auth.login_defs.umask_hardened", "1", ldSrc, domain.Observed)
+				} else {
+					fact("auth.login_defs.umask_hardened", "0", ldSrc, domain.Observed)
+				}
+			} else {
+				fact("auth.login_defs.umask_hardened", "", ldSrc, domain.Unknown)
+			}
+		} else {
+			fact("auth.login_defs.umask_hardened", "", ldSrc, domain.Unknown)
+		}
+		if enc, ok := ld["encrypt_method"]; ok {
+			e := strings.ToUpper(strings.TrimSpace(enc))
+			if e == "SHA512" || e == "YESCRYPT" {
+				fact("auth.login_defs.strong_encrypt", "1", ldSrc, domain.Observed)
+			} else {
+				fact("auth.login_defs.strong_encrypt", "0", ldSrc, domain.Observed)
+			}
+		} else {
+			fact("auth.login_defs.strong_encrypt", "", ldSrc, domain.Unknown)
+		}
+	} else {
+		for _, k := range []string{
+			"auth.login_defs.pass_min_days", "auth.login_defs.pass_max_days",
+			"auth.login_defs.pass_warn_age", "auth.login_defs.umask_hardened",
+			"auth.login_defs.strong_encrypt",
+		} {
+			fact(k, "", ldSrc, domain.Unknown)
+		}
+	}
+
+	// 4. /etc/security/limits.conf + limits.d/* (* hard core 0)
+	limText, limOK := c.readTextOK("etc/security/limits.conf")
+	var allLim strings.Builder
+	if limOK {
+		allLim.WriteString(limText)
+		allLim.WriteByte('\n')
+	}
+	if names, _, err := c.Root.Names("etc/security/limits.d", 64); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasSuffix(n, ".conf") {
+				if t, ok := c.readTextOK("etc/security/limits.d/" + n); ok {
+					limOK = true
+					allLim.WriteString(t)
+					allLim.WriteByte('\n')
+				}
+			}
+		}
+	}
+	if limOK {
+		hardCoreZero := false
+		for _, line := range strings.Split(allLim.String(), "\n") {
+			l := strings.TrimSpace(line)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			f := strings.Fields(l)
+			if len(f) >= 4 && f[0] == "*" && strings.EqualFold(f[1], "hard") && strings.EqualFold(f[2], "core") && f[3] == "0" {
+				hardCoreZero = true
+			}
+		}
+		if hardCoreZero {
+			fact("auth.limits.hard_core_zero", "1", "/etc/security/limits.conf", domain.Observed)
+		} else {
+			fact("auth.limits.hard_core_zero", "0", "/etc/security/limits.conf", domain.Observed)
+		}
+	} else {
+		fact("auth.limits.hard_core_zero", "", "/etc/security/limits.conf", domain.Unknown)
+	}
+}
+
+func (c Collector) collectSystemdDeep(fact func(string, string, string, domain.State)) {
+	readSystemdConf := func(base string) (map[string]string, bool) {
+		t, ok := c.readTextOK("etc/systemd/" + base)
+		m := parseINIKeyVal(t)
+		if names, _, err := c.Root.Names("etc/systemd/"+base+".d", 64); err == nil {
+			sort.Strings(names)
+			for _, n := range names {
+				if strings.HasSuffix(n, ".conf") {
+					if dt, dok := c.readTextOK("etc/systemd/" + base + ".d/" + n); dok {
+						ok = true
+						for k, v := range parseINIKeyVal(dt) {
+							m[k] = v
+						}
+					}
+				}
+			}
+		}
+		return m, ok
+	}
+
+	b01 := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+
+	// coredump.conf
+	if cd, ok := readSystemdConf("coredump.conf"); ok {
+		fact("systemd.coredump.storage_none", b01(strings.EqualFold(cd["storage"], "none")), "/etc/systemd/coredump.conf", domain.Observed)
+		fact("systemd.coredump.process_size_zero", b01(cd["processsizemax"] == "0"), "/etc/systemd/coredump.conf", domain.Observed)
+	} else {
+		fact("systemd.coredump.storage_none", "", "/etc/systemd/coredump.conf", domain.Unknown)
+		fact("systemd.coredump.process_size_zero", "", "/etc/systemd/coredump.conf", domain.Unknown)
+	}
+
+	// journald.conf
+	if jd, ok := readSystemdConf("journald.conf"); ok {
+		fact("systemd.journald.storage_persistent", b01(strings.EqualFold(jd["storage"], "persistent")), "/etc/systemd/journald.conf", domain.Observed)
+		fact("systemd.journald.compress_yes", b01(strings.EqualFold(jd["compress"], "yes") || jd["compress"] == "1"), "/etc/systemd/journald.conf", domain.Observed)
+		fact("systemd.journald.seal_or_forward", b01(strings.EqualFold(jd["seal"], "yes") || strings.EqualFold(jd["forwardtosyslog"], "yes")), "/etc/systemd/journald.conf", domain.Observed)
+		fact("systemd.journald.max_use_set", b01(strings.TrimSpace(jd["systemmaxuse"]) != ""), "/etc/systemd/journald.conf", domain.Observed)
+	} else {
+		for _, k := range []string{"systemd.journald.storage_persistent", "systemd.journald.compress_yes", "systemd.journald.seal_or_forward", "systemd.journald.max_use_set"} {
+			fact(k, "", "/etc/systemd/journald.conf", domain.Unknown)
+		}
+	}
+
+	// resolved.conf
+	if rd, ok := readSystemdConf("resolved.conf"); ok {
+		dnssec := strings.ToLower(rd["dnssec"])
+		fact("systemd.resolved.dnssec_enabled", b01(dnssec == "yes" || dnssec == "allow-downgrade"), "/etc/systemd/resolved.conf", domain.Observed)
+		fact("systemd.resolved.llmnr_no", b01(strings.EqualFold(rd["llmnr"], "no") || rd["llmnr"] == "0"), "/etc/systemd/resolved.conf", domain.Observed)
+		fact("systemd.resolved.mdns_no", b01(strings.EqualFold(rd["multicastdns"], "no") || rd["multicastdns"] == "0"), "/etc/systemd/resolved.conf", domain.Observed)
+		dot := strings.ToLower(rd["dnsovertls"])
+		fact("systemd.resolved.dot_enabled", b01(dot == "yes" || dot == "opportunistic"), "/etc/systemd/resolved.conf", domain.Observed)
+	} else {
+		for _, k := range []string{"systemd.resolved.dnssec_enabled", "systemd.resolved.llmnr_no", "systemd.resolved.mdns_no", "systemd.resolved.dot_enabled"} {
+			fact(k, "", "/etc/systemd/resolved.conf", domain.Unknown)
+		}
+	}
+
+	// system.conf
+	if sd, ok := readSystemdConf("system.conf"); ok {
+		fact("systemd.system.ctrl_alt_del_none", b01(strings.EqualFold(sd["ctrlaltdelburstaction"], "none")), "/etc/systemd/system.conf", domain.Observed)
+		fact("systemd.system.dump_core_no", b01(strings.EqualFold(sd["dumpcore"], "no") || sd["dumpcore"] == "0"), "/etc/systemd/system.conf", domain.Observed)
+		fact("systemd.system.default_limit_core_zero", b01(sd["defaultlimitcore"] == "0" || sd["defaultlimitcore"] == "0:0"), "/etc/systemd/system.conf", domain.Observed)
+	} else {
+		for _, k := range []string{"systemd.system.ctrl_alt_del_none", "systemd.system.dump_core_no", "systemd.system.default_limit_core_zero"} {
+			fact(k, "", "/etc/systemd/system.conf", domain.Unknown)
+		}
+	}
+
+	// logind.conf
+	if ld, ok := readSystemdConf("logind.conf"); ok {
+		fact("systemd.logind.idle_or_kill_configured", b01(strings.EqualFold(ld["killuserprocesses"], "yes") || strings.EqualFold(ld["idleaction"], "lock")), "/etc/systemd/logind.conf", domain.Observed)
+	} else {
+		fact("systemd.logind.idle_or_kill_configured", "", "/etc/systemd/logind.conf", domain.Unknown)
+	}
+}
+
+func (c Collector) collectAuditDeep(fact func(string, string, string, domain.State)) {
+	var all strings.Builder
+	readable := false
+	if names, _, err := c.Root.Names("etc/audit/rules.d", 128); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasSuffix(n, ".rules") {
+				if t, ok := c.readTextOK("etc/audit/rules.d/" + n); ok {
+					readable = true
+					all.WriteString(t)
+					all.WriteByte('\n')
+				}
+			}
+		}
+	}
+	if t, ok := c.readTextOK("etc/audit/audit.rules"); ok {
+		readable = true
+		all.WriteString(t)
+		all.WriteByte('\n')
+	}
+
+	checks := []struct {
+		key    string
+		tokens []string
+	}{
+		{"audit.rule.time_change", []string{"adjtimex", "settimeofday", "clock_settime", "/etc/localtime"}},
+		{"audit.rule.identity", []string{"/etc/passwd", "/etc/shadow", "/etc/group", "/etc/gshadow"}},
+		{"audit.rule.network_env", []string{"sethostname", "setdomainname", "/etc/hosts", "/etc/issue"}},
+		{"audit.rule.mac_policy", []string{"/etc/apparmor", "/etc/selinux"}},
+		{"audit.rule.logins", []string{"/var/log/faillog", "/var/log/lastlog", "/var/run/faillock"}},
+		{"audit.rule.session", []string{"/var/run/utmp", "/var/log/wtmp", "/var/log/btmp"}},
+		{"audit.rule.perm_mod", []string{"chmod", "fchmod", "chown", "fchown", "setxattr"}},
+		{"audit.rule.unauth_access", []string{"-eacc", "eacces", "eperm"}},
+		{"audit.rule.mounts", []string{"-s mount", "mount"}},
+		{"audit.rule.deletions", []string{"unlink", "unlinkat", "rename", "renameat"}},
+		{"audit.rule.sudoers", []string{"/etc/sudoers"}},
+		{"audit.rule.modules", []string{"init_module", "finit_module", "delete_module", "/sbin/insmod"}},
+	}
+
+	if !readable {
+		// Distinguish auditd genuinely not installed vs permission denied.
+		if _, err := c.Root.Read("etc/audit/auditd.conf"); errors.Is(err, os.ErrNotExist) {
+			for _, chk := range checks {
+				fact(chk.key, "auditd_not_installed", "/etc/audit/rules.d", domain.NotApplicable)
+			}
+			return
+		}
+		for _, chk := range checks {
+			fact(chk.key, "", "/etc/audit/rules.d", domain.Unknown)
+		}
+		return
+	}
+
+	var active []string
+	for _, line := range strings.Split(all.String(), "\n") {
+		l := strings.ToLower(strings.TrimSpace(line))
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		active = append(active, l)
+	}
+	joined := strings.Join(active, "\n")
+	for _, chk := range checks {
+		found := false
+		for _, tok := range chk.tokens {
+			if strings.Contains(joined, tok) {
+				found = true
+				break
+			}
+		}
+		if found {
+			fact(chk.key, "1", "/etc/audit/rules.d", domain.Observed)
+		} else {
+			fact(chk.key, "0", "/etc/audit/rules.d", domain.Observed)
+		}
+	}
+}
+
+func (c Collector) collectMountsDeep(fact func(string, string, string, domain.State)) {
+	var text string
+	var src string
+	if c.Proc != nil {
+		if raw, err := c.Proc.Read("mounts"); err == nil {
+			text = string(raw)
+			src = "/proc/mounts"
+		}
+	}
+	if text == "" {
+		if t, ok := c.readTextOK("etc/fstab"); ok {
+			text = t
+			src = "/etc/fstab"
+		}
+	}
+	if text == "" {
+		for _, k := range []string{
+			"mount.var_tmp.separate", "mount.dev_shm.nodev", "mount.dev_shm.nosuid",
+			"mount.dev_shm.noexec", "mount.home.nodev", "mount.var_log_audit.separate",
+		} {
+			fact(k, "", "/proc/mounts", domain.Unknown)
+		}
+		return
+	}
+	mounts := map[string]map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) < 4 {
+			continue
+		}
+		mp := f[1]
+		opts := map[string]bool{}
+		for _, o := range strings.Split(f[3], ",") {
+			opts[strings.ToLower(strings.TrimSpace(o))] = true
+		}
+		mounts[mp] = opts
+	}
+	b01 := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+	_, hasVarTmp := mounts["/var/tmp"]
+	fact("mount.var_tmp.separate", b01(hasVarTmp), src, domain.Observed)
+	if shm, ok := mounts["/dev/shm"]; ok {
+		fact("mount.dev_shm.nodev", b01(shm["nodev"]), src, domain.Observed)
+		fact("mount.dev_shm.nosuid", b01(shm["nosuid"]), src, domain.Observed)
+		fact("mount.dev_shm.noexec", b01(shm["noexec"]), src, domain.Observed)
+	} else {
+		fact("mount.dev_shm.nodev", "dev_shm_absent", src, domain.NotApplicable)
+		fact("mount.dev_shm.nosuid", "dev_shm_absent", src, domain.NotApplicable)
+		fact("mount.dev_shm.noexec", "dev_shm_absent", src, domain.NotApplicable)
+	}
+	if home, ok := mounts["/home"]; ok {
+		fact("mount.home.nodev", b01(home["nodev"]), src, domain.Observed)
+	} else {
+		fact("mount.home.nodev", "home_not_separate_mount", src, domain.NotApplicable)
+	}
+	_, hasAudit := mounts["/var/log/audit"]
+	fact("mount.var_log_audit.separate", b01(hasAudit), src, domain.Observed)
+}
+
+func (c Collector) collectEtcPerms(fact func(string, string, string, domain.State)) {
+	rootPath := c.RootPath
+	if rootPath == "" {
+		rootPath = "/"
+	}
+	checks := []struct {
+		rel      string
+		key      string
+		maxMask  os.FileMode // disallowed permission bits
+		optional bool
+	}{
+		{"etc/passwd", "fs.etc_passwd.perm_valid", 0o133, false},
+		{"etc/group", "fs.etc_group.perm_valid", 0o133, false},
+		{"etc/shadow", "fs.etc_shadow.perm_valid", 0o137, false},
+		{"etc/gshadow", "fs.etc_gshadow.perm_valid", 0o137, true},
+		{"etc/crontab", "fs.etc_crontab.perm_valid", 0o177, true},
+		{"etc/cron.d", "fs.etc_cron_d.perm_valid", 0o077, true},
+	}
+	for _, chk := range checks {
+		full := filepath.Join(rootPath, filepath.FromSlash(chk.rel))
+		info, err := os.Lstat(full)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && chk.optional {
+				fact(chk.key, "not_present", "/"+chk.rel, domain.NotApplicable)
+			} else {
+				fact(chk.key, "", "/"+chk.rel, domain.Unknown)
+			}
+			continue
+		}
+		uid := uint32(0)
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			uid = st.Uid
+		}
+		perm := info.Mode().Perm()
+		valid := uid == 0 && (perm&chk.maxMask) == 0
+		if valid {
+			fact(chk.key, "1", "/"+chk.rel, domain.Observed)
+		} else {
+			fact(chk.key, "0", "/"+chk.rel, domain.Observed)
+		}
+	}
+}
+
+func (c Collector) collectSudoDeep(fact func(string, string, string, domain.State)) {
+	var all strings.Builder
+	readable := false
+	if t, ok := c.readTextOK("etc/sudoers"); ok {
+		readable = true
+		all.WriteString(t)
+		all.WriteByte('\n')
+	}
+	if names, _, err := c.Root.Names("etc/sudoers.d", 128); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasPrefix(n, ".") || strings.Contains(n, ".") || strings.HasSuffix(n, "~") {
+				continue
+			}
+			if t, ok := c.readTextOK("etc/sudoers.d/" + n); ok {
+				readable = true
+				all.WriteString(t)
+				all.WriteByte('\n')
+			}
+		}
+	}
+	if !readable {
+		for _, k := range []string{"sudo.use_pty", "sudo.logfile_configured", "sudo.timestamp_timeout_min"} {
+			fact(k, "", "/etc/sudoers", domain.Unknown)
+		}
+		return
+	}
+	usePty := false
+	hasLog := false
+	timeoutMin := 15
+	timeoutFound := false
+	for _, line := range strings.Split(all.String(), "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		low := strings.ToLower(l)
+		if !strings.HasPrefix(low, "defaults") {
+			continue
+		}
+		if strings.Contains(low, "use_pty") && !strings.Contains(low, "!use_pty") {
+			usePty = true
+		}
+		if strings.Contains(low, "logfile=") {
+			hasLog = true
+		}
+		if idx := strings.Index(low, "timestamp_timeout="); idx >= 0 {
+			rest := low[idx+len("timestamp_timeout="):]
+			for i, ch := range rest {
+				if ch == ',' || ch == ' ' || ch == '\t' {
+					rest = rest[:i]
+					break
+				}
+			}
+			if n, err := strconv.Atoi(strings.TrimSpace(rest)); err == nil {
+				timeoutMin = n
+				timeoutFound = true
+			}
+		}
+	}
+	b01 := func(v bool) string {
+		if v {
+			return "1"
+		}
+		return "0"
+	}
+	fact("sudo.use_pty", b01(usePty), "/etc/sudoers", domain.Observed)
+	fact("sudo.logfile_configured", b01(hasLog), "/etc/sudoers", domain.Observed)
+	if timeoutFound {
+		fact("sudo.timestamp_timeout_min", strconv.Itoa(timeoutMin), "/etc/sudoers", domain.Observed)
+	} else {
+		// Sudo's compiled default timestamp_timeout is 15 minutes (or 5 on Debian/Ubuntu)
+		fact("sudo.timestamp_timeout_min", "15", "/etc/sudoers", domain.Observed)
+	}
+}
+
+func (c Collector) collectTLSDeep(fact func(string, string, string, domain.State)) {
+	// 1. OpenSSL MinProtocol >= TLSv1.2
+	if t, ok := c.readTextOK("etc/ssl/openssl.cnf"); ok {
+		minProto := ""
+		for _, line := range strings.Split(t, "\n") {
+			l := strings.TrimSpace(line)
+			if l == "" || strings.HasPrefix(l, "#") {
+				continue
+			}
+			if k, v, cutOK := strings.Cut(l, "="); cutOK && strings.EqualFold(strings.TrimSpace(k), "MinProtocol") {
+				minProto = strings.TrimSpace(v)
+			}
+		}
+		if minProto != "" {
+			up := strings.ToUpper(minProto)
+			good := strings.Contains(up, "TLSV1.2") || strings.Contains(up, "TLSV1.3")
+			if good {
+				fact("tls.openssl.min_protocol_hardened", "1", "/etc/ssl/openssl.cnf", domain.Observed)
+			} else {
+				fact("tls.openssl.min_protocol_hardened", "0", "/etc/ssl/openssl.cnf", domain.Observed)
+			}
+		} else {
+			fact("tls.openssl.min_protocol_hardened", "0", "/etc/ssl/openssl.cnf", domain.Observed)
+		}
+	} else {
+		fact("tls.openssl.min_protocol_hardened", "", "/etc/ssl/openssl.cnf", domain.Unknown)
+	}
+
+	// 2. System crypto-policy (/etc/crypto-policies/config on RHEL/Fedora/SUSE)
+	if t, ok := c.readTextOK("etc/crypto-policies/config"); ok {
+		val := strings.ToUpper(strings.TrimSpace(t))
+		if val == "LEGACY" || val == "" {
+			fact("tls.crypto_policy.not_legacy", "0", "/etc/crypto-policies/config", domain.Observed)
+		} else {
+			fact("tls.crypto_policy.not_legacy", "1", "/etc/crypto-policies/config", domain.Observed)
+		}
+	} else if _, err := c.Root.Read("etc/crypto-policies/config"); errors.Is(err, os.ErrNotExist) {
+		fact("tls.crypto_policy.not_legacy", "not_applicable", "/etc/crypto-policies/config", domain.NotApplicable)
+	} else {
+		fact("tls.crypto_policy.not_legacy", "", "/etc/crypto-policies/config", domain.Unknown)
+	}
+
+	// 3. System CA trust directory permissions
+	rootPath := c.RootPath
+	if rootPath == "" {
+		rootPath = "/"
+	}
+	checked := false
+	valid := true
+	src := "/etc/ssl/certs"
+	for _, rel := range []string{"etc/ssl/certs", "etc/pki/tls/certs"} {
+		if info, err := os.Lstat(filepath.Join(rootPath, filepath.FromSlash(rel))); err == nil {
+			checked = true
+			src = "/" + rel
+			uid := uint32(0)
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				uid = st.Uid
+			}
+			if uid != 0 || (info.Mode().Perm()&0o002) != 0 {
+				valid = false
+			}
+		}
+	}
+	if checked {
+		if valid {
+			fact("tls.ca_trust_dir.perm_valid", "1", src, domain.Observed)
+		} else {
+			fact("tls.ca_trust_dir.perm_valid", "0", src, domain.Observed)
+		}
+	} else {
+		fact("tls.ca_trust_dir.perm_valid", "", src, domain.Unknown)
+	}
+}
+
+func (c Collector) collectPkgDeep(fact func(string, string, string, domain.State)) {
+	// 1. Package manager GPG verification enabled (dnf/yum gpgcheck=1 or APT without AllowInsecureRepositories)
+	gpgChecked := false
+	gpgValid := true
+	gpgSrc := "/etc/apt/apt.conf.d"
+	if names, _, err := c.Root.Names("etc/apt/apt.conf.d", 128); err == nil {
+		gpgChecked = true
+		for _, n := range names {
+			if t, ok := c.readTextOK("etc/apt/apt.conf.d/" + n); ok {
+				low := strings.ToLower(t)
+				if strings.Contains(low, "allowinsecurerepositories") && strings.Contains(low, "true") {
+					gpgValid = false
+				}
+				if strings.Contains(low, "allowunauthenticated") && strings.Contains(low, "true") {
+					gpgValid = false
+				}
+			}
+		}
+	}
+	for _, p := range []string{"etc/dnf/dnf.conf", "etc/yum.conf"} {
+		if t, ok := c.readTextOK(p); ok {
+			gpgChecked = true
+			gpgSrc = "/" + p
+			kv := parseINIKeyVal(t)
+			if v, has := kv["gpgcheck"]; has && (v == "0" || strings.EqualFold(v, "false")) {
+				gpgValid = false
+			}
+		}
+	}
+	if gpgChecked {
+		if gpgValid {
+			fact("pkg.gpg_verify_enabled", "1", gpgSrc, domain.Observed)
+		} else {
+			fact("pkg.gpg_verify_enabled", "0", gpgSrc, domain.Observed)
+		}
+	} else {
+		fact("pkg.gpg_verify_enabled", "", gpgSrc, domain.Unknown)
+	}
+
+	// 2. Automatic security updates configured (unattended-upgrades or dnf-automatic)
+	autoChecked := false
+	autoEnabled := false
+	autoSrc := "/etc/apt/apt.conf.d/20auto-upgrades"
+	if t, ok := c.readTextOK("etc/apt/apt.conf.d/20auto-upgrades"); ok {
+		autoChecked = true
+		if strings.Contains(t, `Unattended-Upgrade "1"`) {
+			autoEnabled = true
+		}
+	} else if t, ok := c.readTextOK("etc/dnf/automatic.conf"); ok {
+		autoChecked = true
+		autoSrc = "/etc/dnf/automatic.conf"
+		kv := parseINIKeyVal(t)
+		if strings.EqualFold(kv["apply_updates"], "yes") || kv["apply_updates"] == "1" {
+			autoEnabled = true
+		}
+	} else if gpgChecked {
+		autoChecked = true
+		autoEnabled = false
+	}
+	if autoChecked {
+		if autoEnabled {
+			fact("pkg.auto_updates_enabled", "1", autoSrc, domain.Observed)
+		} else {
+			fact("pkg.auto_updates_enabled", "0", autoSrc, domain.Observed)
+		}
+	} else {
+		fact("pkg.auto_updates_enabled", "", autoSrc, domain.Unknown)
+	}
+}
+
+func (c Collector) readText(rel string) string {
+	t, _ := c.readTextOK(rel)
+	return t
+}
+
+func (c Collector) readTextOK(rel string) (string, bool) {
+	raw, err := c.Root.Read(rel)
+	if err != nil {
+		return "", false
+	}
+	return string(raw), true
+}
+
+func parseINIKeyVal(raw string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, ";") || strings.HasPrefix(l, "[") {
+			continue
+		}
+		if k, v, ok := strings.Cut(l, "="); ok {
+			out[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		}
+	}
+	return out
+}
+
+func parseWhitespaceKV(raw string) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(raw, "\n") {
+		l := strings.TrimSpace(line)
+		if l == "" || strings.HasPrefix(l, "#") {
+			continue
+		}
+		f := strings.Fields(l)
+		if len(f) >= 2 {
+			out[strings.ToLower(f[0])] = f[1]
+		}
+	}
+	return out
+}

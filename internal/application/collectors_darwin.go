@@ -68,6 +68,7 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 			return []collector.Collector{
 				darwincol.PersistenceFSAppsCollector{Host: live, HostID: hostID},
 				darwincol.CertsLogsMDMSoftwareCollector{Host: live, HostID: hostID},
+				darwincol.ExtendedHardeningCollector{Host: live, HostID: hostID},
 				darwincol.VulnerabilityCollector{Host: live, HostID: hostID},
 			}
 		},

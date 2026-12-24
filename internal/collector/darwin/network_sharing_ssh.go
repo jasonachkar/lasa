@@ -2,6 +2,8 @@ package darwin
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"os"
 	"path"
 	"sort"
@@ -55,7 +57,15 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 		recordCoverage(&b.Coverage, o.State)
 	}
 
-	c.collectFirewall(ctx, hostID, cid, now, emit)
+	procs, _, _ := c.Host.Processes(MaxProcesses)
+	procSet := make(map[string]bool, len(procs))
+	procByPID := make(map[int32]darwinplat.ProcessEntry, len(procs))
+	for _, p := range procs {
+		procSet[strings.ToLower(p.Comm)] = true
+		procByPID[p.PID] = p
+	}
+
+	c.collectFirewall(&b, ctx, hostID, cid, now, procByPID, emit)
 	if cancelled(ctx) {
 		b.Coverage.Skipped++
 		return b
@@ -63,12 +73,6 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 
 	const disabledSrc = "/var/db/com.apple.xpc.launchd/disabled.plist"
 	disabledMap, disabledErr := c.Host.ReadPlist(disabledSrc)
-
-	procs, _, _ := c.Host.Processes(MaxProcesses)
-	procSet := make(map[string]bool, len(procs))
-	for _, p := range procs {
-		procSet[strings.ToLower(p.Comm)] = true
-	}
 
 	c.collectSharing(&b, hostID, cid, now, disabledMap, disabledSrc, disabledErr, procSet, emit)
 	if cancelled(ctx) {
@@ -80,7 +84,7 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 	return b
 }
 
-func (c NetworkSharingSSHCollector) collectFirewall(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
+func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context.Context, hostID, cid string, now time.Time, procByPID map[int32]darwinplat.ProcessEntry, emit func(domain.Observation)) {
 	// 1. Application Firewall (ALF): /Library/Preferences/com.apple.alf.plist
 	alfDict, alfSrc, alfErr := readPlistWithManaged(
 		c.Host,
@@ -166,8 +170,76 @@ func (c NetworkSharingSSHCollector) collectFirewall(ctx context.Context, hostID,
 		emit(obsUnknown(hostID, "macos.firewall.pf.unsafe_anchor_count", "/etc/pf.anchors", cid, "/etc/pf.anchors unreadable", err, now))
 	}
 
-	// Non-loopback listening socket enumeration requires proc_pidfdinfo/lsof (not in basic sysctl) -> Unknown.
-	emit(obsUnknown(hostID, "macos.firewall.exposed_non_loopback_count", "xnu:sockets", cid, "non-loopback socket exposure requires privileged socket table inspection", nil, now))
+	// Non-loopback listening socket enumeration via native XNU pcblist_n sysctl.
+	if socks, sockTrunc, sockErr := c.Host.ListSockets(MaxSockets); sockErr == nil {
+		if sockTrunc {
+			b.Coverage.Skipped++
+		}
+		exposedNonLoopback := 0
+		for _, s := range socks {
+			if s.State != "LISTEN" && s.LocalPort == 0 {
+				continue
+			}
+			isListen := s.State == "LISTEN"
+			isLoop := darwinplat.IsLoopbackAddr(s.LocalAddr)
+			exposure := domain.Local
+			if isListen && !isLoop {
+				exposure = domain.Potential
+				// Exclude standard local-link discovery ports (mDNS 5353, SSDP 1900, DHCP 68)
+				// when counting unexpected exposed listeners.
+				if s.LocalPort != 5353 && s.LocalPort != 1900 && s.LocalPort != 68 {
+					exposedNonLoopback++
+				}
+			}
+			if !isListen {
+				continue
+			}
+			sockID := domain.Hash(hostID, "darwin-sock", s.Proto, s.LocalAddr, strconv.Itoa(int(s.LocalPort)), strconv.Itoa(int(s.PID)))
+			var owners []string
+			if p, ok := procByPID[s.PID]; ok && s.PID > 0 {
+				ownerID := domain.Hash(hostID, "darwin-proc", strconv.Itoa(int(p.PID)), p.Comm, strconv.FormatInt(p.StartTime.UnixNano(), 10))
+				owners = []string{ownerID}
+			}
+			family := "ipv4"
+			if strings.HasSuffix(s.Proto, "6") || strings.Contains(s.LocalAddr, ":") {
+				family = "ipv6"
+			}
+			ds := domain.Socket{
+				ID:       sockID,
+				Protocol: s.Proto,
+				Family:   family,
+				Address:  s.LocalAddr,
+				Port:     s.LocalPort,
+				State:    s.State,
+				Owners:   owners,
+				Exposure: exposure,
+			}
+			b.Sockets = append(b.Sockets, ds)
+			b.Observations = append(b.Observations, obsObserved(sockID, "socket.endpoint", fmt.Sprintf("%s %s:%d", s.Proto, s.LocalAddr, s.LocalPort), "sysctl:pcblist_n", cid, now))
+		}
+		emit(obsInt(hostID, "macos.firewall.exposed_non_loopback_count", exposedNonLoopback, "sysctl:pcblist_n", cid, now))
+
+		// Collect local network interfaces when socket telemetry is live.
+		if ifaces, ierr := net.Interfaces(); ierr == nil {
+			for _, ifc := range ifaces {
+				var addrs []string
+				if rawAddrs, aerr := ifc.Addrs(); aerr == nil {
+					for _, a := range rawAddrs {
+						addrs = append(addrs, a.String())
+					}
+				}
+				b.Interfaces = append(b.Interfaces, domain.Interface{
+					ID:        domain.Hash(hostID, "darwin-iface", ifc.Name),
+					Name:      ifc.Name,
+					Index:     ifc.Index,
+					Addresses: addrs,
+					Flags:     ifc.Flags.String(),
+				})
+			}
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.exposed_non_loopback_count", "sysctl:pcblist_n", cid, "socket table inspection unavailable", sockErr, now))
+	}
 
 	// 3. Bonjour / mDNSResponder multicast advertising.
 	mdnsDict, mdnsSrc, mdnsErr := readPlistWithManaged(
@@ -178,7 +250,20 @@ func (c NetworkSharingSSHCollector) collectFirewall(ctx context.Context, hostID,
 	if noMcast, ok := plistBoolAny(mdnsDict, "NoMulticastAdvertisements"); ok {
 		emit(obsBool(hostID, "macos.firewall.bonjour.advertising_disabled", noMcast, mdnsSrc, cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.firewall.bonjour.advertising_disabled", mdnsSrc, cid, "NoMulticastAdvertisements not explicitly configured", mdnsErr, now))
+		// If mDNSResponder is actively listening on UDP 5353 and NoMulticastAdvertisements
+		// is not configured, Bonjour multicast advertising is active (false = honest FAIL).
+		mdnsActive := false
+		for _, ds := range b.Sockets {
+			if ds.Port == 5353 && strings.HasPrefix(ds.Protocol, "udp") {
+				mdnsActive = true
+				break
+			}
+		}
+		if mdnsActive {
+			emit(obsBool(hostID, "macos.firewall.bonjour.advertising_disabled", false, "sysctl:pcblist_n(udp:5353)", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.bonjour.advertising_disabled", mdnsSrc, cid, "NoMulticastAdvertisements not explicitly configured", mdnsErr, now))
+		}
 	}
 	_ = ctx
 }
@@ -243,7 +328,11 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	}
 
 	// File Sharing (SMB).
+	smbEnabled := false
+	smbStateKnown := false
 	if en, ok, src := launchdServiceEnabled("com.apple.smbd", "smbd"); ok {
+		smbEnabled = en
+		smbStateKnown = true
 		recordSharingSvc("File Sharing (SMB)", "com.apple.smbd", en, src, "macos.sharing.file_sharing_enabled")
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.file_sharing_enabled", disabledSrc, cid, "launchd disabled overrides unreadable", disabledErr, now))
@@ -266,6 +355,10 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		smbDict, smbSrc, smbErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.smb.server.plist", "/Library/Preferences/SystemConfiguration/com.apple.smb.server.plist")
 		if v, ok := plistBoolAny(smbDict, "SigningRequired"); ok {
 			emit(obsBool(hostID, "macos.sharing.smb_signing_required", v, smbSrc, cid, now))
+		} else if smbStateKnown && !smbEnabled {
+			emit(obsNA(hostID, "macos.sharing.smb_signing_required", "smb_disabled", smbSrc, cid, now))
+		} else if !procSet["smbd"] && smbDict != nil {
+			emit(obsNA(hostID, "macos.sharing.smb_signing_required", "smb_inactive", smbSrc, cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.sharing.smb_signing_required", smbSrc, cid, "SMB signing_required setting not explicitly observed", smbErr, now))
 		}
@@ -294,7 +387,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	}
 
 	// Media sharing.
-	msDict, msSrc, msErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.amp.mediasharingd.plist", "/Library/Preferences/com.apple.amp.mediasharingd.plist")
+	msDict, msSrc, msErr := readPlistHierarchy(c.Host, "com.apple.amp.mediasharingd")
 	if v, ok := plistBoolAny(msDict, "home-sharing-enabled"); ok {
 		emit(obsBool(hostID, "macos.sharing.media_sharing_enabled", v, msSrc, cid, now))
 	} else if disabledMap != nil {
@@ -304,7 +397,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	}
 
 	// Bluetooth sharing.
-	btDict, btSrc, btErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.Bluetooth.plist", "/Library/Preferences/com.apple.Bluetooth.plist")
+	btDict, btSrc, btErr := readPlistHierarchy(c.Host, "com.apple.Bluetooth", "/Library/Preferences/com.apple.bluetooth.plist")
 	if v, ok := plistBoolAny(btDict, "PrefKeyServicesEnabled"); ok {
 		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, btSrc, cid, now))
 	} else {
@@ -312,8 +405,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	}
 
 	// AirDrop.
-	nbDict, nbSrc, nbErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.NetworkBrowser.plist", "/Library/Preferences/com.apple.NetworkBrowser.plist")
-	shDict, shSrc, _ := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.sharingd.plist", "/Library/Preferences/com.apple.sharingd.plist")
+	nbDict, nbSrc, nbErr := readPlistHierarchy(c.Host, "com.apple.NetworkBrowser")
+	shDict, shSrc, _ := readPlistHierarchy(c.Host, "com.apple.sharingd")
 	if dis, ok := plistBoolAny(nbDict, "DisableAirDrop"); ok && dis {
 		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", "off", nbSrc, cid, now))
 	} else if mode, ok := darwinplat.PlistString(shDict, "DiscoverableMode"); ok {
@@ -323,7 +416,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	}
 
 	// AirPlay Receiver.
-	apDict, apSrc, apErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.applicationaccess.plist", "/Library/Preferences/com.apple.controlcenter.plist")
+	apDict, apSrc, apErr := readPlistHierarchy(c.Host, "com.apple.controlcenter", "/Library/Managed Preferences/com.apple.applicationaccess.plist")
 	if allowAP, ok := plistBoolAny(apDict, "allowAirPlayIncomingRequests"); ok {
 		emit(obsBool(hostID, "macos.sharing.airplay_receiver_enabled", allowAP, apSrc, cid, now))
 	} else if en, ok := plistBoolAny(apDict, "AirplayRecieverEnabled"); ok {
@@ -339,8 +432,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.remote_apple_events_enabled", disabledSrc, cid, "Remote Apple Events state unreadable", disabledErr, now))
 	}
 
-	// Wake on LAN.
-	pmDict, pmSrc, pmErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.PowerManagement.plist", "/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist")
+	// Wake on LAN (inspects PowerManagement.plist & UUID plists including top-level AC/Battery Power).
+	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
 	if wol, ok := findPMSettingBool(pmDict, "Wake On LAN"); ok {
 		emit(obsBool(hostID, "macos.sharing.wake_on_lan_enabled", wol, pmSrc, cid, now))
 	} else {

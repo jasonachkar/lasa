@@ -2547,11 +2547,12 @@ func baseCatalog() []ControlSpec {
 
 // Catalog returns LASA's full, deterministically ordered library of original,
 // evidence-backed security controls across all supported operating systems:
-// Linux (252) + Windows (252) + macOS (252) = 756 controls.
+// Linux (380) + Windows (380) + macOS (380) = 1,140 controls.
 func Catalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
 	out = append(out, linuxV2Catalog()...)
+	out = append(out, linuxV3Catalog()...)
 	out = append(out, WindowsCatalog()...)
 	out = append(out, DarwinCatalog()...)
 	return out

@@ -151,12 +151,12 @@ func TestQualificationFalsePassRegressions(t *testing.T) {
 	}
 
 	// 8. Cross-platform OS-scoping:
-	//    - All 252 Linux controls report AppliesToOS("windows") == false.
-	//    - Evaluating an empty Windows snapshot evaluates all 252 Windows controls
+	//    - All 380 Linux controls report AppliesToOS("windows") == false.
+	//    - Evaluating an empty Windows snapshot evaluates all 380 Windows controls
 	//      with 0 false PASS and 0 FAIL (every control UNKNOWN or NOT_APPLICABLE).
 	linuxSpecs := CatalogForOS("linux")
-	if len(linuxSpecs) != 252 {
-		t.Fatalf("expected 252 Linux controls, got %d", len(linuxSpecs))
+	if len(linuxSpecs) != 380 {
+		t.Fatalf("expected 380 Linux controls, got %d", len(linuxSpecs))
 	}
 	for _, sp := range linuxSpecs {
 		if ok, _ := sp.AppliesToOS("windows"); ok {
@@ -169,8 +169,8 @@ func TestQualificationFalsePassRegressions(t *testing.T) {
 	}
 	res, assess, _ := Evaluate(winSnap, Options{Baseline: "windows-workstation"})
 	winSpecs := CatalogForOS("windows")
-	if len(res) != len(winSpecs) || len(winSpecs) != 252 {
-		t.Fatalf("expected %d Windows control results (252), got %d", len(winSpecs), len(res))
+	if len(res) != len(winSpecs) || len(winSpecs) != 380 {
+		t.Fatalf("expected %d Windows control results (380), got %d", len(winSpecs), len(res))
 	}
 	if assess.Passed != 0 || assess.Failed != 0 || assess.Unknown+assess.NotApplicable != len(winSpecs) {
 		t.Fatalf("Windows snapshot with missing evidence must yield 0 PASS, 0 FAIL, and %d UNKNOWN+NOT_APPLICABLE; got pass=%d fail=%d unk=%d na=%d err=%d",

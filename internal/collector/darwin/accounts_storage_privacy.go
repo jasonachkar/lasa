@@ -124,13 +124,17 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 		if fullName, ok := plistBoolAny(lwDict, "SHOWFULLNAME"); ok {
 			emit(obsBool(hostID, "macos.accounts.loginwindow.show_fullname", fullName, lwSrc, cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.accounts.loginwindow.show_fullname", lwSrc, cid, "SHOWFULLNAME key not explicitly present in loginwindow preferences", nil, now))
+			// When com.apple.loginwindow.plist is readable and SHOWFULLNAME is absent,
+			// macOS defaults to displaying a list of users (false = insecure default).
+			emit(obsBool(hostID, "macos.accounts.loginwindow.show_fullname", false, lwSrc, cid, now))
 		}
 
 		if retries, ok := darwinplat.PlistInt(lwDict, "RetriesUntilHint"); ok {
 			emit(obsBool(hostID, "macos.accounts.loginwindow.password_hints_enabled", retries > 0, lwSrc, cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.accounts.loginwindow.password_hints_enabled", lwSrc, cid, "RetriesUntilHint key not present in loginwindow preferences", nil, now))
+			// When com.apple.loginwindow.plist is readable and RetriesUntilHint is absent,
+			// macOS defaults to showing password hints after 3 failed attempts (insecure default).
+			emit(obsBool(hostID, "macos.accounts.loginwindow.password_hints_enabled", true, lwSrc, cid, now))
 		}
 	} else {
 		for _, k := range []string{
@@ -156,21 +160,40 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 	case afpOK:
 		emit(obsBool(hostID, "macos.accounts.guest_shares_enabled", afpGuest, afpSrc, cid, now))
 	default:
-		err := smbErr
-		if err == nil {
-			err = afpErr
+		// If neither SMB nor AFP daemon is running and launchd disabled.plist confirms
+		// file sharing is disabled (or smb.server.plist was readable with no AllowGuestAccess
+		// while smbd/AppleFileServer are not running), report NotApplicable when confirmed off.
+		procs, _, perr := c.Host.Processes(MaxProcesses)
+		smbRunning, afpRunning := false, false
+		if perr == nil {
+			for _, p := range procs {
+				switch strings.ToLower(p.Comm) {
+				case "smbd":
+					smbRunning = true
+				case "applefileserver":
+					afpRunning = true
+				}
+			}
 		}
-		emit(obsUnknown(hostID, "macos.accounts.guest_shares_enabled", smbSrc, cid, "SMB/AFP guest share preferences not present", err, now))
+		if perr == nil && !smbRunning && !afpRunning && (smbDict != nil || afpDict != nil) {
+			emit(obsNA(hostID, "macos.accounts.guest_shares_enabled", "file_sharing_inactive", smbSrc, cid, now))
+		} else {
+			err := smbErr
+			if err == nil {
+				err = afpErr
+			}
+			emit(obsUnknown(hostID, "macos.accounts.guest_shares_enabled", smbSrc, cid, "SMB/AFP guest share preferences not present", err, now))
+		}
 	}
 
 	// Fast User Switching (.GlobalPreferences MultipleSessionEnabled).
-	gpDict, gpSrc, gpErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/.GlobalPreferences.plist",
-		"/Library/Preferences/.GlobalPreferences.plist",
-	)
+	gpDict, gpSrc, gpErr := readPlistHierarchy(c.Host, ".GlobalPreferences")
 	if fus, ok := plistBoolAny(gpDict, "MultipleSessionEnabled"); ok {
 		emit(obsBool(hostID, "macos.accounts.fast_user_switching_enabled", fus, gpSrc, cid, now))
+	} else if gpDict != nil {
+		// When .GlobalPreferences is readable and MultipleSessionEnabled is absent,
+		// macOS defaults to Fast User Switching enabled (insecure default).
+		emit(obsBool(hostID, "macos.accounts.fast_user_switching_enabled", true, gpSrc, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.accounts.fast_user_switching_enabled", gpSrc, cid, "MultipleSessionEnabled not explicitly observed", gpErr, now))
 	}
@@ -202,12 +225,8 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 		emit(obsUnknown(hostID, "macos.accounts.pwpolicy.history_count", pwSrc, cid, "password history policy not observed", pwErr, now))
 	}
 
-	// 4. Screen lock policy.
-	ssDict, ssSrc, ssErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.screensaver.plist",
-		"/Library/Preferences/com.apple.screensaver.plist",
-	)
+	// 4. Screen lock policy (checks user ByHost, user Preferences, system, and Managed Preferences).
+	ssDict, ssSrc, ssErr := readPlistHierarchy(c.Host, "com.apple.screensaver")
 	if idle, ok := darwinplat.PlistInt(ssDict, "idleTime"); ok {
 		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", int(idle), ssSrc, cid, now))
 	} else {
@@ -365,17 +384,15 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 		emit(obsUnknown(hostID, "macos.storage.filevault.recovery_escrowed", fvSrc, cid, "FileVault recovery escrow metadata unavailable", fvErr, now))
 	}
 
-	// Power management (DestroyFVKeyOnStandby, Hibernate Mode).
-	pmDict, pmSrc, pmErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.PowerManagement.plist",
-		"/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist",
-	)
-	if pmDict == nil {
-		pmDict, pmSrc, pmErr = readPlistWithManaged(c.Host, "", "/Library/Preferences/com.apple.PowerManagement.plist")
-	}
+	// Power management (DestroyFVKeyOnStandby, Hibernate Mode), including host-UUID plists
+	// and top-level "AC Power" / "Battery Power" profiles used by modern macOS.
+	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
 	if dfv, ok := findPMSettingBool(pmDict, "DestroyFVKeyOnStandby"); ok {
 		emit(obsBool(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", dfv, pmSrc, cid, now))
+	} else if pmDict != nil && hasPowerProfiles(pmDict) {
+		// When PowerManagement profiles are readable and DestroyFVKeyOnStandby is omitted,
+		// macOS defaults to 0 (false = FileVault key retained during standby; insecure default).
+		emit(obsBool(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", false, pmSrc, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", pmSrc, cid, "DestroyFVKeyOnStandby not observed in PowerManagement plist", pmErr, now))
 	}
@@ -456,14 +473,17 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 		if extCount > 0 {
 			emit(obsBool(hostID, "macos.storage.external_media.noexec_or_restricted", extUnsafe == 0, "getfsstat:/Volumes", cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.storage.external_media.noexec_or_restricted", "getfsstat:/Volumes", cid, "no external volumes currently mounted to verify noexec enforcement", nil, now))
+			emit(obsNA(hostID, "macos.storage.external_media.noexec_or_restricted", "no_external_volumes_mounted", "getfsstat:/Volumes", cid, now))
 		}
 	} else {
 		emit(obsUnknown(hostID, "macos.storage.external_media.noexec_or_restricted", "getfsstat:/Volumes", cid, "mount table unavailable", err, now))
 	}
 
-	// Core dumps (/etc/sysctl.conf or /cores inspection).
-	if rawSysctl, err := c.Host.ReadFile("/etc/sysctl.conf", MaxConfigBytes); err == nil {
+	// Core dumps: prefer live kernel sysctl kern.coredump, falling back to /etc/sysctl.conf.
+	sys, sysErr := c.Host.Sysctl()
+	if sysErr == nil && sys.CoreDumpKnown {
+		emit(obsBool(hostID, "macos.storage.coredump.enabled", sys.CoreDump != 0, "sysctl:kern.coredump", cid, now))
+	} else if rawSysctl, err := c.Host.ReadFile("/etc/sysctl.conf", MaxConfigBytes); err == nil {
 		foundCore := false
 		for _, line := range strings.Split(string(rawSysctl), "\n") {
 			l := strings.TrimSpace(line)
@@ -481,16 +501,20 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 		emit(obsUnknown(hostID, "macos.storage.coredump.enabled", "/etc/sysctl.conf", cid, "kern.coredump sysctl state not explicitly configured", err, now))
 	}
 
-	// Swap encryption (/Library/Preferences/com.apple.virtualMemory.plist).
-	vmDict, vmSrc, vmErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.virtualMemory.plist",
-		"/Library/Preferences/com.apple.virtualMemory.plist",
-	)
-	if enc, ok := plistBoolAny(vmDict, "UseEncryptedSwap"); ok {
-		emit(obsBool(hostID, "macos.storage.swap.encrypted", enc, vmSrc, cid, now))
+	// Swap encryption: prefer live kernel sysctl vm.swapusage (xsu_encrypted), falling back to virtualMemory.plist.
+	if sysErr == nil && sys.SwapKnown {
+		emit(obsBool(hostID, "macos.storage.swap.encrypted", sys.SwapEncrypted, "sysctl:vm.swapusage", cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.storage.swap.encrypted", vmSrc, cid, "UseEncryptedSwap preference not explicitly observed", vmErr, now))
+		vmDict, vmSrc, vmErr := readPlistWithManaged(
+			c.Host,
+			"/Library/Managed Preferences/com.apple.virtualMemory.plist",
+			"/Library/Preferences/com.apple.virtualMemory.plist",
+		)
+		if enc, ok := plistBoolAny(vmDict, "UseEncryptedSwap"); ok {
+			emit(obsBool(hostID, "macos.storage.swap.encrypted", enc, vmSrc, cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.storage.swap.encrypted", vmSrc, cid, "UseEncryptedSwap preference not explicitly observed", vmErr, now))
+		}
 	}
 	_ = ctx
 }
@@ -533,12 +557,8 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 		emit(obsUnknown(hostID, "macos.privacy.analytics.sharing_enabled", diagSrc, cid, "AutoSubmit diagnostic sharing preference not observed", diagErr, now))
 	}
 
-	// Siri policy.
-	siriDict, siriSrc, siriErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.assistant.support.plist",
-		"/Library/Preferences/com.apple.assistant.support.plist",
-	)
+	// Siri policy (user, system, and managed preferences).
+	siriDict, siriSrc, siriErr := readPlistHierarchy(c.Host, "com.apple.assistant.support")
 	if v, ok := plistBoolAny(siriDict, "Assistant Enabled"); ok {
 		emit(obsBool(hostID, "macos.privacy.siri.enabled", v, siriSrc, cid, now))
 	} else {
@@ -546,13 +566,13 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 	}
 
 	// MDM applicationaccess restrictions: Handoff/Continuity, iCloud Desktop & Documents.
-	appAccessDict, aaSrc, aaErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.applicationaccess.plist",
-		"/Library/Preferences/com.apple.applicationaccess.plist",
-	)
+	appAccessDict, aaSrc, aaErr := readPlistHierarchy(c.Host, "com.apple.applicationaccess")
+	handoffDict, hoSrc, _ := readPlistHierarchy(c.Host, "com.apple.coreservices.useractivityd")
 	if v, ok := plistBoolAny(appAccessDict, "allowActivityContinuation"); ok {
 		emit(obsBool(hostID, "macos.privacy.continuity.handoff_enabled", v, aaSrc, cid, now))
+	} else if adv, advOK := plistBoolAny(handoffDict, "ActivityAdvertisingAllowed"); advOK {
+		recv, recvOK := plistBoolAny(handoffDict, "ActivityReceivingAllowed")
+		emit(obsBool(hostID, "macos.privacy.continuity.handoff_enabled", adv || (recvOK && recv), hoSrc, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.privacy.continuity.handoff_enabled", aaSrc, cid, "allowActivityContinuation policy not observed", aaErr, now))
 	}
@@ -563,11 +583,7 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 	}
 
 	// Personalized ads / Spotlight suggestions.
-	adDict, adSrc, adErr := readPlistWithManaged(
-		c.Host,
-		"/Library/Managed Preferences/com.apple.AdLib.plist",
-		"/Library/Preferences/com.apple.AdLib.plist",
-	)
+	adDict, adSrc, adErr := readPlistHierarchy(c.Host, "com.apple.AdLib")
 	if v, ok := plistBoolAny(adDict, "allowApplePersonalizedAdvertising"); ok {
 		emit(obsBool(hostID, "macos.privacy.ads_spotlight_suggestions_enabled", v, adSrc, cid, now))
 	} else if v, ok := plistBoolAny(appAccessDict, "allowSpotlightInternetResults"); ok {
@@ -605,12 +621,40 @@ func isRootAccountEnabled(dict map[string]any) bool {
 	return shellActive
 }
 
+func hasPowerProfiles(dict map[string]any) bool {
+	if dict == nil {
+		return false
+	}
+	for _, k := range []string{"AC Power", "Battery Power", "Custom Profile"} {
+		if _, ok := darwinplat.PlistDict(dict, k); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func findPMSettingBool(dict map[string]any, key string) (bool, bool) {
 	if dict == nil {
 		return false, false
 	}
 	if v, ok := plistBoolAny(dict, key); ok {
 		return v, true
+	}
+	// Modern macOS stores top-level "AC Power" and "Battery Power" profiles directly.
+	var found bool
+	var anyTrue bool
+	for _, profileKey := range []string{"AC Power", "Battery Power"} {
+		if m, ok := darwinplat.PlistDict(dict, profileKey); ok {
+			if v, ok := plistBoolAny(m, key); ok {
+				found = true
+				if v {
+					anyTrue = true
+				}
+			}
+		}
+	}
+	if found {
+		return anyTrue, true
 	}
 	if custom, ok := darwinplat.PlistDict(dict, "Custom Profile"); ok {
 		for _, prof := range custom {
@@ -630,6 +674,13 @@ func findPMSettingInt(dict map[string]any, key string) (int64, bool) {
 	}
 	if v, ok := darwinplat.PlistInt(dict, key); ok {
 		return v, true
+	}
+	for _, profileKey := range []string{"AC Power", "Battery Power"} {
+		if m, ok := darwinplat.PlistDict(dict, profileKey); ok {
+			if v, ok := darwinplat.PlistInt(m, key); ok {
+				return v, true
+			}
+		}
 	}
 	if custom, ok := darwinplat.PlistDict(dict, "Custom Profile"); ok {
 		for _, prof := range custom {

@@ -32,15 +32,17 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-// WindowsCatalog returns LASA's full, deterministically ordered library of 252
+// WindowsCatalog returns LASA's full, deterministically ordered library of 380
 // original, evidence-backed Windows security controls across all 20 Windows
 // security domains.
 func WindowsCatalog() []ControlSpec {
 	p1 := windowsCatalogPart1()
 	p2 := windowsCatalogPart2()
-	out := make([]ControlSpec, 0, len(p1)+len(p2))
+	p3 := windowsCatalogPart3()
+	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3))
 	out = append(out, p1...)
 	out = append(out, p2...)
+	out = append(out, p3...)
 	return out
 }
 

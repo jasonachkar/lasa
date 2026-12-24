@@ -99,6 +99,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Observations = append(b.Observations, obs)
 	} else {
 		b.Coverage.Successful++
+		fact("audit.max_log_file_action", "auditd_not_installed", "/etc/audit/auditd.conf", domain.NotApplicable)
+		fact("audit.space_left_action", "auditd_not_installed", "/etc/audit/auditd.conf", domain.NotApplicable)
 	}
 
 	// Parse audit rules from /etc/audit/rules.d/*.rules or /etc/audit/audit.rules
