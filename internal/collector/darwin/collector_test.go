@@ -28,6 +28,7 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 		NetworkSharingSSHCollector{Host: host, HostID: hostID},
 		PersistenceFSAppsCollector{Host: host, HostID: hostID},
 		CertsLogsMDMSoftwareCollector{Host: host, HostID: hostID},
+		ExtendedHardeningCollector{Host: host, HostID: hostID},
 	}
 	snap := domain.Snapshot{
 		Host: domain.Host{
@@ -80,12 +81,16 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 		<key>AutomaticDownload</key><true/>
 		<key>AutomaticallyInstallMacOSUpdates</key><true/>
 		<key>CriticalUpdateInstall</key><true/>
-		<key>ConfigDataInstall</key><true/>`)
+		<key>ConfigDataInstall</key><true/>
+		<key>SplatEnabled</key><true/>
+		<key>LastSessionSuccessful</key><true/>
+		<key>LastFullSuccessfulDate</key><date>2026-12-20T00:00:00Z</date>`)
 	h.Dirs["/Library/Extensions"] = []string{}
 	h.Files["/Library/SystemExtensions/db.plist"] = xmlPlist(`<key>extensions</key><array><dict><key>state</key><string>activated_enabled</string><key>teamID</key><string>APPLE12345</string></dict></array>`)
 	h.Files["/Library/Managed Preferences/com.apple.systempolicy.control.plist"] = xmlPlist(`<key>EnableAssessment</key><true/><key>AllowIdentifiedDevelopers</key><true/>`)
 	h.Files["/Library/Managed Preferences/com.apple.LaunchServices.plist"] = xmlPlist(`<key>LSQuarantine</key><true/>`)
 	h.Files["/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist"] = xmlPlist(`<key>CFBundleShortVersionString</key><string>5288</string>`)
+	h.Stats["/Library/Apple/System/Library/CoreServices/XProtect.app"] = darwinplat.FileStat{Path: "/Library/Apple/System/Library/CoreServices/XProtect.app", Mode: 0o040755, UID: 0, GID: 0, IsDir: true, ACLKnown: true}
 	h.Files["/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/Info.plist"] = xmlPlist(`<key>CFBundleShortVersionString</key><string>148</string>`)
 	h.Files["/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Resources/XProtect.meta.plist"] = xmlPlist(`<key>Version</key><integer>5288</integer>`)
 
@@ -95,8 +100,10 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 	h.Files["/Library/Preferences/com.apple.loginwindow.plist"] = xmlPlist(`
 		<key>GuestEnabled</key><false/>
 		<key>SHOWFULLNAME</key><true/>
-		<key>RetriesUntilHint</key><integer>0</integer>`)
-	h.Files["/Library/Preferences/.GlobalPreferences.plist"] = xmlPlist(`<key>MultipleSessionEnabled</key><false/>`)
+		<key>RetriesUntilHint</key><integer>0</integer>
+		<key>DisableConsoleAccess</key><true/>
+		<key>LoginwindowText</key><string>Authorized access only</string>`)
+	h.Files["/Library/Preferences/.GlobalPreferences.plist"] = xmlPlist(`<key>MultipleSessionEnabled</key><false/><key>AppleShowAllExtensions</key><true/>`)
 	h.Files["/Library/Preferences/SystemConfiguration/com.apple.smb.server.plist"] = xmlPlist(`<key>AllowGuestAccess</key><false/><key>SigningRequired</key><true/>`)
 	h.Files["/Library/Managed Preferences/com.apple.mobiledevice.passwordpolicy.plist"] = xmlPlist(`
 		<key>minLength</key><integer>14</integer>
@@ -107,7 +114,7 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 		<key>idleTime</key><integer>600</integer>
 		<key>askForPassword</key><true/>
 		<key>askForPasswordDelay</key><integer>0</integer>`)
-	h.Files["/etc/sudoers"] = []byte("Defaults timestamp_timeout=0, tty_tickets\nroot ALL=(ALL) ALL\n%admin ALL=(ALL) ALL\n")
+	h.Files["/etc/sudoers"] = []byte("Defaults timestamp_timeout=0, tty_tickets, use_pty, env_reset, logfile=\"/var/log/sudo.log\"\nroot ALL=(ALL) ALL\n%admin ALL=(ALL) ALL\n")
 	h.Stats["/etc/sudoers"] = darwinplat.FileStat{Path: "/etc/sudoers", Mode: 0o100440, UID: 0, GID: 0, IsRegular: true, ACLKnown: true}
 	h.Dirs["/etc/sudoers.d"] = []string{}
 	h.Stats["/etc/sudoers.d"] = darwinplat.FileStat{Path: "/etc/sudoers.d", Mode: 0o040750, UID: 0, GID: 0, IsDir: true, ACLKnown: true}
@@ -139,7 +146,7 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 		<key>loggingenabled</key><integer>1</integer>
 		<key>allowsignedenabled</key><integer>0</integer>
 		<key>allowdownloadsignedenabled</key><integer>0</integer>`)
-	h.Files["/etc/pf.conf"] = []byte("scrub-anchor \"com.apple/*\"\nblock drop in all\npass out all keep state\n")
+	h.Files["/etc/pf.conf"] = []byte("scrub-anchor \"com.apple/*\"\nantispoof quick for lo0\nblock drop in all\npass out all keep state\n")
 	h.Dirs["/etc/pf.anchors"] = []string{"com.apple"}
 	h.Files["/etc/pf.anchors/com.apple"] = []byte("block in quick from any to any\n")
 	h.Files["/Library/Preferences/com.apple.mDNSResponder.plist"] = xmlPlist(`<key>NoMulticastAdvertisements</key><true/>`)
@@ -167,6 +174,19 @@ MACs hmac-sha2-512-etm@openssh.com
 KexAlgorithms curve25519-sha256
 X11Forwarding no
 AllowTcpForwarding no
+AllowAgentForwarding no
+PermitTunnel no
+Compression no
+HostbasedAuthentication no
+IgnoreRhosts yes
+StrictModes yes
+PermitUserEnvironment no
+UsePAM yes
+DisableForwarding yes
+Banner /etc/banner
+MaxSessions 4
+LoginGraceTime 60
+LogLevel VERBOSE
 MaxAuthTries 3
 `)
 	h.Stats["/etc/ssh/sshd_config"] = darwinplat.FileStat{Path: "/etc/ssh/sshd_config", Mode: 0o100644, UID: 0, GID: 0, IsRegular: true, ACLKnown: true}
@@ -276,6 +296,9 @@ MaxAuthTries 3
 		{PID: 1, PPID: 0, UID: 0, GID: 0, Comm: "launchd", StartTime: time.Unix(1700000000, 0)},
 		{PID: 100, PPID: 1, UID: 0, GID: 0, Comm: "auditd", StartTime: time.Unix(1700000001, 0)},
 		{PID: 101, PPID: 1, UID: 0, GID: 0, Comm: "XProtectBehaviorService", StartTime: time.Unix(1700000002, 0)},
+		{PID: 102, PPID: 1, UID: 0, GID: 0, Comm: "logd", StartTime: time.Unix(1700000003, 0)},
+		{PID: 103, PPID: 1, UID: 0, GID: 0, Comm: "syslogd", StartTime: time.Unix(1700000004, 0)},
+		{PID: 104, PPID: 1, UID: 0, GID: 0, Comm: "timed", StartTime: time.Unix(1700000005, 0)},
 	}
 	return h
 }
@@ -479,8 +502,8 @@ func TestHardenedMacFixtureFeedsCleanlyIntoAssessmentAndGraph(t *testing.T) {
 	if len(snap.Packages) < 3 {
 		t.Fatalf("expected pkgutil + homebrew + cask packages, got %d", len(snap.Packages))
 	}
-	if len(snap.Processes) != 3 {
-		t.Fatalf("expected 3 processes, got %d", len(snap.Processes))
+	if len(snap.Processes) != 6 {
+		t.Fatalf("expected 6 processes, got %d", len(snap.Processes))
 	}
 	if snap.Processes[0].Principal == nil || snap.Processes[0].Principal.Scheme != "darwin_uid" {
 		t.Fatalf("expected portable darwin_uid principal on process: %+v", snap.Processes[0])

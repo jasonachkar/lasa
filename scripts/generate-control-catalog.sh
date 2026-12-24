@@ -22,7 +22,7 @@ for c in controls:
 lines = [
     "# Security Control Catalog",
     "",
-    f"LASA evaluates **{len(controls)} original, evidence-backed Linux security controls** across **{len(by_domain)} security domains**.",
+    f"LASA evaluates **{len(controls)} original, evidence-backed security controls** across Linux, Windows, and macOS (**{len(by_domain)} security domains**).",
     "This catalog is generated directly from `lasa controls list --format json` so documented controls always match the scanner binary.",
     "",
     "Each control evaluates to an explicit outcome (`PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`, or `NOT_ASSESSED`).",

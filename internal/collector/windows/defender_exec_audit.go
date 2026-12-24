@@ -92,11 +92,13 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 	)
 
 	// 1. WinDefend service running state via SCM.
+	winDefendPresent := false
 	if svcs, err := p.ListServices(); err == nil {
 		found := false
 		for _, s := range svcs {
 			if strings.EqualFold(s.Name, "WinDefend") {
 				found = true
+				winDefendPresent = true
 				// SERVICE_RUNNING == 4.
 				recordObs(b, obsBool(hostID, "win.def.service_running", s.CurrentState == 4, `SCM\WinDefend`, cid, at))
 				break
@@ -108,6 +110,7 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.def.service_running", `SCM\WinDefend`, cid, "WinDefend service status not observed", err, at))
 	}
+	defReadable := winDefendPresent && (parentKeyReadable(p, winplat.HKLM, defRoot) || parentKeyReadable(p, winplat.HKLM, defRT))
 
 	// 2. Real-time protection (DisableRealtimeMonitoring == 0).
 	if v, src, err := readRegDWORD(p, [][3]string{
@@ -164,6 +167,8 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 		{winplat.HKLM, defRoot, "PUAProtection"},
 	}); err == nil {
 		recordObs(b, obsBool(hostID, "win.def.pua_protection", v == 1, src, cid, at))
+	} else if defReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.def.pua_protection", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.def.pua_protection", src, cid, "Defender PUAProtection not observed", err, at))
 	}
@@ -174,6 +179,8 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 		{winplat.HKLM, defNP, "EnableNetworkProtection"},
 	}); err == nil {
 		recordObs(b, obsBool(hostID, "win.def.network_protection_block", v == 1, src, cid, at))
+	} else if defReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.def.network_protection_block", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.def.network_protection_block", src, cid, "Defender EnableNetworkProtection not observed", err, at))
 	}
@@ -184,6 +191,8 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 		{winplat.HKLM, defCFA, "EnableControlledFolderAccess"},
 	}); err == nil {
 		recordObs(b, obsBool(hostID, "win.def.controlled_folder_access", v == 1, src, cid, at))
+	} else if defReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.def.controlled_folder_access", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.def.controlled_folder_access", src, cid, "Defender EnableControlledFolderAccess not observed", err, at))
 	}
@@ -220,6 +229,8 @@ func (c DefenderExecAuditCollector) collectDefender(ctx context.Context, b *doma
 			{winplat.HKLM, defASR, r.guid},
 		}); err == nil {
 			recordObs(b, obsObserved(hostID, r.key, asrActionString(v), src, cid, at))
+		} else if defReadable && isNotExistError(err) {
+			recordObs(b, obsObserved(hostID, r.key, "disabled", src, cid, at))
 		} else {
 			recordObs(b, obsUnknown(hostID, r.key, src, cid, "ASR rule "+r.guid+" not observed", err, at))
 		}
@@ -395,9 +406,14 @@ func (c DefenderExecAuditCollector) collectAudit(_ context.Context, b *domain.Ba
 		psLockdown = `SYSTEM\CurrentControlSet\Control\Session Manager\Environment`
 	)
 
+	lsaReadable := parentKeyReadable(p, winplat.HKLM, lsaKey)
+	sysPolReadable := parentKeyReadable(p, winplat.HKLM, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`)
+
 	// Audit subcategory override (SCENoApplyLegacyAuditPolicy == 1).
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, lsaKey, "SCENoApplyLegacyAuditPolicy"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.aud.subcategory_override", v == 1, src, cid, at))
+	} else if lsaReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.aud.subcategory_override", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.aud.subcategory_override", src, cid, "SCENoApplyLegacyAuditPolicy not observed", err, at))
 	}
@@ -405,6 +421,8 @@ func (c DefenderExecAuditCollector) collectAudit(_ context.Context, b *domain.Ba
 	// Process creation command-line auditing.
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, procAudKey, "ProcessCreationIncludeCmdLine_Enabled"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.aud.process_creation_cmdline", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.aud.process_creation_cmdline", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.aud.process_creation_cmdline", src, cid, "ProcessCreationIncludeCmdLine_Enabled not observed", err, at))
 	}
@@ -412,18 +430,24 @@ func (c DefenderExecAuditCollector) collectAudit(_ context.Context, b *domain.Ba
 	// PowerShell ScriptBlock, Module, and Transcription logging.
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, psSBKey, "EnableScriptBlockLogging"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.aud.powershell_scriptblock_logging", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.aud.powershell_scriptblock_logging", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.aud.powershell_scriptblock_logging", src, cid, "PowerShell EnableScriptBlockLogging not observed", err, at))
 	}
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, psModKey, "EnableModuleLogging"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.aud.powershell_module_logging", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.aud.powershell_module_logging", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.aud.powershell_module_logging", src, cid, "PowerShell EnableModuleLogging not observed", err, at))
 	}
 
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, psTransKey, "EnableTranscripting"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.aud.powershell_transcription_enabled", v == 1, src, cid, at))
+	} else if sysPolReadable && isNotExistError(err) {
+		recordObs(b, obsBool(hostID, "win.aud.powershell_transcription_enabled", false, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.aud.powershell_transcription_enabled", src, cid, "PowerShell EnableTranscripting not observed", err, at))
 	}
