@@ -49,10 +49,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	fact := func(key, val, src string, st domain.State) {
 		b.Coverage.Attempted++
 		switch st {
-		case domain.Observed:
+		case domain.Observed, domain.NotApplicable:
 			b.Coverage.Successful++
-		case domain.NotApplicable:
-			b.Coverage.Unsupported++
 		default:
 			b.Coverage.Inconclusive++
 		}
