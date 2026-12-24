@@ -17,7 +17,7 @@ make build                         # bin/lasa
 make tools                         # pinned staticcheck, govulncheck, goimports, CycloneDX
 export PATH="$(go env GOPATH)/bin:$PATH"
 make check                         # build, gofmt, vet, tests, race, lint, dependency verification, vulnerability scan
-make fuzz                          # seven bounded fuzz smoke runs
+make fuzz                          # every fuzz target (see ci-security.md)
 make reproducible                  # compare two binary builds per target architecture
 make release-binaries              # dist binaries plus SHA256SUMS
 make sbom                          # per-architecture CycloneDX binary SBOM, includes stdlib/version

@@ -26,6 +26,9 @@ var (
 	procCryptUnprotectData = modCrypt32.NewProc("CryptUnprotectData")
 )
 
+// maxDPAPIBytes bounds key material so its length always fits a DATA_BLOB.
+const maxDPAPIBytes = 1 << 20
+
 type dataBlob struct {
 	cbData uint32
 	pbData *byte
@@ -35,7 +38,10 @@ func dpapiProtect(plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
 		return nil, fmt.Errorf("refusing to DPAPI-protect empty key material")
 	}
-	in := dataBlob{cbData: uint32(len(plain)), pbData: &plain[0]}
+	if len(plain) > maxDPAPIBytes {
+		return nil, fmt.Errorf("DPAPI input exceeds %d bytes", maxDPAPIBytes)
+	}
+	in := dataBlob{cbData: uint32(len(plain)), pbData: &plain[0]} // #nosec G115 -- length bounded by maxDPAPIBytes above
 	var out dataBlob
 	desc, err := windows.UTF16PtrFromString("LASA Ed25519 Signing Key (Current User Scope)")
 	if err != nil {
@@ -68,7 +74,10 @@ func dpapiUnprotect(cipher []byte) ([]byte, error) {
 	if len(cipher) == 0 {
 		return nil, fmt.Errorf("empty DPAPI ciphertext")
 	}
-	in := dataBlob{cbData: uint32(len(cipher)), pbData: &cipher[0]}
+	if len(cipher) > maxDPAPIBytes {
+		return nil, fmt.Errorf("DPAPI input exceeds %d bytes", maxDPAPIBytes)
+	}
+	in := dataBlob{cbData: uint32(len(cipher)), pbData: &cipher[0]} // #nosec G115 -- length bounded by maxDPAPIBytes above
 	var out dataBlob
 	r1, _, callErr := procCryptUnprotectData.Call(
 		uintptr(unsafe.Pointer(&in)),

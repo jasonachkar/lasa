@@ -2,7 +2,9 @@
   "name": "lasa-docs",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24" },
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "predev": "python3 ../scripts/prepare-docs.py",
     "dev": "astro dev --host 127.0.0.1",
@@ -26,6 +28,6 @@
   },
   "overrides": {
     "css-what": "8.1.0",
-    "domutils": "4.1.0"
+    "css-select": "7.0.0"
   }
 }

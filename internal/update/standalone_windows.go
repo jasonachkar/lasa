@@ -84,7 +84,7 @@ func (u standaloneUpdater) applyStandalone(ctx context.Context, inst Installatio
 	stagedPath := filepath.Join(dirPath, ".lasa-update-"+token+".exe")
 	backupPath := filepath.Join(dirPath, ".lasa-backup-"+token+".prev.exe")
 
-	if err := os.WriteFile(stagedPath, binaryBytes, 0o700); err != nil {
+	if err := os.WriteFile(stagedPath, binaryBytes, 0o700); err != nil { // #nosec G306 -- a staged executable needs the owner execute bit
 		return fmt.Errorf("stage Windows executable: %w", err)
 	}
 	defer func() { _ = os.Remove(stagedPath) }()

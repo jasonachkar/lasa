@@ -19,6 +19,7 @@ These files describe implementation and engineering decisions. Keep them in your
 11. [Distribution](distribution.md): existing licensing and documentation publication choices.
 12. [Publishing from a Mac](publishing.md): automated release setup, APT signing, Linux Homebrew, trust and recovery.
 13. [Final Linux Release Qualification](linux-release-qualification.md): independent security review, verification matrix, cross-platform architecture freeze, and GO/NO-GO decision.
+14. [CI, security verification and finding policy](ci-security.md): workflows, gates, exceptions and open gaps.
 
 ## Engineering invariants
 

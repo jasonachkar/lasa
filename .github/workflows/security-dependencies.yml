@@ -1,0 +1,80 @@
+name: Dependency security
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  govulncheck:
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, windows, darwin]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Reachable vulnerabilities in source and tests
+        env:
+          GOOS: ${{ matrix.goos }}
+          CGO_ENABLED: '0'
+        run: |
+          "$(go env GOPATH)/bin/govulncheck" -test ./...
+  binaries:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
+      - name: Scan every shipped binary
+        run: |
+          make release-binaries cross-platform-binaries VERSION=0.0.0
+          for binary in dist/lasa-0.0.0-linux-amd64 dist/lasa-0.0.0-linux-arm64 dist/lasa-0.0.0-darwin-arm64 dist/lasa-0.0.0-windows-amd64.exe; do
+            "$(go env GOPATH)/bin/govulncheck" -mode binary "$binary"
+          done
+  manifests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fail-on-severity: moderate
+      - name: Module integrity and production dependency allowlist
+        run: |
+          go mod verify
+          go mod tidy -diff
+          sh scripts/check-dependencies.sh
+      - name: OSV scan of Go and npm lockfiles
+        run: |
+          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
+          "$(go env GOPATH)/bin/osv-scanner" scan source --lockfile go.mod --lockfile docs-site/package-lock.json
+      - name: Check the source tree for vulnerable dependencies and secrets
+        run: |
+          docker run --rm --mount "type=bind,src=$PWD,dst=/src,readonly" \
+            ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --skip-dirs /src/.git /src
+      - name: Check container build configuration
+        run: |
+          docker run --rm --mount "type=bind,src=$PWD,dst=/src,readonly" \
+            ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
+            config --severity HIGH,CRITICAL --exit-code 1 /src

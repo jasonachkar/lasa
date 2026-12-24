@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	posixpath "path"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -276,16 +277,22 @@ func resolveProfileConfig(c *cobra.Command, cfg *config.Config) {
 func validFormat(format string) bool {
 	return format == "json" || format == "terminal" || format == "html" || format == "sarif" || format == "cyclonedx" || format == "secureobs"
 }
-func prepare(c *config.Config, path string) (application.Engine, error) {
-	// Relative roots are resolved against the working directory; absolute
-	// roots must already be normalized so traversal is never rewritten.
-	for i, root := range c.Roots {
-		if root != "" && !filepath.IsAbs(root) {
+
+// resolveRoots makes relative roots absolute against the working directory.
+// Absolute roots must already be normalized, so traversal is never rewritten.
+// The default roots are POSIX paths on every OS: Windows does not consider
+// "/usr/bin" absolute and would turn it into a drive path that fails validation.
+func resolveRoots(roots []string) {
+	for i, root := range roots {
+		if root != "" && !filepath.IsAbs(root) && !posixpath.IsAbs(root) {
 			if absolute, e := filepath.Abs(root); e == nil {
-				c.Roots[i] = absolute
+				roots[i] = absolute
 			}
 		}
 	}
+}
+func prepare(c *config.Config, path string) (application.Engine, error) {
+	resolveRoots(c.Roots)
 	if e := c.Validate(); e != nil {
 		return application.Engine{}, failure("CONFIG_INVALID", "validate", "scan configuration", e)
 	}

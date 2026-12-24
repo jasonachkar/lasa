@@ -439,7 +439,7 @@ func runWinWatchLoop(w *winWatch, cancelEvent windows.Handle, out chan<- winWatc
 		err := windows.ReadDirectoryChanges(
 			w.dirHandle,
 			&w.buf[0],
-			uint32(len(w.buf)),
+			uint32(winNotifyBufSize),
 			w.watchSubTree,
 			winNotifyFilter,
 			nil,

@@ -29,6 +29,8 @@ case "$*" in
     echo "${CI_RUN-42}";;
   'api repos/example/lasa/actions/runs/42 --jq '*)
     echo "example/lasa $GITHUB_SHA main push ${RUN_RESULT-success} .github/workflows/ci.yml";;
+  'api repos/example/lasa/actions/runs/42/jobs?filter=latest&per_page=100 --jq '*'cross-platform qualification'*)
+    echo "${QUALIFICATION_RESULT-success}";;
   'api repos/example/lasa/actions/runs/42/jobs?filter=latest&per_page=100 --jq '*)
     echo "${GATE_RESULT-success}";;
   'api --method GET repos/example/lasa/actions/workflows/codeql.yml/runs -f event=push -f branch=main -f head_sha='"$GITHUB_SHA"' -F per_page=20 --jq '*)
@@ -183,6 +185,10 @@ MAIN_BASE=0000000000000000000000000000000000000000 reject verify v1.2.3
 CI_RUN='' reject verify v1.2.3
 RUN_RESULT=failure reject verify v1.2.3
 GATE_RESULT=skipped reject verify v1.2.3
+QUALIFICATION_RESULT=failure reject verify v1.2.3
+QUALIFICATION_RESULT=skipped reject verify v1.2.3
+QUALIFICATION_RESULT=cancelled reject verify v1.2.3
+QUALIFICATION_RESULT='' reject verify v1.2.3
 GATE_RESULT='success success' reject verify v1.2.3
 python3 - "$temp/assets" "$root/tools/dependencies.allow" <<'PY'
 import json
