@@ -11,7 +11,7 @@ BIN := bin/lasa
 LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools security-tools bpf fuzz notices sbom packages verify-packages test-packages distribution-dry-run print-version clean cross-platform-binaries cross-platform-packages
+.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools sbom-tool security-tools bpf fuzz fuzz-shard-1 fuzz-shard-2 fuzz-shard-3 notices sbom packages verify-packages test-packages distribution-dry-run print-version clean cross-platform-binaries cross-platform-packages
 all: build
 build:
 	@mkdir -p bin
@@ -46,17 +46,20 @@ release-binaries:
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 $(GO) build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o dist/lasa-$(VERSION)-linux-amd64 ./cmd/lasa
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -trimpath -buildvcs=false -ldflags='$(LDFLAGS)' -o dist/lasa-$(VERSION)-linux-arm64 ./cmd/lasa
 	cd dist && sha256sum lasa-$(VERSION)-linux-amd64 lasa-$(VERSION)-linux-arm64 > SHA256SUMS
-tools:
+tools: sbom-tool
 	$(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2
 	$(GO) install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 	$(GO) install golang.org/x/tools/cmd/goimports@v0.52.0
+sbom-tool:
 	$(GO) install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0
 security-tools:
 	$(GO) install github.com/zricethezav/gitleaks/v8@v8.30.1
 	$(GO) install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 bpf:
 	$(GO) generate ./internal/collector/ebpf
-fuzz:
+fuzz: fuzz-shard-1 fuzz-shard-2 fuzz-shard-3
+# Keep these balanced for independent native CI jobs; make fuzz still runs all.
+fuzz-shard-1:
 	$(GO) test ./internal/collector/process -run '^$$' -fuzz '^FuzzStat$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/process -run '^$$' -fuzz '^FuzzStatus$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/network -run '^$$' -fuzz '^FuzzSocket$$' -fuzztime=$(FUZZTIME) -parallel=2
@@ -67,6 +70,7 @@ fuzz:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseVersion$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseManifest$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzOpenPGPVerify$$' -fuzztime=$(FUZZTIME) -parallel=2
+fuzz-shard-2:
 	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
@@ -77,6 +81,7 @@ fuzz:
 	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseSDDL$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseBinarySD$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzCleanWinPath$$' -fuzztime=$(FUZZTIME) -parallel=2
+fuzz-shard-3:
 	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzExtractServiceBinaryPath$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzExpandWindowsEnv$$' -fuzztime=$(FUZZTIME) -parallel=2
 	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzParseTaskActionXML$$' -fuzztime=$(FUZZTIME) -parallel=2
