@@ -170,9 +170,10 @@ func (p *NativeProvider) enumSubkeysView(root, subkey string, access uint32) ([]
 	defer syswin.RegCloseKey(hKey)
 
 	var out []string
-	nameBuf := make([]uint16, 256)
+	const nameChars = 256
+	nameBuf := make([]uint16, nameChars)
 	for idx := uint32(0); idx < MaxRegistrySubkeys; idx++ {
-		nameLen := uint32(len(nameBuf))
+		nameLen := uint32(nameChars)
 		err := syswin.RegEnumKeyEx(hKey, idx, &nameBuf[0], &nameLen, nil, nil, nil, nil)
 		if errors.Is(err, syswin.ERROR_NO_MORE_ITEMS) {
 			break
@@ -209,11 +210,12 @@ func (p *NativeProvider) EnumValues(root, subkey string) ([]RegValue, error) {
 	defer syswin.RegCloseKey(hKey)
 
 	var out []RegValue
-	nameBuf := make([]uint16, 16384)
+	const nameChars = 16384
+	nameBuf := make([]uint16, nameChars)
 	dataBuf := make([]byte, MaxRegistryValueBytes)
 	for idx := uint32(0); idx < MaxRegistryValues; idx++ {
-		nameLen := uint32(len(nameBuf))
-		dataLen := uint32(len(dataBuf))
+		nameLen := uint32(nameChars)
+		dataLen := uint32(MaxRegistryValueBytes)
 		var valType uint32
 		r1, _, _ := procRegEnumValueW.Call(
 			uintptr(hKey),
@@ -378,7 +380,8 @@ func (p *NativeProvider) ListServices() ([]ServiceInfo, error) {
 		bytesNeeded = maxSCMBufferBytes
 	}
 
-	buf := make([]byte, bytesNeeded)
+	bufLen := bytesNeeded
+	buf := make([]byte, bufLen)
 	resumeHandle = 0
 	err = syswin.EnumServicesStatusEx(
 		scm,
@@ -386,7 +389,7 @@ func (p *NativeProvider) ListServices() ([]ServiceInfo, error) {
 		svcTypes,
 		syswin.SERVICE_STATE_ALL,
 		&buf[0],
-		uint32(len(buf)),
+		bufLen,
 		&bytesNeeded,
 		&servicesReturned,
 		&resumeHandle,
@@ -747,8 +750,9 @@ func populateProcessMetadata(info *ProcessInfo) {
 	}
 	defer syswin.CloseHandle(hProc)
 
-	pathBuf := make([]uint16, 1024)
-	size := uint32(len(pathBuf))
+	const pathChars = 1024
+	pathBuf := make([]uint16, pathChars)
+	size := uint32(pathChars)
 	if err := syswin.QueryFullProcessImageName(hProc, 0, &pathBuf[0], &size); err == nil && size > 0 {
 		info.ImagePath = syswin.UTF16ToString(pathBuf[:size])
 	}
@@ -863,7 +867,7 @@ func (p *NativeProvider) ReadFileBounded(path string, maxBytes int64) ([]byte, e
 		maxBytes = MaxFileReadBytes
 	}
 	cleaned := CleanWinPath(path)
-	f, err := os.Open(cleaned)
+	f, err := os.Open(cleaned) // #nosec G304 -- collectors read operator-selected host paths, read-only and size-bounded
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, ErrNotFound

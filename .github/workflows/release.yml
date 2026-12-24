@@ -262,6 +262,9 @@ jobs:
           # this job only needs to produce byte-identical, correctly packaged
           # artifacts, not execute them.
           make cross-platform-packages
+          for binary in dist/lasa-"$VERSION"-linux-amd64 dist/lasa-"$VERSION"-linux-arm64 dist/lasa-"$VERSION"-darwin-arm64 dist/lasa-"$VERSION"-windows-amd64.exe; do
+            govulncheck -mode binary "$binary"
+          done
           mkdir release-assets
           tar --sort=name --mtime="@$(git show -s --format=%ct HEAD)" --owner=0 --group=0 --numeric-owner -C dist -cf - licenses | gzip -n > "release-assets/lasa-$VERSION-licenses.tar.gz"
           cp dist/lasa-*-linux-amd64 dist/lasa-*-linux-arm64 dist/lasa-*-darwin-arm64 dist/lasa-*-windows-amd64.exe dist/*.deb dist/*.rpm dist/*.pkg.tar.zst dist/*.apk dist/*.cdx.json dist/*.tar.gz dist/*.zip release-assets/

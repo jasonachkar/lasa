@@ -1,0 +1,409 @@
+{
+  "exceptions": [
+    {
+      "path": ".gitleaksignore",
+      "tool": "gitleaks",
+      "rule": "generic-api-key",
+      "count": 2,
+      "reason": "public Microsoft Defender ASR rule GUIDs in one historical commit",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "tool": "zizmor",
+      "rule": "dangerous-triggers",
+      "count": 1,
+      "reason": "workflow_run is restricted to protected-main push runs and re-verified by verify-release-source.sh",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/assessment/baselines.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied by user via --baseline-file",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/assessment/resource_outcomes.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 1,
+      "reason": "only called from the Linux-only container_eval_test.go",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/cli/progress.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 1,
+      "reason": "used only on other platforms; see the comment above each declaration",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/firewall/legacy_iptables.go",
+      "tool": "gosec",
+      "rule": "G103",
+      "count": 1,
+      "reason": "required Linux kernel read-only getsockopt ABI (IPT_SO_GET_INFO / IPT_SO_GET_ENTRIES)",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/firewall/legacy_iptables.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 4,
+      "reason": "fixed 84-byte ipt_getinfo buffer; bounded above by maxLegacyTableBytes (8 MiB); xt_standard_target.verdict is signed int32",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/firewall/netlink_nft.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 6,
+      "reason": "parseNLMsgError returns positive Linux errno; Netlink request message length is small bounded constant + attrs; Netlink nlmsgerr.error is signed 32-bit two's-complement errno; NFTA_HOOK_PRIORITY is signed 32-bit kernel hook priority; NFTA_VERDICT_CODE is signed 32-bit nft_verdicts value",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/integrity/baseline.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied by user via --integrity-baseline",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/integrity/provider.go",
+      "tool": "gosec",
+      "rule": "G401",
+      "count": 2,
+      "reason": "required solely to match Alpine APK v2 Q1 SHA-1 metadata; required solely to match Debian dpkg md5sums metadata",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/integrity/provider.go",
+      "tool": "gosec",
+      "rule": "G501",
+      "count": 1,
+      "reason": "required solely to match legacy Debian dpkg md5sums records",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/integrity/provider.go",
+      "tool": "gosec",
+      "rule": "G505",
+      "count": 1,
+      "reason": "required solely to match Alpine APK v2 Q1 SHA-1 records",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/collector/windows/common.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 2,
+      "reason": "prepared helper, not yet called",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/elfsec/elfsec.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "caller validates path scope and Lstat verified regular file",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/evidence/keys_common.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "operator-supplied public key path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/evidence/keys_windows.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 2,
+      "reason": "length bounded by maxDPAPIBytes above",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/baseline.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly configured checkpoint path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/baseline_other.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "baseline root file",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/baseline_unix.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 2,
+      "reason": "POSIX permission and special mode bits; device identifier",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/baseline_unix.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "baseline root file",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/fim_darwin.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 10,
+      "reason": "valid open pipe fd; device identifier; valid open descriptor; descriptor identity from kqueue; device comparison",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/monitor/fim/fim_linux.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 3,
+      "reason": "valid watch descriptor; inotify watch descriptors are small non-negative ints; valid open fd",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/darwin/platform_darwin.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 1,
+      "reason": "dev_t is an opaque identifier; bit reinterpretation is intended",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/rpmdb/rpmdb.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 10,
+      "reason": "len(rec) and n are non-negative; bounded above by len(rec); SQLite big-endian two's-complement 8-bit integer; SQLite two's-complement 16-bit integer; SQLite two's-complement 32-bit integer; SQLite two's-complement 64-bit integer; rem >= 0 guarded above; bounded above by rem",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/windows/platform_windows.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "collectors read operator-selected host paths, read-only and size-bounded",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/policy/policy.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied by operator",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/remediation/journal_sign.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 1,
+      "reason": "only called from executor_linux.go and Linux-only tests",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/remediation/lifecycle.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 6,
+      "reason": "only called from executor_linux.go and Linux-only tests",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/remediation/plan_security.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "operator-supplied plan or bundle path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/storage/storage_common.go",
+      "tool": "staticcheck",
+      "rule": "U1000",
+      "count": 2,
+      "reason": "called from storage.go/storage_darwin.go, not storage_windows.go; see comment above",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/storage/storage_darwin.go",
+      "tool": "staticcheck",
+      "rule": "SA1019",
+      "count": 1,
+      "reason": "see the doc comment above",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/update/exec.go",
+      "tool": "gosec",
+      "rule": "G204",
+      "count": 1,
+      "reason": "resolved by LookPath from trusted system locations; argv only, no shell",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/update/openpgp.go",
+      "tool": "gosec",
+      "rule": "G401",
+      "count": 1,
+      "reason": "RFC 4880 v4 key fingerprint format",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/update/openpgp.go",
+      "tool": "gosec",
+      "rule": "G505",
+      "count": 1,
+      "reason": "RFC 4880 v4 fingerprints are defined as SHA-1; not used for signing",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/update/standalone_windows.go",
+      "tool": "gosec",
+      "rule": "G306",
+      "count": 1,
+      "reason": "a staged executable needs the owner execute bit",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/vuln/apple_db.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 2,
+      "reason": "user-configured or standard local cache path; companion digest path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/vuln/db.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 4,
+      "reason": "user-configured or standard local cache path; companion digest path; companion signed manifest; local cache path verified regular file",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/vuln/enrich.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 2,
+      "reason": "local cache sidecar",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/vuln/windows_db.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 2,
+      "reason": "user-configured or standard local cache path; companion digest path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/bootstrap-distribution.sh",
+      "tool": "shellcheck",
+      "rule": "SC2317",
+      "count": 1,
+      "reason": "cleanup() is invoked only through an EXIT trap",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/install-body.sh",
+      "tool": "shellcheck",
+      "rule": "SC2016",
+      "count": 2,
+      "reason": "literal $arch and similar are written for the target package manager to expand",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "scripts/publish-distribution.sh",
+      "tool": "shellcheck",
+      "rule": "SC2016",
+      "count": 1,
+      "reason": "the single-quoted Python one-liner reads its own sys.argv[1]",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/distro-matrix.sh",
+      "tool": "shellcheck",
+      "rule": "SC2016",
+      "count": 1,
+      "reason": "the single-quoted script is expanded inside the test container",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/installed-package.Dockerfile",
+      "tool": "hadolint",
+      "rule": "DL3008",
+      "count": 1,
+      "reason": "test-only tools come from the selected distribution's signed archive",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/darwin/sockets_darwin.go",
+      "tool": "gosec",
+      "rule": "G103",
+      "count": 2,
+      "reason": "read-only pointers to fixed local buffers for the XNU csrctl and proc_info syscalls",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    }
+  ]
+}

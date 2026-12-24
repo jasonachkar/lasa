@@ -8,178 +8,44 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push to a pull request replaces its own older run. Runs for main are
+# never cancelled because releases bind to them.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  checks:
-    env:
-      VERSION: '0.0.0'
-      FUZZTIME: '15s'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: make tools
-      - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - run: make check reproducible sbom
-      - if: matrix.runner == 'ubuntu-24.04'
-        run: make coverage
-      - run: python3 scripts/security/verify-release-assets.py --sboms dist "$VERSION"
-      - name: Real container view smoke test
-        run: |
-          version=$(make -s print-version)
-          if [ "$(uname -m)" = aarch64 ]; then binary="dist/lasa-$version-linux-arm64"; else binary="dist/lasa-$version-linux-amd64"; fi
-          docker build --build-arg LASA_BINARY="$binary" -t lasa-ci -f deploy/container/Dockerfile .
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci doctor --format json
-          report_dir=$(mktemp -d)
-          trap 'rm -rf "$report_dir"' EXIT
-          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges lasa-ci scan --profile container --format json > "$report_dir/report.json"
-          ./bin/lasa report --input "$report_dir/report.json" --format html --output "$report_dir/report.html"
-  # Each shard runs the original 15-second, two-worker fuzz targets on a
-  # separate native runner. Keep the matrix in sync with Makefile's fuzz target.
+  quality:
+    uses: ./.github/workflows/quality.yml
   fuzz:
-    env:
-      VERSION: '0.0.0'
-      FUZZTIME: '15s'
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        shard: [1, 2, 3]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - name: Run fuzz shard
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: make "fuzz-shard-$SHARD"
-
-  # Packaging and its stateful signing tests run in isolation from Go checks.
-  # Installed-package consumers only need this job's verified DEB artifact.
-  package-integration:
-    env:
-      VERSION: '0.0.0'
-      FUZZTIME: '15s'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: make sbom-tool
-      - run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-      - name: Package and signed repository integration
-        run: |
-          sudo apt-get update -o APT::Update::Error-Mode=any
-          sudo apt-get install -y --no-install-recommends apt-utils dpkg-dev gnupg gpgv shellcheck rpm libarchive-tools zstd createrepo-c openssl zip
-          LASA_ALL_PACKAGES=1 make packages verify-packages
-          python3 scripts/security/verify-release-assets.py --sboms dist "$VERSION"
-          make cross-platform-packages
-          bash test/distribution.sh
-          bash test/versioning.sh
-          bash test/release-security.sh
-          bash test/release-automation.sh
-          python3 test/release-planner.py
-          bash test/docs-only-publish.sh
-          bash test/setup-ci-publishing.sh
-          bash test/publish-site.sh
-          bash test/domain.sh
-          bash test/bootstrap-distribution.sh
-          shellcheck scripts/bootstrap-distribution.sh scripts/configure-domain.sh scripts/next-version.sh scripts/package-release.sh scripts/package-rpm.sh scripts/package-arch.sh scripts/package-alpine.sh scripts/package-cross-platform.sh scripts/repo-rpm.sh scripts/repo-arch.sh scripts/repo-alpine.sh scripts/verify-packages.sh scripts/distribution-dry-run.sh scripts/setup-alpine-signing.sh scripts/publish-distribution.sh scripts/publish-docs.sh scripts/install-apt-body.sh scripts/install-body.sh scripts/setup-ci-publishing.sh scripts/release/*.sh scripts/security/*.sh test/release-security.sh test/release-automation.sh test/docs-only-publish.sh test/setup-ci-publishing.sh test/publish-site.sh test/distribution.sh test/distro-matrix.sh test/bootstrap-distribution.sh test/domain.sh test/versioning.sh test/docs.sh test/installed-smoke.sh test/scan-boundaries.sh scripts/generate-bpf.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: installed-test-packages
-          path: dist/lasa_0.0.0_*.deb
-          if-no-files-found: error
-          retention-days: 1
-
-  installed-packages:
-    needs: package-integration
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - distro: Debian 13
-            runner: ubuntu-24.04
-            arch: amd64
-            base: debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
-          - distro: Ubuntu 22.04
-            runner: ubuntu-24.04
-            arch: amd64
-            base: ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
-          - distro: Ubuntu 24.04
-            runner: ubuntu-24.04
-            arch: amd64
-            base: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-          - distro: Ubuntu 24.04
-            runner: ubuntu-24.04-arm
-            arch: arm64
-            base: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
-    name: Installed package (${{ matrix.distro }}, ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: installed-test-packages
-          path: dist
-          digest-mismatch: error
-      - name: Test the installed DEB as an unprivileged user without network access
-        env:
-          BASE_IMAGE: ${{ matrix.base }}
-          PACKAGE_ARCH: ${{ matrix.arch }}
-        run: |
-          docker build --build-arg "BASE_IMAGE=$BASE_IMAGE" --build-arg "PACKAGE=dist/lasa_0.0.0_$PACKAGE_ARCH.deb" \
-            -f test/installed-package.Dockerfile -t lasa-installed-test .
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            -e EXPECTED_VERSION=0.0.0 --mount "type=bind,src=$PWD/test,dst=/test,readonly" \
-            lasa-installed-test bash -ec 'bash /test/installed-smoke.sh; bash /test/scan-boundaries.sh'
-  bpf-build:
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: docker build -t lasa-bpf -f bpf/Dockerfile .
-      - name: Regenerate and compare sensor objects
-        run: |
-          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -v "$PWD:/src" -v "$(go env GOROOT):/opt/go:ro" lasa-bpf
-          git diff --exit-code -- internal/collector/ebpf/sensor_bpfel.go internal/collector/ebpf/sensor_bpfel.o
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      fuzztime: 30s
+      shards: '[1, 2, 3, 4, 5, 6]'
+      shard-count: 6
+  sast:
+    uses: ./.github/workflows/security-static.yml
+  dependencies:
+    uses: ./.github/workflows/security-dependencies.yml
+  secrets:
+    uses: ./.github/workflows/security-secrets.yml
+  supply-chain:
+    uses: ./.github/workflows/security-supply-chain.yml
+  distribution:
+    uses: ./.github/workflows/distribution.yml
+  windows:
+    uses: ./.github/workflows/cross-platform.yml
+    with:
+      runner: windows-latest
+      packages: 'windows|winacl'
+  macos:
+    uses: ./.github/workflows/cross-platform.yml
+    with:
+      runner: macos-latest
+      packages: darwin
+  docs:
+    uses: ./.github/workflows/docs.yml
   macos-publishing-bootstrap:
-    # Run the system Bash 3.2 compatibility sweep on every verification run.
-    # Keep it outside the required Linux gate as before: hosted macOS runners
-    # can experience capacity queue delays.
+    # The system Bash 3.2 compatibility sweep for publishing scripts.
     runs-on: macos-15
     timeout-minutes: 15
     steps:
@@ -197,64 +63,35 @@ jobs:
           /bin/bash test/versioning.sh
           /bin/bash test/release-automation.sh
           /bin/bash test/setup-ci-publishing.sh
-
-  security:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
-        with:
-          go-version-file: go.mod
-          cache: false
-      - run: make security-tools
-      - name: Workflow validation and historical credential scan
-        run: |
-          go_bin=$(go env GOPATH)/bin
-          export PATH="$go_bin:$PATH"
-          actionlint
-          PYTHONDONTWRITEBYTECODE=1 python3 test/repository-settings.py
-          bash scripts/security/scan-history.sh
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        if: github.event_name == 'pull_request'
-        with:
-          fail-on-severity: moderate
-      - name: Audit workflows and Dockerfiles without third-party Actions
-        run: |
-          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
-            --mount "type=bind,src=$PWD,dst=/src,readonly" --workdir /src \
-            ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
-            --offline --strict-collection --min-severity medium .
-          for file in bpf/Dockerfile deploy/container/Dockerfile test/installed-package.Dockerfile; do
-            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -i --entrypoint hadolint \
-              hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 \
-              --failure-threshold error - < "$file"
-          done
-      - name: Scan Go code and dependency manifests
-        run: |
-          go_bin=$(go env GOPATH)/bin
-          go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
-          go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.7.1
-          "$go_bin/gosec" -severity high -confidence medium -exclude-generated ./...
-          "$go_bin/osv-scanner" scan source --lockfile go.mod
-      - name: Check the source tree for vulnerable dependencies and secrets
-        run: |
-          docker run --rm --mount "type=bind,src=$PWD,dst=/src,readonly" \
-            ghcr.io/aquasecurity/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb \
-            fs --scanners vuln,secret --severity HIGH,CRITICAL --exit-code 1 --skip-dirs /src/.git /src
-  docs:
-    uses: ./.github/workflows/docs.yml
+  # Merge gate. Its name is a required status check and release verification
+  # reads it, so keep both.
   gate:
     name: LASA verification gate
     if: always()
-    needs: [checks, fuzz, package-integration, installed-packages, bpf-build, security, docs]
+    needs: [quality, fuzz, sast, dependencies, secrets, supply-chain, distribution, windows, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    permissions: {}
-    env:
-      CHECK_RESULTS: ${{ join(needs.*.result, ' ') }}
     steps:
-      - run: test "$CHECK_RESULTS" = 'success success success success success success success'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require success from every job group
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/gate.py --require quality,fuzz,sast,dependencies,secrets,supply-chain,distribution,windows,docs
+  # Hosted macOS capacity can delay or drop jobs, so macOS does not hold up the
+  # merge gate. It does block releases: verify-release-source.sh requires this.
+  qualification:
+    name: LASA cross-platform qualification
+    if: always()
+    needs: [gate, macos, macos-publishing-bootstrap]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require success from every job group
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/gate.py --require gate,macos,macos-publishing-bootstrap

@@ -5,6 +5,7 @@ package winacl
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -67,7 +68,7 @@ func TestWin32SecurityDescriptorOracle(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseSDDL(%q) failed: %v", sddlStr, err)
 		}
-		if sddlParsed.OwnerSID != binParsed.OwnerSID {
+		if !sameSDDLAccount(sddlParsed.OwnerSID, binParsed.OwnerSID) {
 			t.Errorf("OwnerSID mismatch: binary=%q sddl=%q", binParsed.OwnerSID, sddlParsed.OwnerSID)
 		}
 		if len(sddlParsed.DACL) != len(binParsed.DACL) {
@@ -79,6 +80,19 @@ func TestWin32SecurityDescriptorOracle(t *testing.T) {
 	if dec.Outcome != Allow {
 		t.Errorf("Evaluate(current user, temp file, RW) = %+v, want Allow", dec)
 	}
+}
+
+// sameSDDLAccount compares an SDDL-parsed SID with the binary one. Windows
+// renders the machine's built-in Administrator and Guest as "LA" and "LG",
+// which ParseSDDL cannot resolve to a machine identifier and maps to the
+// S-1-5-21-0-0-0-<rid> placeholder, so only the relative ID can be compared.
+func sameSDDLAccount(fromSDDL, fromBinary string) bool {
+	if fromSDDL == fromBinary {
+		return true
+	}
+	rid, placeholder := strings.CutPrefix(fromSDDL, "S-1-5-21-0-0-0-")
+	return placeholder && (rid == "500" || rid == "501") &&
+		strings.HasPrefix(fromBinary, "S-1-5-21-") && strings.HasSuffix(fromBinary, "-"+rid)
 }
 
 // currentUserModelToken builds the Token this package's Evaluate expects

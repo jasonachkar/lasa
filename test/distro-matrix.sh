@@ -24,7 +24,7 @@ if [[ ${REUSE_REPOS:-0} != 1 || ! -s "$WORK/keys/gpg-fpr.txt" ]]; then
   mkdir -p "$WORK/repo-v1" "$WORK/repo-v2" "$WORK/assets-v1" "$WORK/assets-v2" "$WORK/keys"
 
   echo "== Building two isolated test releases ($V1 and $V2) and signed repositories"
-  "$DOCKER" run --rm -v "$PWD:/src" -v lasa-go-cache:/go -w /src golang:1.27.4 bash -c "
+  "$DOCKER" run --rm -v "$PWD:/src" -v lasa-go-cache:/go -w /src golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a bash -c "
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq

@@ -214,7 +214,7 @@ func (h *LiveHost) Stat(p string) (FileStat, error) {
 	fileType := st.Mode & unix.S_IFMT
 	fs := FileStat{
 		Path:      p,
-		Device:    uint64(st.Dev),
+		Device:    uint64(st.Dev), // #nosec G115 -- dev_t is an opaque identifier; bit reinterpretation is intended
 		Inode:     st.Ino,
 		Mode:      uint32(st.Mode),
 		UID:       st.Uid,

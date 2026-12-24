@@ -1,0 +1,38 @@
+name: Supply chain integrity
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Lint workflows
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint"
+      - name: Enforce workflow policy, exceptions and gate behaviour
+        run: |
+          python3 scripts/ci/policy.py
+          python3 scripts/ci/exceptions.py
+          PYTHONDONTWRITEBYTECODE=1 python3 test/ci/test_ci.py
+          PYTHONDONTWRITEBYTECODE=1 python3 test/repository-settings.py
+      - name: Audit workflows and Dockerfiles without third-party Actions
+        run: |
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --mount "type=bind,src=$PWD,dst=/src,readonly" --workdir /src \
+            ghcr.io/zizmorcore/zizmor:1.33.1@sha256:ecd3ffe6158de1322e05a044ed43749bee12b1dccb7e1a7859bc6ac4b2a1c516 \
+            --offline --strict-collection --min-severity medium .
+          for file in bpf/Dockerfile deploy/container/Dockerfile test/installed-package.Dockerfile; do
+            docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges -i --entrypoint hadolint \
+              hadolint/hadolint:v2.15.1-alpine@sha256:a1d49ae1a4e83c1dbad26b8c1ad7588c8bd1e04f4866b34ad3cac50335198552 \
+              --failure-threshold error - < "$file"
+          done

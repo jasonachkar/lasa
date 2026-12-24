@@ -11,7 +11,7 @@ BIN := bin/lasa
 LDFLAGS := -s -w -buildid= -X github.com/jasonachkar/lasa/internal/domain.Version=$(VERSION)
 export GOTOOLCHAIN := local
 
-.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools sbom-tool security-tools bpf fuzz fuzz-shard-1 fuzz-shard-2 fuzz-shard-3 notices sbom packages verify-packages test-packages distribution-dry-run print-version clean cross-platform-binaries cross-platform-packages
+.PHONY: all build test test-updater coverage vet fmt lint vuln deps race check release-binaries reproducible tools sbom-tool security-tools bpf fuzz notices sbom packages verify-packages test-packages distribution-dry-run print-version clean cross-platform-binaries cross-platform-packages
 all: build
 build:
 	@mkdir -p bin
@@ -57,41 +57,9 @@ security-tools:
 	$(GO) install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
 bpf:
 	$(GO) generate ./internal/collector/ebpf
-fuzz: fuzz-shard-1 fuzz-shard-2 fuzz-shard-3
-# Keep these balanced for independent native CI jobs; make fuzz still runs all.
-fuzz-shard-1:
-	$(GO) test ./internal/collector/process -run '^$$' -fuzz '^FuzzStat$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/process -run '^$$' -fuzz '^FuzzStatus$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/network -run '^$$' -fuzz '^FuzzSocket$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/network -run '^$$' -fuzz '^FuzzSocketTable$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/identity -run '^$$' -fuzz '^FuzzMountInfo$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/rules -run '^$$' -fuzz '^FuzzLoad$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/report -run '^$$' -fuzz '^FuzzDecode$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseVersion$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseManifest$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzOpenPGPVerify$$' -fuzztime=$(FUZZTIME) -parallel=2
-fuzz-shard-2:
-	$(GO) test ./internal/update -run '^$$' -fuzz '^FuzzParseStandaloneReceipt$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseOSVRecord$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzCompareSemVer$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseMSRCAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/vuln -run '^$$' -fuzz '^FuzzParseAppleAdvisories$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/elfsec -run '^$$' -fuzz '^FuzzAnalyzeELF$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/authz -run '^$$' -fuzz '^FuzzParsePOSIXACLXattr$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseSDDL$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/authz/winacl -run '^$$' -fuzz '^FuzzParseBinarySD$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzCleanWinPath$$' -fuzztime=$(FUZZTIME) -parallel=2
-fuzz-shard-3:
-	$(GO) test ./internal/platform/windows -run '^$$' -fuzz '^FuzzExtractServiceBinaryPath$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzExpandWindowsEnv$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/windows -run '^$$' -fuzz '^FuzzParseTaskActionXML$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/authz/darwin -run '^$$' -fuzz '^FuzzParseDarwinACL$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParsePlist$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzInspectMachO$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/platform/darwin -run '^$$' -fuzz '^FuzzParseCodeSignatureSuperBlob$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzLaunchdPlistSemantics$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/collector/darwin -run '^$$' -fuzz '^FuzzDarwinTextAndReceiptParsers$$' -fuzztime=$(FUZZTIME) -parallel=2
-	$(GO) test ./internal/monitor/fim -run '^$$' -fuzz '^FuzzFIMCheckpointDecode$$' -fuzztime=$(FUZZTIME) -parallel=2
+# Targets are discovered, never listed. Run one shard with SHARD=1 SHARDS=3.
+fuzz:
+	FUZZTIME=$(FUZZTIME) SHARD=$(SHARD) SHARDS=$(SHARDS) python3 scripts/ci/fuzz.py run
 notices:
 	sh scripts/package-notices.sh
 sbom: release-binaries notices

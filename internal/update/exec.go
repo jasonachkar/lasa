@@ -106,7 +106,7 @@ func (r OSRunner) Run(ctx context.Context, name string, args []string, opts RunO
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, resolved, args...)
+	cmd := exec.CommandContext(ctx, resolved, args...) // #nosec G204 -- resolved by LookPath from trusted system locations; argv only, no shell
 	cmd.Env = sanitizedEnv(opts.Privileged, opts.ExtraEnv)
 	if opts.Stdin != nil {
 		cmd.Stdin = opts.Stdin
