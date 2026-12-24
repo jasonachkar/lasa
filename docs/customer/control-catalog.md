@@ -105,7 +105,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-AUTH-027` | `low` | `server`, `hardened` | login.defs enforces minimum password age >= 1 day | `auth.login_defs.pass_min_days >= 1` |
 | `LASA-AUTH-028` | `medium` | `server`, `hardened` | login.defs enforces maximum password age <= 365 days | `auth.login_defs.pass_max_days <= 365` |
 | `LASA-AUTH-029` | `low` | `server`, `hardened` | login.defs warns users >= 7 days before password expiration | `auth.login_defs.pass_warn_age >= 7` |
-| `LASA-AUTH-030` | `medium` | `server`, `hardened` | login.defs sets default user umask to 027 or stricter | `auth.login_defs.umask_hardened = 1` |
+| `LASA-AUTH-030` | `low` | `hardened` | login.defs enforces post-failure login delay >= 4 seconds (FAIL_DELAY) | `auth.login_defs.fail_delay >= 4` |
 | `LASA-AUTH-031` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | login.defs configures SHA512 or YESCRYPT password hashing | `auth.login_defs.strong_encrypt = 1` |
 | `LASA-AUTH-032` | `medium` | `server`, `hardened` | PAM limits disables core dumps for all users (* hard core 0) | `auth.limits.hard_core_zero = 1` |
 
@@ -168,10 +168,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-FS-004` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No writable executable paths on privileged or system search directories | `0 writable search-path directories or SUID binaries` |
 | `LASA-FS-005` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | No dangerous ambient/file capabilities on non-root-safe binaries | `0 unexpected CAP_SYS_ADMIN / CAP_SETUID / CAP_DAC_OVERRIDE file capabilities` |
 | `LASA-FS-006` | `medium` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Runtime sockets are not world-writable unless intentionally public | `0 world-writable privileged control sockets (docker.sock, containerd.sock)` |
-| `LASA-FS-007` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/passwd is owned by root and mode 0644 or stricter | `fs.etc_passwd.perm_valid = 1` |
-| `LASA-FS-008` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/group is owned by root and mode 0644 or stricter | `fs.etc_group.perm_valid = 1` |
-| `LASA-FS-009` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/shadow is owned by root and not world-accessible | `fs.etc_shadow.perm_valid = 1` |
-| `LASA-FS-010` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/gshadow is owned by root and not world-accessible | `fs.etc_gshadow.perm_valid = 1` |
+| `LASA-FS-007` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/passwd- backup file is owned by root and mode 0644 or stricter | `fs.etc_passwd_backup.perm_valid = 1` |
+| `LASA-FS-008` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/shadow- backup file is owned by root and not world-accessible | `fs.etc_shadow_backup.perm_valid = 1` |
+| `LASA-FS-009` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | /etc/group- backup file is owned by root and mode 0644 or stricter | `fs.etc_group_backup.perm_valid = 1` |
+| `LASA-FS-010` | `low` | `server`, `hardened` | /etc/issue login banner file is owned by root and mode 0644 or stricter | `fs.etc_issue.perm_valid = 1` |
 | `LASA-FS-011` | `medium` | `server`, `hardened` | /etc/crontab is owned by root and mode 0600 or stricter | `fs.etc_crontab.perm_valid = 1` |
 | `LASA-FS-012` | `medium` | `server`, `hardened` | /etc/cron.d is owned by root and mode 0700 or stricter | `fs.etc_cron_d.perm_valid = 1` |
 
@@ -836,8 +836,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-PKG-004` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | No known critical or high installed-package vulnerabilities (offline advisory DB) | `Fresh offline advisory DB covering this distribution with 0 critical/high CVEs` |
 | `LASA-PKG-005` | `low` | `server`, `hardened` | Automatic security updates configured | `pkg.auto_updates_enabled = 1` |
 | `LASA-PKG-006` | `low` | `server`, `hardened` | Local package repository metadata is reasonably fresh (<= 14 days) | `pkg.cache_age_hours <= 336` |
-| `LASA-PKG-007` | `critical` | `general`, `workstation`, `server`, `hardened`, `wsl` | Package manager enforces GPG signature verification for repositories | `pkg.gpg_verify_enabled = 1` |
-| `LASA-PKG-008` | `medium` | `server`, `hardened` | Automatic security update installation is configured | `pkg.auto_updates_enabled = 1` |
+| `LASA-PKG-007` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | Package manager enforces GPG checks on local packages and blocks insecure downgrades | `pkg.localpkg_gpgcheck = 1` |
+| `LASA-PKG-008` | `medium` | `server`, `hardened` | Deprecated global /etc/apt/trusted.gpg keyring is not used | `pkg.no_legacy_apt_trusted_gpg = 1` |
 
 ## Domain: `persistence`
 
@@ -875,7 +875,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SVC-018` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Legacy /etc/init.d service scripts are not group- or world-writable | `svc.writable_init_scripts = 0` |
 | `LASA-SVC-019` | `medium` | `server`, `hardened` | systemd-coredump disables core dump storage (Storage=none) | `systemd.coredump.storage_none = 1` |
 | `LASA-SVC-020` | `medium` | `server`, `hardened` | systemd-coredump sets ProcessSizeMax=0 | `systemd.coredump.process_size_zero = 1` |
-| `LASA-SVC-021` | `medium` | `server`, `hardened` | systemd-journald persists logs to disk (Storage=persistent) | `systemd.journald.storage_persistent = 1` |
+| `LASA-SVC-021` | `low` | `hardened` | systemd-journald splits per-user journal files by UID (SplitMode=uid) | `systemd.journald.split_mode_uid = 1` |
 | `LASA-SVC-022` | `low` | `server`, `hardened` | systemd-journald compresses large log entries (Compress=yes) | `systemd.journald.compress_yes = 1` |
 | `LASA-SVC-023` | `medium` | `hardened` | systemd-journald enables forward secure sealing or syslog forwarding | `systemd.journald.seal_or_forward = 1` |
 | `LASA-SVC-024` | `low` | `server`, `hardened` | systemd-journald bounds disk consumption via SystemMaxUse | `systemd.journald.max_use_set = 1` |
@@ -913,18 +913,18 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SSH-019` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH server enforces StrictModes yes | `ssh.strict_modes = yes` |
 | `LASA-SSH-020` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH AuthorizedKeysCommand binary is root-owned and non-writable | `ssh.authorized_keys_command_unsafe = 0` |
 | `LASA-SSH-021` | `medium` | `server`, `hardened` | System-wide SSH client config enforces host key verification | `ssh.client_weak_trust_count = 0` |
-| `LASA-SSH-022` | `medium` | `server`, `hardened` | OpenSSH disables SSH agent forwarding (AllowAgentForwarding no) | `ssh.allow_agent_forwarding_no = 1` |
-| `LASA-SSH-023` | `medium` | `server`, `hardened` | OpenSSH disables tun/tap tunneling (PermitTunnel no) | `ssh.permit_tunnel_no = 1` |
-| `LASA-SSH-024` | `low` | `hardened` | OpenSSH disables pre-authentication compression (Compression no) | `ssh.compression_no = 1` |
-| `LASA-SSH-025` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | OpenSSH disables host-based authentication | `ssh.hostbased_auth_no = 1` |
-| `LASA-SSH-026` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | OpenSSH ignores legacy .rhosts and .shosts files | `ssh.ignore_rhosts_yes = 1` |
-| `LASA-SSH-027` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | OpenSSH enforces StrictModes on user home and ~/.ssh files | `ssh.strict_modes_yes = 1` |
-| `LASA-SSH-028` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | OpenSSH prohibits user environment overrides (PermitUserEnvironment no) | `ssh.permit_user_env_no = 1` |
-| `LASA-SSH-029` | `medium` | `server`, `hardened` | OpenSSH integrates with PAM account and session controls | `ssh.use_pam_yes = 1` |
-| `LASA-SSH-030` | `medium` | `hardened` | OpenSSH disables all port/stream/X11 forwarding globally | `ssh.disable_forwarding_yes = 1` |
-| `LASA-SSH-031` | `low` | `server`, `hardened` | OpenSSH displays a legal authorization login banner | `ssh.banner_configured = 1` |
-| `LASA-SSH-032` | `medium` | `server`, `hardened` | OpenSSH limits multiplexed sessions per connection (MaxSessions <= 4) | `ssh.max_sessions <= 4` |
-| `LASA-SSH-033` | `medium` | `server`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime <= 60s) | `ssh.login_grace_time <= 60` |
+| `LASA-SSH-022` | `medium` | `server`, `hardened` | OpenSSH logs authentication events at VERBOSE or INFO level | `ssh.hardening.loglevel_verbose = 1` |
+| `LASA-SSH-023` | `medium` | `server`, `hardened` | OpenSSH bounds unauthenticated concurrent startups (MaxStartups <= 10:30:60) | `ssh.hardening.max_startups_bounded = 1` |
+| `LASA-SSH-024` | `low` | `hardened` | OpenSSH disables pre-authentication compression (Compression no) | `ssh.hardening.compression_no = 1` |
+| `LASA-SSH-025` | `medium` | `server`, `hardened` | OpenSSH limits unanswered client alive probes (ClientAliveCountMax <= 3) | `ssh.hardening.client_alive_count_max <= 3` |
+| `LASA-SSH-026` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | OpenSSH ignores legacy .rhosts and .shosts files | `ssh.hardening.ignore_rhosts_yes = 1` |
+| `LASA-SSH-027` | `medium` | `server`, `hardened` | OpenSSH disables Kerberos password authentication where unused | `ssh.hardening.kerberos_auth_no = 1` |
+| `LASA-SSH-028` | `medium` | `server`, `hardened` | OpenSSH disables GSSAPI authentication where unused | `ssh.hardening.gssapi_auth_no = 1` |
+| `LASA-SSH-029` | `medium` | `server`, `hardened` | OpenSSH integrates with PAM account and session controls | `ssh.hardening.use_pam_yes = 1` |
+| `LASA-SSH-030` | `medium` | `hardened` | OpenSSH disables all port/stream/X11 forwarding globally | `ssh.hardening.disable_forwarding_yes = 1` |
+| `LASA-SSH-031` | `low` | `server`, `hardened` | OpenSSH displays a legal authorization login banner | `ssh.hardening.banner_configured = 1` |
+| `LASA-SSH-032` | `medium` | `server`, `hardened` | OpenSSH limits multiplexed sessions per connection (MaxSessions <= 4) | `ssh.hardening.max_sessions <= 4` |
+| `LASA-SSH-033` | `low` | `hardened` | OpenSSH enforces explicit session rekeying limits (RekeyLimit) | `ssh.hardening.rekey_limit_configured = 1` |
 
 ## Domain: `storage`
 
@@ -938,11 +938,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MNT-006` | `medium` | `workstation`, `hardened` | Disk encryption (LUKS / dm-crypt) evidence detected on workstations | `storage.disk_encryption_detected = 1` |
 | `LASA-MNT-007` | `low` | `hardened` | No unexpected unencrypted network filesystems mounted | `mount.network_fs_count = 0` |
 | `LASA-MNT-008` | `medium` | `hardened` | Active swap space is encrypted (or swap is disabled) | `storage.swap_unencrypted_count = 0` |
-| `LASA-MNT-009` | `low` | `hardened` | /var/tmp is mounted on a separate filesystem | `mount.var_tmp.separate = 1` |
-| `LASA-MNT-010` | `medium` | `server`, `hardened` | /dev/shm is mounted with nodev | `mount.dev_shm.nodev = 1` |
-| `LASA-MNT-011` | `medium` | `server`, `hardened` | /dev/shm is mounted with nosuid | `mount.dev_shm.nosuid = 1` |
-| `LASA-MNT-012` | `high` | `server`, `hardened` | /dev/shm is mounted with noexec | `mount.dev_shm.noexec = 1` |
-| `LASA-MNT-013` | `medium` | `server`, `hardened` | /home separate mount includes nodev | `mount.home.nodev = 1` |
+| `LASA-MNT-009` | `low` | `hardened` | /var is mounted on a separate filesystem | `mount.var.separate = 1` |
+| `LASA-MNT-010` | `low` | `hardened` | /var/log is mounted on a separate filesystem | `mount.var_log.separate = 1` |
+| `LASA-MNT-011` | `medium` | `server`, `hardened` | /var/log separate mount includes nodev, nosuid, and noexec | `mount.var_log.hardened_opts = 1` |
+| `LASA-MNT-012` | `medium` | `server`, `hardened` | /home separate mount includes nosuid | `mount.home.nosuid = 1` |
+| `LASA-MNT-013` | `medium` | `server`, `hardened` | /boot separate mount includes nodev and nosuid | `mount.boot.nodev_nosuid = 1` |
 | `LASA-MNT-014` | `low` | `hardened` | /var/log/audit is mounted on a dedicated filesystem | `mount.var_log_audit.separate = 1` |
 
 ## Domain: `sudo`
@@ -961,8 +961,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SUDO-010` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Polkit rules are root-owned, non-writable, and free of unconditional Result.YES bypasses | `priv.polkit_writable_rules = 0 AND priv.polkit_unconditional_allow = 0` |
 | `LASA-SUDO-011` | `medium` | `server`, `hardened` | Custom D-Bus system bus policies avoid wildcard default allow directives | `priv.dbus_broad_default_policies = 0` |
 | `LASA-SUDO-012` | `high` | `hardened` | No non-root users hold root-equivalent host group memberships (docker/lxd/incus/libvirt/disk/shadow) | `priv.root_equiv_group_members = 0` |
-| `LASA-SUDO-013` | `medium` | `server`, `hardened` | sudo enforces pseudo-terminal execution (Defaults use_pty) | `sudo.use_pty = 1` |
-| `LASA-SUDO-014` | `medium` | `server`, `hardened` | sudo writes dedicated command logs (Defaults logfile=...) | `sudo.logfile_configured = 1` |
+| `LASA-SUDO-013` | `medium` | `server`, `hardened` | sudo limits password authentication retries (Defaults passwd_tries <= 3) | `sudo.passwd_tries_bounded = 1` |
+| `LASA-SUDO-014` | `low` | `hardened` | sudo enables session I/O logging (Defaults log_input or log_output) | `sudo.log_io_enabled = 1` |
 | `LASA-SUDO-015` | `medium` | `server`, `hardened` | sudo authentication credential cache timeout is <= 15 minutes | `sudo.timestamp_timeout_min <= 15` |
 
 ## Domain: `tls`
