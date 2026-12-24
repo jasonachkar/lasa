@@ -1,0 +1,77 @@
+name: Weekly verification
+on:
+  schedule:
+    - cron: '47 2 * * 6'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  distributions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install, upgrade and remove in disposable distribution containers
+        run: bash test/distro-matrix.sh
+  reproduce:
+    strategy:
+      fail-fast: false
+      matrix:
+        builder: [first, second]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build every shipped binary
+        run: |
+          make release-binaries cross-platform-binaries VERSION=0.0.0
+          cd dist && sha256sum lasa-0.0.0-* > "../digests-$BUILDER.txt"
+        env:
+          BUILDER: ${{ matrix.builder }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: digests-${{ matrix.builder }}
+          path: digests-${{ matrix.builder }}.txt
+          if-no-files-found: error
+          retention-days: 7
+  compare:
+    needs: reproduce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: digests-*
+          merge-multiple: true
+          digest-mismatch: error
+      - name: Require identical binaries from independent runners
+        run: |
+          test -s digests-first.txt
+          diff -u digests-first.txt digests-second.txt
+  scorecard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The pinned container avoids a third-party Action. The report stays an
+      # artifact; it is input for maintainers, not proof of security.
+      - name: OpenSSF Scorecard
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          docker run --rm --cap-drop ALL --security-opt no-new-privileges -e GITHUB_AUTH_TOKEN \
+            ghcr.io/ossf/scorecard:v5.7.0@sha256:70b14bcf41b0a1dda48742257a95bf284f81a6dca866e5c96e3f533bb102666f \
+            --repo="github.com/$GITHUB_REPOSITORY" --format=json > scorecard.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scorecard
+          path: scorecard.json
+          if-no-files-found: error
+          retention-days: 30

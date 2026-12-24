@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
   schedule:
     - cron: '38 5 * * 2'
   workflow_dispatch:
@@ -12,6 +13,34 @@ jobs:
     # Private repository code scanning requires a license. A private installation
     # can enable this after confirming the entitlement in repository settings.
     if: github.event.repository.visibility == 'public' || vars.LASA_PRIVATE_CODEQL == 'true'
+    name: analyze (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Keeps the category that main's existing alerts are recorded under.
+          - name: go linux
+            language: go
+            goos: linux
+            category: .github/workflows/codeql.yml:analyze
+          # The Go extractor follows GOOS, so build-tagged platform code is
+          # analyzed without waiting for Windows or macOS runners.
+          - name: go windows
+            language: go
+            goos: windows
+            category: /language:go/goos:windows
+          - name: go macos
+            language: go
+            goos: darwin
+            category: /language:go/goos:darwin
+          - name: javascript-typescript
+            language: javascript-typescript
+            goos: ''
+            category: /language:javascript-typescript
+          - name: actions
+            language: actions
+            goos: ''
+            category: /language:actions
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -23,12 +52,21 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        if: matrix.language == 'go'
         with:
           go-version-file: go.mod
           cache: false
       - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
         with:
-          languages: go
-          build-mode: manual
-      - run: make build
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
+          queries: security-extended
+      - name: Build the packages for the target platform
+        if: matrix.language == 'go'
+        env:
+          GOOS: ${{ matrix.goos }}
+          CGO_ENABLED: '0'
+        run: go build ./...
       - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+        with:
+          category: ${{ matrix.category }}

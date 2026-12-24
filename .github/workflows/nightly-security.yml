@@ -1,0 +1,71 @@
+name: Nightly security
+# Extended checks that complement, and never replace, the pull request gate.
+on:
+  schedule:
+    - cron: '23 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nightly-security
+  cancel-in-progress: false
+jobs:
+  fuzz:
+    uses: ./.github/workflows/fuzz.yml
+    with:
+      fuzztime: 5m
+      shards: '[1, 2, 3, 4, 5, 6, 7, 8]'
+      shard-count: 8
+  sast:
+    uses: ./.github/workflows/security-static.yml
+  dependencies:
+    uses: ./.github/workflows/security-dependencies.yml
+  secrets:
+    uses: ./.github/workflows/security-secrets.yml
+  windows:
+    uses: ./.github/workflows/cross-platform.yml
+    with:
+      runner: windows-latest
+      packages: 'windows|winacl'
+  macos:
+    uses: ./.github/workflows/cross-platform.yml
+    with:
+      runner: macos-latest
+      packages: darwin
+  expiring-exceptions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Warn a month before any security exception expires
+        run: python3 scripts/ci/exceptions.py --warn-days 30
+  # Records a baseline only. Thresholds wait until the hosted-runner variance in
+  # these results is understood.
+  benchmarks:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run benchmarks six times
+        run: |
+          set -o pipefail
+          mkdir -p .build
+          go test -run '^$' -bench . -benchmem -count 6 ./... | tee .build/benchmarks.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: benchmarks-${{ runner.arch }}
+          path: .build/benchmarks.txt
+          if-no-files-found: error
+          retention-days: 90
