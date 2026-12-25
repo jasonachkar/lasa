@@ -301,9 +301,63 @@ func (c WorkstationPolicyStorageCollector) collectExecutionHardening(b *domain.B
 		recordObs(b, obsUnknown(host, "win.exec.driver_signature_enforced", src, c.ID(), "SystemStartOptions unreadable", err, now))
 	}
 
-	// Honest gap: verifying Authenticode signatures of running/privileged EXEs requires WinVerifyTrust.
+	// Use native WinVerifyTrust offline Authenticode/catalog verification when available.
+	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
+		if svcs, svcErr := c.Provider.ListServices(); svcErr == nil {
+			unsigned := 0
+			checked := 0
+			var lastErr error
+			for _, s := range svcs {
+				exe := extractServiceExecutablePath(s.BinaryPath)
+				if exe == "" || !strings.HasPrefix(strings.ToLower(s.Account), "localsystem") && !strings.Contains(strings.ToLower(s.Account), "nt authority\\") {
+					continue
+				}
+				if checked >= 32 {
+					break
+				}
+				st, err := ext.VerifyFileSignature(exe)
+				if err != nil {
+					lastErr = err
+					continue
+				}
+				checked++
+				if !st.Signed {
+					unsigned++
+				}
+			}
+			if checked > 0 {
+				recordObs(b, obsInt(host, "win.exec.unsigned_privileged_exes_count", unsigned, `WinVerifyTrust/PrivilegedServices`, c.ID(), now))
+				return
+			}
+			if lastErr != nil {
+				recordObs(b, obsUnknown(host, "win.exec.unsigned_privileged_exes_count", `WinVerifyTrust/PrivilegedServices`, c.ID(),
+					"Authenticode verification of privileged service binaries unavailable", lastErr, now))
+				return
+			}
+		}
+	}
 	recordObs(b, obsUnknown(host, "win.exec.unsigned_privileged_exes_count", `WinVerifyTrust/PrivilegedServices`, c.ID(),
 		"Authenticode verification of privileged service binaries requires native WinVerifyTrust API binding", nil, now))
+}
+
+func extractServiceExecutablePath(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if strings.HasPrefix(s, `"`) {
+		if end := strings.Index(s[1:], `"`); end > 0 {
+			return s[1 : 1+end]
+		}
+	}
+	low := strings.ToLower(s)
+	if idx := strings.Index(low, ".exe"); idx > 0 {
+		return s[:idx+4]
+	}
+	if idx := strings.IndexByte(s, ' '); idx > 0 {
+		return s[:idx]
+	}
+	return s
 }
 
 func hasNonZeroBytes(b []byte) bool {
@@ -319,32 +373,79 @@ func (c WorkstationPolicyStorageCollector) collectStorageAndBitLocker(b *domain.
 	const fveKey = `SOFTWARE\Policies\Microsoft\FVE`
 	const blStatusKey = `SYSTEM\CurrentControlSet\Control\BitLocker\Status`
 
-	// Runtime OS/fixed BitLocker volume protection cannot be proven by GPO alone.
-	if bootStatus, src, err := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, blStatusKey, "BootStatus"}}); err == nil {
-		// BootStatus == 1 indicates BitLocker boot volume active protection when populated by Windows.
-		recordObs(b, obsBool(host, "win.stor.bitlocker_os_protected", bootStatus == 1, src, c.ID(), now))
-	} else {
-		recordObs(b, obsUnknown(host, "win.stor.bitlocker_os_protected", regSource(winplat.HKLM, blStatusKey, "BootStatus"), c.ID(),
-			"Live BitLocker OS volume protection status requires BitLocker FVE/WMI interface", err, now))
+	// Try native read-only BitLocker WMI query first (never collects recovery keys).
+	var blVolumes []winplat.BitLockerVolumeStatus
+	var blErr error
+	hasExt := false
+	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
+		hasExt = true
+		blVolumes, blErr = ext.QueryBitLockerVolumes()
 	}
-	recordObs(b, obsUnknown(host, "win.stor.bitlocker_fixed_protected", `BitLocker/FixedVolumes`, c.ID(),
-		"Per-volume BitLocker fixed drive encryption status requires native FVE/WMI Win32_EncryptableVolume query", nil, now))
 
-	if useTPM, src, err := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, fveKey, "UseTPM"}}); err == nil {
-		if useTPM == 0 {
-			recordObs(b, obsBool(host, "win.stor.bitlocker_tpm_protector", false, src, c.ID(), now))
-		} else if useTPMPin, _, perr := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, fveKey, "UseTPMPIN"}}); perr == nil && (useTPM == 1 || useTPMPin == 1) {
-			// Policy requires TPM protector; still verify boot status if available, else report policy-enforced unknown unless BootStatus==1.
-			if bs, _, berr := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, blStatusKey, "BootStatus"}}); berr == nil && bs == 1 {
-				recordObs(b, obsBool(host, "win.stor.bitlocker_tpm_protector", true, src, c.ID(), now))
+	// Runtime OS/fixed BitLocker volume protection cannot be proven by GPO alone.
+	if hasExt && blErr == nil && len(blVolumes) > 0 {
+		osProtected := false
+		osFound := false
+		fixedTotal := 0
+		fixedProtected := 0
+		tpmObserved := false
+		tpmProtected := true
+		for _, v := range blVolumes {
+			if v.IsOSVolume {
+				osFound = true
+				osProtected = v.ProtectionStatus == 1
+				if v.TPMProtectorObserved {
+					tpmObserved = true
+					tpmProtected = tpmProtected && v.HasTPMProtector
+				}
 			} else {
-				recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "FVE TPM policy set, but live BitLocker protector status requires FVE query", berr, now))
+				fixedTotal++
+				if v.ProtectionStatus == 1 {
+					fixedProtected++
+				}
 			}
+		}
+		if osFound {
+			recordObs(b, obsBool(host, "win.stor.bitlocker_os_protected", osProtected, `WMI/Win32_EncryptableVolume`, c.ID(), now))
 		} else {
-			recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "Live BitLocker TPM key protector status requires FVE query", nil, now))
+			recordObs(b, obsUnknown(host, "win.stor.bitlocker_os_protected", `WMI/Win32_EncryptableVolume`, c.ID(), "OS volume not returned by BitLocker query", nil, now))
+		}
+		if fixedTotal > 0 {
+			recordObs(b, obsBool(host, "win.stor.bitlocker_fixed_protected", fixedProtected == fixedTotal, `WMI/Win32_EncryptableVolume`, c.ID(), now))
+		} else {
+			recordObs(b, obsNA(host, "win.stor.bitlocker_fixed_protected", "no_fixed_data_volumes", `WMI/Win32_EncryptableVolume`, c.ID(), now))
+		}
+		if tpmObserved {
+			recordObs(b, obsBool(host, "win.stor.bitlocker_tpm_protector", tpmProtected, `WMI/Win32_EncryptableVolume`, c.ID(), now))
+		} else {
+			recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", `WMI/Win32_EncryptableVolume`, c.ID(), "TPM key protector status not reported by BitLocker provider", nil, now))
 		}
 	} else {
-		recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "BitLocker TPM protector evidence unavailable", err, now))
+		if bootStatus, src, err := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, blStatusKey, "BootStatus"}}); err == nil {
+			// BootStatus == 1 indicates BitLocker boot volume active protection when populated by Windows.
+			recordObs(b, obsBool(host, "win.stor.bitlocker_os_protected", bootStatus == 1, src, c.ID(), now))
+		} else {
+			recordObs(b, obsUnknown(host, "win.stor.bitlocker_os_protected", regSource(winplat.HKLM, blStatusKey, "BootStatus"), c.ID(),
+				"Live BitLocker OS volume protection status requires BitLocker FVE/WMI interface", err, now))
+		}
+		recordObs(b, obsUnknown(host, "win.stor.bitlocker_fixed_protected", `BitLocker/FixedVolumes`, c.ID(),
+			"Per-volume BitLocker fixed drive encryption status requires native FVE/WMI Win32_EncryptableVolume query", blErr, now))
+
+		if useTPM, src, err := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, fveKey, "UseTPM"}}); err == nil {
+			if useTPM == 0 {
+				recordObs(b, obsBool(host, "win.stor.bitlocker_tpm_protector", false, src, c.ID(), now))
+			} else if useTPMPin, _, perr := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, fveKey, "UseTPMPIN"}}); perr == nil && (useTPM == 1 || useTPMPin == 1) {
+				if bs, _, berr := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, blStatusKey, "BootStatus"}}); berr == nil && bs == 1 {
+					recordObs(b, obsBool(host, "win.stor.bitlocker_tpm_protector", true, src, c.ID(), now))
+				} else {
+					recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "FVE TPM policy set, but live BitLocker protector status requires FVE query", berr, now))
+				}
+			} else {
+				recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "Live BitLocker TPM key protector status requires FVE query", nil, now))
+			}
+		} else {
+			recordObs(b, obsUnknown(host, "win.stor.bitlocker_tpm_protector", src, c.ID(), "BitLocker TPM protector evidence unavailable", err, now))
+		}
 	}
 
 	if reqBak, src, err := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, fveKey, "OSRequireActiveDirectoryBackup"}}); err == nil {
@@ -609,9 +710,39 @@ func (c WorkstationPolicyStorageCollector) collectPackagesAndRuntimes(b *domain.
 		recordObs(b, obsInt(host, "win.pkg.eol_runtimes_count", eolRuntimes, `Uninstall`, c.ID(), now))
 	}
 
-	// Honest gap: Program Files binary signature check requires WinVerifyTrust.
-	recordObs(b, obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
-		"Authenticode signature verification of Program Files executables requires native WinVerifyTrust API binding", nil, now))
+	// Use native WinVerifyTrust offline signature check on installed app directories when available.
+	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
+		unsigned := 0
+		checked := 0
+		var lastErr error
+		for _, a := range apps {
+			if checked >= 32 {
+				break
+			}
+			exe := extractServiceExecutablePath(a.UninstallString)
+			if exe == "" || !strings.HasSuffix(strings.ToLower(exe), ".exe") {
+				continue
+			}
+			st, err := ext.VerifyFileSignature(exe)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			checked++
+			if !st.Signed {
+				unsigned++
+			}
+		}
+		if checked > 0 {
+			recordObs(b, obsInt(host, "win.pkg.unsigned_program_files_count", unsigned, `WinVerifyTrust/ProgramFiles`, c.ID(), now))
+		} else {
+			recordObs(b, obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
+				"Authenticode signature verification of Program Files executables unavailable", lastErr, now))
+		}
+	} else {
+		recordObs(b, obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
+			"Authenticode signature verification of Program Files executables requires native WinVerifyTrust API binding", nil, now))
+	}
 
 	storePriv, srcStore, errStore := readRegDWORD(c.Provider, [][3]string{
 		{winplat.HKLM, `SOFTWARE\Policies\Microsoft\WindowsStore`, "RequirePrivateStoreOnly"},

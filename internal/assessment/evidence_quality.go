@@ -124,6 +124,17 @@ func validateObservation(ctx *EvalContext, key string, o domain.Observation) (ev
 		}, false
 	}
 
+	if o.State == domain.NotApplicable {
+		return evalOutcome{
+			Status:     domain.ControlNotApplicable,
+			Actual:     strings.TrimSpace(o.Value),
+			Reason:     fmt.Sprintf("%s is not supported or applicable on this host", key),
+			ReasonCode: domain.ReasonNotApplicable,
+			Confidence: "high",
+			Evidence:   evIDs,
+		}, false
+	}
+
 	if o.ReasonCode != "" && o.ReasonCode != domain.ReasonOK {
 		return evalOutcome{
 			Status:     domain.ControlUnknown,
@@ -201,17 +212,6 @@ func validateObservation(ctx *EvalContext, key string, o domain.Observation) (ev
 				}, false
 			}
 		}
-	}
-
-	if o.State == domain.NotApplicable {
-		return evalOutcome{
-			Status:     domain.ControlNotApplicable,
-			Actual:     strings.TrimSpace(o.Value),
-			Reason:     fmt.Sprintf("%s is not supported or applicable on this host", key),
-			ReasonCode: domain.ReasonNotApplicable,
-			Confidence: "high",
-			Evidence:   evIDs,
-		}, false
 	}
 
 	if strings.EqualFold(strings.TrimSpace(o.ErrorCode), "ERROR") {

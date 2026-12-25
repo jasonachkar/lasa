@@ -428,9 +428,12 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 	// Sudo deep defaults (use_pty, logfile, env_reset).
 	var sudoLines []string
 	sudoOK := false
+	var sudoErr error
 	if raw, err := c.Host.ReadFile("/etc/sudoers", MaxConfigBytes); err == nil {
 		sudoOK = true
 		sudoLines = append(sudoLines, strings.Split(string(raw), "\n")...)
+	} else {
+		sudoErr = err
 	}
 	if entries, _, derr := c.Host.ReadDir("/etc/sudoers.d", 128); derr == nil {
 		for _, name := range entries {
@@ -438,6 +441,8 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 				if raw, rerr := c.Host.ReadFile(path.Join("/etc/sudoers.d", name), MaxConfigBytes); rerr == nil {
 					sudoOK = true
 					sudoLines = append(sudoLines, strings.Split(string(raw), "\n")...)
+				} else if sudoErr == nil {
+					sudoErr = rerr
 				}
 			}
 		}
@@ -463,9 +468,9 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 		emit(obsBool(hostID, "macos.accounts.sudo_logfile_configured", hasLog, "/etc/sudoers", cid, now))
 		emit(obsBool(hostID, "macos.accounts.sudo_env_reset", envReset, "/etc/sudoers", cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.accounts.sudo_use_pty", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", nil, now))
-		emit(obsUnknown(hostID, "macos.accounts.sudo_logfile_configured", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", nil, now))
-		emit(obsUnknown(hostID, "macos.accounts.sudo_env_reset", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", nil, now))
+		emit(obsUnknown(hostID, "macos.accounts.sudo_use_pty", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", sudoErr, now))
+		emit(obsUnknown(hostID, "macos.accounts.sudo_logfile_configured", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", sudoErr, now))
+		emit(obsUnknown(hostID, "macos.accounts.sudo_env_reset", "/etc/sudoers", cid, "/etc/sudoers unreadable without elevated privileges", sudoErr, now))
 	}
 }
 

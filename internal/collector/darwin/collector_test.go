@@ -36,7 +36,6 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 			OS:           "darwin",
 			Architecture: "arm64",
 		},
-		Completed: time.Now().UTC(),
 	}
 	for _, col := range collectors {
 		desc := col.Descriptor()
@@ -55,6 +54,7 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 		snap.Observations = append(snap.Observations, b.Observations...)
 		snap.Coverage = append(snap.Coverage, b.Coverage)
 	}
+	snap.Completed = time.Now().UTC()
 	return snap
 }
 

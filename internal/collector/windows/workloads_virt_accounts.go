@@ -304,9 +304,18 @@ func (c WorkloadsVirtAccountsCollector) collectAccountsAndUserRights(b *domain.B
 	gptPath := sysRoot + `\System32\GroupPolicy\Machine\Microsoft\Windows NT\SecEdit\GptTmpl.inf`
 	raw, err := c.Provider.ReadFileBounded(gptPath, MaxConfigFileBytes)
 
-	// Local Administrators group member count always requires NetLocalGroupGetMembers.
-	recordObs(b, obsUnknown(host, "win.acct.local_admin_count", `NetLocalGroupGetMembers/Administrators`, c.ID(),
-		"Effective local Administrators group membership requires native NetLocalGroupGetMembers API binding", nil, now))
+	// Use native NetLocalGroupGetMembers for effective local Administrators membership when available.
+	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
+		if members, gerr := ext.ListLocalGroupMembers("Administrators"); gerr == nil {
+			recordObs(b, obsInt(host, "win.acct.local_admin_count", len(members), `NetLocalGroupGetMembers/Administrators`, c.ID(), now))
+		} else {
+			recordObs(b, obsUnknown(host, "win.acct.local_admin_count", `NetLocalGroupGetMembers/Administrators`, c.ID(),
+				"Effective local Administrators group membership unavailable", gerr, now))
+		}
+	} else {
+		recordObs(b, obsUnknown(host, "win.acct.local_admin_count", `NetLocalGroupGetMembers/Administrators`, c.ID(),
+			"Effective local Administrators group membership requires native NetLocalGroupGetMembers API binding", nil, now))
+	}
 
 	if err != nil {
 		for _, k := range []string{
