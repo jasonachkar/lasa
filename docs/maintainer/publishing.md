@@ -27,7 +27,7 @@ Normal LASA releases require **no manual version edits, no release PRs, no manua
 
 - **Release notes**: `scripts/release/notes.py` generates sanitized customer-facing Markdown notes organized into `Breaking changes`, `Added`, `Improved`, `Fixed`, `Security`, `Deprecated`, and `Maintenance` from `## Unreleased` entries and reviewed merged PRs/commits since the previous release. HTML tags, control characters, secret patterns, and internal CI noise are stripped; empty release notes are rejected.
 - **Single source of truth**: The planned version flows explicitly into `make packages`, `lasa version`, DEB/RPM/Arch/APK metadata, SBOMs, `SHA256SUMS`, `Formula/lasa.rb`, `releases/stable.json(.asc)`, and documentation `versions.json` / `build-info.json`, verified by `scripts/release/verify-version-consistency.py`.
-- **Future platforms**: `scripts/release/platform-matrix.json` defines the supported platform matrix (`linux/amd64` and `linux/arm64` enabled; `darwin/*` and `windows/*` explicitly disabled placeholders until native support exists).
+- **Apple Silicon releases** include the `darwin-arm64` binary and tarball. During the [temporary macOS verification policy](ci-security.md#temporary-macos-verification-policy), the release gate requires portable tests and a Darwin cross-build in Docker. Native execution is optional. The release job still rebuilds, packages, scans and verifies the macOS assets alongside the other targets.
 
 ## Security architecture, credentials, and rulesets
 

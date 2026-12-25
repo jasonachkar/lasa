@@ -20,14 +20,13 @@
       "arch": "amd64",
       "enabled": false,
       "formats": ["binary", "tar.gz", "homebrew", "sbom"],
-      "note": "Planned future target; LASA does not currently support native macOS scanning."
+      "note": "LASA ships macOS builds for Apple Silicon only."
     },
     {
       "os": "darwin",
       "arch": "arm64",
-      "enabled": false,
-      "formats": ["binary", "tar.gz", "homebrew", "sbom"],
-      "note": "Planned future target; LASA does not currently support native macOS scanning."
+      "enabled": true,
+      "formats": ["binary", "tar.gz", "homebrew"]
     },
     {
       "os": "windows",

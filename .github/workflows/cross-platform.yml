@@ -1,11 +1,8 @@
 name: Native platform qualification
 on:
+  # Run manually to exercise the live Apple Silicon checks during the pause.
+  workflow_dispatch:
   workflow_call:
-    outputs:
-      native:
-        value: ${{ jobs.native.outputs.native }}
-      bootstrap:
-        value: ${{ jobs.native.outputs.bootstrap }}
     inputs:
       runner:
         type: string
@@ -18,15 +15,10 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: ${{ inputs.runner }}
-    # One Apple Silicon allocation covers both suites. Preserve the original
-    # 40 minute native budget and the 15 minute system Bash budget.
-    timeout-minutes: ${{ inputs.packages == 'darwin' && 55 || 40 }}
-    outputs:
-      native: ${{ steps.smoke.outcome }}
-      bootstrap: ${{ steps.bootstrap.outcome }}
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: ${{ inputs.runner == 'windows-latest' && 40 || 55 }}
     env:
-      PYTHON: ${{ inputs.packages == 'darwin' && 'python3' || 'python' }}
+      PYTHON: ${{ inputs.runner == 'windows-latest' && 'python' || 'python3' }}
     defaults:
       run:
         shell: bash
@@ -40,7 +32,6 @@ jobs:
           command -v jq >/dev/null || brew install jq
           command -v gpg >/dev/null || brew install gnupg
       - name: Exercise setup with the macOS system Bash
-        id: bootstrap
         if: runner.os == 'macOS'
         timeout-minutes: 15
         run: |
@@ -83,11 +74,10 @@ jobs:
           "$(go env GOPATH)/bin/govulncheck" -test ./...
       - name: Fuzz platform-specific parsers
         env:
-          PACKAGES: ${{ inputs.packages }}
+          PACKAGES: ${{ inputs.packages || 'darwin' }}
         run: |
           "$PYTHON" scripts/ci/fuzz.py run --packages "$PACKAGES" --fuzztime 30s
       - name: Smoke test the CLI on the real host
-        id: smoke
         run: |
           lasa="./bin/lasa$(go env GOEXE)"
           "$lasa" doctor --format json

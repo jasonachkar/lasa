@@ -41,20 +41,25 @@ class GateTest(unittest.TestCase):
             with self.subTest(result=result):
                 self.assertEqual(run_gate({"a": OK, "b": {"result": result}}), 1)
 
-    def test_qualification_requires_both_macos_checks(self):
-        jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
-        required = jobs["qualification"]["needs"]
-        self.assertTrue({"gate", "macos"}.issubset(required))
-        workflow = yaml.safe_load((ROOT / ".github/workflows/cross-platform.yml").read_text())
-        job = workflow["jobs"]["native"]
-        steps = {s["id"]: s for s in job["steps"] if "id" in s}
-        for suite, step in (("native", "smoke"), ("bootstrap", "bootstrap")):
-            self.assertIn(step, steps)
-            self.assertEqual(job["outputs"][suite], "${{ steps." + step + ".outcome }}")
-            self.assertEqual(workflow[True]["workflow_call"]["outputs"][suite]["value"],
-                             "${{ jobs.native.outputs." + suite + " }}")
-        for script in ("bootstrap-distribution", "domain", "versioning", "release-automation", "setup-ci-publishing"):
-            self.assertIn(f"/bin/bash test/{script}.sh", steps["bootstrap"]["run"].splitlines())
+    def test_qualification_requires_darwin_docker(self):
+        workflows = ROOT / ".github/workflows"
+        ci = yaml.safe_load((workflows / "ci.yml").read_text())["jobs"]
+        required = ci["qualification"]["needs"]
+        self.assertTrue({"gate", "darwin"}.issubset(required))
+        for result in ("abandoned", "cancelled", "skipped", "failure"):
+            with self.subTest(result=result):
+                results = dict.fromkeys(required, OK)
+                results["darwin"] = {"result": result}
+                self.assertEqual(run_gate(results, ",".join(required)), 1)
+        for name in ("ci.yml", "nightly-security.yml"):
+            jobs = yaml.safe_load((workflows / name).read_text())["jobs"]
+            self.assertEqual(jobs["darwin"]["uses"], "./.github/workflows/darwin.yml")
+            self.assertEqual(jobs["windows"]["with"]["runner"], "windows-latest")
+            self.assertNotIn("macos", jobs)
+        docker = yaml.safe_load((workflows / "darwin.yml").read_text())["jobs"]["docker"]
+        self.assertEqual(docker["runs-on"], "ubuntu-24.04-arm")
+        self.assertTrue(any(s.get("run") == "bash test/darwin-docker.sh" and "if" not in s
+                            for s in docker["steps"]))
 
     def test_missing_extra_and_unreadable_results_block(self):
         for needs in ({"a": OK}, {"a": OK, "b": OK, "c": OK}, {"a": OK, "b": "success"}, {}, "", "not json", "[]"):

@@ -255,12 +255,9 @@ jobs:
           make tools
           make check reproducible packages verify-packages
           test "$VERSION" = "$(./bin/lasa version)"
-          # macOS (Apple Silicon) and Windows (amd64) cross-compiled from this
-          # Linux build host, same as Linux's own amd64/arm64 cross-compilation
-          # above. Native execution is verified separately by
-          # cross-platform.yml on real windows-latest/macos-latest runners --
-          # this job only needs to produce byte-identical, correctly packaged
-          # artifacts, not execute them.
+          # CI runs Windows natively. During the hosted Mac pause it tests
+          # portable Darwin code and cross-compiles darwin/arm64 in Docker.
+          # Build and verify both release packages from this exact commit.
           make cross-platform-packages
           for binary in dist/lasa-"$VERSION"-linux-amd64 dist/lasa-"$VERSION"-linux-arm64 dist/lasa-"$VERSION"-darwin-arm64 dist/lasa-"$VERSION"-windows-amd64.exe; do
             govulncheck -mode binary "$binary"

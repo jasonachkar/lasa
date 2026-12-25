@@ -14,10 +14,11 @@ depends on that name and on the gate job names, so do not rename them.
 | `security-secrets.yml` | Gitleaks over full history, commit messages and the tree |
 | `security-supply-chain.yml` | actionlint, zizmor, hadolint, workflow policy, exception registry, CI self-tests |
 | `distribution.yml` | packaging, signed repositories, release automation tests, installed-package tests |
-| `cross-platform.yml` | native Windows and macOS build, tests, race, static analysis, fuzzing and CLI smoke test |
+| `darwin.yml` | portable Darwin tests in Linux Docker, Apple Silicon cross-build, vet and test compilation |
+| `cross-platform.yml` | native Windows verification and manual macOS verification |
 | `docs.yml` | customer documentation build |
 | `codeql.yml` | CodeQL `security-extended`: Go for three OS targets, JavaScript/TypeScript, Actions |
-| `nightly-security.yml` | 5 minute fuzzing per target, dependency refresh, native platforms, benchmarks, expiring exceptions |
+| `nightly-security.yml` | 5 minute fuzzing per target, dependency refresh, native Windows, Darwin in Docker, benchmarks, expiring exceptions |
 | `weekly.yml` | distribution matrix, two-runner reproducibility, OpenSSF Scorecard |
 
 `security.yml` is managed by SecureObs. Do not edit it.
@@ -27,10 +28,9 @@ depends on that name and on the gate job names, so do not rename them.
 - **LASA verification gate** is the required merge check. It requires `success`
   from every job group. Skipped, cancelled, missing and undeclared results fail
   (`scripts/ci/gate.py`, tested in `test/ci/test_ci.py`).
-- **LASA cross-platform qualification** adds native macOS. It does not block
-  merging, because hosted macOS capacity can drop jobs. It does block releases:
-  `verify-release-source.sh` requires it on the exact release commit. A macOS
-  failure also fails the workflow run, which already stops automated release.
+- **LASA cross-platform qualification** requires the merge gate and the
+  Darwin Docker job. `verify-release-source.sh` checks this result on the exact
+  release commit. Failed, skipped and missing results block publication.
 - A CodeQL run and a SecureObs run on the same commit remain release
   requirements.
 
@@ -38,6 +38,26 @@ depends on that name and on the gate job names, so do not rename them.
 conditional job inside a gated workflow, unpinned or third-party actions,
 unpinned container images, `continue-on-error`, `pull_request_target`,
 self-hosted runners and secret access outside the publishing workflows.
+
+## Temporary macOS verification policy
+
+While hosted Mac capacity is limited, CI and nightly verification use
+`bash test/darwin-docker.sh` on Linux ARM64. Docker downloads dependencies
+in a separate container, then runs the tests and cross-build offline.
+The tests exercise authorization, collectors, parsers, controls, trust
+graphs and Apple advisories with race detection. Go vets the Darwin target,
+compiles the macOS test binaries and builds the CLI for `darwin/arm64`.
+
+Releases can ship the Apple Silicon binary and tarball after these checks.
+Docker cannot exercise live macOS system calls, filesystem events, the
+native CLI or the system Bash 3.2 environment. To run those checks on a
+GitHub-hosted Mac, select **Actions → Native platform qualification → Run
+workflow** for the desired branch. This manual run does not gate releases.
+
+To restore mandatory native verification, call `cross-platform.yml` with
+`runner: macos-26` and `packages: darwin` from CI and nightly verification.
+Add the job to both `qualification.needs` and the matching `gate.py --require`
+list, and update the CI policy tests.
 
 ## Fuzzing
 
