@@ -27,11 +27,8 @@ jobs:
     with:
       runner: windows-latest
       packages: 'windows|winacl'
-  macos:
-    uses: ./.github/workflows/cross-platform.yml
-    with:
-      runner: macos-latest
-      packages: darwin
+  darwin:
+    uses: ./.github/workflows/darwin.yml
   expiring-exceptions:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

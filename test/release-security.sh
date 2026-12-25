@@ -225,6 +225,13 @@ for name in [
     (root / name).write_text(name)
 PY
 manifest() { python3 "$root/scripts/security/verify-release-assets.py" "$@" "$temp/assets" 1.2.3; }
+# Both Apple Silicon assets remain mandatory while native CI is paused.
+for asset in lasa-1.2.3-darwin-arm64 lasa-1.2.3-darwin-arm64.tar.gz; do
+  mv "$temp/assets/$asset" "$temp/$asset"
+  reject manifest --write
+  grep -Fq 'missing or unexpected release assets' "$temp/rejected"
+  mv "$temp/$asset" "$temp/assets/$asset"
+done
 manifest --write
 manifest
 PUBLISHED_ASSETS="$temp/published"

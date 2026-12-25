@@ -66,8 +66,8 @@ run_state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" \
 gate=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
   --jq '[.jobs[] | select(.name == "LASA verification gate") | .conclusion] | join(" ")')
 [[ $gate == success ]] || { echo 'The canonical verification gate did not pass.' >&2; exit 1; }
-# Releases ship macOS builds, so native macOS qualification is required too. A
-# missing or skipped job yields an empty or non-success value and is rejected.
+# Cross-platform qualification requires the merge gate and Darwin Docker
+# checks. Missing or skipped qualification still blocks publication.
 qualification=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?filter=latest&per_page=100" \
   --jq '[.jobs[] | select(.name == "LASA cross-platform qualification") | .conclusion] | join(" ")')
 [[ $qualification == success ]] || { echo 'Cross-platform qualification did not pass.' >&2; exit 1; }

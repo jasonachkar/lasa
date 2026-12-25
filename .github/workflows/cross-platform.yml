@@ -1,5 +1,7 @@
 name: Native platform qualification
 on:
+  # Run manually to exercise the live Apple Silicon checks during the pause.
+  workflow_dispatch:
   workflow_call:
     inputs:
       runner:
@@ -13,8 +15,10 @@ permissions:
   contents: read
 jobs:
   native:
-    runs-on: ${{ inputs.runner }}
-    timeout-minutes: 40
+    runs-on: ${{ inputs.runner || 'macos-26' }}
+    timeout-minutes: ${{ inputs.runner == 'windows-latest' && 40 || 55 }}
+    env:
+      PYTHON: ${{ inputs.runner == 'windows-latest' && 'python' || 'python3' }}
     defaults:
       run:
         shell: bash
@@ -22,12 +26,30 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Install key-generation tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v jq >/dev/null || brew install jq
+          command -v gpg >/dev/null || brew install gnupg
+      - name: Exercise setup with the macOS system Bash
+        if: runner.os == 'macOS'
+        timeout-minutes: 15
+        run: |
+          /bin/bash -c '[[ $BASH_VERSION == 3.2.* ]]'
+          /bin/bash test/bootstrap-distribution.sh
+          /bin/bash test/domain.sh
+          /bin/bash test/versioning.sh
+          /bin/bash test/release-automation.sh
+          /bin/bash test/setup-ci-publishing.sh
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
           cache: false
       - name: Native build
         run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            [[ "$(go env GOARCH)" == arm64 && "$(uname -m)" == arm64 ]]
+          fi
           go build -trimpath -buildvcs=false ./...
           go build -trimpath -buildvcs=false -o "bin/lasa$(go env GOEXE)" ./cmd/lasa
       - name: Vet and format
@@ -52,8 +74,9 @@ jobs:
           "$(go env GOPATH)/bin/govulncheck" -test ./...
       - name: Fuzz platform-specific parsers
         env:
-          PACKAGES: ${{ inputs.packages }}
-        run: python scripts/ci/fuzz.py run --packages "$PACKAGES" --fuzztime 30s
+          PACKAGES: ${{ inputs.packages || 'darwin' }}
+        run: |
+          "$PYTHON" scripts/ci/fuzz.py run --packages "$PACKAGES" --fuzztime 30s
       - name: Smoke test the CLI on the real host
         run: |
           lasa="./bin/lasa$(go env GOEXE)"
@@ -62,5 +85,5 @@ jobs:
           "$lasa" scan --format json --output smoke/report.json
           "$lasa" report --input smoke/report.json --format html --output smoke/report.html
           "$lasa" report --input smoke/report.json --format sarif --output smoke/report.sarif
-          python -c 'import json; json.load(open("smoke/report.sarif", encoding="utf-8"))'
+          "$PYTHON" -c 'import json; json.load(open("smoke/report.sarif", encoding="utf-8"))'
           rm -rf smoke
