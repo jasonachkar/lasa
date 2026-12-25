@@ -44,13 +44,17 @@ class GateTest(unittest.TestCase):
     def test_qualification_requires_both_macos_checks(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
         required = jobs["qualification"]["needs"]
-        for name in ("gate", "macos", "macos-publishing-bootstrap"):
-            self.assertIn(name, jobs)
-            self.assertIn(name, required)
-        results = dict.fromkeys(required, OK)
-        for name in ("macos", "macos-publishing-bootstrap"):
-            with self.subTest(job=name):
-                self.assertEqual(run_gate({**results, name: {"result": "abandoned"}}, ",".join(required)), 1)
+        self.assertTrue({"gate", "macos"}.issubset(required))
+        workflow = yaml.safe_load((ROOT / ".github/workflows/cross-platform.yml").read_text())
+        job = workflow["jobs"]["native"]
+        steps = {s["id"]: s for s in job["steps"] if "id" in s}
+        for suite, step in (("native", "smoke"), ("bootstrap", "bootstrap")):
+            self.assertIn(step, steps)
+            self.assertEqual(job["outputs"][suite], "${{ steps." + step + ".outcome }}")
+            self.assertEqual(workflow[True]["workflow_call"]["outputs"][suite]["value"],
+                             "${{ jobs.native.outputs." + suite + " }}")
+        for script in ("bootstrap-distribution", "domain", "versioning", "release-automation", "setup-ci-publishing"):
+            self.assertIn(f"/bin/bash test/{script}.sh", steps["bootstrap"]["run"].splitlines())
 
     def test_missing_extra_and_unreadable_results_block(self):
         for needs in ({"a": OK}, {"a": OK, "b": OK, "c": OK}, {"a": OK, "b": "success"}, {}, "", "not json", "[]"):

@@ -1,6 +1,11 @@
 name: Native platform qualification
 on:
   workflow_call:
+    outputs:
+      native:
+        value: ${{ jobs.native.outputs.native }}
+      bootstrap:
+        value: ${{ jobs.native.outputs.bootstrap }}
     inputs:
       runner:
         type: string
@@ -14,7 +19,14 @@ permissions:
 jobs:
   native:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 40
+    # One Apple Silicon allocation covers both suites. Preserve the original
+    # 40 minute native budget and the 15 minute system Bash budget.
+    timeout-minutes: ${{ inputs.packages == 'darwin' && 55 || 40 }}
+    outputs:
+      native: ${{ steps.smoke.outcome }}
+      bootstrap: ${{ steps.bootstrap.outcome }}
+    env:
+      PYTHON: ${{ inputs.packages == 'darwin' && 'python3' || 'python' }}
     defaults:
       run:
         shell: bash
@@ -22,6 +34,22 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      - name: Install key-generation tools
+        if: runner.os == 'macOS'
+        run: |
+          command -v jq >/dev/null || brew install jq
+          command -v gpg >/dev/null || brew install gnupg
+      - name: Exercise setup with the macOS system Bash
+        id: bootstrap
+        if: runner.os == 'macOS'
+        timeout-minutes: 15
+        run: |
+          /bin/bash -c '[[ $BASH_VERSION == 3.2.* ]]'
+          /bin/bash test/bootstrap-distribution.sh
+          /bin/bash test/domain.sh
+          /bin/bash test/versioning.sh
+          /bin/bash test/release-automation.sh
+          /bin/bash test/setup-ci-publishing.sh
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
         with:
           go-version-file: go.mod
@@ -56,8 +84,10 @@ jobs:
       - name: Fuzz platform-specific parsers
         env:
           PACKAGES: ${{ inputs.packages }}
-        run: python scripts/ci/fuzz.py run --packages "$PACKAGES" --fuzztime 30s
+        run: |
+          "$PYTHON" scripts/ci/fuzz.py run --packages "$PACKAGES" --fuzztime 30s
       - name: Smoke test the CLI on the real host
+        id: smoke
         run: |
           lasa="./bin/lasa$(go env GOEXE)"
           "$lasa" doctor --format json
@@ -65,5 +95,5 @@ jobs:
           "$lasa" scan --format json --output smoke/report.json
           "$lasa" report --input smoke/report.json --format html --output smoke/report.html
           "$lasa" report --input smoke/report.json --format sarif --output smoke/report.sarif
-          python -c 'import json; json.load(open("smoke/report.sarif", encoding="utf-8"))'
+          "$PYTHON" -c 'import json; json.load(open("smoke/report.sarif", encoding="utf-8"))'
           rm -rf smoke

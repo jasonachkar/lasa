@@ -10,6 +10,15 @@
       "expires": "2027-06-30"
     },
     {
+      "path": ".github/workflows/macos-recovery.yml",
+      "tool": "zizmor",
+      "rule": "dangerous-triggers",
+      "count": 1,
+      "reason": "Default-branch workflow_run reads only GitHub metadata for same-repository CI. No checkout, actions, artifacts or PR code. Only a confirmed unassigned macOS job can be retried.",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
       "path": ".github/workflows/release.yml",
       "tool": "zizmor",
       "rule": "dangerous-triggers",
