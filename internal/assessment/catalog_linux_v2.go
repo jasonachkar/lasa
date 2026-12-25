@@ -8,11 +8,7 @@ import (
 
 func appObsPresent(key, label string) func(*EvalContext) (bool, string) {
 	return func(c *EvalContext) (bool, string) {
-		v, ok, _ := c.obsBool(key)
-		if !ok || !v {
-			return false, label + " is not detected on this host"
-		}
-		return true, ""
+		return checkBoolPresence(c, key, label+" is not detected on this host")
 	}
 }
 

@@ -894,23 +894,23 @@ func TestDarwinCatalogEvaluatorEdgeCases(t *testing.T) {
 	if out := macEvalBool("k", true)(obsCtx("k", domain.Observation{ID: "3", Key: "k", State: domain.NotObserved})); out.Status != domain.ControlUnknown {
 		t.Errorf("NotObserved expected ControlUnknown, got %s", out.Status)
 	}
-	// Non-boolean value fails.
-	if out := macEvalBool("k", true)(obsCtx("k", domain.Observation{Key: "k", Value: "maybe", State: domain.Observed})); out.Status != domain.ControlFail {
-		t.Errorf("non-boolean expected FAIL, got %s", out.Status)
+	// Non-boolean value returns UNKNOWN (PARSE_ERROR), never PASS or FAIL.
+	if out := macEvalBool("k", true)(obsCtx("k", domain.Observation{Key: "k", Value: "maybe", State: domain.Observed})); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Errorf("non-boolean expected UNKNOWN/PARSE_ERROR, got %s/%s", out.Status, out.ReasonCode)
 	}
-	// Non-integer values fail for zero, minInt, maxInt, rangeInt.
+	// Non-integer values return UNKNOWN (PARSE_ERROR) for zero, minInt, maxInt, rangeInt.
 	badIntCtx := obsCtx("k", domain.Observation{Key: "k", Value: "NaN", State: domain.Observed})
-	if out := macEvalZero("k")(badIntCtx); out.Status != domain.ControlFail {
-		t.Errorf("macEvalZero NaN expected FAIL, got %s", out.Status)
+	if out := macEvalZero("k")(badIntCtx); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Errorf("macEvalZero NaN expected UNKNOWN/PARSE_ERROR, got %s/%s", out.Status, out.ReasonCode)
 	}
-	if out := macEvalMinInt("k", 5)(badIntCtx); out.Status != domain.ControlFail {
-		t.Errorf("macEvalMinInt NaN expected FAIL, got %s", out.Status)
+	if out := macEvalMinInt("k", 5)(badIntCtx); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Errorf("macEvalMinInt NaN expected UNKNOWN/PARSE_ERROR, got %s/%s", out.Status, out.ReasonCode)
 	}
-	if out := macEvalMaxInt("k", 5)(badIntCtx); out.Status != domain.ControlFail {
-		t.Errorf("macEvalMaxInt NaN expected FAIL, got %s", out.Status)
+	if out := macEvalMaxInt("k", 5)(badIntCtx); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Errorf("macEvalMaxInt NaN expected UNKNOWN/PARSE_ERROR, got %s/%s", out.Status, out.ReasonCode)
 	}
-	if out := macEvalRangeInt("k", 1, 5)(badIntCtx); out.Status != domain.ControlFail {
-		t.Errorf("macEvalRangeInt NaN expected FAIL, got %s", out.Status)
+	if out := macEvalRangeInt("k", 1, 5)(badIntCtx); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Errorf("macEvalRangeInt NaN expected UNKNOWN/PARSE_ERROR, got %s/%s", out.Status, out.ReasonCode)
 	}
 	// Negative integer fails macEvalMaxInt.
 	if out := macEvalMaxInt("k", 5)(obsCtx("k", domain.Observation{Key: "k", Value: "-1", State: domain.Observed})); out.Status != domain.ControlFail {

@@ -663,8 +663,8 @@ func TestWindowsCatalogEvaluationMatrix(t *testing.T) {
 			}
 			unknownCount++
 		}
-		if unknownCount == 0 || naCount == 0 {
-			t.Errorf("expected both unknown (%d) and feature-gated N/A (%d) controls on empty snapshot", unknownCount, naCount)
+		if unknownCount != len(specs) || naCount != 0 {
+			t.Errorf("expected all controls unknown (%d/%d) and zero unverified N/A (%d) on empty snapshot", unknownCount, len(specs), naCount)
 		}
 	})
 
@@ -790,36 +790,39 @@ func TestWindowsCatalogEvaluatorHelpersEdgeCases(t *testing.T) {
 		})
 	}
 
-	// winEvalBool: true, false, and malformed non-boolean (must FAIL, never PASS)
+	// winEvalBool: true, false, and malformed non-boolean (must return UNKNOWN/PARSE_ERROR, never PASS or FAIL)
 	if out := winEvalBool("k", true)(obsOf("k", "enabled")); out.Status != domain.ControlPass {
 		t.Fatalf("expected enabled -> PASS, got %+v", out)
 	}
 	if out := winEvalBool("k", false)(obsOf("k", "disabled")); out.Status != domain.ControlPass {
 		t.Fatalf("expected disabled -> PASS for want=false, got %+v", out)
 	}
-	if out := winEvalBool("k", false)(obsOf("k", "garbage")); out.Status != domain.ControlFail {
-		t.Fatalf("expected garbage boolean -> FAIL even for want=false, got %+v", out)
+	if out := winEvalBool("k", false)(obsOf("k", "garbage")); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("expected garbage boolean -> UNKNOWN/PARSE_ERROR even for want=false, got %+v", out)
 	}
 
-	// winEvalZero: non-integer and negative values must FAIL
-	for _, bad := range []string{"abc", "-1", "2"} {
-		if out := winEvalZero("k")(obsOf("k", bad)); out.Status != domain.ControlFail {
-			t.Fatalf("winEvalZero(%q): expected FAIL, got %+v", bad, out)
+	// winEvalZero: non-integer and negative values must return UNKNOWN/PARSE_ERROR; positive must FAIL
+	for _, bad := range []string{"abc", "-1"} {
+		if out := winEvalZero("k")(obsOf("k", bad)); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+			t.Fatalf("winEvalZero(%q): expected UNKNOWN/PARSE_ERROR, got %+v", bad, out)
 		}
 	}
-
-	// winEvalMinInt, winEvalMaxInt, winEvalRangeInt: non-integers and bounds
-	if out := winEvalMinInt("k", 10)(obsOf("k", "notanint")); out.Status != domain.ControlFail {
-		t.Fatalf("winEvalMinInt non-int expected FAIL, got %+v", out)
+	if out := winEvalZero("k")(obsOf("k", "2")); out.Status != domain.ControlFail {
+		t.Fatalf("winEvalZero(2): expected FAIL, got %+v", out)
 	}
-	if out := winEvalMaxInt("k", 10)(obsOf("k", "notanint")); out.Status != domain.ControlFail {
-		t.Fatalf("winEvalMaxInt non-int expected FAIL, got %+v", out)
+
+	// winEvalMinInt, winEvalMaxInt, winEvalRangeInt: non-integers return UNKNOWN/PARSE_ERROR; negative maxInt fails
+	if out := winEvalMinInt("k", 10)(obsOf("k", "notanint")); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("winEvalMinInt non-int expected UNKNOWN/PARSE_ERROR, got %+v", out)
+	}
+	if out := winEvalMaxInt("k", 10)(obsOf("k", "notanint")); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("winEvalMaxInt non-int expected UNKNOWN/PARSE_ERROR, got %+v", out)
 	}
 	if out := winEvalMaxInt("k", 10)(obsOf("k", "-1")); out.Status != domain.ControlFail {
 		t.Fatalf("winEvalMaxInt negative expected FAIL, got %+v", out)
 	}
-	if out := winEvalRangeInt("k", 1, 10)(obsOf("k", "notanint")); out.Status != domain.ControlFail {
-		t.Fatalf("winEvalRangeInt non-int expected FAIL, got %+v", out)
+	if out := winEvalRangeInt("k", 1, 10)(obsOf("k", "notanint")); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("winEvalRangeInt non-int expected UNKNOWN/PARSE_ERROR, got %+v", out)
 	}
 
 	// winEvalEq, winEvalOneOf, winEvalNotEq, winEvalNoMatch
@@ -836,10 +839,11 @@ func TestWindowsCatalogEvaluatorHelpersEdgeCases(t *testing.T) {
 		t.Fatalf("winEvalNoMatch wildcard expected FAIL, got %+v", out)
 	}
 
-	// winAppIfObserved edge cases
+	// winAppIfObserved edge cases: missing presence must surface UNKNOWN (not N/A).
 	pred := winAppIfObserved("win.pol.domain_name", "AD domain")
-	if ok, _ := pred(makeWinEvalCtx(map[string]domain.Observation{})); ok {
-		t.Fatalf("winAppIfObserved should be false when missing")
+	missingCtx := makeWinEvalCtx(map[string]domain.Observation{})
+	if _, _ = pred(missingCtx); missingCtx.appUnknown == nil || missingCtx.appUnknown.Status != domain.ControlUnknown {
+		t.Fatalf("winAppIfObserved should record appUnknown when missing, got %+v", missingCtx.appUnknown)
 	}
 	if ok, _ := pred(obsOf("win.pol.domain_name", "none")); ok {
 		t.Fatalf("winAppIfObserved should be false for 'none'")

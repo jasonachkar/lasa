@@ -29,6 +29,9 @@ func TestLinuxV2ControlsPassFailAndNotApplicable(t *testing.T) {
 			domain.Fact("h-bad", "workload.postgresql.host_trust_auth", "1", "/etc/postgresql", "workloads", domain.Observed, now),
 			domain.Fact("h-bad", "workload.github_runner.present", "1", "process", "workloads", domain.Observed, now),
 			domain.Fact("h-bad", "workload.github_runner.running_as_root", "1", "process", "workloads", domain.Observed, now),
+			domain.Fact("h-bad", "workload.mongodb.present", "false", "process", "workloads", domain.Observed, now),
+			domain.Fact("h-bad", "workload.kafka.present", "false", "process", "workloads", domain.Observed, now),
+			domain.Fact("h-bad", "workload.exim.present", "false", "process", "workloads", domain.Observed, now),
 		},
 	}
 	res, _, _ := Evaluate(badSnap, Options{Baseline: "hardened"})

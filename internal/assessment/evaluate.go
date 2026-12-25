@@ -27,17 +27,26 @@ type Options struct {
 // BaselineAssessment verdict, and optionally synthesizes findings for
 // critical/high control failures and matched critical/high package CVEs.
 func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, domain.BaselineAssessment, []domain.Finding) {
-	// Build host observation lookup and known observation ID set.
+	// Build host observation lookup, conflict provenance, and known observation ID set.
 	// Conflicting Observed values for the same subject+key (or host-level key)
-	// degrade to Unknown so contradictory evidence can never silently produce PASS.
+	// degrade to Unknown and preserve ALL conflicting observation IDs.
+	// Observations scoped to a different subject/resource are excluded from host obs.
 	obs := make(map[string]domain.Observation, len(snap.Observations))
 	obsIDs := make(map[string]bool, len(snap.Observations))
-	obsConflict := make(map[string]bool)
+	byID := make(map[string]domain.Observation, len(snap.Observations))
+	conflicts := make(map[string][]string)
 	for _, o := range snap.Observations {
 		if o.ID != "" {
 			obsIDs[o.ID] = true
+			byID[o.ID] = o
 		}
-		if obsConflict[o.Key] {
+		if hostScopeMismatch(o, snap.Host) {
+			continue
+		}
+		if cids, conflicted := conflicts[o.Key]; conflicted {
+			if o.ID != "" && !containsString(cids, o.ID) {
+				conflicts[o.Key] = append(cids, o.ID)
+			}
 			continue
 		}
 		prev, exists := obs[o.Key]
@@ -49,13 +58,21 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
 		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
 			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
-				obsConflict[o.Key] = true
+				var cids []string
+				if prev.ID != "" {
+					cids = append(cids, prev.ID)
+				}
+				if o.ID != "" && o.ID != prev.ID {
+					cids = append(cids, o.ID)
+				}
+				conflicts[o.Key] = cids
 				obs[o.Key] = domain.Observation{
-					ID:      prev.ID,
-					Subject: prev.Subject,
-					Key:     o.Key,
-					State:   domain.Unknown,
-					Source:  prev.Source,
+					ID:         prev.ID,
+					Subject:    prev.Subject,
+					Key:        o.Key,
+					State:      domain.Unknown,
+					Source:     prev.Source,
+					ReasonCode: domain.ReasonConflictingEvidence,
 				}
 			}
 			continue
@@ -105,10 +122,17 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 	}
 
+	maxFreshness := 0
+	if opts.Policy != nil {
+		maxFreshness = opts.Policy.MaxFreshnessHours
+	}
 	ctx := &EvalContext{
-		Snapshot: snap,
-		Obs:      obs,
-		Baseline: baseline,
+		Snapshot:          snap,
+		Obs:               obs,
+		Conflicts:         conflicts,
+		Baseline:          baseline,
+		EvalTime:          now,
+		MaxFreshnessHours: maxFreshness,
 	}
 
 	specs := CatalogForOS(snap.Host.OS)
@@ -160,11 +184,30 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 
 		if spec.Applicable != nil {
-			if ok, reason := spec.Applicable(ctx); !ok {
+			ctx.appEvidence = nil
+			ctx.appUnknown = nil
+			ok, reason := spec.Applicable(ctx)
+			if ctx.appUnknown != nil {
+				u := *ctx.appUnknown
+				res.Status = u.Status
+				res.Actual = u.Actual
+				res.Reason = u.Reason
+				res.ReasonCode = u.ReasonCode
+				res.Confidence = u.Confidence
+				if res.Confidence == "" {
+					res.Confidence = "low"
+				}
+				res.Evidence = u.Evidence
+				res.ReasonCode = deriveControlReasonCode(res)
+				results = append(results, res)
+				continue
+			}
+			if !ok {
 				res.Status = domain.ControlNotApplicable
 				res.Confidence = "high"
 				res.ReasonCode = domain.ReasonNotApplicable
 				res.Reason = reason
+				res.Evidence = ctx.appEvidence
 				results = append(results, res)
 				continue
 			}
@@ -174,6 +217,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		res.Status = out.Status
 		res.Actual = out.Actual
 		res.Reason = out.Reason
+		res.ReasonCode = out.ReasonCode
 		res.Confidence = out.Confidence
 		if res.Confidence == "" {
 			res.Confidence = "medium"
@@ -204,7 +248,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 				res.Reason = "one or more applicable resources lack complete evidence; aggregate cannot pass"
 			}
 		}
-		res.Assurance = deriveControlAssurance(res, obsByID(snap.Observations))
+		res.Assurance = deriveControlAssurance(res, byID)
 		// Enforce optional minimum required assurance from policy or control spec.
 		reqAssurance := spec.RequiredAssurance
 		if opts.Policy != nil {
