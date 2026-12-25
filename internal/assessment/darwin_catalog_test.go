@@ -590,8 +590,12 @@ func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 		}
 		seenIDs[c.ID] = true
 
-		if c.Version != "1" {
-			t.Errorf("control %s: expected Version=1, got %q", c.ID, c.Version)
+		wantVersion := "1"
+		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" {
+			wantVersion = "2"
+		}
+		if c.Version != wantVersion {
+			t.Errorf("control %s: expected Version=%s, got %q", c.ID, wantVersion, c.Version)
 		}
 		if !reflect.DeepEqual(c.SupportedOS, []string{"darwin"}) {
 			t.Errorf("control %s: expected SupportedOS=[darwin], got %v", c.ID, c.SupportedOS)

@@ -59,6 +59,21 @@ func obsInt(subject, key string, val int, source, collectorID string, at time.Ti
 	return obsObserved(subject, key, strconv.Itoa(val), source, collectorID, at)
 }
 
+var errEnumerationLimit = errors.New("enumeration budget exhausted")
+
+// completeSockets is for claims about the absence or total count of listeners.
+// A prefix of the table cannot establish either property.
+func completeSockets(host darwinplat.HostReader) ([]darwinplat.SocketEntry, error) {
+	sockets, truncated, err := host.ListSockets(MaxSockets)
+	if err != nil {
+		return nil, err
+	}
+	if truncated {
+		return nil, errEnumerationLimit
+	}
+	return sockets, nil
+}
+
 // obsUnknown emits an honest Unknown observation when evidence is missing,
 // unreadable, or restricted by TCC/permissions/privacy blocklist.
 func obsUnknown(subject, key, source, collectorID, reason string, err error, at time.Time) domain.Observation {
@@ -71,6 +86,10 @@ func obsUnknown(subject, key, source, collectorID, reason string, err error, at 
 	}
 	if err != nil {
 		switch {
+		case errors.Is(err, errEnumerationLimit):
+			o.ErrorCode = "BUDGET_EXHAUSTED"
+			o.ReasonCode = domain.ReasonBudgetExhausted
+			o.Limitations = []string{"Enumeration stopped at its limit. Reassess with complete inventory."}
 		case errors.Is(err, darwinplat.ErrPrivacyBlocked):
 			o.ErrorCode = "PRIVACY_BLOCKED"
 			o.ReasonCode = domain.ReasonPermissionDenied
@@ -370,24 +389,32 @@ func fileMetadataObs(f domain.File, collectorID string, at time.Time) domain.Obs
 
 // userHomeDirs returns bounded non-system user home directories under /Users.
 func userHomeDirs(host darwinplat.HostReader) ([]string, error) {
-	entries, _, err := host.ReadDir("/Users", MaxUsers)
+	entries, partial, err := host.ReadDir("/Users", MaxUsers)
 	if err != nil {
 		return nil, err
 	}
 	var homes []string
+	var inventoryErr error
+	if partial {
+		inventoryErr = errEnumerationLimit
+	}
 	for _, name := range entries {
 		if name == "" || strings.HasPrefix(name, ".") || name == "Shared" || name == "Guest" {
 			continue
 		}
 		p := path.Join("/Users", name)
 		st, err := host.Stat(p)
-		if err != nil || !st.IsDir || st.IsSymlink {
+		if err != nil {
+			inventoryErr = err
+			continue
+		}
+		if !st.IsDir || st.IsSymlink {
 			continue
 		}
 		homes = append(homes, p)
 	}
 	sort.Strings(homes)
-	return homes, nil
+	return homes, inventoryErr
 }
 
 // isSupportedMacOSVersion checks whether a macOS marketing version (e.g. "15.3.1",

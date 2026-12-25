@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
 	"sort"
@@ -58,12 +59,16 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	}
 
 	sys, sysErr := c.Host.Sysctl()
-	procs, _, procErr := c.Host.Processes(MaxProcesses)
+	procs, procTruncated, procErr := c.Host.Processes(MaxProcesses)
+	if procTruncated && procErr == nil {
+		procErr = errEnumerationLimit
+		b.Coverage.Skipped++
+	}
 	procSet := map[string]bool{}
 	for _, p := range procs {
 		procSet[strings.ToLower(p.Comm)] = true
 	}
-	socks, _, sockErr := c.Host.ListSockets(MaxSockets)
+	socks, sockErr := completeSockets(c.Host)
 
 	// 1. XNU AMFI, MACF, Lockdown Mode, Boot.plist & RSR (18)
 	emitSysctl := func(sysKey string) {
@@ -198,7 +203,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	c.collectLoggingDeep(hostID, cid, now, procSet, procErr == nil, emit)
 
 	// 8. Sharing & Legacy Network Daemons (8)
-	c.collectSharingDeep(hostID, cid, now, procSet, procErr == nil, socks, sockErr == nil, emit)
+	c.collectSharingDeep(hostID, cid, now, procSet, procErr, socks, sockErr, emit)
 
 	// 9. Apps, Mach-O, Finder & Terminal (10)
 	c.collectAppsDeep(hostID, cid, now, emit)
@@ -591,8 +596,8 @@ func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now t
 	c.emitPermCheck(hostID, cid, now, "/private/var/log", "macos.logging.var_log_perm_valid", 0o002, false, emit)
 }
 
-func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now time.Time, procSet map[string]bool, procsOK bool, socks []darwinplat.SocketEntry, socksOK bool, emit func(domain.Observation)) {
-	if procsOK && socksOK {
+func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now time.Time, procSet map[string]bool, procErr error, socks []darwinplat.SocketEntry, sockErr error, emit func(domain.Observation)) {
+	if procErr == nil && sockErr == nil {
 		emit(obsBool(hostID, "macos.sharing.ftp_disabled", !procSet["ftpd"] && countNonLoopbackPorts(socks, 21) == 0, "sysctl:pcblist_n", cid, now))
 		emit(obsBool(hostID, "macos.sharing.tftp_disabled", !procSet["tftpd"] && countNonLoopbackPorts(socks, 69) == 0, "sysctl:pcblist_n", cid, now))
 		emit(obsBool(hostID, "macos.sharing.nfsd_disabled", !procSet["nfsd"] && countNonLoopbackPorts(socks, 2049) == 0, "sysctl:pcblist_n", cid, now))
@@ -605,7 +610,7 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 			"macos.sharing.nfsd_disabled", "macos.sharing.httpd_disabled",
 			"macos.sharing.smb_netbios_restricted", "macos.sharing.vnc_not_listening",
 		} {
-			emit(obsUnknown(hostID, k, "sysctl:pcblist_n", cid, "process or socket enumeration unavailable", nil, now))
+			emit(obsUnknown(hostID, k, "sysctl:pcblist_n", cid, "process or socket enumeration unavailable", errors.Join(procErr, sockErr), now))
 		}
 	}
 	if cupsRaw, err := c.Host.ReadFile("/etc/cups/cupsd.conf", MaxConfigBytes); err == nil {

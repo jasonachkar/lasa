@@ -102,7 +102,12 @@ func (h *LiveHost) ListSockets(maxEntries int) ([]SocketEntry, bool, error) {
 		}
 	}
 
-	if tcpErr != nil && udpErr != nil {
+	// Both address families of both transports must be accounted for.
+	// A failed table read or a skipped UDP query cannot prove absence.
+	if remaining == 0 {
+		truncated = true
+	}
+	if tcpErr != nil || udpErr != nil {
 		return nil, false, fmt.Errorf("sysctl pcblist_n failed: tcp=%v udp=%v", tcpErr, udpErr)
 	}
 

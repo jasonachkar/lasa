@@ -2,7 +2,7 @@ package darwin
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"os"
 	"path"
 	"strconv"
@@ -134,13 +134,13 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 		return b
 	}
 
-	c.collectWorkloads(&b, hostID, cid, now, procSet, procErr == nil, emit)
+	c.collectWorkloads(&b, hostID, cid, now, procSet, procErr == nil && !procTrunc, emit)
 	if cancelled(ctx) {
 		b.Coverage.Skipped++
 		return b
 	}
 
-	c.collectIntegrity(hostID, cid, now, procs, procErr == nil, procSet, emit)
+	c.collectIntegrity(hostID, cid, now, procs, procErr == nil && !procTrunc, procSet, emit)
 	return b
 }
 
@@ -792,73 +792,78 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 			path.Join(h, ".colima", "default", "docker.sock"),
 		)
 	}
-	containerPresent := pathExists(c.Host, "/Applications/Docker.app") ||
-		pathExists(c.Host, "/Applications/OrbStack.app") ||
-		procSet["dockerd"] || procSet["com.docker.backend"] || procSet["orbstack"]
-	sockPermIssues := 0
-	foundSocket := false
-	for _, sp := range candidateSockets {
-		if st, err := c.Host.Stat(sp); err == nil {
-			containerPresent = true
-			foundSocket = true
-			df := toDomainFile(hostID, "runtime_socket", st)
-			b.Files = append(b.Files, df)
-			b.Observations = append(b.Observations, fileMetadataObs(df, cid, now))
-			if (st.Mode & 0o002) != 0 {
-				sockPermIssues++
+	containerPresent := procSet["dockerd"] || procSet["com.docker.backend"] || procSet["orbstack"]
+	inventoryErr := homesErr
+	for _, app := range []string{"/Applications/Docker.app", "/Applications/OrbStack.app"} {
+		if st, err := c.Host.Stat(app); err == nil {
+			if st.IsDir && !st.IsSymlink {
+				containerPresent = true
+			} else {
+				inventoryErr = errors.New("unverified application location")
 			}
+		} else if !os.IsNotExist(err) {
+			inventoryErr = err
 		}
 	}
-	emit(obsBool(hostID, "macos.workloads.container.present", containerPresent, "/var/run/docker.sock", cid, now))
-	if !containerPresent {
-		emit(obsNA(hostID, "macos.workloads.container.tcp_exposed", "no_container_runtime", "/var/run/docker.sock", cid, now))
-		emit(obsNA(hostID, "macos.workloads.container.socket_perm_issues", "no_container_runtime", "/var/run/docker.sock", cid, now))
-	} else {
-		if foundSocket {
-			emit(obsInt(hostID, "macos.workloads.container.socket_perm_issues", sockPermIssues, "/var/run/docker.sock", cid, now))
-		} else {
-			emit(obsUnknown(hostID, "macos.workloads.container.socket_perm_issues", "/var/run/docker.sock", cid, "container runtime app installed but no active socket observed", nil, now))
+	issues := 0
+	foundSocket := false
+	for _, sp := range candidateSockets {
+		st, err := c.Host.Stat(sp)
+		if err != nil {
+			if !os.IsNotExist(err) {
+				inventoryErr = err
+			}
+			continue
 		}
-		// Check ~/.docker/daemon.json and live sockets for tcp:// exposure.
-		liveSocks, _, liveSockErr := c.Host.ListSockets(MaxSockets)
-		tcpExposed := false
-		daemonJSONRead := false
-		for _, h := range homes {
-			if raw, err := c.Host.ReadFile(path.Join(h, ".docker", "daemon.json"), MaxConfigBytes); err == nil {
-				daemonJSONRead = true
-				var cfg map[string]any
-				if json.Unmarshal(raw, &cfg) == nil {
-					if hosts, ok := cfg["hosts"].([]any); ok {
-						for _, hv := range hosts {
-							if s, ok := hv.(string); ok && strings.HasPrefix(strings.ToLower(s), "tcp://") &&
-								!strings.Contains(s, "127.0.0.1") && !strings.Contains(s, "localhost") {
-								tcpExposed = true
-							}
-						}
+		if st.IsSymlink || st.Mode&0o170000 != 0o140000 {
+			inventoryErr = errors.New("unverified socket location")
+			continue
+		}
+		containerPresent = true
+		foundSocket = true
+		df := toDomainFile(hostID, "runtime_socket", st)
+		b.Files = append(b.Files, df)
+		b.Observations = append(b.Observations, fileMetadataObs(df, cid, now))
+		if st.Mode&0o002 != 0 {
+			issues++
+		}
+	}
+	const source = "runtime app and socket metadata"
+	if !containerPresent && (inventoryErr != nil || !procsOK) {
+		for _, key := range []string{"macos.workloads.container.present", "macos.workloads.container.socket_perm_issues", "macos.workloads.container.tcp_exposed"} {
+			emit(obsUnknown(hostID, key, source, cid, "runtime inventory is incomplete", inventoryErr, now))
+		}
+	} else {
+		emit(obsBool(hostID, "macos.workloads.container.present", containerPresent, source, cid, now))
+		if !containerPresent {
+			emit(obsNA(hostID, "macos.workloads.container.tcp_exposed", "no_container_runtime", source, cid, now))
+			emit(obsNA(hostID, "macos.workloads.container.socket_perm_issues", "no_container_runtime", source, cid, now))
+		} else {
+			if foundSocket && (issues > 0 || inventoryErr == nil) {
+				emit(obsInt(hostID, "macos.workloads.container.socket_perm_issues", issues, source, cid, now))
+			} else {
+				emit(obsUnknown(hostID, "macos.workloads.container.socket_perm_issues", source, cid, "runtime socket metadata incomplete", inventoryErr, now))
+			}
+			// A port binding says nothing about peer authentication. Avoid reading
+			// per-user daemon files or inferring TLS state from a port number.
+			sockets, err := completeSockets(c.Host)
+			if err != nil {
+				emit(obsUnknown(hostID, "macos.workloads.container.tcp_exposed", "sysctl:pcblist_n", cid, "TCP listener inventory incomplete", err, now))
+			} else {
+				bound := false
+				for _, s := range sockets {
+					if strings.HasPrefix(s.Proto, "tcp") && s.State == "LISTEN" && (s.LocalPort == 2375 || s.LocalPort == 2376) && !darwinplat.IsLoopbackAddr(s.LocalAddr) {
+						bound = true
+						break
 					}
 				}
+				emit(obsBool(hostID, "macos.workloads.container.tcp_exposed", bound, "sysctl:pcblist_n", cid, now))
 			}
-		}
-		if liveSockErr == nil {
-			for _, s := range liveSocks {
-				if s.State == "LISTEN" && (s.LocalPort == 2375 || s.LocalPort == 2376) && !darwinplat.IsLoopbackAddr(s.LocalAddr) {
-					tcpExposed = true
-				}
-			}
-		}
-		if daemonJSONRead || liveSockErr == nil {
-			src := "~/.docker/daemon.json"
-			if !daemonJSONRead {
-				src = "sysctl:pcblist_n"
-			}
-			emit(obsBool(hostID, "macos.workloads.container.tcp_exposed", tcpExposed, src, cid, now))
-		} else {
-			emit(obsUnknown(hostID, "macos.workloads.container.tcp_exposed", "~/.docker/daemon.json", cid, "container daemon TCP listener configuration not observed", nil, now))
 		}
 	}
 
 	// 2. Local SQL / NoSQL / CI runner detection from process table + live sockets.
-	workloadSocks, _, workloadSockErr := c.Host.ListSockets(MaxSockets)
+	workloadSocks, workloadSockErr := completeSockets(c.Host)
 	if procsOK {
 		sqlPresent := procSet["postgres"] || procSet["mysqld"] || procSet["mariadbd"]
 		nosqlPresent := procSet["redis-server"] || procSet["mongod"]

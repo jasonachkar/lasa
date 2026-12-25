@@ -29,17 +29,19 @@ func roundup64(n int) int {
 
 // ParsePCBListN parses a raw XNU sysctl buffer from net.inet.tcp.pcblist_n or
 // net.inet.udp.pcblist_n into bounded SocketEntry records without CGO or
-// subprocess execution.
+// subprocess execution. The second result denotes incomplete enumeration,
+// including an invalid frame or a missing trailer. Never use a partial table
+// to prove the absence of a listener.
 func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, bool) {
 	if len(raw) < 24 {
-		return nil, false
+		return nil, true
 	}
 	if maxEntries <= 0 {
 		maxEntries = DefaultMaxSockets
 	}
 	xigLenU := binary.LittleEndian.Uint32(raw[0:4])
 	if xigLenU < 24 || int(xigLenU) > len(raw) {
-		return nil, false
+		return nil, true
 	}
 	off := roundup64(int(xigLenU))
 	isTCP := strings.HasPrefix(strings.ToLower(proto), "tcp")
@@ -69,6 +71,9 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 				curEntry.Proto = strings.ToLower(proto)
 			}
 		}
+		if isTCP && (curEntry.State == "" || curEntry.State == "UNKNOWN") {
+			truncated = true
+		}
 		if !isTCP && curEntry.State == "" {
 			if curEntry.RemotePort == 0 {
 				curEntry.State = "LISTEN"
@@ -84,7 +89,8 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 		recKind := binary.LittleEndian.Uint32(raw[off+4 : off+8])
 		// Trailing xinpgen header has length 24 at the end of the buffer.
 		if recLenU == 24 && off+24 == len(raw) {
-			break
+			flush()
+			return out, truncated
 		}
 		if recLenU < 8 || int(recLenU) > len(raw)-off {
 			break
@@ -95,7 +101,9 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 		switch recKind {
 		case xsoInPCB:
 			flush()
-			if recLen >= minInPCBLen {
+			if recLen < minInPCBLen {
+				truncated = true
+			} else {
 				fport := binary.BigEndian.Uint16(rec[16:18])
 				lport := binary.BigEndian.Uint16(rec[18:20])
 				vflag := rec[44]
@@ -135,7 +143,7 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 		off = next
 	}
 	flush()
-	return out, truncated
+	return out, true
 }
 
 func decodePCBAddrs(fRaw, lRaw []byte, vflag byte) (remoteAddr, localAddr string) {
