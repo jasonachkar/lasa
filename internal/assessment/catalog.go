@@ -1209,7 +1209,7 @@ func baseCatalog() []ControlSpec {
 			Evaluate: evalEq("ssh.hostbased_authentication", "no"),
 		},
 		{
-			ID: "LASA-SSH-013", Version: "1", Domain: "ssh", Severity: "medium",
+			ID: "LASA-SSH-013", Version: "2", Domain: "ssh", Severity: "high",
 			Title:        "SSH strict file permission checks enabled (StrictModes)",
 			Expected:     "ssh.strict_modes = yes",
 			Explanation:  "Ensures sshd rejects world/group-writable ~/.ssh directories and authorized_keys files.",
@@ -1217,7 +1217,7 @@ func baseCatalog() []ControlSpec {
 			Remediation:  "Set 'StrictModes yes' in /etc/ssh/sshd_config.",
 			Verification: "sudo sshd -T | grep -i '^strictmodes'",
 			References:   []string{"https://man.openbsd.org/sshd_config#StrictModes"},
-			MandatoryIn:  hostBaselines, Applicable: appSSHInstalled,
+			MandatoryIn:  allBaselines, Applicable: appSSHInstalled,
 			Evaluate: evalEq("ssh.strict_modes", "yes"),
 		},
 		{
@@ -2545,33 +2545,32 @@ func baseCatalog() []ControlSpec {
 	}
 }
 
-// Catalog returns LASA's full, deterministically ordered library of original,
-// evidence-backed security controls across all supported operating systems:
-// Linux (380) + Windows (380) + macOS (380) = 1,140 controls.
+// Catalog returns every original control. Legacy aliases and composite
+// selections are resolved at policy load time, never emitted as extra results.
 func Catalog() []ControlSpec {
+	out := linuxCatalog()
+	out = append(out, WindowsCatalog()...)
+	return append(out, DarwinCatalog()...)
+}
+
+func linuxCatalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
 	out = append(out, linuxV2Catalog()...)
-	out = append(out, linuxV3Catalog()...)
-	out = append(out, WindowsCatalog()...)
-	out = append(out, DarwinCatalog()...)
-	return out
+	return append(out, linuxV3Catalog()...)
 }
 
-// CatalogForOS returns all controls from Catalog() that apply to hostOS.
-// An empty hostOS defaults to "linux" to preserve backward compatibility with
-// legacy Linux snapshots that omitted Host.OS.
+// CatalogForOS avoids building two unrelated catalogs during a scan.
+// Empty OS is the legacy Linux representation.
 func CatalogForOS(hostOS string) []ControlSpec {
-	norm := strings.ToLower(strings.TrimSpace(hostOS))
-	if norm == "" {
-		norm = "linux"
+	switch strings.ToLower(strings.TrimSpace(hostOS)) {
+	case "", "linux":
+		return linuxCatalog()
+	case "windows":
+		return WindowsCatalog()
+	case "darwin":
+		return DarwinCatalog()
+	default:
+		return nil
 	}
-	all := Catalog()
-	out := make([]ControlSpec, 0, 256)
-	for _, spec := range all {
-		if ok, _ := spec.AppliesToOS(norm); ok {
-			out = append(out, spec)
-		}
-	}
-	return out
 }

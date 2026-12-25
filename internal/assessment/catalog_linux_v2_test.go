@@ -37,8 +37,8 @@ func TestLinuxV2ControlsPassFailAndNotApplicable(t *testing.T) {
 		byID[r.ID] = r
 	}
 	for _, id := range []string{
-		"LASA-KRN-026", "LASA-KRN-032", "LASA-SVC-010", "LASA-SVC-018",
-		"LASA-MAC-007", "LASA-MAC-009", "LASA-PER-006",
+		"LASA-KRN-026", "LASA-KRN-032", "LASA-SVC-005", "LASA-SVC-018",
+		"LASA-MAC-005", "LASA-MAC-006", "LASA-PER-006",
 		"LASA-WKL-009", "LASA-WKL-016", "LASA-WKL-042",
 	} {
 		if byID[id].Status != domain.ControlFail {
@@ -80,8 +80,8 @@ func TestLinuxV2ControlsPassFailAndNotApplicable(t *testing.T) {
 		goodByID[r.ID] = r
 	}
 	for _, id := range []string{
-		"LASA-KRN-026", "LASA-KRN-032", "LASA-SVC-010", "LASA-SVC-018",
-		"LASA-MAC-007", "LASA-MAC-009", "LASA-PER-006",
+		"LASA-KRN-026", "LASA-KRN-032", "LASA-SVC-005", "LASA-SVC-018",
+		"LASA-MAC-005", "LASA-MAC-006", "LASA-PER-006",
 		"LASA-WKL-009", "LASA-WKL-016", "LASA-WKL-042",
 	} {
 		if goodByID[id].Status != domain.ControlPass {

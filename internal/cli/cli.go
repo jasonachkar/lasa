@@ -362,7 +362,7 @@ func scanCommand() *cobra.Command {
 	cfg := config.Default()
 	var format, output, custom, policy, threshold, scanSigningKeyDir string
 	var strict, enforceBaseline, interactiveUI bool
-	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local Linux metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s\n  lasa scan --format json --output scan.json --signing-key-dir ~/.lasa/keys", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	c := &cobra.Command{Use: "scan", Short: "Collect and correlate bounded, read-only local host metadata", Example: "  lasa scan\n  lasa scan --interactive\n  sudo lasa scan --profile deep\n  lasa scan --format json --output scan.json\n  lasa scan --profile container --strict --timeout 15s\n  lasa scan --format json --output scan.json --signing-key-dir ~/.lasa/keys", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		resolveProfileConfig(c, &cfg)
 		if !validFormat(format) {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal, json, html or sarif", format))

@@ -159,32 +159,8 @@ func linuxV2Catalog() []ControlSpec {
 		},
 
 		// =====================================================================
-		// GRANULAR SYSTEMD & NON-SYSTEMD SERVICE ISOLATION (LASA-SVC-010 .. LASA-SVC-018)
+		// GRANULAR SYSTEMD & NON-SYSTEMD SERVICE ISOLATION (LASA-SVC-012 .. LASA-SVC-018)
 		// =====================================================================
-		{
-			ID: "LASA-SVC-010", Version: "1", Domain: "services", Severity: "medium",
-			Title:        "Enabled systemd services enforce NoNewPrivileges=yes",
-			Expected:     "svc.missing_no_new_privs_count = 0",
-			Explanation:  "Checks enabled/custom systemd units for NoNewPrivileges=yes to block SUID/file-capability privilege escalation.",
-			Impact:       "Without NoNewPrivileges, compromised service processes can invoke SUID binaries to escalate privileges.",
-			Remediation:  "Add NoNewPrivileges=yes in systemd drop-in overrides for applicable services.",
-			Verification: "systemd-analyze security",
-			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#NoNewPrivileges="},
-			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate: evalZero("svc.missing_no_new_privs_count"),
-		},
-		{
-			ID: "LASA-SVC-011", Version: "1", Domain: "services", Severity: "medium",
-			Title:        "Enabled systemd services restrict host filesystem writes via ProtectSystem",
-			Expected:     "svc.missing_protect_system_count = 0",
-			Explanation:  "Checks enabled/custom systemd units for ProtectSystem=strict or full to mount OS trees read-only.",
-			Impact:       "Compromised daemons without ProtectSystem can tamper with system binaries or configuration files.",
-			Remediation:  "Add ProtectSystem=strict (with narrow ReadWritePaths=) to applicable service units.",
-			Verification: "systemd-analyze security",
-			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#ProtectSystem="},
-			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate: evalZero("svc.missing_protect_system_count"),
-		},
 		{
 			ID: "LASA-SVC-012", Version: "1", Domain: "services", Severity: "low",
 			Title:        "Enabled systemd services isolate temporary storage via PrivateTmp=yes",
@@ -271,20 +247,8 @@ func linuxV2Catalog() []ControlSpec {
 		},
 
 		// =====================================================================
-		// STACKED LSM & MAC CONTROLS (LASA-MAC-007 .. LASA-MAC-009)
+		// STACKED LSM & MAC CONTROLS (LASA-MAC-008)
 		// =====================================================================
-		{
-			ID: "LASA-MAC-007", Version: "1", Domain: "mac", Severity: "low",
-			Title:        "Landlock unprivileged sandboxing LSM is enabled in the kernel",
-			Expected:     "mac.landlock_enabled = 1",
-			Explanation:  "Checks /sys/kernel/security/lsm for stacked Landlock LSM availability.",
-			Impact:       "Without Landlock, modern services (such as OpenSSH and systemd) cannot apply unprivileged filesystem sandboxing.",
-			Remediation:  "Include 'landlock' in the kernel lsm= boot parameter on Linux 5.13+ kernels.",
-			Verification: "cat /sys/kernel/security/lsm",
-			References:   []string{"https://docs.kernel.org/userspace-api/landlock.html"},
-			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate: evalBoolIs("mac.landlock_enabled", true),
-		},
 		{
 			ID: "LASA-MAC-008", Version: "1", Domain: "mac", Severity: "medium",
 			Title:        "Yama ptrace-restriction LSM is stacked in the running kernel",
@@ -296,18 +260,6 @@ func linuxV2Catalog() []ControlSpec {
 			References:   []string{"https://docs.kernel.org/admin-guide/LSM/Yama.html"},
 			MandatoryIn:  serverHardened, Applicable: appNativeHost,
 			Evaluate: evalBoolIs("mac.yama_enabled", true),
-		},
-		{
-			ID: "LASA-MAC-009", Version: "1", Domain: "mac", Severity: "medium",
-			Title:        "Kernel Lockdown LSM active in integrity or confidentiality mode",
-			Expected:     "mac.lockdown_mode in [integrity, confidentiality]",
-			Explanation:  "Checks /sys/kernel/security/lockdown active bracketed mode.",
-			Impact:       "In lockdown=none mode, privileged user-space access can modify running kernel memory or load unsigned modules.",
-			Remediation:  "Boot with lockdown=integrity (or lockdown=confidentiality) and UEFI Secure Boot.",
-			Verification: "cat /sys/kernel/security/lockdown",
-			References:   []string{"https://docs.kernel.org/security/lockdown.html"},
-			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate: evalOneOf("mac.lockdown_mode", "integrity", "confidentiality"),
 		},
 
 		// =====================================================================

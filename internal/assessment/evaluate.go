@@ -117,7 +117,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	for _, spec := range specs {
 		mandatory := spec.IsMandatory(baseline)
-		if reqOverride[spec.ID] {
+		if reqOverride[spec.ID] || requiredBySeverity(opts.Policy, spec.Severity) {
 			mandatory = true
 		}
 		if optOverride[spec.ID] {
@@ -240,6 +240,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	assessment := ComputeAssessment(effectiveName, autoDetected, results)
+	applyCoveragePolicy(&assessment, opts.Policy)
 	assessment.PolicyFingerprintVersion = PolicyFingerprintVersion
 	assessment.PolicyFingerprint = ComputePolicyFingerprint(baseline, effectiveName, opts.Policy, specs, now)
 	assessment.AssuranceMetrics = computeAssuranceMetrics(snap, results, obs)
@@ -309,14 +310,16 @@ type canonicalPolicyControl struct {
 }
 
 type canonicalPolicyDoc struct {
-	Version           string                   `json:"version"`
-	BaseBaseline      string                   `json:"base_baseline"`
-	EffectiveName     string                   `json:"effective_name"`
-	PolicyAPIVersion  string                   `json:"policy_api_version"`
-	Overlays          []string                 `json:"overlays,omitempty"`
-	MinAssurance      string                   `json:"min_assurance,omitempty"`
-	MaxFreshnessHours int                      `json:"max_freshness_hours,omitempty"`
-	Controls          []canonicalPolicyControl `json:"controls"`
+	Version            string                   `json:"version"`
+	BaseBaseline       string                   `json:"base_baseline"`
+	EffectiveName      string                   `json:"effective_name"`
+	PolicyAPIVersion   string                   `json:"policy_api_version"`
+	Overlays           []string                 `json:"overlays,omitempty"`
+	MinAssurance       string                   `json:"min_assurance,omitempty"`
+	MinCoveragePercent int                      `json:"min_coverage_percent,omitempty"`
+	RequireSeverity    string                   `json:"require_severity,omitempty"`
+	MaxFreshnessHours  int                      `json:"max_freshness_hours,omitempty"`
+	Controls           []canonicalPolicyControl `json:"controls"`
 }
 
 // ComputePolicyFingerprint produces a deterministic, versioned SHA-256
@@ -386,7 +389,7 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 	controls := make([]canonicalPolicyControl, 0, len(specs))
 	for _, spec := range specs {
 		mandatory := spec.IsMandatory(baseline)
-		if reqOverride[spec.ID] {
+		if reqOverride[spec.ID] || requiredBySeverity(policy, spec.Severity) {
 			mandatory = true
 		}
 		if optOverride[spec.ID] {
@@ -426,6 +429,10 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 		MinAssurance:      minAssurance,
 		MaxFreshnessHours: maxFreshness,
 		Controls:          controls,
+	}
+	if policy != nil {
+		doc.MinCoveragePercent = policy.MinCoveragePercent
+		doc.RequireSeverity = policy.RequireSeverity
 	}
 	raw, _ := json.Marshal(doc)
 	sum := sha256.Sum256(raw)

@@ -10,8 +10,8 @@ import (
 
 func TestCrossPlatformCatalogCountsAndUniqueness(t *testing.T) {
 	all := Catalog()
-	if len(all) != 1140 {
-		t.Fatalf("expected 1140 total controls across Linux+Windows+macOS, got %d", len(all))
+	if len(all) != 1131 {
+		t.Fatalf("expected 1131 total controls across Linux+Windows+macOS, got %d", len(all))
 	}
 
 	seen := make(map[string]bool, len(all))
@@ -33,11 +33,11 @@ func TestCrossPlatformCatalogCountsAndUniqueness(t *testing.T) {
 	winSpecs := CatalogForOS("windows")
 	macSpecs := CatalogForOS("darwin")
 
-	if len(linuxSpecs) != 380 {
-		t.Fatalf("expected 380 Linux controls, got %d", len(linuxSpecs))
+	if len(linuxSpecs) != 371 {
+		t.Fatalf("expected 371 Linux controls, got %d", len(linuxSpecs))
 	}
-	if len(defaultSpecs) != 380 {
-		t.Fatalf("expected CatalogForOS(\"\") to default to 380 Linux controls, got %d", len(defaultSpecs))
+	if len(defaultSpecs) != 371 {
+		t.Fatalf("expected CatalogForOS(\"\") to default to 371 Linux controls, got %d", len(defaultSpecs))
 	}
 	if len(winSpecs) != 380 {
 		t.Fatalf("expected 380 Windows controls, got %d", len(winSpecs))
@@ -180,8 +180,8 @@ func TestCrossPlatformEvaluateEndToEnd(t *testing.T) {
 				Host:      domain.Host{ID: "h-" + tc.osName, OS: tc.osName, Architecture: tc.arch, Distribution: tc.dist},
 			}
 			results, assess, _ := Evaluate(snap, Options{Baseline: "auto"})
-			if len(results) != 380 {
-				t.Fatalf("%s (%s): expected 380 results, got %d", tc.osName, tc.dist, len(results))
+			if want := len(CatalogForOS(tc.osName)); len(results) != want {
+				t.Fatalf("%s (%s): expected %d results, got %d", tc.osName, tc.dist, want, len(results))
 			}
 			if assess.Baseline != tc.wantAuto || !assess.AutoDetected {
 				t.Fatalf("%s (%s): expected auto baseline %q, got %q (auto=%v)", tc.osName, tc.dist, tc.wantAuto, assess.Baseline, assess.AutoDetected)
@@ -209,8 +209,8 @@ func TestCrossPlatformEvaluateEndToEnd(t *testing.T) {
 			},
 		}
 		resSec, _, _ := Evaluate(sec, Options{Baseline: "server"})
-		if len(resSec) != 380 {
-			t.Fatalf("expected 380 Linux results, got %d", len(resSec))
+		if len(resSec) != 371 {
+			t.Fatalf("expected 371 Linux results, got %d", len(resSec))
 		}
 		secMap := mapByID(resSec)
 		if secMap["LASA-KRN-001"].Status != domain.ControlPass || secMap["LASA-SSH-001"].Status != domain.ControlPass {

@@ -36,8 +36,8 @@ func TestLinuxFreezeContract(t *testing.T) {
 			}
 		}
 	}
-	if linuxCount != 380 {
-		t.Fatalf("Linux control contract mismatch: expected exactly 380 Linux controls, got %d", linuxCount)
+	if linuxCount != 371 {
+		t.Fatalf("Linux control contract mismatch: expected exactly 371 Linux controls, got %d", linuxCount)
 	}
 	if len(domains) < 20 {
 		t.Fatalf("expected >= 20 Linux security domains, got %d", len(domains))

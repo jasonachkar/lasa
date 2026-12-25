@@ -115,6 +115,19 @@ type DomainSummary struct {
 	NotAssessed   int    `json:"not_assessed"`
 }
 
+// ConclusivePercent excludes only confirmed inapplicability. Missing,
+// excluded and failed evaluations remain in the denominator.
+func (a BaselineAssessment) ConclusivePercent() float64 {
+	if a.TotalControls <= 0 || a.NotApplicable < 0 || a.NotApplicable >= a.TotalControls || a.Passed < 0 || a.Failed < 0 {
+		return 0
+	}
+	n := a.TotalControls - a.NotApplicable
+	if a.Passed > n || a.Failed > n-a.Passed {
+		return 0
+	}
+	return 100 * float64(a.Passed+a.Failed) / float64(n)
+}
+
 // BaselineAssessment records the active security baseline, aggregate counts,
 // and strict security verdict.
 type BaselineAssessment struct {

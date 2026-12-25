@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/assessment"
@@ -11,6 +12,9 @@ import (
 )
 
 type controlCatalogEntry struct {
+	Platform     string   `json:"platform"`
+	Predicate    string   `json:"predicate"`
+	LegacyIDs    []string `json:"legacy_ids,omitempty"`
 	ID           string   `json:"id"`
 	Version      string   `json:"version"`
 	Title        string   `json:"title"`
@@ -29,9 +33,9 @@ type controlCatalogEntry struct {
 func controlsCommand() *cobra.Command {
 	root := &cobra.Command{
 		Use:   "controls",
-		Short: "Inspect LASA's built-in Linux security control catalog",
+		Short: "Inspect LASA's built-in Linux, Windows and macOS controls",
 	}
-	var domainFilter, baselineFilter, format string
+	var domainFilter, baselineFilter, format, platform, id string
 	list := &cobra.Command{
 		Use:     "list",
 		Short:   "List implemented security controls, domains, and baseline requirements",
@@ -41,16 +45,37 @@ func controlsCommand() *cobra.Command {
 			if format != "terminal" && format != "json" {
 				return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("expected terminal or json"))
 			}
-			specs := assessment.Catalog()
-			var entries []controlCatalogEntry
+			var specs []assessment.ControlSpec
+			platform = strings.ToLower(strings.TrimSpace(platform))
+			if platform == "macos" {
+				platform = "darwin"
+			}
+			switch platform {
+			case "all":
+				specs = assessment.Catalog()
+			case "linux", "windows", "darwin":
+				specs = assessment.CatalogForOS(platform)
+			default:
+				return failure("CONFIG_INVALID", "validate", "--os", fmt.Errorf("expected all, linux, windows, darwin or macos"))
+			}
+			ids := assessment.Successors(id)
+			entries := make([]controlCatalogEntry, 0)
 			for _, s := range specs {
+				if id != "" && !slices.Contains(ids, s.ID) {
+					continue
+				}
 				if domainFilter != "" && !strings.EqualFold(s.Domain, domainFilter) {
 					continue
 				}
 				if baselineFilter != "" && !s.IsMandatory(strings.ToLower(baselineFilter)) {
 					continue
 				}
+				osName := "linux"
+				if len(s.SupportedOS) > 0 {
+					osName = s.SupportedOS[0]
+				}
 				entries = append(entries, controlCatalogEntry{
+					Platform: osName, Predicate: s.PredicateID(), LegacyIDs: s.LegacyIDs(),
 					ID:           s.ID,
 					Version:      s.Version,
 					Title:        s.Title,
@@ -98,8 +123,10 @@ func controlsCommand() *cobra.Command {
 			})
 		},
 	}
+	list.Flags().StringVar(&platform, "os", "all", "filter by linux, windows or macos (darwin)")
+	list.Flags().StringVar(&id, "id", "", "look up a control ID or its legacy selection")
 	list.Flags().StringVar(&domainFilter, "domain", "", "filter controls by security domain (e.g. kernel, ssh, auth, wsl)")
-	list.Flags().StringVar(&baselineFilter, "baseline", "", "filter to controls mandatory in a baseline (general, workstation, server, hardened, container, wsl)")
+	list.Flags().StringVar(&baselineFilter, "baseline", "", "filter to controls mandatory in a built-in baseline")
 	list.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	root.AddCommand(list)
 	return root

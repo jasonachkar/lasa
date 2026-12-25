@@ -28,3 +28,21 @@ The original unprivileged macOS scan produced duplicate observation identifiers 
 ## Verification boundaries
 
 Ordinary scans remain offline and read-only. Verification of privileged access, managed-device state, kernel sensors, directory services and credentials needs a separate authorized environment. A Docker run of portable tests and a Darwin cross-build do not qualify as native macOS execution. Baseline verdict and conclusive coverage are separate metrics. The coverage denominator excludes only confirmed inapplicability.
+
+## Catalog migration
+
+The original 380 Linux entries included six repeated predicates and three conjunctions of controls already evaluated independently. The first audit retained 371 Linux, 380 Windows and 380 macOS controls. Later additions are counted separately. The second lockdown check used different wording for the same set of modes. The retained StrictModes rule keeps the stronger severity and includes the container baseline.
+
+| Earlier ID | Current control IDs | Evidence |
+| --- | --- | --- |
+| LASA-SSH-017 | LASA-SSH-009 | Agent forwarding |
+| LASA-SSH-019 | LASA-SSH-013 | StrictModes |
+| LASA-MAC-007 | LASA-MAC-005 | Landlock registration |
+| LASA-MAC-009 | LASA-MAC-006 | Kernel lockdown mode |
+| LASA-SVC-010 | LASA-SVC-005 | NoNewPrivileges |
+| LASA-SVC-011 | LASA-SVC-006 | ProtectSystem |
+| LASA-SVC-007 | LASA-SVC-012, LASA-SVC-013 | PrivateTmp and PrivateDevices |
+| LASA-SVC-008 | LASA-SVC-015, LASA-SVC-016 | SystemCallFilter and RestrictSUIDSGID |
+| LASA-SVC-009 | LASA-SVC-018, LASA-PER-006 | Init scripts and persistence hooks |
+
+Use `lasa controls list --id LASA-SVC-009 --format json` to look up a retired ID. Requirements and minimum assurance levels apply to every successor. For exclusions or optional overrides involving a split control, specify the individual IDs. Ambiguous overrides and conflicting selections fail validation. Historical reports keep their original identifiers and versions. Missing old identifiers in later reports cannot show that a finding was fixed.
