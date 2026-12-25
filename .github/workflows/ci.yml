@@ -40,9 +40,11 @@ jobs:
   macos:
     uses: ./.github/workflows/cross-platform.yml
     with:
-      # Qualify the shipped arm64 target. Try a different Apple Silicon
-      # image on a rerun if the first pool could not assign a host.
-      runner: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-15' }}
+      # Use each standard Apple Silicon image once across the three
+      # acquisition attempts. xcode-27 is GitHub's macOS 27 image.
+      runner: >-
+        ${{ github.run_attempt == 1 && 'xcode-27' ||
+            github.run_attempt == 2 && 'macos-26' || 'macos-15' }}
       packages: darwin
   docs:
     uses: ./.github/workflows/docs.yml
