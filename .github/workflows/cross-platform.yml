@@ -28,6 +28,9 @@ jobs:
           cache: false
       - name: Native build
         run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            [[ "$(go env GOARCH)" == arm64 && "$(uname -m)" == arm64 ]]
+          fi
           go build -trimpath -buildvcs=false ./...
           go build -trimpath -buildvcs=false -o "bin/lasa$(go env GOEXE)" ./cmd/lasa
       - name: Vet and format

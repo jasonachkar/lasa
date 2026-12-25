@@ -13,8 +13,8 @@ name: Release
 on:
   # Hardened workflow_run: restricted to push runs of .github/workflows/ci.yml on
   # protected main in this exact repository (never PRs/forks, never downloads
-  # triggering artifacts, always checks out verified main GITHUB_SHA and runs
-  # scripts/security/verify-release-source.sh).
+  # triggering artifacts). Publication checks out verified main GITHUB_SHA and
+  # runs scripts/security/verify-release-source.sh. Recovery has no checkout.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: [Linux verification]
     types: [completed]
@@ -42,6 +42,69 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Only the trusted main workflow can retry CI. Never grant actions:write
+  # to the workflow that executes pull request code. A retry must qualify
+  # the same commit through the normal gates before plan can run.
+  retry-macos-capacity:
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.repository == 'jasonachkar/lasa' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_sha == github.sha &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      vars.RELEASE_AUTOMATION_PAUSED != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      - name: Retry only unassigned macOS jobs and their dependents
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          run="$repo/actions/runs/$RUN_ID"
+          jobs=$(gh api --paginate "$run/jobs?filter=latest&per_page=100" | jq -s '[.[].jobs[]]')
+          # GitHub reports an abandoned job as cancelled in the jobs API.
+          # Reject mixed failures, manual cancellations and any started job.
+          ids=$(jq -r '
+            def unassigned:
+              (.name == "macos / native" or .name == "macos-publishing-bootstrap")
+              and .conclusion == "cancelled" and .runner_id == 0
+              and .runner_name == "" and (.steps | length) == 0;
+            select(any(.[]; .name == "LASA verification gate" and .conclusion == "success"))
+            | select(any(.[]; .name == "LASA cross-platform qualification" and .conclusion == "failure"))
+            | select(all(.[]; .run_attempt == 1 and
+                (.conclusion == "success" or .name == "LASA cross-platform qualification" or unassigned)))
+            | .[] | select(unassigned) | .id
+          ' <<< "$jobs")
+          if [[ -z "$ids" ]]; then
+            echo "No isolated macOS acquisition failure."
+            exit 0
+          fi
+          while read -r id; do
+            annotations=$(gh api "$repo/check-runs/$id/annotations")
+            if ! jq -e 'any(.[]; .message == "The job was not acquired by Runner of type hosted even after multiple attempts")' <<< "$annotations" >/dev/null; then
+              echo "No hosted runner acquisition error for job $id."
+              exit 0
+            fi
+          done <<< "$ids"
+          # A single job rerun includes its dependent qualification gate.
+          # When both jobs were abandoned, request them in one attempt.
+          if [[ "$ids" == *$'\n'* ]]; then
+            gh api --method POST "$run/rerun-failed-jobs"
+          else
+            gh api --method POST "$repo/actions/jobs/$ids/rerun"
+          fi
+
   plan:
     if: >-
       github.ref == 'refs/heads/main' &&
@@ -258,7 +321,7 @@ jobs:
           # macOS (Apple Silicon) and Windows (amd64) cross-compiled from this
           # Linux build host, same as Linux's own amd64/arm64 cross-compilation
           # above. Native execution is verified separately by
-          # cross-platform.yml on real windows-latest/macos-latest runners --
+          # cross-platform.yml on native Windows and Apple Silicon runners --
           # this job only needs to produce byte-identical, correctly packaged
           # artifacts, not execute them.
           make cross-platform-packages

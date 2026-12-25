@@ -40,13 +40,16 @@ jobs:
   macos:
     uses: ./.github/workflows/cross-platform.yml
     with:
-      runner: macos-latest
+      # Qualify the shipped arm64 target. Try a different Apple Silicon
+      # image on a rerun if the first pool could not assign a host.
+      runner: ${{ github.run_attempt == 1 && 'macos-26' || 'macos-15' }}
       packages: darwin
   docs:
     uses: ./.github/workflows/docs.yml
   macos-publishing-bootstrap:
-    # The system Bash 3.2 compatibility sweep for publishing scripts.
-    runs-on: macos-15
+    # This suite needs system Bash 3.2, not Apple Silicon. Keep its runner
+    # request independent of the native darwin/arm64 qualification pool.
+    runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -58,6 +61,7 @@ jobs:
           command -v gpg >/dev/null || brew install gnupg
       - name: Exercise setup with the macOS system Bash
         run: |
+          /bin/bash -c '[[ $BASH_VERSION == 3.2.* ]]'
           /bin/bash test/bootstrap-distribution.sh
           /bin/bash test/domain.sh
           /bin/bash test/versioning.sh

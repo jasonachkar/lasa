@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 import exceptions  # noqa: E402
@@ -35,9 +37,20 @@ class GateTest(unittest.TestCase):
         self.assertEqual(run_gate({"a": OK, "b": OK}), 0)
 
     def test_every_non_success_blocks(self):
-        for result in ("failure", "cancelled", "skipped", "timed_out", "neutral", "", None):
+        for result in ("failure", "cancelled", "abandoned", "skipped", "timed_out", "neutral", "", None):
             with self.subTest(result=result):
                 self.assertEqual(run_gate({"a": OK, "b": {"result": result}}), 1)
+
+    def test_qualification_requires_both_macos_checks(self):
+        jobs = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]
+        required = jobs["qualification"]["needs"]
+        for name in ("gate", "macos", "macos-publishing-bootstrap"):
+            self.assertIn(name, jobs)
+            self.assertIn(name, required)
+        results = dict.fromkeys(required, OK)
+        for name in ("macos", "macos-publishing-bootstrap"):
+            with self.subTest(job=name):
+                self.assertEqual(run_gate({**results, name: {"result": "abandoned"}}, ",".join(required)), 1)
 
     def test_missing_extra_and_unreadable_results_block(self):
         for needs in ({"a": OK}, {"a": OK, "b": OK, "c": OK}, {"a": OK, "b": "success"}, {}, "", "not json", "[]"):

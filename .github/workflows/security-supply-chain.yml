@@ -24,6 +24,7 @@ jobs:
           python3 scripts/ci/policy.py
           python3 scripts/ci/exceptions.py
           PYTHONDONTWRITEBYTECODE=1 python3 test/ci/test_ci.py
+          bash test/ci/macos-retry.sh
           PYTHONDONTWRITEBYTECODE=1 python3 test/repository-settings.py
       - name: Audit workflows and Dockerfiles without third-party Actions
         run: |

@@ -7,9 +7,8 @@
 #
 # Usage: scripts/package-cross-platform.sh VERSION [GENERATED_DIR]
 #
-# Intel macOS is out of scope: it is out of Apple's own support window (see
-# docs/maintainer/macos-completion-ledger.md) and GitHub's hosted macos-latest
-# runner that natively verifies this code is Apple Silicon only anyway.
+# Native macOS qualification and release artifacts target Apple Silicon.
+# The separate system Bash compatibility suite can run on Intel macOS.
 set -euo pipefail
 umask 022
 trap 'printf "Cross-platform packaging failed at line %s: %s\n" "$LINENO" "$BASH_COMMAND" >&2' ERR
