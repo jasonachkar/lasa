@@ -29,6 +29,7 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 		PersistenceFSAppsCollector{Host: host, HostID: hostID},
 		CertsLogsMDMSoftwareCollector{Host: host, HostID: hostID},
 		ExtendedHardeningCollector{Host: host, HostID: hostID},
+		V4Collector{Host: host, HostID: hostID},
 	}
 	snap := domain.Snapshot{
 		Host: domain.Host{
@@ -36,7 +37,6 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 			OS:           "darwin",
 			Architecture: "arm64",
 		},
-		Completed: time.Now().UTC(),
 	}
 	for _, col := range collectors {
 		desc := col.Descriptor()
@@ -55,6 +55,7 @@ func runAllCollectors(ctx context.Context, host darwinplat.HostReader, hostID st
 		snap.Observations = append(snap.Observations, b.Observations...)
 		snap.Coverage = append(snap.Coverage, b.Coverage)
 	}
+	snap.Completed = time.Now().UTC()
 	return snap
 }
 
@@ -261,6 +262,7 @@ MaxAuthTries 3
 	h.Files["/etc/security/audit_control"] = []byte("flags:lo,aa,ad,fm,-all\nminfree:25\nexpire-after:60d OR 5G\n")
 	h.Stats["/etc/security/audit_control"] = darwinplat.FileStat{Path: "/etc/security/audit_control", Mode: 0o100400, UID: 0, GID: 0, IsRegular: true, ACLKnown: true}
 	h.Dirs["/var/audit"] = []string{"20261219.trail"}
+	h.Stats["/var/audit"] = darwinplat.FileStat{Path: "/var/audit", Mode: 0o040700, UID: 0, GID: 0, IsDir: true, ACLKnown: true}
 	h.Stats["/var/audit/20261219.trail"] = darwinplat.FileStat{Path: "/var/audit/20261219.trail", Mode: 0o100440, UID: 0, GID: 0, IsRegular: true, ACLKnown: true}
 	h.Stats["/var/log/system.log"] = darwinplat.FileStat{Path: "/var/log/system.log", Mode: 0o100640, UID: 0, GID: 0, IsRegular: true, ACLKnown: true}
 	h.Stats["/Library/Logs/DiagnosticReports"] = darwinplat.FileStat{Path: "/Library/Logs/DiagnosticReports", Mode: 0o040755, UID: 0, GID: 0, IsDir: true, ACLKnown: true}

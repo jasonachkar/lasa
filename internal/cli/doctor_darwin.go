@@ -29,5 +29,12 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 		tccDetail = "running as euid 0; TCC restrictions may still limit access to protected databases without Full Disk Access"
 	}
 	checks = append(checks, DoctorCheck{Name: "tcc_boundary", Required: false, State: domain.Observed, Detail: tccDetail})
+	if f, err := os.Open("/etc/sudoers"); err != nil {
+		checks = append(checks, DoctorCheck{Name: "sudoers_visibility", Required: false, State: domain.Unknown, Detail: "cannot read /etc/sudoers without elevated privileges (affects sudo hardening controls)"})
+	} else {
+		_ = f.Close()
+		checks = append(checks, DoctorCheck{Name: "sudoers_visibility", Required: false, State: domain.Observed, Detail: "/etc/sudoers readable"})
+	}
+	checks = append(checks, DoctorCheck{Name: "codesign_offline_verifier", Required: false, State: domain.Observed, Detail: "pure-Go Mach-O CodeDirectory hash, CodeResources seal, and local stapled ticket inspection available (no online revocation check)"})
 	return checks, "LASA never disables SIP, Gatekeeper, or TCC and never reads Keychain secrets or personal user data."
 }

@@ -13,7 +13,7 @@ Use a scan to review host or workload posture, evaluate against OS security base
 1. LASA determines its visible operating-system scope (Linux namespaces, macOS TCC/SIP context, or Windows token/ACL visibility) and records time and host identity metadata.
 2. It runs strictly read-only, zero-subprocess native collectors for processes, sockets, effective permissions, persistence, OS hardening controls, and optional local offline CVE databases.
 3. It builds an evidence-backed trust graph connecting subjects, permissions, and privilege boundaries.
-4. It evaluates built-in controls (380 Linux, 380 Windows, or 380 macOS — 1,140 total) and reviewed local rules, preserving unknown and conflicting evidence without fabricating `PASS`.
+4. It evaluates built-in controls (935 Linux, 1,058 Windows, or 762 macOS — 2,755 unique zero-overlap controls total) and reviewed local rules, preserving unknown and conflicting evidence without fabricating `PASS`.
 5. It emits findings, supporting observations, conditional risk scenarios, coverage, and diagnostics.
 
 There is no network reconnaissance or outbound discovery request. Local socket information is read from the kernel; LASA does not try connecting to each service. The optional sensor observes a finite event window and is requested explicitly through the sensor profile.

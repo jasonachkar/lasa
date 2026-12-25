@@ -57,7 +57,10 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 		recordCoverage(&b.Coverage, o.State)
 	}
 
-	procs, _, _ := c.Host.Processes(MaxProcesses)
+	procs, partial, procErr := c.Host.Processes(MaxProcesses)
+	if partial || procErr != nil {
+		b.Coverage.Inconclusive++
+	}
 	procSet := make(map[string]bool, len(procs))
 	procByPID := make(map[int32]darwinplat.ProcessEntry, len(procs))
 	for _, p := range procs {
@@ -74,7 +77,7 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 	const disabledSrc = "/var/db/com.apple.xpc.launchd/disabled.plist"
 	disabledMap, disabledErr := c.Host.ReadPlist(disabledSrc)
 
-	c.collectSharing(&b, hostID, cid, now, disabledMap, disabledSrc, disabledErr, procSet, emit)
+	c.collectSharing(&b, hostID, cid, now, disabledMap, disabledSrc, disabledErr, procSet, procErr == nil && !partial, emit)
 	if cancelled(ctx) {
 		b.Coverage.Skipped++
 		return b
@@ -176,14 +179,21 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 			b.Coverage.Skipped++
 		}
 		exposedNonLoopback := 0
+		// XNU can return several records for the same owner and endpoint
+		// (for example, a multicast socket bound on several interfaces).
+		seen := make(map[string]struct{}, len(socks))
 		for _, s := range socks {
-			if s.State != "LISTEN" && s.LocalPort == 0 {
+			if s.State != "LISTEN" || s.LocalPort == 0 {
 				continue
 			}
-			isListen := s.State == "LISTEN"
+			sockID := domain.Hash(hostID, "darwin-sock", s.Proto, s.LocalAddr, strconv.Itoa(int(s.LocalPort)), strconv.Itoa(int(s.PID)))
+			if _, exists := seen[sockID]; exists {
+				continue
+			}
+			seen[sockID] = struct{}{}
 			isLoop := darwinplat.IsLoopbackAddr(s.LocalAddr)
 			exposure := domain.Local
-			if isListen && !isLoop {
+			if !isLoop {
 				exposure = domain.Potential
 				// Exclude standard local-link discovery ports (mDNS 5353, SSDP 1900, DHCP 68)
 				// when counting unexpected exposed listeners.
@@ -191,10 +201,6 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 					exposedNonLoopback++
 				}
 			}
-			if !isListen {
-				continue
-			}
-			sockID := domain.Hash(hostID, "darwin-sock", s.Proto, s.LocalAddr, strconv.Itoa(int(s.LocalPort)), strconv.Itoa(int(s.PID)))
 			var owners []string
 			if p, ok := procByPID[s.PID]; ok && s.PID > 0 {
 				ownerID := domain.Hash(hostID, "darwin-proc", strconv.Itoa(int(p.PID)), p.Comm, strconv.FormatInt(p.StartTime.UnixNano(), 10))
@@ -217,7 +223,11 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 			b.Sockets = append(b.Sockets, ds)
 			b.Observations = append(b.Observations, obsObserved(sockID, "socket.endpoint", fmt.Sprintf("%s %s:%d", s.Proto, s.LocalAddr, s.LocalPort), "sysctl:pcblist_n", cid, now))
 		}
-		emit(obsInt(hostID, "macos.firewall.exposed_non_loopback_count", exposedNonLoopback, "sysctl:pcblist_n", cid, now))
+		if sockTrunc {
+			emit(obsUnknown(hostID, "macos.firewall.exposed_non_loopback_count", "sysctl:pcblist_n", cid, "", errEnumerationLimit, now))
+		} else {
+			emit(obsInt(hostID, "macos.firewall.exposed_non_loopback_count", exposedNonLoopback, "sysctl:pcblist_n", cid, now))
+		}
 
 		// Collect local network interfaces when socket telemetry is live.
 		if ifaces, ierr := net.Interfaces(); ierr == nil {
@@ -276,13 +286,14 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	disabledSrc string,
 	disabledErr error,
 	procSet map[string]bool,
+	completeProcesses bool,
 	emit func(domain.Observation),
 ) {
 	launchdServiceEnabled := func(label, procName string) (bool, bool, string) {
 		if procName != "" && procSet[strings.ToLower(procName)] {
 			return true, true, "sysctl:kern.proc.all"
 		}
-		if disabledMap != nil {
+		if disabledMap != nil && completeProcesses {
 			if dis, ok := plistBoolAny(disabledMap, label); ok {
 				return !dis, true, disabledSrc
 			}
@@ -317,7 +328,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	ardFlag := "/Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd"
 	if _, err := c.Host.Stat(ardFlag); err == nil {
 		recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, ardFlag, "macos.sharing.remote_management_enabled")
-	} else if os.IsNotExist(err) {
+	} else if os.IsNotExist(err) && completeProcesses {
 		if procSet["ardagent"] {
 			recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, "sysctl:kern.proc.all", "macos.sharing.remote_management_enabled")
 		} else {
@@ -357,7 +368,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 			emit(obsBool(hostID, "macos.sharing.smb_signing_required", v, smbSrc, cid, now))
 		} else if smbStateKnown && !smbEnabled {
 			emit(obsNA(hostID, "macos.sharing.smb_signing_required", "smb_disabled", smbSrc, cid, now))
-		} else if !procSet["smbd"] && smbDict != nil {
+		} else if completeProcesses && !procSet["smbd"] && smbDict != nil {
 			emit(obsNA(hostID, "macos.sharing.smb_signing_required", "smb_inactive", smbSrc, cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.sharing.smb_signing_required", smbSrc, cid, "SMB signing_required setting not explicitly observed", smbErr, now))
@@ -390,7 +401,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	msDict, msSrc, msErr := readPlistHierarchy(c.Host, "com.apple.amp.mediasharingd")
 	if v, ok := plistBoolAny(msDict, "home-sharing-enabled"); ok {
 		emit(obsBool(hostID, "macos.sharing.media_sharing_enabled", v, msSrc, cid, now))
-	} else if disabledMap != nil {
+	} else if disabledMap != nil && completeProcesses {
 		emit(obsBool(hostID, "macos.sharing.media_sharing_enabled", procSet["mediasharingd"], "sysctl:kern.proc.all", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.media_sharing_enabled", msSrc, cid, "Media Sharing preference not observed", msErr, now))

@@ -35,9 +35,9 @@ sudo lasa scan --profile deep --baseline server --enforce-baseline
 
 ## Assessed security domains
 
-LASA includes **1,140 built-in security controls** across three native engines — **380 Linux controls**, **380 Windows controls**, and **380 macOS controls** — all evaluated strictly from read-only local evidence without fabricating `PASS` on missing observations.
+LASA includes **2,755 unique, zero-overlap built-in security controls** across three native engines — **935 Linux controls**, **1,058 Windows controls**, and **762 macOS controls** — all evaluated strictly from read-only local evidence without fabricating `PASS` on missing observations.
 
-### Linux domains (380 `LASA-*` controls)
+### Linux domains (935 controls)
 
 - `kernel` — 43 allowlisted sysctl/sysfs controls, CPU vulnerability mitigations, and persistent `/etc/sysctl.d` drift
 - `network` — Read-only live kernel Netlink `nftables` and legacy `iptables`/`ip6tables` inspection (IPv4 and IPv6), conservative base-chain policy evaluation, listening-socket firewall correlation, runtime-vs-persistent drift detection, and network hardening sysctls
@@ -56,11 +56,11 @@ LASA includes **1,140 built-in security controls** across three native engines �
 - `integrity` — Cross-distribution read-only critical binary verification (`dpkg` md5sums, RPM SQLite SHA-256 headers, Alpine APK `Q1`/`Q2` digests, Arch Pacman mtree SHA-256), AIDE/IMA detection, and hardened `--integrity-baseline` SHA-256/SHA-512 verification with explicit completeness accounting
 - `wsl` — WSL1/WSL2 architecture, saved `/etc/wsl.conf` and live runtime interop/PATH/DrvFs mount state, and pending-restart configuration drift detection
 
-### Windows domains (380 `LASA-WIN-*` controls)
+### Windows domains (1,058 `LASA-WIN-*` controls)
 
 Ten native zero-subprocess collectors cover all 20 Windows domains (272/272 catalog keys): boot & virtualization security (Secure Boot, TPM, VBS/HVCI, Credential Guard), accounts & UAC/LAPS/user-rights, authentication (NTLM/WDigest/LSA PPL/Kerberos/LDAP/CredSSP), Microsoft Defender & ASR, Windows Firewall & sockets, SMB, Schannel TLS, RDP/WinRM/OpenSSH, SCM services & writable resources, persistence (Run/Winlogon/LSA/COM/Tasks/Print/Netsh), NTFS & registry ACLs, storage/BitLocker/DMA, logging & audit subcategories, Group Policy/MDM, software & offline MSRC CVEs, desktop browsers/Office, Hyper-V/Sandbox/WSL/containers, and server workloads (AD DC, ADCS, IIS, SQL, DNS, DHCP, Docker). See [Windows security assessment](windows-security.md).
 
-### macOS domains (380 `LASA-MACOS-*` controls)
+### macOS domains (762 `LASA-MACOS-*` controls)
 
 Six native zero-subprocess collectors cover all 20 macOS domains (264/264 catalog keys): platform & boot/SIP/Secure Boot, Gatekeeper/XProtect/MRT/Mach-O `LC_CODE_SIGNATURE`, local accounts & password policies, FileVault & storage, TCC-visible privacy posture, Application Firewall (`alf`) & sharing services, SSH, `LaunchAgents`/`LaunchDaemons`/login items, filesystem & extended ACLs, app sandboxes & entitlements, certificates, audit & logging, MDM profiles, browsers/workloads, and offline Apple GDMF v2 release matching. See [macOS security assessment](macos-security.md).
 

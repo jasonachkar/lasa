@@ -34,6 +34,24 @@ type severityCount struct {
 	Count    int
 }
 
+type reasonCount struct {
+	Code  string
+	Count int
+}
+
+func htmlReportTitle(hostOS string) string {
+	switch strings.ToLower(strings.TrimSpace(hostOS)) {
+	case "windows":
+		return "Windows attack surface report"
+	case "darwin", "macos":
+		return "macOS attack surface report"
+	case "linux", "":
+		return "Linux attack surface report"
+	default:
+		return Safe(hostOS) + " attack surface report"
+	}
+}
+
 func html(s domain.Snapshot) ([]byte, error) {
 	v := newView(s)
 	ids := ShortIDs(s.Findings)
@@ -44,16 +62,37 @@ func html(s domain.Snapshot) ([]byte, error) {
 	}
 	totals := summarizeFindings(s.Findings)
 	data := struct {
-		S                                           domain.Snapshot
-		Version, Started, Duration, Coverage, Scope string
-		Active, Suppressed                          int
-		Findings                                    []htmlFinding
-		Counts                                      []severityCount
-		Gaps, Expected                              []diagnosticGroup
-		Notes                                       []string
+		S                                                    domain.Snapshot
+		Heading, Version, Started, Duration, Coverage, Scope string
+		ConclusivePct                                        string
+		Active, Suppressed                                   int
+		Findings                                             []htmlFinding
+		Counts                                               []severityCount
+		UnknownReasons                                       []reasonCount
+		Gaps, Expected                                       []diagnosticGroup
+		Notes                                                []string
 	}{
-		S: s, Version: scannerVersion(s), Duration: scanDuration(s), Coverage: coverageStatus(s), Scope: scanScope(s),
+		S: s, Heading: htmlReportTitle(s.Host.OS), Version: scannerVersion(s), Duration: scanDuration(s), Coverage: coverageStatus(s), Scope: scanScope(s),
 		Active: totals.active, Suppressed: totals.suppressed,
+	}
+	if s.Assessment != nil {
+		data.ConclusivePct = fmt.Sprintf("%.1f%%", s.Assessment.ConclusivePercent())
+		if s.Assessment.AssuranceMetrics != nil {
+			for code, n := range s.Assessment.AssuranceMetrics.ReasonCodeBreakdown {
+				if n > 0 && code != "OK" && code != "NOT_APPLICABLE" {
+					data.UnknownReasons = append(data.UnknownReasons, reasonCount{Code: code, Count: n})
+				}
+			}
+			// Deterministic descending count, then code.
+			for i := 0; i < len(data.UnknownReasons); i++ {
+				for j := i + 1; j < len(data.UnknownReasons); j++ {
+					if data.UnknownReasons[j].Count > data.UnknownReasons[i].Count ||
+						(data.UnknownReasons[j].Count == data.UnknownReasons[i].Count && data.UnknownReasons[j].Code < data.UnknownReasons[i].Code) {
+						data.UnknownReasons[i], data.UnknownReasons[j] = data.UnknownReasons[j], data.UnknownReasons[i]
+					}
+				}
+			}
+		}
 	}
 	if !s.Started.IsZero() {
 		data.Started = s.Started.UTC().Format("02 Jan 2006, 15:04 UTC")

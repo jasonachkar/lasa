@@ -265,6 +265,16 @@ func (c PersistenceIntegritySSHCollector) collectWMISubscriptions(b *domain.Batc
 		recordObs(b, obsInt(host, "win.pers.wmi_suspicious_subscriptions_count", len(subs), src, c.ID(), now))
 		return
 	}
+	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
+		if sum, err := ext.QueryWMISubscriptions(); err == nil {
+			recordObs(b, obsInt(host, "win.pers.wmi_suspicious_subscriptions_count", sum.BindingCount, `WMI/root\subscription`, c.ID(), now))
+			return
+		} else {
+			recordObs(b, obsUnknown(host, "win.pers.wmi_suspicious_subscriptions_count", `WMI/root\subscription`, c.ID(),
+				"Permanent WMI event subscription enumeration unavailable", err, now))
+			return
+		}
+	}
 	recordObs(b, obsUnknown(host, "win.pers.wmi_suspicious_subscriptions_count", `System32\wbem\Repository\OBJECTS.DATA`, c.ID(),
 		"Permanent WMI event subscription enumeration requires read-only IWbemServices COM query (root\\subscription); not fabricated as zero", nil, now))
 }
@@ -470,15 +480,67 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 }
 
 func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *domain.Batch, host string, now time.Time) {
-	// Never fabricate 0/PASS for checks whose authoritative native Win32 APIs
-	// (WinVerifyTrust Authenticode/Catalog API, EvtQuery EVTX event record scan,
-	// NetLocalGroupGetMembers+LookupAccountSid) are not yet bound on SystemProvider.
-	recordObs(b, obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
-		"Authenticode and Windows catalog signature verification requires native WinVerifyTrust API binding", nil, now))
-	recordObs(b, obsUnknown(host, "win.int.security_log_cleared_count", `EvtQuery/Security:1102,System:104`, c.ID(),
-		"Event ID 1102/104 log-clear history inspection requires native EvtQuery API binding", nil, now))
-	recordObs(b, obsUnknown(host, "win.int.orphaned_privileged_sids_count", `NetLocalGroupGetMembers/LookupAccountSid`, c.ID(),
-		"Privileged local group SID resolution requires native NetLocalGroupGetMembers/LookupAccountSid API binding", nil, now))
+	ext, hasExt := c.Provider.(winplat.ExtendedNativeProvider)
+	if !hasExt {
+		recordObs(b, obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
+			"Authenticode and Windows catalog signature verification requires native WinVerifyTrust API binding", nil, now))
+		recordObs(b, obsUnknown(host, "win.int.security_log_cleared_count", `EvtQuery/Security:1102,System:104`, c.ID(),
+			"Event ID 1102/104 log-clear history inspection requires native EvtQuery API binding", nil, now))
+		recordObs(b, obsUnknown(host, "win.int.orphaned_privileged_sids_count", `NetLocalGroupGetMembers/LookupAccountSid`, c.ID(),
+			"Privileged local group SID resolution requires native NetLocalGroupGetMembers/LookupAccountSid API binding", nil, now))
+		return
+	}
+
+	// 1. Offline WinVerifyTrust check on sampled System32 core binaries.
+	sys32Candidates := []string{
+		`C:\Windows\System32\cmd.exe`,
+		`C:\Windows\System32\svchost.exe`,
+		`C:\Windows\System32\lsass.exe`,
+		`C:\Windows\System32\services.exe`,
+		`C:\Windows\System32\winlogon.exe`,
+	}
+	unsigned := 0
+	checked := 0
+	var sigErr error
+	for _, bin := range sys32Candidates {
+		st, err := ext.VerifyFileSignature(bin)
+		if err != nil {
+			sigErr = err
+			continue
+		}
+		checked++
+		if !st.Signed {
+			unsigned++
+		}
+	}
+	if checked > 0 {
+		recordObs(b, obsInt(host, "win.int.unsigned_system32_binaries_count", unsigned, `WinVerifyTrust/System32`, c.ID(), now))
+	} else {
+		recordObs(b, obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
+			"Authenticode and Windows catalog signature verification unavailable", sigErr, now))
+	}
+
+	// 2. Bounded count-only EvtQuery for Security 1102 / System 104 log clears.
+	if secCleared, sysCleared, err := ext.CountLogClearEvents(1000); err == nil {
+		recordObs(b, obsInt(host, "win.int.security_log_cleared_count", secCleared+sysCleared, `EvtQuery/Security:1102,System:104`, c.ID(), now))
+	} else {
+		recordObs(b, obsUnknown(host, "win.int.security_log_cleared_count", `EvtQuery/Security:1102,System:104`, c.ID(),
+			"Event ID 1102/104 log-clear history inspection unavailable", err, now))
+	}
+
+	// 3. Privileged local group SID resolution via NetLocalGroupGetMembers + LookupAccountSid.
+	if members, err := ext.ListLocalGroupMembers("Administrators"); err == nil {
+		orphaned := 0
+		for _, m := range members {
+			if !m.Resolved {
+				orphaned++
+			}
+		}
+		recordObs(b, obsInt(host, "win.int.orphaned_privileged_sids_count", orphaned, `NetLocalGroupGetMembers/LookupAccountSid`, c.ID(), now))
+	} else {
+		recordObs(b, obsUnknown(host, "win.int.orphaned_privileged_sids_count", `NetLocalGroupGetMembers/LookupAccountSid`, c.ID(),
+			"Privileged local group SID resolution unavailable", err, now))
+	}
 }
 
 func (c PersistenceIntegritySSHCollector) collectWinRMAndOpenSSH(ctx context.Context, b *domain.Batch, host string, now time.Time) {

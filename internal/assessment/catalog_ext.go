@@ -171,18 +171,6 @@ func extendedCatalog() []ControlSpec {
 		// EXTENDED OPENSSH CONTROLS
 		// =====================================================================
 		{
-			ID: "LASA-SSH-017", Version: "1", Domain: "ssh", Severity: "medium",
-			Title:        "OpenSSH server disables SSH agent forwarding",
-			Expected:     "ssh.allow_agent_forwarding = no",
-			Explanation:  "Checks effective AllowAgentForwarding directive in sshd_config.",
-			Impact:       "SSH agent forwarding exposes the user's forwarded agent socket to root or compromised processes on jump hosts.",
-			Remediation:  "Set 'AllowAgentForwarding no' in /etc/ssh/sshd_config and reload sshd.",
-			Verification: "sshd -T | grep -i allowagentforwarding",
-			References:   []string{"https://man.openbsd.org/sshd_config#AllowAgentForwarding"},
-			MandatoryIn:  hardenedOnly, Applicable: appSSHInstalled,
-			Evaluate: evalEq("ssh.allow_agent_forwarding", "no"),
-		},
-		{
 			ID: "LASA-SSH-018", Version: "1", Domain: "ssh", Severity: "medium",
 			Title:        "OpenSSH server disables PermitTunnel and GatewayPorts",
 			Expected:     "ssh.permit_tunnel = no AND ssh.gateway_ports = no",
@@ -203,18 +191,6 @@ func extendedCatalog() []ControlSpec {
 				}
 				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("PermitTunnel=%s GatewayPorts=%s", pt, gp), Reason: "SSH permits tunnel devices or gateway port forwarding", Confidence: "high"}
 			},
-		},
-		{
-			ID: "LASA-SSH-019", Version: "1", Domain: "ssh", Severity: "high",
-			Title:        "OpenSSH server enforces StrictModes yes",
-			Expected:     "ssh.strict_modes = yes",
-			Explanation:  "StrictModes instructs sshd to verify ownership and permissions of user home directories and authorized_keys before accepting authentication.",
-			Impact:       "Disabling StrictModes allows login even when authorized_keys or home directories are writable by other users.",
-			Remediation:  "Set 'StrictModes yes' in /etc/ssh/sshd_config.",
-			Verification: "sshd -T | grep -i strictmodes",
-			References:   []string{"https://man.openbsd.org/sshd_config#StrictModes"},
-			MandatoryIn:  allBaselines, Applicable: appSSHInstalled,
-			Evaluate: evalEq("ssh.strict_modes", "yes"),
 		},
 		{
 			ID: "LASA-SSH-020", Version: "1", Domain: "ssh", Severity: "high",
@@ -354,72 +330,6 @@ func extendedCatalog() []ControlSpec {
 			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
 			Evaluate: evalZero("svc.missing_protect_system_count"),
 		},
-		{
-			ID: "LASA-SVC-007", Version: "1", Domain: "services", Severity: "low",
-			Title:        "Enabled systemd services enforce PrivateTmp and PrivateDevices",
-			Expected:     "svc.missing_private_tmp_count = 0 AND svc.missing_private_devices_count = 0",
-			Explanation:  "Checks enabled systemd services for isolated /tmp namespaces and minimal /dev device exposure.",
-			Impact:       "Shared /tmp and host /dev nodes expand local symlink and device-node attack surface.",
-			Remediation:  "Add 'PrivateTmp=yes' and 'PrivateDevices=yes' to applicable service drop-in files.",
-			Verification: "systemd-analyze security",
-			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#PrivateTmp="},
-			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				t, okT, _ := ctx.obsInt("svc.missing_private_tmp_count")
-				d, okD, _ := ctx.obsInt("svc.missing_private_devices_count")
-				if !okT || !okD {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "systemd PrivateTmp/PrivateDevices metrics not observed", Confidence: "low"}
-				}
-				if t == 0 && d == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "missing_private_tmp=0 missing_private_devices=0", Reason: "all evaluated systemd services enable PrivateTmp and PrivateDevices", Confidence: "high"}
-				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("missing_private_tmp=%d missing_private_devices=%d", t, d), Reason: "evaluated systemd services lack PrivateTmp or PrivateDevices", Confidence: "high"}
-			},
-		},
-		{
-			ID: "LASA-SVC-008", Version: "1", Domain: "services", Severity: "low",
-			Title:        "Enabled systemd services apply SystemCallFilter and RestrictSUIDSGID",
-			Expected:     "svc.missing_syscall_filter_count = 0 AND svc.missing_restrict_suid_sgid_count = 0",
-			Explanation:  "Checks enabled systemd units for seccomp syscall filtering and SUID/SGID creation restriction.",
-			Impact:       "Services without seccomp filtering expose the full Linux syscall surface to post-compromise payloads.",
-			Remediation:  "Configure 'SystemCallFilter=@system-service' and 'RestrictSUIDSGID=yes' in service drop-ins.",
-			Verification: "systemd-analyze security",
-			References:   []string{"https://www.freedesktop.org/software/systemd/man/systemd.exec.html#SystemCallFilter="},
-			MandatoryIn:  hardenedOnly, Applicable: appSystemdPresent,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				sc, okSC, _ := ctx.obsInt("svc.missing_syscall_filter_count")
-				su, okSU, _ := ctx.obsInt("svc.missing_restrict_suid_sgid_count")
-				if !okSC || !okSU {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "systemd seccomp/RestrictSUIDSGID metrics not observed", Confidence: "low"}
-				}
-				if sc == 0 && su == 0 {
-					return evalOutcome{Status: domain.ControlPass, Actual: "missing_syscall_filter=0 missing_restrict_suid_sgid=0", Reason: "all evaluated systemd services enforce SystemCallFilter and RestrictSUIDSGID", Confidence: "high"}
-				}
-				return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("missing_syscall_filter=%d missing_restrict_suid_sgid=%d", sc, su), Reason: "evaluated systemd services lack seccomp or SUID/SGID restrictions", Confidence: "high"}
-			},
-		},
-		{
-			ID: "LASA-SVC-009", Version: "1", Domain: "services", Severity: "critical",
-			Title:        "Init scripts and extended persistence hooks are not group- or world-writable",
-			Expected:     "svc.writable_init_scripts = 0 AND persist.writable_extended_hooks = 0",
-			Explanation:  "Audits /etc/init.d, /etc/anacrontab, /etc/xdg/autostart, /etc/NetworkManager/dispatcher.d, /etc/dhcp/dhclient-enter-hooks.d, and /etc/modules-load.d.",
-			Impact:       "Writable init or network dispatcher hooks enable persistent root code execution.",
-			Remediation:  "Ensure all init scripts and startup hooks are owned by root:root and mode 0755 or 0644 (never group/world-writable).",
-			Verification: "find /etc/init.d /etc/NetworkManager/dispatcher.d /etc/modules-load.d -perm /022 2>/dev/null",
-			References:   []string{"https://attack.mitre.org/tactics/TA0003/"},
-			MandatoryIn:  allBaselines, Applicable: appNotContainer,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				initW, okI, _ := ctx.obsInt("svc.writable_init_scripts")
-				extW, okE, _ := ctx.obsInt("persist.writable_extended_hooks")
-				if (okI && initW > 0) || (okE && extW > 0) {
-					return evalOutcome{Status: domain.ControlFail, Actual: fmt.Sprintf("writable_init=%d writable_hooks=%d", initW, extW), Reason: "writable init scripts or persistence hooks detected", Confidence: "high"}
-				}
-				if !okI || !okE {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: fmt.Sprintf("init_observed=%t hooks_observed=%t", okI, okE), Reason: "both init script and extended persistence hook permission inventories are required before passing", Confidence: "low"}
-				}
-				return evalOutcome{Status: domain.ControlPass, Actual: "writable_init=0 writable_hooks=0", Reason: "no group- or world-writable init scripts or extended persistence hooks observed", Confidence: "high"}
-			},
-		},
 
 		// =====================================================================
 		// EXTENDED MAC / STACKED LSM CONTROLS
@@ -446,16 +356,7 @@ func extendedCatalog() []ControlSpec {
 			Verification: "cat /sys/kernel/security/lockdown",
 			References:   []string{"https://man7.org/linux/man-pages/man7/kernel_lockdown.7.html"},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
-			Evaluate: func(ctx *EvalContext) evalOutcome {
-				m := strings.ToLower(ctx.obsVal("mac.lockdown_mode"))
-				if m == "" {
-					return evalOutcome{Status: domain.ControlUnknown, Actual: "not collected", Reason: "/sys/kernel/security/lockdown was not observed", Confidence: "low"}
-				}
-				if m == "integrity" || m == "confidentiality" {
-					return evalOutcome{Status: domain.ControlPass, Actual: m, Reason: "kernel lockdown LSM is active in " + m + " mode", Confidence: "high"}
-				}
-				return evalOutcome{Status: domain.ControlFail, Actual: m, Reason: "kernel lockdown LSM is inactive (mode=" + m + ")", Confidence: "high"}
-			},
+			Evaluate: evalOneOf("mac.lockdown_mode", "integrity", "confidentiality"),
 		},
 
 		// =====================================================================

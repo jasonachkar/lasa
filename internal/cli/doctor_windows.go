@@ -25,5 +25,18 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 	}
 	maj, min, build := windows.RtlGetNtVersionNumbers()
 	checks = append(checks, DoctorCheck{Name: "os_version", Required: true, State: domain.Observed, Detail: fmt.Sprintf("Windows NT %d.%d (build %d)", maj, min, build)})
+	for _, dll := range []struct{ name, check string }{
+		{"wintrust.dll", "winverifytrust_offline_api"},
+		{"wevtapi.dll", "evtquery_api"},
+		{"netapi32.dll", "netlocalgroup_api"},
+		{"ole32.dll", "wmi_com_api"},
+	} {
+		h := windows.NewLazySystemDLL(dll.name)
+		if err := h.Load(); err != nil {
+			checks = append(checks, DoctorCheck{Name: dll.check, Required: false, State: domain.Unknown, Detail: dll.name + " unavailable: " + err.Error()})
+		} else {
+			checks = append(checks, DoctorCheck{Name: dll.check, Required: false, State: domain.Observed, Detail: dll.name + " loaded (offline read-only inspection)"})
+		}
+	}
 	return checks, "Unprivileged scans assess readable registry, filesystem, and service metadata; privileged areas (for example BitLocker/Defender/Security Event Log) remain explicitly unknown when access is denied."
 }

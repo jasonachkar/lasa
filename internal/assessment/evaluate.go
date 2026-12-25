@@ -27,17 +27,26 @@ type Options struct {
 // BaselineAssessment verdict, and optionally synthesizes findings for
 // critical/high control failures and matched critical/high package CVEs.
 func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, domain.BaselineAssessment, []domain.Finding) {
-	// Build host observation lookup and known observation ID set.
+	// Build host observation lookup, conflict provenance, and known observation ID set.
 	// Conflicting Observed values for the same subject+key (or host-level key)
-	// degrade to Unknown so contradictory evidence can never silently produce PASS.
+	// degrade to Unknown and preserve ALL conflicting observation IDs.
+	// Observations scoped to a different subject/resource are excluded from host obs.
 	obs := make(map[string]domain.Observation, len(snap.Observations))
 	obsIDs := make(map[string]bool, len(snap.Observations))
-	obsConflict := make(map[string]bool)
+	byID := make(map[string]domain.Observation, len(snap.Observations))
+	conflicts := make(map[string][]string)
 	for _, o := range snap.Observations {
 		if o.ID != "" {
 			obsIDs[o.ID] = true
+			byID[o.ID] = o
 		}
-		if obsConflict[o.Key] {
+		if hostScopeMismatch(o, snap.Host) {
+			continue
+		}
+		if cids, conflicted := conflicts[o.Key]; conflicted {
+			if o.ID != "" && !containsString(cids, o.ID) {
+				conflicts[o.Key] = append(cids, o.ID)
+			}
 			continue
 		}
 		prev, exists := obs[o.Key]
@@ -49,13 +58,21 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
 		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
 			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
-				obsConflict[o.Key] = true
+				var cids []string
+				if prev.ID != "" {
+					cids = append(cids, prev.ID)
+				}
+				if o.ID != "" && o.ID != prev.ID {
+					cids = append(cids, o.ID)
+				}
+				conflicts[o.Key] = cids
 				obs[o.Key] = domain.Observation{
-					ID:      prev.ID,
-					Subject: prev.Subject,
-					Key:     o.Key,
-					State:   domain.Unknown,
-					Source:  prev.Source,
+					ID:         prev.ID,
+					Subject:    prev.Subject,
+					Key:        o.Key,
+					State:      domain.Unknown,
+					Source:     prev.Source,
+					ReasonCode: domain.ReasonConflictingEvidence,
 				}
 			}
 			continue
@@ -105,10 +122,17 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 	}
 
+	maxFreshness := 0
+	if opts.Policy != nil {
+		maxFreshness = opts.Policy.MaxFreshnessHours
+	}
 	ctx := &EvalContext{
-		Snapshot: snap,
-		Obs:      obs,
-		Baseline: baseline,
+		Snapshot:          snap,
+		Obs:               obs,
+		Conflicts:         conflicts,
+		Baseline:          baseline,
+		EvalTime:          now,
+		MaxFreshnessHours: maxFreshness,
 	}
 
 	specs := CatalogForOS(snap.Host.OS)
@@ -117,7 +141,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	for _, spec := range specs {
 		mandatory := spec.IsMandatory(baseline)
-		if reqOverride[spec.ID] {
+		if reqOverride[spec.ID] || requiredBySeverity(opts.Policy, spec.Severity) {
 			mandatory = true
 		}
 		if optOverride[spec.ID] {
@@ -160,11 +184,30 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 
 		if spec.Applicable != nil {
-			if ok, reason := spec.Applicable(ctx); !ok {
+			ctx.appEvidence = nil
+			ctx.appUnknown = nil
+			ok, reason := spec.Applicable(ctx)
+			if ctx.appUnknown != nil {
+				u := *ctx.appUnknown
+				res.Status = u.Status
+				res.Actual = u.Actual
+				res.Reason = u.Reason
+				res.ReasonCode = u.ReasonCode
+				res.Confidence = u.Confidence
+				if res.Confidence == "" {
+					res.Confidence = "low"
+				}
+				res.Evidence = u.Evidence
+				res.ReasonCode = deriveControlReasonCode(res)
+				results = append(results, res)
+				continue
+			}
+			if !ok {
 				res.Status = domain.ControlNotApplicable
 				res.Confidence = "high"
 				res.ReasonCode = domain.ReasonNotApplicable
 				res.Reason = reason
+				res.Evidence = ctx.appEvidence
 				results = append(results, res)
 				continue
 			}
@@ -174,6 +217,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		res.Status = out.Status
 		res.Actual = out.Actual
 		res.Reason = out.Reason
+		res.ReasonCode = out.ReasonCode
 		res.Confidence = out.Confidence
 		if res.Confidence == "" {
 			res.Confidence = "medium"
@@ -204,7 +248,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 				res.Reason = "one or more applicable resources lack complete evidence; aggregate cannot pass"
 			}
 		}
-		res.Assurance = deriveControlAssurance(res, obsByID(snap.Observations))
+		res.Assurance = deriveControlAssurance(res, byID)
 		// Enforce optional minimum required assurance from policy or control spec.
 		reqAssurance := spec.RequiredAssurance
 		if opts.Policy != nil {
@@ -240,6 +284,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	assessment := ComputeAssessment(effectiveName, autoDetected, results)
+	applyCoveragePolicy(&assessment, opts.Policy)
 	assessment.PolicyFingerprintVersion = PolicyFingerprintVersion
 	assessment.PolicyFingerprint = ComputePolicyFingerprint(baseline, effectiveName, opts.Policy, specs, now)
 	assessment.AssuranceMetrics = computeAssuranceMetrics(snap, results, obs)
@@ -309,14 +354,16 @@ type canonicalPolicyControl struct {
 }
 
 type canonicalPolicyDoc struct {
-	Version           string                   `json:"version"`
-	BaseBaseline      string                   `json:"base_baseline"`
-	EffectiveName     string                   `json:"effective_name"`
-	PolicyAPIVersion  string                   `json:"policy_api_version"`
-	Overlays          []string                 `json:"overlays,omitempty"`
-	MinAssurance      string                   `json:"min_assurance,omitempty"`
-	MaxFreshnessHours int                      `json:"max_freshness_hours,omitempty"`
-	Controls          []canonicalPolicyControl `json:"controls"`
+	Version            string                   `json:"version"`
+	BaseBaseline       string                   `json:"base_baseline"`
+	EffectiveName      string                   `json:"effective_name"`
+	PolicyAPIVersion   string                   `json:"policy_api_version"`
+	Overlays           []string                 `json:"overlays,omitempty"`
+	MinAssurance       string                   `json:"min_assurance,omitempty"`
+	MinCoveragePercent int                      `json:"min_coverage_percent,omitempty"`
+	RequireSeverity    string                   `json:"require_severity,omitempty"`
+	MaxFreshnessHours  int                      `json:"max_freshness_hours,omitempty"`
+	Controls           []canonicalPolicyControl `json:"controls"`
 }
 
 // ComputePolicyFingerprint produces a deterministic, versioned SHA-256
@@ -386,7 +433,7 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 	controls := make([]canonicalPolicyControl, 0, len(specs))
 	for _, spec := range specs {
 		mandatory := spec.IsMandatory(baseline)
-		if reqOverride[spec.ID] {
+		if reqOverride[spec.ID] || requiredBySeverity(policy, spec.Severity) {
 			mandatory = true
 		}
 		if optOverride[spec.ID] {
@@ -427,19 +474,13 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 		MaxFreshnessHours: maxFreshness,
 		Controls:          controls,
 	}
+	if policy != nil {
+		doc.MinCoveragePercent = policy.MinCoveragePercent
+		doc.RequireSeverity = policy.RequireSeverity
+	}
 	raw, _ := json.Marshal(doc)
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
-}
-
-func obsByID(list []domain.Observation) map[string]domain.Observation {
-	out := make(map[string]domain.Observation, len(list))
-	for _, o := range list {
-		if o.ID != "" {
-			out[o.ID] = o
-		}
-	}
-	return out
 }
 
 // deriveControlAssurance computes conservative, claim-specific assurance from

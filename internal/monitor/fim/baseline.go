@@ -390,13 +390,13 @@ func MapPathToControls(p string) (domains []string, controls []string) {
 	clean := filepath.Clean(p)
 	switch {
 	case strings.HasPrefix(clean, "/etc/ssh"):
-		return []string{"ssh"}, []string{"LASA-SSH-001", "LASA-SSH-002", "LASA-SSH-003", "LASA-SSH-017", "LASA-SSH-018"}
+		return []string{"ssh"}, []string{"LASA-SSH-001", "LASA-SSH-002", "LASA-SSH-003", "LASA-SSH-009", "LASA-SSH-018"}
 	case strings.HasPrefix(clean, "/etc/sudoers"):
 		return []string{"sudo", "filesystem"}, []string{"LASA-SUDO-001", "LASA-SUDO-002", "LASA-FS-002", "LASA-FS-003"}
 	case clean == "/etc/passwd" || clean == "/etc/shadow" || clean == "/etc/group" || strings.HasPrefix(clean, "/etc/pam.d"):
 		return []string{"auth"}, []string{"LASA-AUTH-001", "LASA-AUTH-013"}
 	case strings.HasPrefix(clean, "/etc/systemd") || strings.HasPrefix(clean, "/etc/init.d"):
-		return []string{"services", "persistence"}, []string{"LASA-SVC-001", "LASA-SVC-010", "LASA-SVC-018"}
+		return []string{"services", "persistence"}, []string{"LASA-SVC-001", "LASA-SVC-005", "LASA-SVC-018"}
 	case strings.HasPrefix(clean, "/etc/cron") || strings.HasPrefix(clean, "/var/spool/cron"):
 		return []string{"persistence"}, []string{"LASA-PER-001", "LASA-PER-006"}
 	case strings.HasPrefix(clean, "/etc/nftables") || strings.HasPrefix(clean, "/etc/iptables") || strings.HasPrefix(clean, "/etc/ufw"):

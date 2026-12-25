@@ -58,18 +58,16 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 	e := Engine{Host: host, Rules: pack, AssessControls: true}
 	e.Stages = []Stage{
 		func(*domain.Snapshot) []collector.Collector {
+			reader := darwincol.ForScan(live)
 			return []collector.Collector{
-				darwincol.PlatformBootCollector{Host: live, HostID: hostID},
-				darwincol.AccountsStoragePrivacyCollector{Host: live, HostID: hostID},
-				darwincol.NetworkSharingSSHCollector{Host: live, HostID: hostID},
-			}
-		},
-		func(*domain.Snapshot) []collector.Collector {
-			return []collector.Collector{
-				darwincol.PersistenceFSAppsCollector{Host: live, HostID: hostID},
-				darwincol.CertsLogsMDMSoftwareCollector{Host: live, HostID: hostID},
-				darwincol.ExtendedHardeningCollector{Host: live, HostID: hostID},
-				darwincol.VulnerabilityCollector{Host: live, HostID: hostID},
+				darwincol.PlatformBootCollector{Host: reader, HostID: hostID},
+				darwincol.AccountsStoragePrivacyCollector{Host: reader, HostID: hostID},
+				darwincol.NetworkSharingSSHCollector{Host: reader, HostID: hostID},
+				darwincol.PersistenceFSAppsCollector{Host: reader, HostID: hostID},
+				darwincol.CertsLogsMDMSoftwareCollector{Host: reader, HostID: hostID},
+				darwincol.ExtendedHardeningCollector{Host: reader, HostID: hostID},
+				darwincol.V4Collector{Host: reader, HostID: hostID},
+				darwincol.VulnerabilityCollector{Host: reader, HostID: hostID},
 			}
 		},
 	}

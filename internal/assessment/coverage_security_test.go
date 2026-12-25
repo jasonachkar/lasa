@@ -500,11 +500,11 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 	if out := evalIntMin("k.five", 10)(ctxHelper); out.Status != domain.ControlFail {
 		t.Fatalf("evalIntMin fail = %s", out.Status)
 	}
-	if out := evalIntMin("k.badint", 1)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntMin non-int = %s", out.Status)
+	if out := evalIntMin("k.badint", 1)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntMin non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
-	if out := evalIntMax("k.badint", 10)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntMax non-int = %s", out.Status)
+	if out := evalIntMax("k.badint", 10)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntMax non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
 	if out := evalIntRange("k.five", 1, 10)(ctxHelper); out.Status != domain.ControlPass {
 		t.Fatalf("evalIntRange pass = %s", out.Status)
@@ -512,8 +512,8 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 	if out := evalIntRange("k.five", 10, 20)(ctxHelper); out.Status != domain.ControlFail {
 		t.Fatalf("evalIntRange fail = %s", out.Status)
 	}
-	if out := evalIntRange("k.badint", 1, 10)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntRange non-int = %s", out.Status)
+	if out := evalIntRange("k.badint", 1, 10)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntRange non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
 
 	makeObs := func(kv map[string]string) map[string]domain.Observation {
@@ -565,8 +565,10 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 		{"LASA-SUDO-009", "native", map[string]string{"priv.doas_installed": "1", "priv.doas_nopass_unrestricted": "0"}, map[string]string{"priv.doas_installed": "1", "priv.doas_nopass_unrestricted": "1"}},
 		{"LASA-SUDO-010", "native", map[string]string{"priv.polkit_rules_count": "2", "priv.polkit_writable_rules": "0", "priv.polkit_unconditional_allow": "0"}, map[string]string{"priv.polkit_rules_count": "2", "priv.polkit_writable_rules": "1", "priv.polkit_unconditional_allow": "0"}},
 		{"LASA-SUDO-011", "native", map[string]string{"priv.dbus_broad_default_policies": "0"}, map[string]string{"priv.dbus_broad_default_policies": "1"}},
-		{"LASA-SVC-007", "native", map[string]string{"svc.missing_private_tmp_count": "0", "svc.missing_private_devices_count": "0"}, map[string]string{"svc.missing_private_tmp_count": "1", "svc.missing_private_devices_count": "0"}},
-		{"LASA-SVC-008", "native", map[string]string{"svc.missing_syscall_filter_count": "0", "svc.missing_restrict_suid_sgid_count": "0"}, map[string]string{"svc.missing_syscall_filter_count": "1", "svc.missing_restrict_suid_sgid_count": "0"}},
+		{"LASA-SVC-012", "native", map[string]string{"svc.missing_private_tmp_count": "0", "svc.missing_private_devices_count": "0"}, map[string]string{"svc.missing_private_tmp_count": "1", "svc.missing_private_devices_count": "0"}},
+		{"LASA-SVC-015", "native", map[string]string{"svc.missing_syscall_filter_count": "0", "svc.missing_restrict_suid_sgid_count": "0"}, map[string]string{"svc.missing_syscall_filter_count": "1", "svc.missing_restrict_suid_sgid_count": "0"}},
+		{"LASA-SVC-013", "native", map[string]string{"svc.missing_private_devices_count": "0"}, map[string]string{"svc.missing_private_devices_count": "1"}},
+		{"LASA-SVC-016", "native", map[string]string{"svc.missing_restrict_suid_sgid_count": "0"}, map[string]string{"svc.missing_restrict_suid_sgid_count": "1"}},
 		{"LASA-LOG-008", "native", map[string]string{"audit.kernel_enabled": "1"}, map[string]string{"audit.kernel_enabled": "0"}},
 		{"LASA-LOG-010", "native", map[string]string{"log.remote_forwarding": "1", "log.remote_forwarding_tls": "1"}, map[string]string{"log.remote_forwarding": "1", "log.remote_forwarding_tls": "0"}},
 		{"LASA-BOOT-005", "native", map[string]string{"boot.uefi_setup_mode": "0"}, map[string]string{"boot.uefi_setup_mode": "1"}},

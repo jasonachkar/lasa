@@ -1,6 +1,6 @@
 # Security Control Catalog
 
-LASA evaluates **1140 original, evidence-backed security controls** across Linux, Windows, and macOS (**61 security domains**).
+LASA evaluates **2755 original, evidence-backed security controls** across Linux, Windows, and macOS (**67 security domains**).
 This catalog is generated directly from `lasa controls list --format json` so documented controls always match the scanner binary.
 
 Each control evaluates to an explicit outcome (`PASS`, `FAIL`, `UNKNOWN`, `NOT_APPLICABLE`, `ERROR`, or `NOT_ASSESSED`).
@@ -10,66 +10,72 @@ Missing or inaccessible evidence never produces `PASS`.
 
 | Domain | Controls |
 | --- | ---: |
-| `auth` | 32 |
+| `auth` | 95 |
 | `boot` | 7 |
 | `cloud` | 4 |
 | `container` | 4 |
 | `credentials` | 3 |
-| `desktop` | 6 |
-| `filesystem` | 12 |
+| `desktop` | 11 |
+| `filesystem` | 13 |
 | `integrity` | 10 |
-| `kernel` | 61 |
-| `logging` | 22 |
-| `mac` | 9 |
-| `macos-accounts` | 32 |
+| `kernel` | 296 |
+| `logging` | 44 |
+| `mac` | 13 |
+| `macos-accounts` | 65 |
 | `macos-apps` | 24 |
-| `macos-browser` | 10 |
-| `macos-certs` | 10 |
-| `macos-filesystem` | 28 |
-| `macos-firewall` | 30 |
-| `macos-gatekeeper` | 12 |
-| `macos-integrity` | 12 |
-| `macos-launch` | 12 |
-| `macos-logging` | 20 |
-| `macos-mdm` | 10 |
-| `macos-platform` | 36 |
-| `macos-privacy` | 12 |
+| `macos-browser` | 74 |
+| `macos-certs` | 12 |
+| `macos-filesystem` | 62 |
+| `macos-firewall` | 83 |
+| `macos-gatekeeper` | 17 |
+| `macos-integrity` | 29 |
+| `macos-launch` | 28 |
+| `macos-logging` | 45 |
+| `macos-mdm` | 78 |
+| `macos-platform` | 55 |
+| `macos-privacy` | 16 |
 | `macos-sandbox` | 10 |
-| `macos-sharing` | 22 |
-| `macos-software` | 20 |
-| `macos-ssh` | 28 |
+| `macos-sharing` | 35 |
+| `macos-software` | 34 |
+| `macos-ssh` | 32 |
 | `macos-startup` | 10 |
-| `macos-storage` | 22 |
-| `macos-workloads` | 20 |
-| `network` | 44 |
-| `packages` | 8 |
-| `persistence` | 7 |
-| `services` | 32 |
-| `ssh` | 33 |
+| `macos-storage` | 32 |
+| `macos-workloads` | 21 |
+| `network` | 138 |
+| `packages` | 29 |
+| `persistence` | 12 |
+| `services` | 36 |
+| `ssh` | 81 |
 | `storage` | 14 |
-| `sudo` | 15 |
+| `sudo` | 33 |
 | `tls` | 6 |
 | `win-accounts` | 34 |
 | `win-audit` | 24 |
-| `win-auth` | 32 |
+| `win-auth` | 75 |
+| `win-browser` | 76 |
 | `win-crypto` | 16 |
-| `win-defender` | 36 |
+| `win-defender` | 97 |
 | `win-exec` | 18 |
 | `win-filesystem` | 10 |
-| `win-firewall` | 34 |
+| `win-firewall` | 62 |
 | `win-integrity` | 6 |
+| `win-logging` | 34 |
+| `win-network` | 42 |
+| `win-office` | 72 |
 | `win-persist` | 12 |
-| `win-platform` | 16 |
-| `win-policy` | 19 |
-| `win-remote` | 30 |
+| `win-platform` | 29 |
+| `win-policy` | 141 |
+| `win-remote` | 80 |
 | `win-services` | 10 |
 | `win-smb` | 20 |
 | `win-software` | 11 |
-| `win-storage` | 20 |
+| `win-storage` | 58 |
+| `win-tls` | 51 |
+| `win-updates` | 30 |
 | `win-virt` | 8 |
-| `win-workloads` | 14 |
+| `win-workloads` | 32 |
 | `win-workstation` | 10 |
-| `workloads` | 44 |
+| `workloads` | 79 |
 | `wsl` | 7 |
 
 ## Domain: `auth`
@@ -108,6 +114,69 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-AUTH-030` | `low` | `hardened` | login.defs enforces post-failure login delay >= 4 seconds (FAIL_DELAY) | `auth.login_defs.fail_delay >= 4` |
 | `LASA-AUTH-031` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | login.defs configures SHA512 or YESCRYPT password hashing | `auth.login_defs.strong_encrypt = 1` |
 | `LASA-AUTH-032` | `medium` | `server`, `hardened` | PAM limits disables core dumps for all users (* hard core 0) | `auth.limits.hard_core_zero = 1` |
+| `LASA-LNX-CFG-0361` | `medium` | `server`, `hardened` | pwquality requires at least one digit (dcredit <= -1) | `lnx4.cfg.pwquality_conf.dcredit <= -1` |
+| `LASA-LNX-CFG-0362` | `medium` | `server`, `hardened` | pwquality requires at least one uppercase character | `lnx4.cfg.pwquality_conf.ucredit <= -1` |
+| `LASA-LNX-CFG-0363` | `medium` | `server`, `hardened` | pwquality requires at least one lowercase character | `lnx4.cfg.pwquality_conf.lcredit <= -1` |
+| `LASA-LNX-CFG-0364` | `medium` | `server`, `hardened` | pwquality requires at least one special character | `lnx4.cfg.pwquality_conf.ocredit <= -1` |
+| `LASA-LNX-CFG-0365` | `medium` | `server`, `hardened` | pwquality requires >= 2 changed characters from previous password | `lnx4.cfg.pwquality_conf.difok >= 2` |
+| `LASA-LNX-CFG-0366` | `low` | `hardened` | pwquality limits consecutive same-class characters <= 4 | `lnx4.cfg.pwquality_conf.maxclassrepeat <= 4` |
+| `LASA-LNX-CFG-0367` | `low` | `hardened` | pwquality checks password against GECOS field | `lnx4.cfg.pwquality_conf.gecoscheck = 1` |
+| `LASA-LNX-CFG-0371` | `low` | `hardened` | pwquality limits password change retries <= 3 | `lnx4.cfg.pwquality_conf.retry <= 3` |
+| `LASA-LNX-CFG-0376` | `medium` | `server`, `hardened` | pwquality enforces complexity for root password changes | `lnx4.cfg.pwquality_conf.enforce_for_root = 1` |
+| `LASA-LNX-CFG-0377` | `medium` | `server`, `hardened` | faillock failure tracking window is <= 900s | `lnx4.cfg.faillock_conf.fail_interval <= 900` |
+| `LASA-LNX-CFG-0378` | `medium` | `server`, `hardened` | faillock root unlock delay is >= 60s | `lnx4.cfg.faillock_conf.root_unlock_time >= 60` |
+| `LASA-LNX-CFG-0379` | `low` | `hardened` | faillock logs account lockout events to auditd | `lnx4.cfg.faillock_conf.audit = 1` |
+| `LASA-LNX-CFG-0380` | `low` | `hardened` | faillock suppresses verbose lockout oracle messages | `lnx4.cfg.faillock_conf.silent = 1` |
+| `LASA-LNX-CFG-0384` | `low` | `hardened` | login.defs reserves UIDs < 1000 for system accounts | `lnx4.cfg.login_defs.uid_min >= 1000` |
+| `LASA-LNX-CFG-0385` | `low` | `hardened` | login.defs reserves GIDs < 1000 for system groups | `lnx4.cfg.login_defs.gid_min >= 1000` |
+| `LASA-LNX-CFG-0386` | `low` | `hardened` | login.defs caps system account UIDs <= 999 | `lnx4.cfg.login_defs.sys_uid_max <= 999` |
+| `LASA-LNX-CFG-0387` | `low` | `hardened` | login.defs caps system group GIDs <= 999 | `lnx4.cfg.login_defs.sys_gid_max <= 999` |
+| `LASA-LNX-CFG-0388` | `medium` | `server`, `hardened` | login.defs enforces >= 5000 SHA-512 hash rounds | `lnx4.cfg.login_defs.sha_crypt_min_rounds >= 5000` |
+| `LASA-LNX-CFG-0389` | `low` | `hardened` | login.defs permits strong SHA-512 hash rounds | `lnx4.cfg.login_defs.sha_crypt_max_rounds >= 50000` |
+| `LASA-LNX-CFG-0390` | `low` | `hardened` | login.defs limits login retries <= 3 | `lnx4.cfg.login_defs.login_retries <= 3` |
+| `LASA-LNX-CFG-0391` | `low` | `hardened` | login.defs sets login timeout <= 60s | `lnx4.cfg.login_defs.login_timeout <= 60` |
+| `LASA-LNX-CFG-0392` | `low` | `hardened` | login.defs enables private usergroups | `lnx4.cfg.login_defs.usergroups_enab = yes` |
+| `LASA-LNX-CFG-0393` | `medium` | `server`, `hardened` | login.defs sets PASS_MIN_LEN >= 14 | `lnx4.cfg.login_defs.pass_min_len >= 14` |
+| `LASA-LNX-CFG-0397` | `low` | `hardened` | login.defs does not log unknown usernames (avoids password leaks) | `lnx4.cfg.login_defs.log_unkfail_enab = no` |
+| `LASA-LNX-CFG-0398` | `low` | `hardened` | login.defs logs successful logins | `lnx4.cfg.login_defs.log_ok_logins = yes` |
+| `LASA-LNX-CFG-0399` | `medium` | `server`, `hardened` | login.defs logs su activity to syslog | `lnx4.cfg.login_defs.syslog_su_enab = yes` |
+| `LASA-LNX-CFG-0400` | `medium` | `server`, `hardened` | login.defs logs sg activity to syslog | `lnx4.cfg.login_defs.syslog_sg_enab = yes` |
+| `LASA-LNX-CFG-0401` | `low` | `hardened` | login.defs configures dedicated su log file | `lnx4.cfg.login_defs.sulog_file != ` |
+| `LASA-LNX-CFG-0402` | `low` | `hardened` | login.defs denies login when home directory is missing | `lnx4.cfg.login_defs.default_home = no` |
+| `LASA-LNX-CFG-0403` | `low` | `hardened` | login.defs defines restricted root PATH | `lnx4.cfg.login_defs.env_supath != ` |
+| `LASA-LNX-CFG-0404` | `low` | `hardened` | login.defs enables failed login tracking | `lnx4.cfg.login_defs.faillog_enab = yes` |
+| `LASA-LNX-CFG-0405` | `low` | `hardened` | login.defs creates isolated user home directories | `lnx4.cfg.login_defs.create_home = yes` |
+| `LASA-LNX-CFG-0406` | `medium` | `server`, `hardened` | login.defs sets new user home directory permissions to 0750 | `lnx4.cfg.login_defs.home_mode = 0750` |
+| `LASA-LNX-CFG-0434` | `low` | `hardened` | systemd-logind limits virtual consoles <= 6 | `lnx4.cfg.logind_conf.nautovts <= 6` |
+| `LASA-LNX-CFG-0435` | `low` | `hardened` | systemd-logind locks idle sessions | `lnx4.cfg.logind_conf.idleaction = lock` |
+| `LASA-LNX-CFG-0436` | `medium` | `server`, `hardened` | systemd-logind removes user IPC objects upon logout | `lnx4.cfg.logind_conf.removeipc = yes` |
+| `LASA-LNX-CFG-0437` | `low` | `hardened` | systemd-logind defines explicit power key behavior | `lnx4.cfg.logind_conf.handlepowerkey != ignore` |
+| `LASA-LNX-CFG-0465` | `low` | `hardened` | SSSD disables expensive directory enumeration | `lnx4.cfg.sssd_conf.enumerate = false` |
+| `LASA-LNX-CFG-0466` | `low` | `hardened` | SSSD offline credential caching policy reviewed | `lnx4.cfg.sssd_conf.cache_credentials = false` |
+| `LASA-LNX-CFG-0467` | `high` | `server`, `hardened` | SSSD enforces StartTLS for LDAP lookups | `lnx4.cfg.sssd_conf.ldap_id_use_start_tls = true` |
+| `LASA-LNX-CFG-0468` | `high` | `server`, `hardened` | SSSD requires valid TLS certificates for LDAP | `lnx4.cfg.sssd_conf.ldap_tls_reqcert = demand` |
+| `LASA-LNX-CFG-0469` | `critical` | `server`, `hardened` | SSSD never disables TLS for LDAP authentication | `lnx4.cfg.sssd_conf.ldap_auth_disable_tls_never_use_in_production = false` |
+| `LASA-LNX-CFG-0470` | `medium` | `server`, `hardened` | Kerberos disables insecure DNS realm lookup | `lnx4.cfg.krb5_conf.dns_lookup_realm = false` |
+| `LASA-LNX-CFG-0471` | `medium` | `server`, `hardened` | Kerberos disables insecure DNS KDC lookup | `lnx4.cfg.krb5_conf.dns_lookup_kdc = false` |
+| `LASA-LNX-CFG-0472` | `medium` | `server`, `hardened` | Kerberos disables forwardable tickets by default | `lnx4.cfg.krb5_conf.forwardable = false` |
+| `LASA-LNX-CFG-0473` | `low` | `hardened` | Kerberos disables reverse DNS canonicalization | `lnx4.cfg.krb5_conf.rdns = false` |
+| `LASA-LNX-CFG-0474` | `high` | `server`, `hardened` | Kerberos disables weak cryptographic enctypes | `lnx4.cfg.krb5_conf.allow_weak_crypto = false` |
+| `LASA-LNX-CFG-0475` | `high` | `server`, `hardened` | OpenLDAP client requires verified TLS certificates | `lnx4.cfg.ldap_conf.tls_reqcert = demand` |
+| `LASA-LNX-CFG-0476` | `medium` | `server`, `hardened` | OpenLDAP client requires TLS 1.2 or higher | `lnx4.cfg.ldap_conf.tls_protocol_min = 3.3` |
+| `LASA-LNX-FS-0517` | `medium` | `server`, `hardened` | /etc/passwd is root-owned with mode <= 0644 | `lnx4.fmode.etc_passwd = true` |
+| `LASA-LNX-FS-0523` | `critical` | `general`, `workstation`, `server`, `hardened` | /etc/gshadow is root-owned with mode <= 0640 | `lnx4.fmode.etc_gshadow = true` |
+| `LASA-LNX-FS-0524` | `critical` | `general`, `workstation`, `server`, `hardened` | /etc/gshadow- backup is root-owned with mode <= 0640 | `lnx4.fmode.etc_gshadow_ = true` |
+| `LASA-LNX-FS-0525` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/security/opasswd is root-owned with mode <= 0600 | `lnx4.fmode.etc_security_opasswd = true` |
+| `LASA-LNX-FS-0526` | `low` | `server`, `hardened` | /etc/shells is root-owned with mode <= 0644 | `lnx4.fmode.etc_shells = true` |
+| `LASA-LNX-FS-0527` | `medium` | `server`, `hardened` | /etc/nsswitch.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_nsswitch_conf = true` |
+| `LASA-LNX-FS-0528` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/pam.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_pam_conf = true` |
+| `LASA-LNX-FS-0529` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/pam.d directory is root-owned with mode <= 0755 | `lnx4.fmode.etc_pam_d = true` |
+| `LASA-LNX-FS-0574` | `medium` | `server`, `hardened` | /etc/systemd/logind.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_systemd_logind_conf = true` |
+| `LASA-LNX-FS-0581` | `low` | `server`, `hardened` | /etc/issue.net is root-owned with mode <= 0644 | `lnx4.fmode.etc_issue_net = true` |
+| `LASA-LNX-FS-0582` | `low` | `server`, `hardened` | /etc/motd is root-owned with mode <= 0644 | `lnx4.fmode.etc_motd = true` |
+| `LASA-LNX-FS-0596` | `medium` | `server`, `hardened` | /etc/security/access.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_security_access_conf = true` |
+| `LASA-LNX-FS-0600` | `medium` | `server`, `hardened` | /etc/securetty is root-owned with mode <= 0600 | `lnx4.fmode.etc_securetty = true` |
+| `LASA-LNX-FS-0602` | `medium` | `server`, `hardened` | /etc/krb5.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_krb5_conf = true` |
 
 ## Domain: `boot`
 
@@ -157,6 +226,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-DSK-004` | `medium` | `workstation` | GNOME workstation dconf policy enforces screen locking | `desktop.screen_lock_configured = 1` |
 | `LASA-DSK-005` | `medium` | `workstation` | GNOME workstation dconf policy disables automatic removable media mounting | `desktop.automount_disabled = 1` |
 | `LASA-DSK-006` | `low` | `hardened` | USBGuard device authorization policy is configured on physical workstations | `desktop.usbguard_configured = 1` |
+| `LASA-LNX-CFG-0512` | `high` | `server`, `hardened` | GDM disables automatic desktop login | `lnx4.cfg.custom_conf.automaticloginenable = false` |
+| `LASA-LNX-CFG-0513` | `high` | `server`, `hardened` | GDM disables timed automatic login | `lnx4.cfg.custom_conf.timedloginenable = false` |
+| `LASA-LNX-CFG-0514` | `high` | `server`, `hardened` | GDM disallows root GUI login | `lnx4.cfg.custom_conf.allowroot = false` |
+| `LASA-LNX-CFG-0515` | `medium` | `server`, `hardened` | GDM disables remote X11 TCP listening | `lnx4.cfg.custom_conf.disallowtcp = true` |
+| `LASA-LNX-CFG-0516` | `low` | `hardened` | GDM prefers Wayland display isolation | `lnx4.cfg.custom_conf.waylandenable = true` |
 
 ## Domain: `filesystem`
 
@@ -174,6 +248,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-FS-010` | `low` | `server`, `hardened` | /etc/issue login banner file is owned by root and mode 0644 or stricter | `fs.etc_issue.perm_valid = 1` |
 | `LASA-FS-011` | `medium` | `server`, `hardened` | /etc/crontab is owned by root and mode 0600 or stricter | `fs.etc_crontab.perm_valid = 1` |
 | `LASA-FS-012` | `medium` | `server`, `hardened` | /etc/cron.d is owned by root and mode 0700 or stricter | `fs.etc_cron_d.perm_valid = 1` |
+| `LASA-LNX-SYS-0638` | `low` | `hardened` | ext4 metadata checksums supported by kernel | `lnx4.sys.fs_ext4_features_metadata_csum != Vulnerable` |
 
 ## Domain: `integrity`
 
@@ -255,6 +330,241 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-KRN-059` | `medium` | `server`, `hardened` | TIPC network protocol kernel module is disabled | `kernel.modprobe.tipc_disabled = 1` |
 | `LASA-KRN-060` | `low` | `hardened` | FireWire DMA kernel module (firewire-core) is disabled | `kernel.modprobe.firewire_core_disabled = 1` |
 | `LASA-KRN-061` | `low` | `hardened` | Thunderbolt DMA kernel module is disabled on servers | `kernel.modprobe.thunderbolt_disabled = 1` |
+| `LASA-LNX-KRN-0001` | `low` | `hardened` | Process accounting sysctl kernel.acct is configured | `lnx4.sysctl.kernel.acct >= 0` |
+| `LASA-LNX-KRN-0002` | `low` | `hardened` | Automatic SysV IPC message queue sizing is bounded | `lnx4.sysctl.kernel.auto_msgmni = 0` |
+| `LASA-LNX-KRN-0003` | `low` | `server`, `hardened` | Core dump helper pipe concurrency is bounded | `lnx4.sysctl.kernel.core_pipe_limit <= 4` |
+| `LASA-LNX-KRN-0004` | `medium` | `server`, `hardened` | Core dump pattern does not write bare core files to working directory | `lnx4.sysctl.kernel.core_pattern != core` |
+| `LASA-LNX-KRN-0005` | `medium` | `hardened` | Legacy exec-shield protection is enabled when supported | `lnx4.sysctl.kernel.exec_shield = 1` |
+| `LASA-LNX-KRN-0006` | `low` | `hardened` | Kernel panics on hard CPU lockup to avoid hung security daemons | `lnx4.sysctl.kernel.hardlockup_panic = 1` |
+| `LASA-LNX-KRN-0007` | `low` | `hardened` | Kernel panics on unrecoverable hung tasks on dedicated appliances | `lnx4.sysctl.kernel.hung_task_panic = 1` |
+| `LASA-LNX-KRN-0008` | `low` | `hardened` | Kernel keyring garbage collection delay is <= 300s | `lnx4.sysctl.kernel.keys.gc_delay <= 300` |
+| `LASA-LNX-KRN-0009` | `low` | `server`, `hardened` | Per-user kernel keyring byte quota is bounded | `lnx4.sysctl.kernel.keys.maxbytes <= 20000` |
+| `LASA-LNX-KRN-0010` | `low` | `server`, `hardened` | Per-user kernel keyring entry quota is bounded | `lnx4.sysctl.kernel.keys.maxkeys <= 200` |
+| `LASA-LNX-KRN-0011` | `low` | `hardened` | Root kernel keyring byte quota is bounded | `lnx4.sysctl.kernel.keys.root_maxbytes <= 25000000` |
+| `LASA-LNX-KRN-0012` | `low` | `hardened` | Root kernel keyring entry quota is bounded | `lnx4.sysctl.kernel.keys.root_maxkeys <= 1000000` |
+| `LASA-LNX-KRN-0013` | `low` | `hardened` | Kernel lockdep max lock depth is bounded | `lnx4.sysctl.kernel.max_lock_depth <= 1024` |
+| `LASA-LNX-KRN-0014` | `medium` | `server`, `hardened` | Kernel modprobe usermode helper path is canonical /sbin/modprobe | `lnx4.sysctl.kernel.modprobe = /sbin/modprobe` |
+| `LASA-LNX-KRN-0015` | `low` | `hardened` | SysV IPC maximum message size is bounded | `lnx4.sysctl.kernel.msgmax <= 65536` |
+| `LASA-LNX-KRN-0016` | `low` | `hardened` | SysV IPC message queue default max bytes is bounded | `lnx4.sysctl.kernel.msgmnb <= 65536` |
+| `LASA-LNX-KRN-0017` | `low` | `hardened` | SysV IPC maximum number of message queues is bounded | `lnx4.sysctl.kernel.msgmni <= 32000` |
+| `LASA-LNX-KRN-0018` | `low` | `hardened` | NMI watchdog is disabled on hardened servers not needing lockup dumps | `lnx4.sysctl.kernel.nmi_watchdog = 0` |
+| `LASA-LNX-KRN-0019` | `low` | `hardened` | Kernel oops does not leak all-CPU backtraces to console | `lnx4.sysctl.kernel.oops_all_cpu_backtrace = 0` |
+| `LASA-LNX-KRN-0020` | `medium` | `hardened` | Kernel panics on oops to prevent post-corruption execution | `lnx4.sysctl.kernel.panic_on_oops = 1` |
+| `LASA-LNX-KRN-0021` | `low` | `server`, `hardened` | Kernel panic_on_warn is disabled to avoid unprivileged WARN DoS | `lnx4.sysctl.kernel.panic_on_warn = 0` |
+| `LASA-LNX-KRN-0022` | `low` | `hardened` | Perf event maximum sample rate is bounded | `lnx4.sysctl.kernel.perf_event_max_sample_rate <= 100000` |
+| `LASA-LNX-KRN-0023` | `low` | `hardened` | Perf event mlock memory limit is bounded | `lnx4.sysctl.kernel.perf_event_mlock_kb <= 516` |
+| `LASA-LNX-KRN-0024` | `low` | `server`, `hardened` | PID space size is >= 32768 to reduce PID prediction | `lnx4.sysctl.kernel.pid_max >= 32768` |
+| `LASA-LNX-KRN-0025` | `low` | `server`, `hardened` | Kernel printk rate limit interval is >= 5 seconds | `lnx4.sysctl.kernel.printk_ratelimit >= 5` |
+| `LASA-LNX-KRN-0026` | `low` | `server`, `hardened` | Kernel printk rate limit burst is <= 10 messages | `lnx4.sysctl.kernel.printk_ratelimit_burst <= 10` |
+| `LASA-LNX-KRN-0027` | `low` | `server`, `hardened` | Maximum number of allocated PTYs is bounded | `lnx4.sysctl.kernel.pty.max <= 4096` |
+| `LASA-LNX-KRN-0028` | `medium` | `server`, `hardened` | Kernel CSPRNG entropy pool size is >= 256 bits | `lnx4.sysctl.kernel.random.poolsize >= 256` |
+| `LASA-LNX-KRN-0029` | `low` | `hardened` | CSPRNG read wakeup threshold is >= 64 bits | `lnx4.sysctl.kernel.random.read_wakeup_threshold >= 64` |
+| `LASA-LNX-KRN-0030` | `low` | `hardened` | urandom minimum reseed interval is <= 60 seconds | `lnx4.sysctl.kernel.random.urandom_min_reseed_secs <= 60` |
+| `LASA-LNX-KRN-0031` | `low` | `server` | Scheduler autogrouping is disabled on predictable server workloads | `lnx4.sysctl.kernel.sched_autogroup_enabled = 0` |
+| `LASA-LNX-KRN-0032` | `low` | `server`, `hardened` | Real-time CPU runtime throttling is active to avoid starvation | `lnx4.sysctl.kernel.sched_rt_runtime_us >= 1` |
+| `LASA-LNX-KRN-0033` | `low` | `hardened` | Maximum SysV shared memory segments is bounded | `lnx4.sysctl.kernel.shmmni <= 4096` |
+| `LASA-LNX-KRN-0034` | `low` | `hardened` | Kernel panics on soft CPU lockup on high-assurance hosts | `lnx4.sysctl.kernel.softlockup_panic = 1` |
+| `LASA-LNX-KRN-0035` | `medium` | `server`, `hardened` | x86 split-lock DoS mitigation is enabled | `lnx4.sysctl.kernel.split_lock_mitigate = 1` |
+| `LASA-LNX-KRN-0036` | `medium` | `server`, `hardened` | Strict sysctl write semantics reject partial/trailing writes | `lnx4.sysctl.kernel.sysctl_writes_strict = 1` |
+| `LASA-LNX-KRN-0037` | `low` | `server` | System threads-max limit supports normal operation without exhaustion | `lnx4.sysctl.kernel.threads_max >= 1024` |
+| `LASA-LNX-KRN-0038` | `low` | `hardened` | Kernel timer migration policy is configured | `lnx4.sysctl.kernel.timer_migration = 1` |
+| `LASA-LNX-KRN-0039` | `low` | `hardened` | Kernel disables tracing automatically on kernel warnings | `lnx4.sysctl.kernel.traceoff_on_warning = 1` |
+| `LASA-LNX-KRN-0040` | `low` | `server`, `hardened` | Unknown NMI does not cause unauthenticated panic DoS | `lnx4.sysctl.kernel.unknown_nmi_panic = 0` |
+| `LASA-LNX-KRN-0041` | `low` | `hardened` | Usermode helper bounding set is explicitly observed | `lnx4.sysctl.kernel.usermodehelper.bset != 0` |
+| `LASA-LNX-KRN-0043` | `low` | `server`, `hardened` | VM reserves memory for privileged recovery operations | `lnx4.sysctl.vm.admin_reserve_kbytes >= 8192` |
+| `LASA-LNX-KRN-0044` | `low` | `hardened` | Compaction avoids migrating unevictable mlocked secret pages | `lnx4.sysctl.vm.compact_unevictable_allowed = 0` |
+| `LASA-LNX-KRN-0045` | `low` | `server` | VM dirty background ratio is <= 10% | `lnx4.sysctl.vm.dirty_background_ratio <= 10` |
+| `LASA-LNX-KRN-0046` | `low` | `server` | VM dirty page expiration is <= 30s to limit crash data loss | `lnx4.sysctl.vm.dirty_expire_centisecs <= 3000` |
+| `LASA-LNX-KRN-0047` | `low` | `server` | VM dirty page ratio is <= 20% | `lnx4.sysctl.vm.dirty_ratio <= 20` |
+| `LASA-LNX-KRN-0048` | `low` | `server` | VM dirty writeback interval is <= 5s | `lnx4.sysctl.vm.dirty_writeback_centisecs <= 500` |
+| `LASA-LNX-KRN-0049` | `low` | `hardened` | HugeTLB shared memory group restricted to root (0) | `lnx4.sysctl.vm.hugetlb_shm_group = 0` |
+| `LASA-LNX-KRN-0050` | `low` | `server` | Laptop write-delay mode is disabled on servers | `lnx4.sysctl.vm.laptop_mode = 0` |
+| `LASA-LNX-KRN-0051` | `medium` | `server`, `hardened` | Legacy predictable VA layout is disabled | `lnx4.sysctl.vm.legacy_va_layout = 0` |
+| `LASA-LNX-KRN-0052` | `low` | `hardened` | Per-process memory mapping count vm.max_map_count is bounded | `lnx4.sysctl.vm.max_map_count <= 262144` |
+| `LASA-LNX-KRN-0053` | `low` | `server`, `hardened` | Hardware memory failure poison recovery is enabled | `lnx4.sysctl.vm.memory_failure_recovery = 1` |
+| `LASA-LNX-KRN-0054` | `low` | `server`, `hardened` | Minimum free kernel memory reserve is >= 16 MiB | `lnx4.sysctl.vm.min_free_kbytes >= 16384` |
+| `LASA-LNX-KRN-0055` | `high` | `server`, `hardened` | 64-bit mmap ASLR entropy is >= 28 bits | `lnx4.sysctl.vm.mmap_rnd_bits >= 28` |
+| `LASA-LNX-KRN-0056` | `medium` | `server`, `hardened` | 32-bit compat mmap ASLR entropy is >= 8 bits | `lnx4.sysctl.vm.mmap_rnd_compat_bits >= 8` |
+| `LASA-LNX-KRN-0057` | `low` | `hardened` | OOM killer does not dump full task lists to kernel log | `lnx4.sysctl.vm.oom_dump_tasks = 0` |
+| `LASA-LNX-KRN-0058` | `low` | `hardened` | OOM killer targets allocating task to mitigate fork/mem DoS | `lnx4.sysctl.vm.oom_kill_allocating_task = 1` |
+| `LASA-LNX-KRN-0059` | `low` | `server` | VM overcommit policy is defined and bounded (0..2) | `lnx4.sysctl.vm.overcommit_memory <= 2` |
+| `LASA-LNX-KRN-0060` | `low` | `hardened` | VM overcommit ratio is <= 80% when strict overcommit is active | `lnx4.sysctl.vm.overcommit_ratio <= 80` |
+| `LASA-LNX-KRN-0061` | `low` | `hardened` | Swap read-ahead page cluster size is <= 3 | `lnx4.sysctl.vm.page_cluster <= 3` |
+| `LASA-LNX-KRN-0062` | `low` | `server`, `hardened` | Kernel does not panic host on container/user OOM | `lnx4.sysctl.vm.panic_on_oom = 0` |
+| `LASA-LNX-KRN-0063` | `low` | `server` | VM swappiness is <= 60 to minimize sensitive data exposure in swap | `lnx4.sysctl.vm.swappiness <= 60` |
+| `LASA-LNX-KRN-0064` | `low` | `server` | VM reserves minimal user-space recovery memory | `lnx4.sysctl.vm.user_reserve_kbytes >= 8192` |
+| `LASA-LNX-KRN-0065` | `low` | `server` | VFS inode/dentry cache pressure is >= 50 | `lnx4.sysctl.vm.vfs_cache_pressure >= 50` |
+| `LASA-LNX-KRN-0066` | `low` | `server` | Zone reclaim mode prevents NUMA starvation on servers | `lnx4.sysctl.vm.zone_reclaim_mode = 0` |
+| `LASA-LNX-KRN-0067` | `low` | `hardened` | Maximum concurrent kernel AIO requests is bounded | `lnx4.sysctl.fs.aio_max_nr <= 1048576` |
+| `LASA-LNX-KRN-0068` | `low` | `hardened` | Legacy dnotify interface is disabled | `lnx4.sysctl.fs.dir_notify_enable = 0` |
+| `LASA-LNX-KRN-0069` | `low` | `hardened` | Per-user epoll watches quota is bounded | `lnx4.sysctl.fs.epoll.max_user_watches <= 1048576` |
+| `LASA-LNX-KRN-0070` | `low` | `server` | System file descriptor limit supports resilient logging | `lnx4.sysctl.fs.file_max >= 65536` |
+| `LASA-LNX-KRN-0071` | `low` | `server`, `hardened` | Inotify event queue prevents monitoring event drops | `lnx4.sysctl.fs.inotify.max_queued_events >= 16384` |
+| `LASA-LNX-KRN-0072` | `low` | `hardened` | Per-user inotify instance quota is bounded | `lnx4.sysctl.fs.inotify.max_user_instances <= 1024` |
+| `LASA-LNX-KRN-0073` | `low` | `hardened` | Per-user inotify watch quota is bounded | `lnx4.sysctl.fs.inotify.max_user_watches <= 524288` |
+| `LASA-LNX-KRN-0074` | `low` | `server` | Filesystem lease break timeout is <= 45s | `lnx4.sysctl.fs.lease_break_time <= 45` |
+| `LASA-LNX-KRN-0075` | `low` | `server` | Filesystem lease support is enabled for safe locking | `lnx4.sysctl.fs.leases_enable = 1` |
+| `LASA-LNX-KRN-0076` | `low` | `hardened` | POSIX mqueue max messages per queue is bounded | `lnx4.sysctl.fs.mqueue.msg_max <= 100` |
+| `LASA-LNX-KRN-0077` | `low` | `hardened` | POSIX mqueue max message size is bounded | `lnx4.sysctl.fs.mqueue.msgsize_max <= 8192` |
+| `LASA-LNX-KRN-0078` | `low` | `hardened` | POSIX mqueue max queues per namespace is bounded | `lnx4.sysctl.fs.mqueue.queues_max <= 256` |
+| `LASA-LNX-KRN-0079` | `low` | `hardened` | Per-process max open file descriptors cap is bounded | `lnx4.sysctl.fs.nr_open <= 1048576` |
+| `LASA-LNX-KRN-0080` | `low` | `server`, `hardened` | Filesystem overflow GID is nobody/nogroup (65534) | `lnx4.sysctl.fs.overflowgid = 65534` |
+| `LASA-LNX-KRN-0081` | `low` | `server`, `hardened` | Filesystem overflow UID is nobody (65534) | `lnx4.sysctl.fs.overflowuid = 65534` |
+| `LASA-LNX-KRN-0082` | `low` | `hardened` | Unprivileged pipe buffer max size is <= 1 MiB | `lnx4.sysctl.fs.pipe_max_size <= 1048576` |
+| `LASA-LNX-KRN-0083` | `low` | `hardened` | Pipe user pages hard cap prevents kernel memory exhaustion | `lnx4.sysctl.fs.pipe_user_pages_hard >= 1024` |
+| `LASA-LNX-KRN-0084` | `low` | `hardened` | Pipe user pages soft cap prevents kernel memory exhaustion | `lnx4.sysctl.fs.pipe_user_pages_soft >= 1024` |
+| `LASA-LNX-KRN-0085` | `low` | `hardened` | Per-user cgroup namespace limit is bounded | `lnx4.sysctl.user.max_cgroup_namespaces <= 65536` |
+| `LASA-LNX-KRN-0086` | `low` | `hardened` | Per-user inotify instance namespace limit is bounded | `lnx4.sysctl.user.max_inotify_instances <= 1024` |
+| `LASA-LNX-KRN-0087` | `low` | `hardened` | Per-user inotify watch namespace limit is bounded | `lnx4.sysctl.user.max_inotify_watches <= 524288` |
+| `LASA-LNX-KRN-0088` | `low` | `hardened` | Per-user IPC namespace limit is bounded | `lnx4.sysctl.user.max_ipc_namespaces <= 65536` |
+| `LASA-LNX-KRN-0089` | `low` | `hardened` | Per-user mount namespace limit is bounded | `lnx4.sysctl.user.max_mnt_namespaces <= 65536` |
+| `LASA-LNX-KRN-0090` | `low` | `hardened` | Per-user network namespace limit is bounded | `lnx4.sysctl.user.max_net_namespaces <= 65536` |
+| `LASA-LNX-KRN-0091` | `low` | `hardened` | Per-user PID namespace limit is bounded | `lnx4.sysctl.user.max_pid_namespaces <= 65536` |
+| `LASA-LNX-KRN-0092` | `low` | `hardened` | Per-user UTS namespace limit is bounded | `lnx4.sysctl.user.max_uts_namespaces <= 65536` |
+| `LASA-LNX-KRN-0093` | `low` | `hardened` | Linux kernel FIPS 140 cryptographic mode is enabled | `lnx4.sysctl.crypto.fips_enabled = 1` |
+| `LASA-LNX-KRN-0094` | `low` | `hardened` | Debug exception trace logging of user segfaults is disabled | `lnx4.sysctl.debug.exception_trace = 0` |
+| `LASA-LNX-KRN-0095` | `low` | `hardened` | Dynamic kprobe optimization is disabled on hardened kernels | `lnx4.sysctl.debug.kprobes_optimization = 0` |
+| `LASA-LNX-KRN-0096` | `low` | `server` | Software RAID minimum rebuild speed guarantees recovery progress | `lnx4.sysctl.dev.raid.speed_limit_min >= 1000` |
+| `LASA-LNX-KRN-0097` | `low` | `hardened` | Optical media autoclose is disabled | `lnx4.sysctl.dev.cdrom.autoclose = 0` |
+| `LASA-LNX-MOD-0200` | `low` | `hardened` | Kernel module adfs (legacy ADFS filesystem) is disabled | `lnx4.modprobe.adfs_disabled = true` |
+| `LASA-LNX-MOD-0201` | `low` | `hardened` | Kernel module affs (legacy Amiga AFFS filesystem) is disabled | `lnx4.modprobe.affs_disabled = true` |
+| `LASA-LNX-MOD-0202` | `low` | `hardened` | Kernel module befs (legacy BeOS filesystem) is disabled | `lnx4.modprobe.befs_disabled = true` |
+| `LASA-LNX-MOD-0203` | `low` | `hardened` | Kernel module bfs (legacy Unixware BFS filesystem) is disabled | `lnx4.modprobe.bfs_disabled = true` |
+| `LASA-LNX-MOD-0204` | `low` | `hardened` | Kernel module btrfs (Btrfs filesystem when unused) is disabled | `lnx4.modprobe.btrfs_disabled = true` |
+| `LASA-LNX-MOD-0205` | `low` | `hardened` | Kernel module cifs (CIFS/SMB client filesystem when unused) is disabled | `lnx4.modprobe.cifs_disabled = true` |
+| `LASA-LNX-MOD-0206` | `low` | `hardened` | Kernel module coda (legacy Coda network filesystem) is disabled | `lnx4.modprobe.coda_disabled = true` |
+| `LASA-LNX-MOD-0207` | `low` | `hardened` | Kernel module efs (legacy SGI EFS filesystem) is disabled | `lnx4.modprobe.efs_disabled = true` |
+| `LASA-LNX-MOD-0208` | `low` | `hardened` | Kernel module erofs (EROFS filesystem when unused) is disabled | `lnx4.modprobe.erofs_disabled = true` |
+| `LASA-LNX-MOD-0209` | `low` | `hardened` | Kernel module exfat (exFAT removable filesystem when unused) is disabled | `lnx4.modprobe.exfat_disabled = true` |
+| `LASA-LNX-MOD-0210` | `low` | `hardened` | Kernel module f2fs (F2FS flash filesystem when unused) is disabled | `lnx4.modprobe.f2fs_disabled = true` |
+| `LASA-LNX-MOD-0211` | `low` | `hardened` | Kernel module fat (legacy FAT filesystem when unused) is disabled | `lnx4.modprobe.fat_disabled = true` |
+| `LASA-LNX-MOD-0212` | `low` | `hardened` | Kernel module gfs2 (GFS2 cluster filesystem when unused) is disabled | `lnx4.modprobe.gfs2_disabled = true` |
+| `LASA-LNX-MOD-0213` | `low` | `hardened` | Kernel module hpfs (legacy OS/2 HPFS filesystem) is disabled | `lnx4.modprobe.hpfs_disabled = true` |
+| `LASA-LNX-MOD-0214` | `low` | `hardened` | Kernel module isofs (ISO9660 optical filesystem when unused) is disabled | `lnx4.modprobe.isofs_disabled = true` |
+| `LASA-LNX-MOD-0215` | `low` | `hardened` | Kernel module jfs (JFS filesystem when unused) is disabled | `lnx4.modprobe.jfs_disabled = true` |
+| `LASA-LNX-MOD-0216` | `low` | `hardened` | Kernel module minix (legacy Minix filesystem) is disabled | `lnx4.modprobe.minix_disabled = true` |
+| `LASA-LNX-MOD-0217` | `low` | `hardened` | Kernel module nfs (NFS client filesystem when unused) is disabled | `lnx4.modprobe.nfs_disabled = true` |
+| `LASA-LNX-MOD-0218` | `low` | `hardened` | Kernel module nfsd (NFS server kernel module when unused) is disabled | `lnx4.modprobe.nfsd_disabled = true` |
+| `LASA-LNX-MOD-0219` | `low` | `hardened` | Kernel module nilfs2 (NILFS2 filesystem when unused) is disabled | `lnx4.modprobe.nilfs2_disabled = true` |
+| `LASA-LNX-MOD-0220` | `low` | `hardened` | Kernel module ntfs (legacy NTFS kernel driver when unused) is disabled | `lnx4.modprobe.ntfs_disabled = true` |
+| `LASA-LNX-MOD-0221` | `low` | `hardened` | Kernel module ntfs3 (NTFS3 kernel driver when unused) is disabled | `lnx4.modprobe.ntfs3_disabled = true` |
+| `LASA-LNX-MOD-0222` | `low` | `hardened` | Kernel module ocfs2 (OCFS2 cluster filesystem when unused) is disabled | `lnx4.modprobe.ocfs2_disabled = true` |
+| `LASA-LNX-MOD-0223` | `low` | `hardened` | Kernel module omfs (legacy OMFS filesystem) is disabled | `lnx4.modprobe.omfs_disabled = true` |
+| `LASA-LNX-MOD-0224` | `low` | `hardened` | Kernel module qnx4 (legacy QNX4 filesystem) is disabled | `lnx4.modprobe.qnx4_disabled = true` |
+| `LASA-LNX-MOD-0225` | `low` | `hardened` | Kernel module qnx6 (legacy QNX6 filesystem) is disabled | `lnx4.modprobe.qnx6_disabled = true` |
+| `LASA-LNX-MOD-0226` | `low` | `hardened` | Kernel module reiserfs (legacy ReiserFS filesystem) is disabled | `lnx4.modprobe.reiserfs_disabled = true` |
+| `LASA-LNX-MOD-0227` | `low` | `hardened` | Kernel module romfs (legacy ROMFS filesystem) is disabled | `lnx4.modprobe.romfs_disabled = true` |
+| `LASA-LNX-MOD-0228` | `low` | `hardened` | Kernel module squashfs (SquashFS filesystem when unused) is disabled | `lnx4.modprobe.squashfs_disabled = true` |
+| `LASA-LNX-MOD-0229` | `low` | `hardened` | Kernel module sysv (legacy SysV filesystem) is disabled | `lnx4.modprobe.sysv_disabled = true` |
+| `LASA-LNX-MOD-0230` | `low` | `hardened` | Kernel module ubifs (UBIFS flash filesystem when unused) is disabled | `lnx4.modprobe.ubifs_disabled = true` |
+| `LASA-LNX-MOD-0231` | `low` | `hardened` | Kernel module vxfs (VxFS filesystem when unused) is disabled | `lnx4.modprobe.vxfs_disabled = true` |
+| `LASA-LNX-MOD-0232` | `low` | `hardened` | Kernel module xfs (XFS filesystem when unused) is disabled | `lnx4.modprobe.xfs_disabled = true` |
+| `LASA-LNX-MOD-0233` | `low` | `hardened` | Kernel module zonefs (zonefs filesystem when unused) is disabled | `lnx4.modprobe.zonefs_disabled = true` |
+| `LASA-LNX-MOD-0234` | `low` | `hardened` | Kernel module appletalk (legacy AppleTalk protocol) is disabled | `lnx4.modprobe.appletalk_disabled = true` |
+| `LASA-LNX-MOD-0235` | `low` | `hardened` | Kernel module atm (legacy ATM network protocol) is disabled | `lnx4.modprobe.atm_disabled = true` |
+| `LASA-LNX-MOD-0236` | `low` | `hardened` | Kernel module ax25 (amateur radio AX.25 protocol) is disabled | `lnx4.modprobe.ax25_disabled = true` |
+| `LASA-LNX-MOD-0237` | `low` | `hardened` | Kernel module batman-adv (B.A.T.M.A.N. mesh protocol) is disabled | `lnx4.modprobe.batman_adv_disabled = true` |
+| `LASA-LNX-MOD-0238` | `low` | `hardened` | Kernel module bluetooth (Bluetooth subsystem on servers) is disabled | `lnx4.modprobe.bluetooth_disabled = true` |
+| `LASA-LNX-MOD-0239` | `low` | `hardened` | Kernel module btusb (Bluetooth USB driver on servers) is disabled | `lnx4.modprobe.btusb_disabled = true` |
+| `LASA-LNX-MOD-0240` | `low` | `hardened` | Kernel module can (CAN bus protocol when unused) is disabled | `lnx4.modprobe.can_disabled = true` |
+| `LASA-LNX-MOD-0241` | `low` | `hardened` | Kernel module decnet (legacy DECnet protocol) is disabled | `lnx4.modprobe.decnet_disabled = true` |
+| `LASA-LNX-MOD-0242` | `low` | `hardened` | Kernel module econet (legacy Econet protocol) is disabled | `lnx4.modprobe.econet_disabled = true` |
+| `LASA-LNX-MOD-0243` | `low` | `hardened` | Kernel module ieee802154 (IEEE 802.15.4 LR-WPAN protocol) is disabled | `lnx4.modprobe.ieee802154_disabled = true` |
+| `LASA-LNX-MOD-0244` | `low` | `hardened` | Kernel module ipx (legacy IPX protocol) is disabled | `lnx4.modprobe.ipx_disabled = true` |
+| `LASA-LNX-MOD-0245` | `low` | `hardened` | Kernel module irda (legacy IrDA infrared protocol) is disabled | `lnx4.modprobe.irda_disabled = true` |
+| `LASA-LNX-MOD-0246` | `low` | `hardened` | Kernel module l2tp_core (L2TP tunneling protocol when unused) is disabled | `lnx4.modprobe.l2tp_core_disabled = true` |
+| `LASA-LNX-MOD-0247` | `low` | `hardened` | Kernel module netrom (amateur radio NET/ROM protocol) is disabled | `lnx4.modprobe.netrom_disabled = true` |
+| `LASA-LNX-MOD-0248` | `low` | `hardened` | Kernel module nfc (NFC subsystem when unused) is disabled | `lnx4.modprobe.nfc_disabled = true` |
+| `LASA-LNX-MOD-0249` | `low` | `hardened` | Kernel module n_hdlc (HDLC line discipline) is disabled | `lnx4.modprobe.n_hdlc_disabled = true` |
+| `LASA-LNX-MOD-0250` | `low` | `hardened` | Kernel module phonet (Nokia Phonet protocol) is disabled | `lnx4.modprobe.phonet_disabled = true` |
+| `LASA-LNX-MOD-0251` | `low` | `hardened` | Kernel module ppp_generic (PPP tunneling when unused) is disabled | `lnx4.modprobe.ppp_generic_disabled = true` |
+| `LASA-LNX-MOD-0252` | `low` | `hardened` | Kernel module pptp (insecure PPTP protocol) is disabled | `lnx4.modprobe.pptp_disabled = true` |
+| `LASA-LNX-MOD-0253` | `low` | `hardened` | Kernel module rose (amateur radio ROSE protocol) is disabled | `lnx4.modprobe.rose_disabled = true` |
+| `LASA-LNX-MOD-0254` | `low` | `hardened` | Kernel module slip (legacy SLIP protocol) is disabled | `lnx4.modprobe.slip_disabled = true` |
+| `LASA-LNX-MOD-0255` | `low` | `hardened` | Kernel module usbnet (USB network gadget/host driver) is disabled | `lnx4.modprobe.usbnet_disabled = true` |
+| `LASA-LNX-MOD-0256` | `low` | `hardened` | Kernel module vxlan (VXLAN overlay driver when unused) is disabled | `lnx4.modprobe.vxlan_disabled = true` |
+| `LASA-LNX-MOD-0257` | `low` | `hardened` | Kernel module wimax (legacy WiMAX protocol) is disabled | `lnx4.modprobe.wimax_disabled = true` |
+| `LASA-LNX-MOD-0258` | `low` | `hardened` | Kernel module x25 (legacy X.25 protocol) is disabled | `lnx4.modprobe.x25_disabled = true` |
+| `LASA-LNX-MOD-0259` | `low` | `hardened` | Kernel module firewire-core (FireWire DMA bus core driver) is disabled | `lnx4.modprobe.firewire_core_disabled = true` |
+| `LASA-LNX-MOD-0260` | `low` | `hardened` | Kernel module firewire-ohci (FireWire OHCI DMA driver) is disabled | `lnx4.modprobe.firewire_ohci_disabled = true` |
+| `LASA-LNX-MOD-0261` | `low` | `hardened` | Kernel module firewire-sbp2 (FireWire storage driver) is disabled | `lnx4.modprobe.firewire_sbp2_disabled = true` |
+| `LASA-LNX-MOD-0262` | `low` | `hardened` | Kernel module thunderbolt (Thunderbolt DMA bus when unused) is disabled | `lnx4.modprobe.thunderbolt_disabled = true` |
+| `LASA-LNX-MOD-0263` | `low` | `hardened` | Kernel module ohci1394 (legacy IEEE 1394 OHCI driver) is disabled | `lnx4.modprobe.ohci1394_disabled = true` |
+| `LASA-LNX-MOD-0264` | `low` | `hardened` | Kernel module sbp2 (legacy IEEE 1394 SBP-2 driver) is disabled | `lnx4.modprobe.sbp2_disabled = true` |
+| `LASA-LNX-MOD-0265` | `low` | `hardened` | Kernel module pcspkr (PC speaker driver) is disabled | `lnx4.modprobe.pcspkr_disabled = true` |
+| `LASA-LNX-MOD-0266` | `low` | `hardened` | Kernel module snd (ALSA sound subsystem on headless servers) is disabled | `lnx4.modprobe.snd_disabled = true` |
+| `LASA-LNX-MOD-0267` | `low` | `hardened` | Kernel module snd_pcm (ALSA PCM audio driver on headless servers) is disabled | `lnx4.modprobe.snd_pcm_disabled = true` |
+| `LASA-LNX-MOD-0268` | `low` | `hardened` | Kernel module uvcvideo (USB webcam driver on servers) is disabled | `lnx4.modprobe.uvcvideo_disabled = true` |
+| `LASA-LNX-MOD-0269` | `low` | `hardened` | Kernel module videodev (Video4Linux subsystem on servers) is disabled | `lnx4.modprobe.videodev_disabled = true` |
+| `LASA-LNX-MOD-0270` | `low` | `hardened` | Kernel module cfg80211 (wireless 802.11 stack on servers) is disabled | `lnx4.modprobe.cfg80211_disabled = true` |
+| `LASA-LNX-MOD-0271` | `low` | `hardened` | Kernel module mac80211 (software MAC 802.11 stack on servers) is disabled | `lnx4.modprobe.mac80211_disabled = true` |
+| `LASA-LNX-MOD-0272` | `low` | `hardened` | Kernel module rfkill (RF kill switch driver on servers) is disabled | `lnx4.modprobe.rfkill_disabled = true` |
+| `LASA-LNX-MOD-0273` | `low` | `hardened` | Kernel module floppy (legacy floppy disk driver) is disabled | `lnx4.modprobe.floppy_disabled = true` |
+| `LASA-LNX-MOD-0274` | `low` | `hardened` | Kernel module parport (legacy parallel port driver) is disabled | `lnx4.modprobe.parport_disabled = true` |
+| `LASA-LNX-MOD-0275` | `low` | `hardened` | Kernel module lp (legacy line printer driver) is disabled | `lnx4.modprobe.lp_disabled = true` |
+| `LASA-LNX-MOD-0276` | `low` | `hardened` | Kernel module joydev (joystick input driver on servers) is disabled | `lnx4.modprobe.joydev_disabled = true` |
+| `LASA-LNX-MOD-0277` | `low` | `hardened` | Kernel module cdc_acm (USB modem driver on servers) is disabled | `lnx4.modprobe.cdc_acm_disabled = true` |
+| `LASA-LNX-MOD-0278` | `low` | `hardened` | Kernel module cp210x (USB serial adapter driver when unused) is disabled | `lnx4.modprobe.cp210x_disabled = true` |
+| `LASA-LNX-MOD-0279` | `low` | `hardened` | Kernel module ftdi_sio (FTDI USB serial driver when unused) is disabled | `lnx4.modprobe.ftdi_sio_disabled = true` |
+| `LASA-LNX-MOD-0280` | `low` | `hardened` | Kernel module msr (x86 MSR character device module) is disabled | `lnx4.modprobe.msr_disabled = true` |
+| `LASA-LNX-MOD-0281` | `low` | `hardened` | Kernel module mei_me (Intel MEI driver when unused) is disabled | `lnx4.modprobe.mei_me_disabled = true` |
+| `LASA-LNX-MOD-0282` | `low` | `hardened` | Kernel module i2c_dev (userspace I2C device driver) is disabled | `lnx4.modprobe.i2c_dev_disabled = true` |
+| `LASA-LNX-MOD-0283` | `low` | `hardened` | Kernel module spidev (userspace SPI device driver) is disabled | `lnx4.modprobe.spidev_disabled = true` |
+| `LASA-LNX-MOD-0284` | `low` | `hardened` | Kernel module vhost_net (vhost-net hypervisor module when unused) is disabled | `lnx4.modprobe.vhost_net_disabled = true` |
+| `LASA-LNX-MOD-0285` | `low` | `hardened` | Kernel module vhost_vsock (vhost-vsock module when unused) is disabled | `lnx4.modprobe.vhost_vsock_disabled = true` |
+| `LASA-LNX-MOD-0286` | `low` | `hardened` | Kernel module vsock (VM socket module when unused) is disabled | `lnx4.modprobe.vsock_disabled = true` |
+| `LASA-LNX-MOD-0287` | `low` | `hardened` | Kernel module binfmt_misc (arbitrary binary format handler) is disabled | `lnx4.modprobe.binfmt_misc_disabled = true` |
+| `LASA-LNX-MOD-0288` | `low` | `hardened` | Kernel module tun (TUN/TAP driver when unused) is disabled | `lnx4.modprobe.tun_disabled = true` |
+| `LASA-LNX-MOD-0289` | `low` | `hardened` | Kernel module bridge (Ethernet bridge driver when unused) is disabled | `lnx4.modprobe.bridge_disabled = true` |
+| `LASA-LNX-MOD-0290` | `low` | `hardened` | Kernel module bonding (link bonding driver when unused) is disabled | `lnx4.modprobe.bonding_disabled = true` |
+| `LASA-LNX-MOD-0291` | `low` | `hardened` | Kernel module dummy (dummy network interface module) is disabled | `lnx4.modprobe.dummy_disabled = true` |
+| `LASA-LNX-MOD-0292` | `low` | `hardened` | Kernel module macvlan (macvlan driver when unused) is disabled | `lnx4.modprobe.macvlan_disabled = true` |
+| `LASA-LNX-MOD-0293` | `low` | `hardened` | Kernel module ipvlan (ipvlan driver when unused) is disabled | `lnx4.modprobe.ipvlan_disabled = true` |
+| `LASA-LNX-MOD-0294` | `low` | `hardened` | Kernel module ip_gre (GRE tunneling module when unused) is disabled | `lnx4.modprobe.ip_gre_disabled = true` |
+| `LASA-LNX-MOD-0295` | `low` | `hardened` | Kernel module ip6_gre (IPv6 GRE tunneling module when unused) is disabled | `lnx4.modprobe.ip6_gre_disabled = true` |
+| `LASA-LNX-MOD-0296` | `low` | `hardened` | Kernel module sit (IPv6-in-IPv4 SIT tunnel module) is disabled | `lnx4.modprobe.sit_disabled = true` |
+| `LASA-LNX-MOD-0297` | `low` | `hardened` | Kernel module ipip (IP-in-IP tunnel module) is disabled | `lnx4.modprobe.ipip_disabled = true` |
+| `LASA-LNX-MOD-0298` | `low` | `hardened` | Kernel module xfrm_user (IPsec XFRM userspace interface when unused) is disabled | `lnx4.modprobe.xfrm_user_disabled = true` |
+| `LASA-LNX-MOD-0299` | `low` | `hardened` | Kernel module kexec_file (kexec file load support) is disabled | `lnx4.modprobe.kexec_file_disabled = true` |
+| `LASA-LNX-MOD-0300` | `low` | `hardened` | Kernel module zfs (out-of-tree ZFS module when unused) is disabled | `lnx4.modprobe.zfs_disabled = true` |
+| `LASA-LNX-MOD-0301` | `low` | `hardened` | Kernel module vboxdrv (VirtualBox host kernel driver) is disabled | `lnx4.modprobe.vboxdrv_disabled = true` |
+| `LASA-LNX-MOD-0302` | `low` | `hardened` | Kernel module vmmon (VMware host kernel module) is disabled | `lnx4.modprobe.vmmon_disabled = true` |
+| `LASA-LNX-MOD-0303` | `low` | `hardened` | Kernel module overlay (OverlayFS kernel module when unused) is disabled | `lnx4.modprobe.overlay_disabled = true` |
+| `LASA-LNX-MOD-0304` | `low` | `hardened` | Kernel module fuse (FUSE userspace filesystem when unused) is disabled | `lnx4.modprobe.fuse_disabled = true` |
+| `LASA-LNX-MOD-0305` | `low` | `hardened` | Kernel module ecryptfs (legacy eCryptfs filesystem) is disabled | `lnx4.modprobe.ecryptfs_disabled = true` |
+| `LASA-LNX-MOD-0306` | `low` | `hardened` | Kernel module autofs4 (automounter kernel module) is disabled | `lnx4.modprobe.autofs4_disabled = true` |
+| `LASA-LNX-MOD-0307` | `low` | `hardened` | Kernel module exofs (legacy OSD filesystem) is disabled | `lnx4.modprobe.exofs_disabled = true` |
+| `LASA-LNX-MOD-0308` | `low` | `hardened` | Kernel module bcache (block cache module when unused) is disabled | `lnx4.modprobe.bcache_disabled = true` |
+| `LASA-LNX-MOD-0309` | `low` | `hardened` | Kernel module ceph (Ceph client filesystem when unused) is disabled | `lnx4.modprobe.ceph_disabled = true` |
+| `LASA-LNX-MOD-0310` | `low` | `hardened` | Kernel module glusterfs (GlusterFS module when unused) is disabled | `lnx4.modprobe.glusterfs_disabled = true` |
+| `LASA-LNX-CFG-0431` | `low` | `hardened` | systemd-coredump sets ExternalSizeMax=0 | `lnx4.cfg.coredump_conf.externalsizemax = 0` |
+| `LASA-LNX-CFG-0432` | `low` | `hardened` | systemd-coredump enables compression if enabled | `lnx4.cfg.coredump_conf.compress = yes` |
+| `LASA-LNX-FS-0573` | `medium` | `server`, `hardened` | /etc/systemd/coredump.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_systemd_coredump_conf = true` |
+| `LASA-LNX-FS-0583` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/default/grub is root-owned with mode <= 0600 | `lnx4.fmode.etc_default_grub = true` |
+| `LASA-LNX-SYS-0614` | `high` | `server`, `hardened` | Spectre v2 mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_spectre_v2 != Vulnerable` |
+| `LASA-LNX-SYS-0615` | `high` | `server`, `hardened` | Meltdown mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_meltdown != Vulnerable` |
+| `LASA-LNX-SYS-0616` | `high` | `server`, `hardened` | MDS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_mds != Vulnerable` |
+| `LASA-LNX-SYS-0617` | `medium` | `hardened` | TAA mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_taa != Vulnerable` |
+| `LASA-LNX-SYS-0618` | `medium` | `hardened` | SRBDS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_srbds != Vulnerable` |
+| `LASA-LNX-SYS-0619` | `high` | `server`, `hardened` | L1TF mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_l1tf != Vulnerable` |
+| `LASA-LNX-SYS-0620` | `medium` | `hardened` | iTLB multihit mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_itlb_multihit != Vulnerable` |
+| `LASA-LNX-SYS-0621` | `medium` | `hardened` | MMIO stale data mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_mmio_stale_data != Vulnerable` |
+| `LASA-LNX-SYS-0622` | `high` | `server`, `hardened` | Retbleed mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_retbleed != Vulnerable` |
+| `LASA-LNX-SYS-0623` | `high` | `server`, `hardened` | SRSO mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_spec_rstack_overflow != Vulnerable` |
+| `LASA-LNX-SYS-0624` | `high` | `server`, `hardened` | GDS (Downfall) mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_gather_data_sampling != Vulnerable` |
+| `LASA-LNX-SYS-0625` | `high` | `server`, `hardened` | RFDS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_reg_file_data_sampling != Vulnerable` |
+| `LASA-LNX-SYS-0626` | `medium` | `hardened` | GhostWrite mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_ghostwrite != Vulnerable` |
+| `LASA-LNX-SYS-0627` | `medium` | `hardened` | TSX async abort mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_tsx_async_abort != Vulnerable` |
+| `LASA-LNX-SYS-0628` | `medium` | `hardened` | ITS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_indirect_target_selection != Vulnerable` |
+| `LASA-LNX-SYS-0633` | `medium` | `hardened` | Kernel init_on_alloc zeroes heap allocations | `lnx4.sys.module_kernel_parameters_init_on_alloc != Vulnerable` |
+| `LASA-LNX-SYS-0634` | `medium` | `hardened` | Kernel init_on_free zeroes freed memory | `lnx4.sys.module_kernel_parameters_init_on_free != Vulnerable` |
+| `LASA-LNX-SYS-0635` | `low` | `hardened` | Kernel page allocator randomization enabled | `lnx4.sys.module_kernel_parameters_page_alloc_shuffle != Vulnerable` |
+| `LASA-LNX-SYS-0636` | `low` | `hardened` | Kernel SLUB allocator debug parameter present | `lnx4.sys.module_slab_parameters_slub_debug != Vulnerable` |
+| `LASA-LNX-SYS-0637` | `low` | `hardened` | Transparent hugepages setting explicitly reviewed | `lnx4.sys.kernel_mm_transparent_hugepage_enabled != Vulnerable` |
+| `LASA-LNX-SYS-0639` | `low` | `hardened` | UEFI runtime efivars interface exposed | `lnx4.sys.firmware_efi_efivars != Vulnerable` |
+| `LASA-LNX-SYS-0640` | `low` | `hardened` | IOMMU isolation groups directory exposed | `lnx4.sys.kernel_iommu_groups != Vulnerable` |
+| `LASA-LNX-SYS-0641` | `medium` | `hardened` | debugfs is not mounted/exposed | `lnx4.sys.kernel_debug != Vulnerable` |
+| `LASA-LNX-SYS-0642` | `low` | `hardened` | tracefs exposure reviewed | `lnx4.sys.kernel_tracing != Vulnerable` |
 
 ## Domain: `logging`
 
@@ -282,6 +592,28 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LOG-020` | `medium` | `hardened` | auditd rules monitor file deletion and rename events | `audit.rule.deletions = 1` |
 | `LASA-LOG-021` | `high` | `server`, `hardened` | auditd rules monitor /etc/sudoers and /etc/sudoers.d changes | `audit.rule.sudoers = 1` |
 | `LASA-LOG-022` | `high` | `server`, `hardened` | auditd rules monitor kernel module loading and unloading | `audit.rule.modules = 1` |
+| `LASA-LNX-CFG-0422` | `low` | `hardened` | journald forwards logs to syslog collector | `lnx4.cfg.journald_conf.forwardtosyslog = yes` |
+| `LASA-LNX-CFG-0423` | `low` | `hardened` | journald suppresses broadcast wall messages | `lnx4.cfg.journald_conf.forwardtowall = no` |
+| `LASA-LNX-CFG-0424` | `low` | `hardened` | journald enforces periodic journal file rotation | `lnx4.cfg.journald_conf.maxfilesec != 0` |
+| `LASA-LNX-CFG-0425` | `low` | `hardened` | journald enables rate-limiting window | `lnx4.cfg.journald_conf.ratelimitintervalsec != 0` |
+| `LASA-LNX-CFG-0426` | `low` | `hardened` | journald rate limit burst preserves security alerts | `lnx4.cfg.journald_conf.ratelimitburst >= 1000` |
+| `LASA-LNX-CFG-0427` | `low` | `hardened` | journald ingests kernel kmsg logs | `lnx4.cfg.journald_conf.readkmsg = yes` |
+| `LASA-LNX-CFG-0428` | `low` | `hardened` | journald integrates kernel audit events | `lnx4.cfg.journald_conf.audit = yes` |
+| `LASA-LNX-CFG-0444` | `medium` | `server`, `hardened` | systemd-timesyncd configures explicit NTP servers | `lnx4.cfg.timesyncd_conf.ntp != ` |
+| `LASA-LNX-CFG-0445` | `low` | `hardened` | systemd-timesyncd configures fallback NTP servers | `lnx4.cfg.timesyncd_conf.fallbackntp != ` |
+| `LASA-LNX-CFG-0446` | `low` | `hardened` | systemd-timesyncd caps maximum NTP root distance <= 5s | `lnx4.cfg.timesyncd_conf.rootdistancemaxsec <= 5` |
+| `LASA-LNX-CFG-0452` | `low` | `hardened` | auditd uses ENRICHED log format for offline analysis | `lnx4.cfg.auditd_conf.log_format = ENRICHED` |
+| `LASA-LNX-CFG-0453` | `low` | `hardened` | auditd records host identifier in audit records | `lnx4.cfg.auditd_conf.name_format != NONE` |
+| `LASA-LNX-CFG-0454` | `low` | `hardened` | auditd flushes audit events continuously to disk | `lnx4.cfg.auditd_conf.flush = INCREMENTAL_ASYNC` |
+| `LASA-LNX-CFG-0455` | `low` | `hardened` | auditd max log file size is >= 8 MiB | `lnx4.cfg.auditd_conf.max_log_file >= 8` |
+| `LASA-LNX-CFG-0456` | `low` | `hardened` | auditd retains >= 5 rotated log files | `lnx4.cfg.auditd_conf.num_logs >= 5` |
+| `LASA-LNX-CFG-0457` | `low` | `hardened` | auditd does not expose an unauthenticated TCP listener | `lnx4.cfg.auditd_conf.tcp_listen_port = 0` |
+| `LASA-LNX-CFG-0458` | `medium` | `server`, `hardened` | auditd records local system events | `lnx4.cfg.auditd_conf.local_events = yes` |
+| `LASA-LNX-CFG-0459` | `medium` | `server`, `hardened` | auditd writes events to persistent log files | `lnx4.cfg.auditd_conf.write_logs = yes` |
+| `LASA-LNX-CFG-0502` | `medium` | `server`, `hardened` | chronyd disables remote UDP command port | `lnx4.cfg.chrony_conf.cmdport = 0` |
+| `LASA-LNX-CFG-0503` | `low` | `hardened` | chronyd disables listening NTP server port on clients | `lnx4.cfg.chrony_conf.port = 0` |
+| `LASA-LNX-FS-0569` | `medium` | `server`, `hardened` | /etc/logrotate.d is root-owned with mode <= 0755 | `lnx4.fmode.etc_logrotate_d = true` |
+| `LASA-LNX-FS-0607` | `high` | `general`, `workstation`, `server`, `hardened` | /var/log/audit is root-owned with mode <= 0750 | `lnx4.fmode.var_log_audit = true` |
 
 ## Domain: `mac`
 
@@ -293,9 +625,13 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MAC-004` | `medium` | `hardened` | Network-listening services are confined by MAC policies | `mac.unconfined_listeners = 0` |
 | `LASA-MAC-005` | `low` | `hardened` | Landlock LSM enabled in running kernel LSM stack | `mac.landlock_enabled = 1` |
 | `LASA-MAC-006` | `medium` | `hardened` | Kernel Lockdown LSM active (integrity or confidentiality mode) | `mac.lockdown_mode = integrity or confidentiality` |
-| `LASA-MAC-007` | `low` | `hardened` | Landlock unprivileged sandboxing LSM is enabled in the kernel | `mac.landlock_enabled = 1` |
 | `LASA-MAC-008` | `medium` | `server`, `hardened` | Yama ptrace-restriction LSM is stacked in the running kernel | `mac.yama_enabled = 1` |
-| `LASA-MAC-009` | `medium` | `hardened` | Kernel Lockdown LSM active in integrity or confidentiality mode | `mac.lockdown_mode in [integrity, confidentiality]` |
+| `LASA-LNX-FS-0604` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/apparmor.d is root-owned with mode <= 0755 | `lnx4.fmode.etc_apparmor_d = true` |
+| `LASA-LNX-SYS-0613` | `high` | `server`, `hardened` | Spectre v1 mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_spectre_v1 != Vulnerable` |
+| `LASA-LNX-SYS-0629` | `medium` | `hardened` | IMA integrity measurement architecture is enabled | `lnx4.sys.kernel_security_ima_enabled != Vulnerable` |
+| `LASA-LNX-SYS-0630` | `medium` | `hardened` | EVM extended verification module is enabled | `lnx4.sys.kernel_security_evm != Vulnerable` |
+| `LASA-LNX-SYS-0631` | `high` | `server`, `hardened` | AppArmor kernel parameter is enabled | `lnx4.sys.module_apparmor_parameters_enabled != Vulnerable` |
+| `LASA-LNX-SYS-0632` | `high` | `server`, `hardened` | SELinux kernel parameter enforcing=1 | `lnx4.sys.module_selinux_parameters_enforcing != Vulnerable` |
 
 ## Domain: `macos-accounts`
 
@@ -333,6 +669,39 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-ACCT-030` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | sudo sanitizes inherited environment variables (Defaults env_reset) | `macos.accounts.sudo_env_reset = true` |
 | `LASA-MACOS-ACCT-031` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/sudoers is owned by root and mode 0440 or stricter | `macos.accounts.sudoers_perm_valid = true` |
 | `LASA-MACOS-ACCT-032` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/sudoers.d is owned by root and mode 0750 or stricter | `macos.accounts.sudoers_d_perm_valid = true` |
+| `LASA-MACOS-V4-ACCT-0086` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window disables Guest account | `mac4.pl.com_apple_loginwindow.guestenabled = false` |
+| `LASA-MACOS-V4-ACCT-0087` | `high` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window disables >console shell access | `mac4.pl.com_apple_loginwindow.disableconsoleaccess = true` |
+| `LASA-MACOS-V4-ACCT-0088` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window prompts for username and password | `mac4.pl.com_apple_loginwindow.showfullname = true` |
+| `LASA-MACOS-V4-ACCT-0089` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window hides password hints | `mac4.pl.com_apple_loginwindow.passwordhints = false` |
+| `LASA-MACOS-V4-ACCT-0090` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window disables password hints after failed logins | `mac4.pl.com_apple_loginwindow.retriesuntilhint = 0` |
+| `LASA-MACOS-V4-ACCT-0091` | `high` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window disables automatic FileVault login | `mac4.pl.com_apple_loginwindow.disablefdeautologin = true` |
+| `LASA-MACOS-V4-ACCT-0092` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window shutdown policy explicitly configured | `mac4.pl.com_apple_loginwindow.shutdowndisabled = false` |
+| `LASA-MACOS-V4-ACCT-0093` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window restart policy explicitly configured | `mac4.pl.com_apple_loginwindow.restartdisabled = false` |
+| `LASA-MACOS-V4-ACCT-0094` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Login window sleep policy explicitly configured | `mac4.pl.com_apple_loginwindow.sleepdisabled = false` |
+| `LASA-MACOS-V4-ACCT-0095` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window host info setting reviewed | `mac4.pl.com_apple_loginwindow.adminhostinfo = HostName` |
+| `LASA-MACOS-V4-ACCT-0096` | `medium` | `macos-high-security` | Login window hides local user accounts list | `mac4.pl.com_apple_loginwindow.hidelocalusers = true` |
+| `LASA-MACOS-V4-ACCT-0097` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window hides administrator user accounts | `mac4.pl.com_apple_loginwindow.hideadminusers = true` |
+| `LASA-MACOS-V4-ACCT-0098` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Login window restricts fast user switching | `mac4.pl.com_apple_loginwindow.multiplesessionenabled = false` |
+| `LASA-MACOS-V4-FS-0262` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d directory is root-owned without group/world write | `mac4.fmode.etc_pam_d = true` |
+| `LASA-MACOS-V4-FS-0263` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d/sudo is root-owned without group/world write | `mac4.fmode.etc_pam_d_sudo = true` |
+| `LASA-MACOS-V4-FS-0264` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d/sudo_local is root-owned without group/world write | `mac4.fmode.etc_pam_d_sudo_local = true` |
+| `LASA-MACOS-V4-FS-0266` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d/login is root-owned without group/world write | `mac4.fmode.etc_pam_d_login = true` |
+| `LASA-MACOS-V4-FS-0267` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d/su is root-owned without group/world write | `mac4.fmode.etc_pam_d_su = true` |
+| `LASA-MACOS-V4-FS-0268` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/pam.d/screensaver is root-owned without group/world write | `mac4.fmode.etc_pam_d_screensaver = true` |
+| `LASA-MACOS-V4-FS-0288` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/shells is root-owned without group/world write | `mac4.fmode.etc_shells = true` |
+| `LASA-MACOS-V4-FS-0292` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/krb5.conf is root-owned without group/world write | `mac4.fmode.etc_krb5_conf = true` |
+| `LASA-MACOS-V4-FS-0293` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/openldap/ldap.conf is root-owned without group/world write | `mac4.fmode.etc_openldap_ldap_conf = true` |
+| `LASA-MACOS-V4-FS-0302` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/sudoers is root-owned with mode <= 0440 | `mac4.fmode.etc_sudoers = true` |
+| `LASA-MACOS-V4-FS-0303` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/sudoers.d is root-owned without group/world write | `mac4.fmode.etc_sudoers_d = true` |
+| `LASA-MACOS-V4-FS-0304` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/passwd is root-owned without group/world write | `mac4.fmode.etc_passwd = true` |
+| `LASA-MACOS-V4-FS-0305` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/group is root-owned without group/world write | `mac4.fmode.etc_group = true` |
+| `LASA-MACOS-V4-FS-0306` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/master.passwd is root-owned and restricted | `mac4.fmode.etc_master_passwd = true` |
+| `LASA-MACOS-V4-FS-0337` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/DirectoryServices/PlugIns is root-owned without group/world write | `mac4.fmode.library_directoryservices_plugins = true` |
+| `LASA-MACOS-V4-FS-0338` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/OpenDirectory/Configurations is root-owned without group/world write | `mac4.fmode.library_opendirectory_configurations = true` |
+| `LASA-MACOS-V4-FS-0339` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/OpenDirectory/Modules is root-owned without group/world write | `mac4.fmode.library_opendirectory_modules = true` |
+| `LASA-MACOS-V4-FS-0362` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/db/auth.db is root-owned without group/world write | `mac4.fmode.var_db_auth_db = true` |
+| `LASA-MACOS-V4-FS-0363` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/db/dslocal is root-owned without group/world write | `mac4.fmode.var_db_dslocal = true` |
+| `LASA-MACOS-V4-FS-0371` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/root home directory restricts unprivileged access | `mac4.fmode.var_root = true` |
 
 ## Domain: `macos-apps`
 
@@ -377,6 +746,70 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-BRW-008` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Browsers preserve macOS download quarantine extended attributes | `macos.browser.quarantine_preserved = true` |
 | `LASA-MACOS-BRW-009` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Apple Mail blocks automatic loading of remote tracking content | `macos.browser.mail.remote_content_blocked = true` |
 | `LASA-MACOS-BRW-010` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Safari displays full website addresses in the Smart Search Field | `macos.browser.safari.show_full_url = true` |
+| `LASA-MACOS-V4-BRW-0191` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome Safe Browsing enabled via macOS MDM | `mac4.pl.com_google_chrome.safebrowsingprotectionlevel >= 1` |
+| `LASA-MACOS-V4-BRW-0192` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome password manager disabled | `mac4.pl.com_google_chrome.passwordmanagerenabled = false` |
+| `LASA-MACOS-V4-BRW-0193` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome address autofill disabled | `mac4.pl.com_google_chrome.autofilladdressenabled = false` |
+| `LASA-MACOS-V4-BRW-0194` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome credit card autofill disabled | `mac4.pl.com_google_chrome.autofillcreditcardenabled = false` |
+| `LASA-MACOS-V4-BRW-0195` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Chrome blocks HTTP Basic Auth over plaintext | `mac4.pl.com_google_chrome.basicauthoverhttpenabled = false` |
+| `LASA-MACOS-V4-BRW-0196` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome restricts dangerous downloads | `mac4.pl.com_google_chrome.downloadrestrictions >= 1` |
+| `LASA-MACOS-V4-BRW-0197` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Chrome enforces Site Isolation | `mac4.pl.com_google_chrome.siteperprocess = true` |
+| `LASA-MACOS-V4-BRW-0198` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome disables remote DevTools debugging | `mac4.pl.com_google_chrome.remotedebuggingallowed = false` |
+| `LASA-MACOS-V4-BRW-0199` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks third-party cookies | `mac4.pl.com_google_chrome.blockthirdpartycookies = true` |
+| `LASA-MACOS-V4-BRW-0200` | `medium` | `macos-high-security` | Chrome disables profile sync | `mac4.pl.com_google_chrome.syncdisabled = true` |
+| `LASA-MACOS-V4-BRW-0201` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome disables usage metrics telemetry | `mac4.pl.com_google_chrome.metricsreportingenabled = false` |
+| `LASA-MACOS-V4-BRW-0202` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome disables URL-keyed anonymized telemetry | `mac4.pl.com_google_chrome.urlkeyedanonymizeddatacollectionenabled = false` |
+| `LASA-MACOS-V4-BRW-0203` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks default geolocation tracking | `mac4.pl.com_google_chrome.defaultgeolocationsetting = 2` |
+| `LASA-MACOS-V4-BRW-0204` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks unsolicited notifications | `mac4.pl.com_google_chrome.defaultnotificationssetting = 2` |
+| `LASA-MACOS-V4-BRW-0205` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks pop-ups by default | `mac4.pl.com_google_chrome.defaultpopupssetting = 2` |
+| `LASA-MACOS-V4-BRW-0206` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks Web Bluetooth access | `mac4.pl.com_google_chrome.defaultwebbluetoothguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0207` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks WebUSB access | `mac4.pl.com_google_chrome.defaultwebusbguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0208` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks Web Serial access | `mac4.pl.com_google_chrome.defaultserialguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0209` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks direct File System write API | `mac4.pl.com_google_chrome.defaultfilesystemwriteguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0210` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome hides always-open external protocol checkbox | `mac4.pl.com_google_chrome.externalprotocoldialogshowalwaysopencheckbox = false` |
+| `LASA-MACOS-V4-BRW-0211` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome blocks cross-origin auth prompts | `mac4.pl.com_google_chrome.allowcrossoriginauthprompt = false` |
+| `LASA-MACOS-V4-BRW-0212` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Chrome warns on insecure launch flags | `mac4.pl.com_google_chrome.commandlineflagsecuritywarningsenabled = true` |
+| `LASA-MACOS-V4-BRW-0213` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge SmartScreen enabled via macOS MDM | `mac4.pl.com_microsoft_edge.smartscreenenabled = true` |
+| `LASA-MACOS-V4-BRW-0214` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge SmartScreen blocks PUAs | `mac4.pl.com_microsoft_edge.smartscreenpuaenabled = true` |
+| `LASA-MACOS-V4-BRW-0215` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge prevents overriding SmartScreen warnings | `mac4.pl.com_microsoft_edge.preventsmartscreenpromptoverride = true` |
+| `LASA-MACOS-V4-BRW-0216` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge password manager disabled | `mac4.pl.com_microsoft_edge.passwordmanagerenabled = false` |
+| `LASA-MACOS-V4-BRW-0217` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge address autofill disabled | `mac4.pl.com_microsoft_edge.autofilladdressenabled = false` |
+| `LASA-MACOS-V4-BRW-0218` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge credit card autofill disabled | `mac4.pl.com_microsoft_edge.autofillcreditcardenabled = false` |
+| `LASA-MACOS-V4-BRW-0219` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Edge blocks HTTP Basic Auth over plaintext | `mac4.pl.com_microsoft_edge.basicauthoverhttpenabled = false` |
+| `LASA-MACOS-V4-BRW-0220` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge restricts dangerous downloads | `mac4.pl.com_microsoft_edge.downloadrestrictions >= 1` |
+| `LASA-MACOS-V4-BRW-0221` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Edge enforces Site Isolation | `mac4.pl.com_microsoft_edge.siteperprocess = true` |
+| `LASA-MACOS-V4-BRW-0222` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge disables remote debugging | `mac4.pl.com_microsoft_edge.remotedebuggingallowed = false` |
+| `LASA-MACOS-V4-BRW-0223` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks third-party cookies | `mac4.pl.com_microsoft_edge.blockthirdpartycookies = true` |
+| `LASA-MACOS-V4-BRW-0224` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge tracking prevention Balanced or Strict | `mac4.pl.com_microsoft_edge.trackingprevention >= 2` |
+| `LASA-MACOS-V4-BRW-0225` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge Enhanced Security Mode enabled | `mac4.pl.com_microsoft_edge.enhancesecuritymode >= 1` |
+| `LASA-MACOS-V4-BRW-0226` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge typosquatting protection enabled | `mac4.pl.com_microsoft_edge.typosquattingcheckerenabled = true` |
+| `LASA-MACOS-V4-BRW-0227` | `medium` | `macos-high-security` | Edge disables profile sync | `mac4.pl.com_microsoft_edge.syncdisabled = true` |
+| `LASA-MACOS-V4-BRW-0228` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge optional diagnostic data disabled | `mac4.pl.com_microsoft_edge.diagnosticdata = 0` |
+| `LASA-MACOS-V4-BRW-0229` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks default geolocation | `mac4.pl.com_microsoft_edge.defaultgeolocationsetting = 2` |
+| `LASA-MACOS-V4-BRW-0230` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks unsolicited notifications | `mac4.pl.com_microsoft_edge.defaultnotificationssetting = 2` |
+| `LASA-MACOS-V4-BRW-0231` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks pop-ups by default | `mac4.pl.com_microsoft_edge.defaultpopupssetting = 2` |
+| `LASA-MACOS-V4-BRW-0232` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks Web Bluetooth | `mac4.pl.com_microsoft_edge.defaultwebbluetoothguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0233` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks WebUSB | `mac4.pl.com_microsoft_edge.defaultwebusbguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0234` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Edge blocks Web Serial | `mac4.pl.com_microsoft_edge.defaultserialguardsetting = 2` |
+| `LASA-MACOS-V4-BRW-0235` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Safari disables auto-opening safe downloads | `mac4.pl.com_apple_safari.autoopensafedownloads = false` |
+| `LASA-MACOS-V4-BRW-0236` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Safari warns about fraudulent websites | `mac4.pl.com_apple_safari.warnaboutfraudulentwebsites = true` |
+| `LASA-MACOS-V4-BRW-0237` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Safari disables legacy Java plugin | `mac4.pl.com_apple_safari.webkitjavaenabled = false` |
+| `LASA-MACOS-V4-BRW-0238` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari disables legacy browser plugins | `mac4.pl.com_apple_safari.webkitpluginsenabled = false` |
+| `LASA-MACOS-V4-BRW-0239` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari blocks automatic pop-up windows | `mac4.pl.com_apple_safari.webkitjavascriptcanopenwindowsautomatically = false` |
+| `LASA-MACOS-V4-BRW-0240` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari displays full URL in address bar | `mac4.pl.com_apple_safari.showfullurlinsmartsearchfield = true` |
+| `LASA-MACOS-V4-BRW-0241` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari disables Develop menu on managed hosts | `mac4.pl.com_apple_safari.includedevelopmenu = false` |
+| `LASA-MACOS-V4-BRW-0242` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari disables automatic password autofill | `mac4.pl.com_apple_safari.autofillpasswords = false` |
+| `LASA-MACOS-V4-BRW-0243` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari disables credit card autofill | `mac4.pl.com_apple_safari.autofillcreditcarddata = false` |
+| `LASA-MACOS-V4-BRW-0244` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari disables contact card autofill | `mac4.pl.com_apple_safari.autofillfromaddressbook = false` |
+| `LASA-MACOS-V4-BRW-0245` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari sends Do Not Track header | `mac4.pl.com_apple_safari.senddonottrackhttpheader = true` |
+| `LASA-MACOS-V4-BRW-0246` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Safari restricts third-party cookie storage | `mac4.pl.com_apple_safari.blockstoragepolicy >= 2` |
+| `LASA-MACOS-V4-BRW-0247` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox telemetry disabled via macOS MDM | `mac4.pl.org_mozilla_firefox.disabletelemetry = true` |
+| `LASA-MACOS-V4-BRW-0248` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox Shield studies disabled | `mac4.pl.org_mozilla_firefox.disablefirefoxstudies = true` |
+| `LASA-MACOS-V4-BRW-0249` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox Pocket disabled | `mac4.pl.org_mozilla_firefox.disablepocket = true` |
+| `LASA-MACOS-V4-BRW-0250` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox disables login saving prompts | `mac4.pl.org_mozilla_firefox.offertosavelogins = false` |
+| `LASA-MACOS-V4-BRW-0251` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox built-in password manager disabled | `mac4.pl.org_mozilla_firefox.passwordmanagerenabled = false` |
+| `LASA-MACOS-V4-BRW-0252` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox enforces HTTPS-Only Mode | `mac4.pl.org_mozilla_firefox.httpsonlymode = force_enabled` |
+| `LASA-MACOS-V4-BRW-0253` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Firefox keeps automatic updates enabled | `mac4.pl.org_mozilla_firefox.disableappupdate = false` |
+| `LASA-MACOS-V4-FS-0326` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/Internet Plug-Ins is root-owned without group/world write | `mac4.fmode.library_internet_plug_ins = true` |
 
 ## Domain: `macos-certs`
 
@@ -392,6 +825,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-CERT-008` | `medium` | `macos-high-security`, `hardened` | Installed applications avoid global App Transport Security (ATS) plaintext bypasses | `macos.certs.ats_global_bypass_count = 0` |
 | `LASA-MACOS-CERT-009` | `high` | `macos-personal`, `macos-enterprise`, `macos-high-security`, `workstation`, `hardened` | Code-signing trust policy settings contain no unauthorized user-level trust overrides | `macos.certs.codesign_trust_override_count = 0` |
 | `LASA-MACOS-CERT-010` | `medium` | `macos-high-security`, `hardened` | SmartCard / PIV hardware token authentication is enforced | `macos.certs.smartcard.enforced = true` |
+| `LASA-MACOS-V4-FS-0320` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Security/Trust Settings is root-owned without group/world write | `mac4.fmode.library_security_trust_settings = true` |
+| `LASA-MACOS-V4-FS-0364` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/db/crls is root-owned without group/world write | `mac4.fmode.var_db_crls = true` |
 
 ## Domain: `macos-filesystem`
 
@@ -425,6 +860,40 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-FS-026` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /Library/Security is owned by root and non-world-writable | `macos.fs.lib_security_perm_valid = true` |
 | `LASA-MACOS-FS-027` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /Applications directory is owned by root and non-world-writable | `macos.fs.applications_dir_perm_valid = true` |
 | `LASA-MACOS-FS-028` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | /usr/local/bin is owned by root and non-world-writable | `macos.fs.usr_local_bin_perm_valid = true` |
+| `LASA-MACOS-V4-FS-0282` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/paths is root-owned without group/world write | `mac4.fmode.etc_paths = true` |
+| `LASA-MACOS-V4-FS-0283` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/paths.d is root-owned without group/world write | `mac4.fmode.etc_paths_d = true` |
+| `LASA-MACOS-V4-FS-0284` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/profile is root-owned without group/world write | `mac4.fmode.etc_profile = true` |
+| `LASA-MACOS-V4-FS-0285` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/zprofile is root-owned without group/world write | `mac4.fmode.etc_zprofile = true` |
+| `LASA-MACOS-V4-FS-0286` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/zshrc is root-owned without group/world write | `mac4.fmode.etc_zshrc = true` |
+| `LASA-MACOS-V4-FS-0287` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/bashrc is root-owned without group/world write | `mac4.fmode.etc_bashrc = true` |
+| `LASA-MACOS-V4-FS-0309` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/synthetic.conf is root-owned without group/world write | `mac4.fmode.etc_synthetic_conf = true` |
+| `LASA-MACOS-V4-FS-0321` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Preferences is root-owned without group/world write | `mac4.fmode.library_preferences = true` |
+| `LASA-MACOS-V4-FS-0322` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Preferences/SystemConfiguration is root-owned without group/world write | `mac4.fmode.library_preferences_systemconfiguration = true` |
+| `LASA-MACOS-V4-FS-0324` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Application Support/Apple is root-owned without group/world write | `mac4.fmode.library_application_support_apple = true` |
+| `LASA-MACOS-V4-FS-0327` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/PreferencePanes is root-owned without group/world write | `mac4.fmode.library_preferencepanes = true` |
+| `LASA-MACOS-V4-FS-0328` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/QuickLook is root-owned without group/world write | `mac4.fmode.library_quicklook = true` |
+| `LASA-MACOS-V4-FS-0329` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/Spotlight is root-owned without group/world write | `mac4.fmode.library_spotlight = true` |
+| `LASA-MACOS-V4-FS-0331` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/Audio/Plug-Ins is root-owned without group/world write | `mac4.fmode.library_audio_plug_ins = true` |
+| `LASA-MACOS-V4-FS-0332` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/GPUBundles is root-owned without group/world write | `mac4.fmode.library_gpubundles = true` |
+| `LASA-MACOS-V4-FS-0341` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/Caches permissions valid | `mac4.fmode.library_caches = true` |
+| `LASA-MACOS-V4-FS-0348` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/bin is root-owned without group/world write | `mac4.fmode.usr_bin = true` |
+| `LASA-MACOS-V4-FS-0349` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/sbin is root-owned without group/world write | `mac4.fmode.usr_sbin = true` |
+| `LASA-MACOS-V4-FS-0350` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /bin is root-owned without group/world write | `mac4.fmode.bin = true` |
+| `LASA-MACOS-V4-FS-0351` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /sbin is root-owned without group/world write | `mac4.fmode.sbin = true` |
+| `LASA-MACOS-V4-FS-0352` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/libexec is root-owned without group/world write | `mac4.fmode.usr_libexec = true` |
+| `LASA-MACOS-V4-FS-0353` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/lib is root-owned without group/world write | `mac4.fmode.usr_lib = true` |
+| `LASA-MACOS-V4-FS-0354` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /usr/share is root-owned without group/world write | `mac4.fmode.usr_share = true` |
+| `LASA-MACOS-V4-FS-0355` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/local is not world-writable | `mac4.fmode.usr_local = true` |
+| `LASA-MACOS-V4-FS-0356` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/local/bin is not world-writable | `mac4.fmode.usr_local_bin = true` |
+| `LASA-MACOS-V4-FS-0357` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/local/sbin is not world-writable | `mac4.fmode.usr_local_sbin = true` |
+| `LASA-MACOS-V4-FS-0358` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /usr/local/lib is not world-writable | `mac4.fmode.usr_local_lib = true` |
+| `LASA-MACOS-V4-FS-0359` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Applications is not world-writable | `mac4.fmode.applications = true` |
+| `LASA-MACOS-V4-FS-0370` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /var/run is root-owned without group/world write | `mac4.fmode.var_run = true` |
+| `LASA-MACOS-V4-FS-0372` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /private/etc is root-owned without group/world write | `mac4.fmode.private_etc = true` |
+| `LASA-MACOS-V4-FS-0375` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /private/var/tmp has sticky bit set | `mac4.fmode.private_var_tmp = true` |
+| `LASA-MACOS-V4-FS-0376` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /private/tmp has sticky bit set | `mac4.fmode.private_tmp = true` |
+| `LASA-MACOS-V4-FS-0377` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Users is root-owned without group/world write | `mac4.fmode.users = true` |
+| `LASA-MACOS-V4-FS-0379` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /opt is root-owned without group/world write | `mac4.fmode.opt = true` |
 
 ## Domain: `macos-firewall`
 
@@ -460,6 +929,59 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-FW-028` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/pf.conf is owned by root and non-group/world-writable | `macos.firewall.pf.conf_perm_valid = true` |
 | `LASA-MACOS-FW-029` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Zero legacy cleartext services (FTP/Telnet/rsh) are listening externally | `macos.firewall.sockets.telnet_ftp_rsh_count = 0` |
 | `LASA-MACOS-FW-030` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Zero remote desktop services (VNC 5900 / RDP 3389) are exposed externally | `macos.firewall.sockets.vnc_rdp_exposed_count = 0` |
+| `LASA-MACOS-V4-SYS-0006` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU socket listen backlog cap >= 128 | `mac4.sysctl.kern.ipc.somaxconn >= 128` |
+| `LASA-MACOS-V4-SYS-0007` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU maximum socket buffer size is bounded | `mac4.sysctl.kern.ipc.maxsockbuf <= 16777216` |
+| `LASA-MACOS-V4-SYS-0013` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv4 default TTL is <= 64 | `mac4.sysctl.net.inet.ip.ttl <= 64` |
+| `LASA-MACOS-V4-SYS-0014` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv4 verifies destination matches receiving interface | `mac4.sysctl.net.inet.ip.check_interface = 1` |
+| `LASA-MACOS-V4-SYS-0015` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU drops IPv4 packets containing IP options | `mac4.sysctl.net.inet.ip.process_options = 0` |
+| `LASA-MACOS-V4-SYS-0016` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU bounds queued IPv4 fragment packets | `mac4.sysctl.net.inet.ip.maxfragpackets <= 4096` |
+| `LASA-MACOS-V4-SYS-0017` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv4 fragment TTL is <= 60s | `mac4.sysctl.net.inet.ip.fragttl <= 60` |
+| `LASA-MACOS-V4-SYS-0018` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU disables ICMP broadcast/multicast echo replies (Smurf defense) | `mac4.sysctl.net.inet.icmp.bmcastecho = 0` |
+| `LASA-MACOS-V4-SYS-0019` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU ICMP error rate limit <= 250 pps | `mac4.sysctl.net.inet.icmp.icmplim <= 250` |
+| `LASA-MACOS-V4-SYS-0020` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU disables ICMP address mask replies | `mac4.sysctl.net.inet.icmp.maskrepl = 0` |
+| `LASA-MACOS-V4-SYS-0021` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU disables ICMP timestamp replies | `mac4.sysctl.net.inet.icmp.timestamp = 0` |
+| `LASA-MACOS-V4-SYS-0022` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU does not force keepalive on all TCP sockets | `mac4.sysctl.net.inet.tcp.always_keepalive = 0` |
+| `LASA-MACOS-V4-SYS-0023` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP delayed ACK setting is bounded | `mac4.sysctl.net.inet.tcp.delayed_ack <= 3` |
+| `LASA-MACOS-V4-SYS-0024` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU drops malformed TCP SYN+FIN packets | `mac4.sysctl.net.inet.tcp.drop_synfin = 1` |
+| `LASA-MACOS-V4-SYS-0025` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU ignores ICMP errors attempting to reset TCP sessions | `mac4.sysctl.net.inet.tcp.icmp_may_rst = 0` |
+| `LASA-MACOS-V4-SYS-0027` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP Maximum Segment Lifetime <= 15s | `mac4.sysctl.net.inet.tcp.msl <= 15000` |
+| `LASA-MACOS-V4-SYS-0028` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU TCP Path MTU discovery is active | `mac4.sysctl.net.inet.tcp.path_mtu_discovery = 1` |
+| `LASA-MACOS-V4-SYS-0029` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP default receive space is bounded | `mac4.sysctl.net.inet.tcp.recvspace <= 4194304` |
+| `LASA-MACOS-V4-SYS-0030` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP default send space is bounded | `mac4.sysctl.net.inet.tcp.sendspace <= 4194304` |
+| `LASA-MACOS-V4-SYS-0031` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU enforces strict RFC 1948 TCP ISN randomization | `mac4.sysctl.net.inet.tcp.strict_rfc1948 = 1` |
+| `LASA-MACOS-V4-SYS-0032` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP SYN cache resists SYN floods | `mac4.sysctl.net.inet.tcp.syn_cache_size >= 1024` |
+| `LASA-MACOS-V4-SYS-0033` | `low` | `macos-high-security` | XNU TCP Fast Open disabled on high-security hosts | `mac4.sysctl.net.inet.tcp.fastopen = 0` |
+| `LASA-MACOS-V4-SYS-0034` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP segmentation offload state is valid | `mac4.sysctl.net.inet.tcp.tso <= 1` |
+| `LASA-MACOS-V4-SYS-0035` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces UDP checksum validation | `mac4.sysctl.net.inet.udp.checksum = 1` |
+| `LASA-MACOS-V4-SYS-0037` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU UDP max datagram size is bounded | `mac4.sysctl.net.inet.udp.maxdgram <= 65535` |
+| `LASA-MACOS-V4-SYS-0038` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv4 ephemeral port range starts >= 49152 | `mac4.sysctl.net.inet.ip.portrange.first >= 49152` |
+| `LASA-MACOS-V4-SYS-0039` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv4 ephemeral port range ends <= 65535 | `mac4.sysctl.net.inet.ip.portrange.last <= 65535` |
+| `LASA-MACOS-V4-SYS-0040` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv6 disables accepting router advertisements on servers | `mac4.sysctl.net.inet6.ip6.accept_rtadv = 0` |
+| `LASA-MACOS-V4-SYS-0041` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv6 enables automatic flow labels | `mac4.sysctl.net.inet6.ip6.auto_flowlabel = 1` |
+| `LASA-MACOS-V4-SYS-0042` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv6 default hop limit <= 64 | `mac4.sysctl.net.inet6.ip6.hlim <= 64` |
+| `LASA-MACOS-V4-SYS-0044` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU bounds queued IPv6 fragment packets | `mac4.sysctl.net.inet6.ip6.maxfragpackets <= 4096` |
+| `LASA-MACOS-V4-SYS-0045` | `low` | `macos-high-security` | XNU restricts IPv6 ULA prefixes to RFC 4193 | `mac4.sysctl.net.inet6.ip6.only_allow_rfc4193_prefixes = 1` |
+| `LASA-MACOS-V4-SYS-0046` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU prefers IPv6 privacy temporary addresses | `mac4.sysctl.net.inet6.ip6.prefer_tempaddr = 1` |
+| `LASA-MACOS-V4-SYS-0047` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU generates IPv6 privacy temporary addresses | `mac4.sysctl.net.inet6.ip6.use_tempaddr = 1` |
+| `LASA-MACOS-V4-SYS-0048` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU keeps IPv6 sockets strictly v6-only by default | `mac4.sysctl.net.inet6.ip6.v6only = 1` |
+| `LASA-MACOS-V4-SYS-0049` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU bounds IPv6 NDP unreachability hints | `mac4.sysctl.net.inet6.icmp6.nd6_maxnudhint <= 10` |
+| `LASA-MACOS-V4-SYS-0050` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU prunes stale IPv6 neighbor discovery entries | `mac4.sysctl.net.inet6.icmp6.nd6_prune >= 1` |
+| `LASA-MACOS-V4-SYS-0051` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU ignores IPv6 ICMP redirects | `mac4.sysctl.net.inet6.icmp6.rediraccept = 0` |
+| `LASA-MACOS-V4-SYS-0052` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU logs ARP spoofing across interfaces | `mac4.sysctl.net.link.ether.inet.log_arp_wrong_iface = 1` |
+| `LASA-MACOS-V4-SYS-0053` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU logs unexpected ARP MAC address movements | `mac4.sysctl.net.link.ether.inet.log_arp_movements = 1` |
+| `LASA-MACOS-V4-SYS-0054` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU disables proxy ARP on all Ethernet interfaces | `mac4.sysctl.net.link.ether.inet.proxyall = 0` |
+| `LASA-MACOS-V4-SYS-0055` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU ARP probe policy explicitly observed | `mac4.sysctl.net.link.ether.inet.send_arp = 1` |
+| `LASA-MACOS-V4-SYS-0056` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU uses loopback for local Ethernet addresses | `mac4.sysctl.net.link.ether.inet.useloopback = 1` |
+| `LASA-MACOS-V4-SYS-0057` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU reports active network interface count | `mac4.sysctl.net.link.generic.system.ifcount >= 1` |
+| `LASA-MACOS-V4-FW-0081` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Application Firewall (ALF) globalstate enabled | `mac4.pl.com_apple_alf.globalstate >= 1` |
+| `LASA-MACOS-V4-FW-0082` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Application Firewall stealth mode enabled | `mac4.pl.com_apple_alf.stealthenabled = 1` |
+| `LASA-MACOS-V4-FW-0083` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Application Firewall logging enabled | `mac4.pl.com_apple_alf.loggingenabled = 1` |
+| `LASA-MACOS-V4-FW-0084` | `low` | `macos-high-security` | ALF restricts auto-allow for third-party signed apps | `mac4.pl.com_apple_alf.allowsignedenabled = 0` |
+| `LASA-MACOS-V4-FW-0085` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | ALF restricts auto-allow for downloaded signed apps | `mac4.pl.com_apple_alf.allowdownloadsignedenabled = 0` |
+| `LASA-MACOS-V4-FS-0260` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pf.conf is root-owned without group/world write | `mac4.fmode.etc_pf_conf = true` |
+| `LASA-MACOS-V4-FS-0261` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pf.anchors is root-owned without group/world write | `mac4.fmode.etc_pf_anchors = true` |
+| `LASA-MACOS-V4-FS-0269` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/hosts is root-owned without group/world write | `mac4.fmode.etc_hosts = true` |
+| `LASA-MACOS-V4-FS-0270` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/resolv.conf is root-owned without group/world write | `mac4.fmode.etc_resolv_conf = true` |
 
 ## Domain: `macos-gatekeeper`
 
@@ -477,6 +999,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-GK-010` | `high` | `macos-personal`, `macos-enterprise`, `macos-high-security`, `workstation`, `hardened` | No ad-hoc signed third-party applications are installed in /Applications | `macos.gatekeeper.apps.adhoc_signed_count = 0` |
 | `LASA-MACOS-GK-011` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Third-party applications in /Applications are Apple notarized | `macos.gatekeeper.apps.unnotarized_count = 0` |
 | `LASA-MACOS-GK-012` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Gatekeeper policy database contains no overly broad path or label bypasses | `macos.gatekeeper.override_bypass_count = 0` |
+| `LASA-MACOS-V4-APP-0079` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | App Store automatic app updates are enabled | `mac4.pl.com_apple_commerce.autoupdate = true` |
+| `LASA-MACOS-V4-APP-0080` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | App Store installs macOS updates requiring restart | `mac4.pl.com_apple_commerce.autoupdaterestartrequired = true` |
+| `LASA-MACOS-V4-FS-0333` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XProtect.bundle is root-owned without group/world write | `mac4.fmode.library_apple_system_library_coreservices_xprotect_bundle = true` |
+| `LASA-MACOS-V4-FS-0334` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XProtect.app is root-owned without group/world write | `mac4.fmode.library_apple_system_library_coreservices_xprotect_app = true` |
+| `LASA-MACOS-V4-FS-0335` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MRT.app is root-owned without group/world write | `mac4.fmode.library_apple_system_library_coreservices_mrt_app = true` |
 
 ## Domain: `macos-integrity`
 
@@ -494,6 +1021,23 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-INT-010` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Privileged helper binaries show zero signature or hash tamper indicators | `macos.integrity.privileged_helper_tamper_count = 0` |
 | `LASA-MACOS-INT-011` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Kernel extension cache (Auxiliary Kernel Collection) integrity is verified | `macos.integrity.kext_cache_tamper_count = 0` |
 | `LASA-MACOS-INT-012` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | System Trust Settings show zero unverified or rogue Root CA injections | `macos.integrity.unverified_root_ca_injection_count = 0` |
+| `LASA-MACOS-V4-SYS-0058` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Apple System Policy execution hook sleep time bounded | `mac4.sysctl.security.mac.asp.exec_hook_sleep_time <= 100` |
+| `LASA-MACOS-V4-SYS-0061` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces quarantine sandbox policy | `mac4.sysctl.security.mac.qtn.sandbox_enforce = 1` |
+| `LASA-MACOS-V4-SYS-0062` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU requires user approval for quarantined execution | `mac4.sysctl.security.mac.qtn.user_approved_exec = 1` |
+| `LASA-MACOS-V4-SYS-0063` | `low` | `macos-high-security` | AMFI trustcache execution policy explicitly observed | `mac4.sysctl.security.mac.amfi.exec_requires_trustcache = 0` |
+| `LASA-MACOS-V4-SYS-0065` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU terminates processes failing code signature checks | `mac4.sysctl.vm.cs_force_kill = 1` |
+| `LASA-MACOS-V4-SYS-0066` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces CS_HARD flag on signed processes | `mac4.sysctl.vm.cs_force_hard = 1` |
+| `LASA-MACOS-V4-SYS-0067` | `low` | `macos-high-security` | XNU code-signing vnode policy explicitly observed | `mac4.sysctl.vm.cs_all_vnodes = 0` |
+| `LASA-MACOS-V4-SYS-0068` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces code-signing library validation globally | `mac4.sysctl.vm.cs_library_validation = 1` |
+| `LASA-MACOS-V4-SYS-0069` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces system code-signing policy | `mac4.sysctl.vm.cs_system_enforcement = 1` |
+| `LASA-MACOS-V4-SYS-0070` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU enforces process code-signing policy | `mac4.sysctl.vm.cs_process_enforcement = 1` |
+| `LASA-MACOS-V4-FS-0317` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Extensions is root-owned without group/world write | `mac4.fmode.library_extensions = true` |
+| `LASA-MACOS-V4-FS-0318` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/SystemExtensions is root-owned without group/world write | `mac4.fmode.library_systemextensions = true` |
+| `LASA-MACOS-V4-FS-0319` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Security/SecurityAgentPlugins is root-owned without group/world write | `mac4.fmode.library_security_securityagentplugins = true` |
+| `LASA-MACOS-V4-FS-0325` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Frameworks is root-owned without group/world write | `mac4.fmode.library_frameworks = true` |
+| `LASA-MACOS-V4-FS-0336` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Apple/usr/libexec is root-owned without group/world write | `mac4.fmode.library_apple_usr_libexec = true` |
+| `LASA-MACOS-V4-FS-0344` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/Extensions is SIP-protected/root-owned | `mac4.fmode.system_library_extensions = true` |
+| `LASA-MACOS-V4-FS-0347` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/Sandbox/Profiles is root-owned without group/world write | `mac4.fmode.system_library_sandbox_profiles = true` |
 
 ## Domain: `macos-launch`
 
@@ -511,6 +1055,22 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-LNCH-010` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | LaunchDaemons and LaunchAgents contain no suspicious WatchPaths or StartOnMount triggers | `macos.launch.suspicious_triggers_count = 0` |
 | `LASA-MACOS-LNCH-011` | `medium` | `macos-high-security`, `hardened` | Non-Apple RunAtLoad LaunchDaemons contain no unexpected persistent entries | `macos.launch.unexpected_run_at_load_count = 0` |
 | `LASA-MACOS-LNCH-012` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | LaunchDaemons and LaunchAgents do not inject DYLD_* environment variables | `macos.launch.dyld_env_injection_count = 0` |
+| `LASA-MACOS-V4-FS-0277` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/crontab is root-owned without group/world write | `mac4.fmode.etc_crontab = true` |
+| `LASA-MACOS-V4-FS-0278` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/periodic is root-owned without group/world write | `mac4.fmode.etc_periodic = true` |
+| `LASA-MACOS-V4-FS-0279` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/periodic/daily is root-owned without group/world write | `mac4.fmode.etc_periodic_daily = true` |
+| `LASA-MACOS-V4-FS-0280` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/periodic/weekly is root-owned without group/world write | `mac4.fmode.etc_periodic_weekly = true` |
+| `LASA-MACOS-V4-FS-0281` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/periodic/monthly is root-owned without group/world write | `mac4.fmode.etc_periodic_monthly = true` |
+| `LASA-MACOS-V4-FS-0310` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/emond.d is root-owned without group/world write | `mac4.fmode.etc_emond_d = true` |
+| `LASA-MACOS-V4-FS-0311` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/rc.common is root-owned without group/world write | `mac4.fmode.etc_rc_common = true` |
+| `LASA-MACOS-V4-FS-0312` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/rc.netboot is root-owned without group/world write | `mac4.fmode.etc_rc_netboot = true` |
+| `LASA-MACOS-V4-FS-0313` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/LaunchDaemons is root-owned without group/world write | `mac4.fmode.library_launchdaemons = true` |
+| `LASA-MACOS-V4-FS-0314` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/LaunchAgents is root-owned without group/world write | `mac4.fmode.library_launchagents = true` |
+| `LASA-MACOS-V4-FS-0315` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/PrivilegedHelperTools is root-owned without group/world write | `mac4.fmode.library_privilegedhelpertools = true` |
+| `LASA-MACOS-V4-FS-0316` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/StartupItems is root-owned without group/world write | `mac4.fmode.library_startupitems = true` |
+| `LASA-MACOS-V4-FS-0342` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/LaunchDaemons is SIP-protected/root-owned | `mac4.fmode.system_library_launchdaemons = true` |
+| `LASA-MACOS-V4-FS-0343` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/LaunchAgents is SIP-protected/root-owned | `mac4.fmode.system_library_launchagents = true` |
+| `LASA-MACOS-V4-FS-0373` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /private/var/at/tabs is root-owned without group/world write | `mac4.fmode.private_var_at_tabs = true` |
+| `LASA-MACOS-V4-FS-0374` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /private/var/at/jobs is root-owned without group/world write | `mac4.fmode.private_var_at_jobs = true` |
 
 ## Domain: `macos-logging`
 
@@ -536,6 +1096,31 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-LOG-018` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | System log daemon (syslogd) is actively running | `macos.logging.syslogd_running = true` |
 | `LASA-MACOS-LOG-019` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | macOS time synchronization daemon (timed) is actively running | `macos.logging.timed_running = true` |
 | `LASA-MACOS-LOG-020` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /private/var/log is owned by root and non-world-writable | `macos.logging.var_log_perm_valid = true` |
+| `LASA-MACOS-V4-SYS-0008` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU kernel message buffer size >= 4096 bytes | `mac4.sysctl.kern.msgbuf >= 4096` |
+| `LASA-MACOS-V4-SYS-0026` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU TCP log_in_vain setting explicitly configured | `mac4.sysctl.net.inet.tcp.log_in_vain <= 1` |
+| `LASA-MACOS-V4-SYS-0036` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU UDP log_in_vain setting explicitly configured | `mac4.sysctl.net.inet.udp.log_in_vain <= 1` |
+| `LASA-MACOS-V4-SYS-0043` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU IPv6 rate-limits diagnostic logs | `mac4.sysctl.net.inet6.ip6.log_interval >= 5` |
+| `LASA-MACOS-V4-SYS-0059` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Endpoint Security framework logging level valid | `mac4.sysctl.security.mac.endpointsecurity.log_level >= 0` |
+| `LASA-MACOS-V4-LOG-0116` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Audit log expiration retention policy configured | `mac4.pl.com_apple_security_audit.expire_after != 0` |
+| `LASA-MACOS-V4-LOG-0117` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | CrashReporter suppresses crash dialog leak prompts | `mac4.pl.com_apple_crashreporter.dialogtype = none` |
+| `LASA-MACOS-V4-LOG-0118` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Unified logging keeps private-data redaction active | `mac4.pl.com_apple_system_logging.enable_private_data = false` |
+| `LASA-MACOS-V4-FS-0272` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/newsyslog.conf is root-owned without group/world write | `mac4.fmode.etc_newsyslog_conf = true` |
+| `LASA-MACOS-V4-FS-0273` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/newsyslog.d is root-owned without group/world write | `mac4.fmode.etc_newsyslog_d = true` |
+| `LASA-MACOS-V4-FS-0274` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/syslog.conf is root-owned without group/world write | `mac4.fmode.etc_syslog_conf = true` |
+| `LASA-MACOS-V4-FS-0275` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/asl.conf is root-owned without group/world write | `mac4.fmode.etc_asl_conf = true` |
+| `LASA-MACOS-V4-FS-0276` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/asl directory is root-owned without group/world write | `mac4.fmode.etc_asl = true` |
+| `LASA-MACOS-V4-FS-0297` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/security directory is root-owned without group/world write | `mac4.fmode.etc_security = true` |
+| `LASA-MACOS-V4-FS-0298` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/security/audit_control is root-owned and restricted | `mac4.fmode.etc_security_audit_control = true` |
+| `LASA-MACOS-V4-FS-0299` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/security/audit_user is root-owned and restricted | `mac4.fmode.etc_security_audit_user = true` |
+| `LASA-MACOS-V4-FS-0300` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/security/audit_class is root-owned without group/world write | `mac4.fmode.etc_security_audit_class = true` |
+| `LASA-MACOS-V4-FS-0301` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/security/audit_event is root-owned without group/world write | `mac4.fmode.etc_security_audit_event = true` |
+| `LASA-MACOS-V4-FS-0307` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/localtime symlink/target is valid | `mac4.fmode.etc_localtime = true` |
+| `LASA-MACOS-V4-FS-0308` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/ntp.conf is root-owned without group/world write | `mac4.fmode.etc_ntp_conf = true` |
+| `LASA-MACOS-V4-FS-0340` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/Logs/DiagnosticReports permissions reviewed | `mac4.fmode.library_logs_diagnosticreports = true` |
+| `LASA-MACOS-V4-FS-0366` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/audit restricts unprivileged access | `mac4.fmode.var_audit = true` |
+| `LASA-MACOS-V4-FS-0367` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /var/log/system.log restricts world read/write | `mac4.fmode.var_log_system_log = true` |
+| `LASA-MACOS-V4-FS-0368` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /var/log/wifi.log restricts world read/write | `mac4.fmode.var_log_wifi_log = true` |
+| `LASA-MACOS-V4-FS-0369` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /var/log/install.log is root-owned without group/world write | `mac4.fmode.var_log_install_log = true` |
 
 ## Domain: `macos-mdm`
 
@@ -551,6 +1136,74 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-MDM-008` | `medium` | `macos-enterprise`, `macos-high-security` | MDM Software Update deferral period does not exceed 30 days | `macos.mdm.policy.update_deferral_days in 0..30` |
 | `LASA-MACOS-MDM-009` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | No unmanaged or unauthorized configuration profiles cause policy drift | `macos.mdm.unmanaged_profile_drift_count = 0` |
 | `LASA-MACOS-MDM-010` | `medium` | `macos-enterprise`, `macos-high-security` | MDM enrollment profile cannot be arbitrarily removed by local users | `macos.mdm.profile_non_removable = true` |
+| `LASA-MACOS-V4-MDM-0125` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables AirDrop file transfers | `mac4.pl.com_apple_applicationaccess.allowairdrop = false` |
+| `LASA-MACOS-V4-MDM-0126` | `low` | `macos-high-security` | MDM restricts iCloud Drive document sync | `mac4.pl.com_apple_applicationaccess.allowclouddocumentsync = false` |
+| `LASA-MACOS-V4-MDM-0127` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts iCloud Keychain sync | `mac4.pl.com_apple_applicationaccess.allowcloudkeychainsync = false` |
+| `LASA-MACOS-V4-MDM-0128` | `low` | `macos-high-security` | MDM restricts iCloud Desktop & Documents sync | `mac4.pl.com_apple_applicationaccess.allowclouddesktopanddocuments = false` |
+| `LASA-MACOS-V4-MDM-0129` | `low` | `macos-high-security` | MDM restricts iCloud Mail | `mac4.pl.com_apple_applicationaccess.allowcloudmail = false` |
+| `LASA-MACOS-V4-MDM-0130` | `low` | `macos-high-security` | MDM restricts iCloud Contacts sync | `mac4.pl.com_apple_applicationaccess.allowcloudaddressbook = false` |
+| `LASA-MACOS-V4-MDM-0131` | `low` | `macos-high-security` | MDM restricts iCloud Calendar sync | `mac4.pl.com_apple_applicationaccess.allowcloudcalendar = false` |
+| `LASA-MACOS-V4-MDM-0132` | `low` | `macos-high-security` | MDM restricts iCloud Reminders sync | `mac4.pl.com_apple_applicationaccess.allowcloudreminders = false` |
+| `LASA-MACOS-V4-MDM-0133` | `low` | `macos-high-security` | MDM restricts iCloud Bookmarks sync | `mac4.pl.com_apple_applicationaccess.allowcloudbookmarks = false` |
+| `LASA-MACOS-V4-MDM-0134` | `low` | `macos-high-security` | MDM restricts iCloud Notes sync | `mac4.pl.com_apple_applicationaccess.allowcloudnotes = false` |
+| `LASA-MACOS-V4-MDM-0135` | `low` | `macos-high-security` | MDM restricts iCloud Photo Library sync | `mac4.pl.com_apple_applicationaccess.allowcloudphotolibrary = false` |
+| `LASA-MACOS-V4-MDM-0136` | `low` | `macos-high-security` | MDM restricts iCloud Freeform sync | `mac4.pl.com_apple_applicationaccess.allowcloudfreeform = false` |
+| `LASA-MACOS-V4-MDM-0137` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM governs iCloud Private Relay | `mac4.pl.com_apple_applicationaccess.allowcloudprivaterelay = false` |
+| `LASA-MACOS-V4-MDM-0138` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Apple diagnostic submission | `mac4.pl.com_apple_applicationaccess.allowdiagnosticsubmission = false` |
+| `LASA-MACOS-V4-MDM-0139` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Siri assistant | `mac4.pl.com_apple_applicationaccess.allowassistant = false` |
+| `LASA-MACOS-V4-MDM-0140` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM enables Find My Mac for asset recovery | `mac4.pl.com_apple_applicationaccess.allowfindmymac = true` |
+| `LASA-MACOS-V4-MDM-0141` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Handoff continuity | `mac4.pl.com_apple_applicationaccess.allowactivitycontinuation = false` |
+| `LASA-MACOS-V4-MDM-0142` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Universal Control | `mac4.pl.com_apple_applicationaccess.allowuniversalcontrol = false` |
+| `LASA-MACOS-V4-MDM-0143` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Spotlight internet suggestions | `mac4.pl.com_apple_applicationaccess.allowspotlightinternetresults = false` |
+| `LASA-MACOS-V4-MDM-0144` | `low` | `macos-high-security` | MDM restricts screenshots on high-security hosts | `mac4.pl.com_apple_applicationaccess.allowscreenshot = false` |
+| `LASA-MACOS-V4-MDM-0145` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM blocks unauthorized remote screen observation | `mac4.pl.com_apple_applicationaccess.allowremotescreenobservation = false` |
+| `LASA-MACOS-V4-MDM-0146` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables automatic password autofill | `mac4.pl.com_apple_applicationaccess.allowpasswordautofill = false` |
+| `LASA-MACOS-V4-MDM-0147` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM blocks nearby password sharing requests | `mac4.pl.com_apple_applicationaccess.allowpasswordproximityrequests = false` |
+| `LASA-MACOS-V4-MDM-0148` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables AirDrop/iCloud password sharing | `mac4.pl.com_apple_applicationaccess.allowpasswordsharing = false` |
+| `LASA-MACOS-V4-MDM-0149` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Apple Watch auto-unlock | `mac4.pl.com_apple_applicationaccess.allowautounlock = false` |
+| `LASA-MACOS-V4-MDM-0150` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts trusting arbitrary enterprise apps | `mac4.pl.com_apple_applicationaccess.allowenterpriseapptrust = false` |
+| `LASA-MACOS-V4-MDM-0151` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM governs USB accessory restriction mode | `mac4.pl.com_apple_applicationaccess.allowusbrestrictedmode = false` |
+| `LASA-MACOS-V4-MDM-0152` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces automatic network time sync | `mac4.pl.com_apple_applicationaccess.forceautomaticdateandtime = true` |
+| `LASA-MACOS-V4-MDM-0153` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces Limit Ad Tracking | `mac4.pl.com_apple_applicationaccess.forcelimitadtracking = true` |
+| `LASA-MACOS-V4-MDM-0154` | `low` | `macos-high-security` | MDM Wi-Fi forced-on policy reviewed | `mac4.pl.com_apple_applicationaccess.forcewifipoweron = false` |
+| `LASA-MACOS-V4-MDM-0155` | `low` | `macos-high-security` | MDM enforces approved Wi-Fi SSID allowlist | `mac4.pl.com_apple_applicationaccess.forcewifiwhitelisting = true` |
+| `LASA-MACOS-V4-MDM-0156` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM prevents disabling managed Bluetooth controls | `mac4.pl.com_apple_applicationaccess.allowbluetoothmodification = false` |
+| `LASA-MACOS-V4-MDM-0157` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Game Center | `mac4.pl.com_apple_applicationaccess.allowgamecenter = false` |
+| `LASA-MACOS-V4-MDM-0158` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts unmanaged Erase All Content & Settings | `mac4.pl.com_apple_applicationaccess.allowerasecontentandsettings = false` |
+| `LASA-MACOS-V4-MDM-0159` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM Touch ID unlock policy reviewed | `mac4.pl.com_apple_applicationaccess.allowfingerprintforunlock = true` |
+| `LASA-MACOS-V4-MDM-0160` | `low` | `macos-high-security` | MDM prevents modifying Touch ID settings | `mac4.pl.com_apple_applicationaccess.allowfingerprintmodification = false` |
+| `LASA-MACOS-V4-MDM-0161` | `low` | `macos-high-security` | MDM disables cloud Dictation | `mac4.pl.com_apple_applicationaccess.allowdictation = false` |
+| `LASA-MACOS-V4-MDM-0162` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables local Content Caching peer service | `mac4.pl.com_apple_applicationaccess.allowcontentcaching = false` |
+| `LASA-MACOS-V4-MDM-0163` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM disables Internet Sharing | `mac4.pl.com_apple_applicationaccess.allowinternetsharing = false` |
+| `LASA-MACOS-V4-MDM-0164` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables File Sharing | `mac4.pl.com_apple_applicationaccess.allowfilesharing = false` |
+| `LASA-MACOS-V4-MDM-0165` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM disables Remote Apple Events | `mac4.pl.com_apple_applicationaccess.allowremoteappleevents = false` |
+| `LASA-MACOS-V4-MDM-0166` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM disables Printer Sharing | `mac4.pl.com_apple_applicationaccess.allowprintersharing = false` |
+| `LASA-MACOS-V4-MDM-0167` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM disables Screen Sharing | `mac4.pl.com_apple_applicationaccess.allowscreensharing = false` |
+| `LASA-MACOS-V4-MDM-0168` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts external AI integrations | `mac4.pl.com_apple_applicationaccess.allowexternalintelligenceintegrations = false` |
+| `LASA-MACOS-V4-MDM-0169` | `low` | `macos-high-security` | MDM governs Apple Intelligence Writing Tools | `mac4.pl.com_apple_applicationaccess.allowwritingtools = false` |
+| `LASA-MACOS-V4-MDM-0170` | `low` | `macos-high-security` | MDM governs Apple Intelligence Mail summarization | `mac4.pl.com_apple_applicationaccess.allowmailsummary = false` |
+| `LASA-MACOS-V4-MDM-0171` | `low` | `macos-high-security` | MDM governs generative imagery features | `mac4.pl.com_apple_applicationaccess.allowgenmoji = false` |
+| `LASA-MACOS-V4-MDM-0172` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces Gatekeeper assessment | `mac4.pl.com_apple_systempolicy_control.enableassessment = true` |
+| `LASA-MACOS-V4-MDM-0173` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM Gatekeeper policy for identified developers | `mac4.pl.com_apple_systempolicy_control.allowidentifieddevelopers = true` |
+| `LASA-MACOS-V4-MDM-0174` | `high` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM prevents users from overriding Gatekeeper | `mac4.pl.com_apple_systempolicy_control.disableoverride = true` |
+| `LASA-MACOS-V4-MDM-0175` | `high` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM encrypts escrowed FileVault recovery key | `mac4.pl.com_apple_security_fderecoverykeyescrow.encryptcertpayloaduuid != ` |
+| `LASA-MACOS-V4-MDM-0176` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces Application Firewall enabled | `mac4.pl.com_apple_security_firewall.enablefirewall = true` |
+| `LASA-MACOS-V4-MDM-0177` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM enforces Firewall Stealth Mode | `mac4.pl.com_apple_security_firewall.enablestealthmode = true` |
+| `LASA-MACOS-V4-MDM-0178` | `medium` | `macos-high-security` | MDM blocks all non-essential incoming connections | `mac4.pl.com_apple_security_firewall.blockallincoming = true` |
+| `LASA-MACOS-V4-MDM-0179` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM enforces Firewall event logging | `mac4.pl.com_apple_security_firewall.enablelogging = true` |
+| `LASA-MACOS-V4-MDM-0180` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM configures detailed Firewall logging | `mac4.pl.com_apple_security_firewall.loggingoption = detail` |
+| `LASA-MACOS-V4-MDM-0181` | `low` | `macos-high-security` | MDM restricts auto-allow signed built-ins | `mac4.pl.com_apple_security_firewall.allowsigned = false` |
+| `LASA-MACOS-V4-MDM-0182` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts auto-allow downloaded signed apps | `mac4.pl.com_apple_security_firewall.allowsignedapp = false` |
+| `LASA-MACOS-V4-MDM-0183` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces screen saver idle lock <= 15 minutes | `mac4.pl.com_apple_screensaver.idletime <= 900` |
+| `LASA-MACOS-V4-MDM-0184` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM requires password after screen saver/sleep | `mac4.pl.com_apple_screensaver.askforpassword = 1` |
+| `LASA-MACOS-V4-MDM-0185` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM requires password delay <= 5 seconds | `mac4.pl.com_apple_screensaver.askforpassworddelay <= 5` |
+| `LASA-MACOS-V4-MDM-0186` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM forces Internet Sharing off | `mac4.pl.com_apple_mcx.forceinternetsharingoff = true` |
+| `LASA-MACOS-V4-MDM-0187` | `high` | `macos-high-security` | MDM evicts FileVault key during deep standby | `mac4.pl.com_apple_mcx.destroyfvkeyonstandby = true` |
+| `LASA-MACOS-V4-MDM-0188` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM disables macOS Guest account | `mac4.pl.com_apple_mcx.disableguestaccount = true` |
+| `LASA-MACOS-V4-MDM-0189` | `high` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM prevents users from disabling FileVault | `mac4.pl.com_apple_mcx.dontallowfdedisable = true` |
+| `LASA-MACOS-V4-MDM-0190` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM keeps Content Caching deactivated | `mac4.pl.com_apple_assetcache_managed.activated = false` |
+| `LASA-MACOS-V4-FS-0323` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /Library/Managed Preferences is root-owned without group/world write | `mac4.fmode.library_managed_preferences = true` |
+| `LASA-MACOS-V4-FS-0365` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/db/ConfigurationProfiles is root-owned without group/world write | `mac4.fmode.var_db_configurationprofiles = true` |
 
 ## Domain: `macos-platform`
 
@@ -592,6 +1245,25 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-BOOT-034` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | macOS is booted in normal security mode (Safe Boot inactive) | `macos.sysctl.kern.safeboot = 0` |
 | `LASA-MACOS-BOOT-035` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Rapid Security Responses (SplatEnabled) are enabled | `macos.platform.rapid_security_response_enabled = true` |
 | `LASA-MACOS-BOOT-036` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | com.apple.Boot.plist Kernel Flags contain no security-weakening overrides | `macos.platform.boot_plist_flags_clean = true` |
+| `LASA-MACOS-V4-SYS-0001` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU kern.maxproc limit supports resilient daemon operation | `mac4.sysctl.kern.maxproc >= 512` |
+| `LASA-MACOS-V4-SYS-0002` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU kern.maxfiles descriptor cap supports security logging | `mac4.sysctl.kern.maxfiles >= 4096` |
+| `LASA-MACOS-V4-SYS-0003` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU kern.maxfilesperproc cap supports normal operation | `mac4.sysctl.kern.maxfilesperproc >= 1024` |
+| `LASA-MACOS-V4-SYS-0004` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU disables core dumps for setuid/setgid processes | `mac4.sysctl.kern.sugid_coredump = 0` |
+| `LASA-MACOS-V4-SYS-0005` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU disables setuid/setgid script execution | `mac4.sysctl.kern.sugid_scripts = 0` |
+| `LASA-MACOS-V4-SYS-0009` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | macOS is not booted in single-user mode | `mac4.sysctl.kern.singleuser = 0` |
+| `LASA-MACOS-V4-SYS-0010` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | macOS host is not in pending shutdown state | `mac4.sysctl.kern.willshutdown = 0` |
+| `LASA-MACOS-V4-SYS-0012` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU reports healthy available memory pressure level | `mac4.sysctl.kern.memorystatus_level >= 1` |
+| `LASA-MACOS-V4-SYS-0071` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | XNU global user wire memory limit observed | `mac4.sysctl.vm.global_user_wire_limit >= 0` |
+| `LASA-MACOS-V4-PLAT-0119` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | System security policy disallows insecure unsigned apps | `mac4.pl.com_apple_security.allowinsecureapps = false` |
+| `LASA-MACOS-V4-PLAT-0120` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | WindowServer display resolution policy reviewed | `mac4.pl.com_apple_windowserver.displayresolutionenabled = false` |
+| `LASA-MACOS-V4-PLAT-0121` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Wake for Network Access (WOMP) disabled | `mac4.pl.com_apple_powermanagement.womp = 0` |
+| `LASA-MACOS-V4-PLAT-0122` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | TCPKeepAlive during sleep (PowerNap) disabled | `mac4.pl.com_apple_powermanagement.tcpkeepalivepref = 0` |
+| `LASA-MACOS-V4-PLAT-0123` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | TTY activity sleep prevention policy reviewed | `mac4.pl.com_apple_powermanagement.ttyspreventsleep = 1` |
+| `LASA-MACOS-V4-PLAT-0124` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Energy saver HibernateMode bounded | `mac4.pl.com_apple_powermanagement.hibernatemode <= 25` |
+| `LASA-MACOS-V4-FS-0271` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/sysctl.conf is root-owned without group/world write | `mac4.fmode.etc_sysctl_conf = true` |
+| `LASA-MACOS-V4-FS-0345` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/CoreServices is SIP-protected/root-owned | `mac4.fmode.system_library_coreservices = true` |
+| `LASA-MACOS-V4-FS-0346` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Library/Frameworks is SIP-protected/root-owned | `mac4.fmode.system_library_frameworks = true` |
+| `LASA-MACOS-V4-FS-0360` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /System/Applications is root-owned without group/world write | `mac4.fmode.system_applications = true` |
 
 ## Domain: `macos-privacy`
 
@@ -609,6 +1281,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-PRIV-010` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Handoff and Universal Clipboard Continuity features are disabled | `macos.privacy.continuity.handoff_enabled = false` |
 | `LASA-MACOS-PRIV-011` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | iCloud Drive Desktop and Documents folder synchronization is disabled | `macos.privacy.icloud.desktop_docs_sync_enabled = false` |
 | `LASA-MACOS-PRIV-012` | `low` | `macos-high-security`, `hardened` | Personalized Apple advertising and Spotlight web suggestions are disabled | `macos.privacy.ads_spotlight_suggestions_enabled = false` |
+| `LASA-MACOS-V4-SYS-0060` | `low` | `macos-high-security` | No sandboxed audio stream currently active | `mac4.sysctl.security.mac.sandbox.audio_active = 0` |
+| `LASA-MACOS-V4-PRIV-0099` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Disables automatic diagnostic analytics upload to Apple | `mac4.pl.com_apple_submitdiaginfo.autosubmit = false` |
+| `LASA-MACOS-V4-PRIV-0100` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Disables sharing diagnostic data with third parties | `mac4.pl.com_apple_submitdiaginfo.thirdpartydatasubmit = false` |
+| `LASA-MACOS-V4-FS-0330` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Library/CoreMediaIO/Plug-Ins is root-owned without group/world write | `mac4.fmode.library_coremediaio_plug_ins = true` |
 
 ## Domain: `macos-sandbox`
 
@@ -651,6 +1327,19 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-SHR-020` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | CUPS daemon listens strictly on localhost or Unix sockets | `macos.sharing.cups_localhost_only = true` |
 | `LASA-MACOS-SHR-021` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | SMB/NetBIOS ports (139/445) are not exposed on non-loopback interfaces | `macos.sharing.smb_netbios_restricted = true` |
 | `LASA-MACOS-SHR-022` | `high` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | VNC Screen Sharing port (5900) is not listening externally | `macos.sharing.vnc_not_listening = true` |
+| `LASA-MACOS-V4-NET-0101` | `low` | `macos-high-security` | Bluetooth controller disabled on high-security hosts | `mac4.pl.com_apple_bluetooth.controllerpowerstate = 0` |
+| `LASA-MACOS-V4-NET-0102` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Bluetooth remote keyboard wake restricted | `mac4.pl.com_apple_bluetooth.prefkeyservicesenabled = false` |
+| `LASA-MACOS-V4-NET-0103` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | SMB file sharing disables Guest access | `mac4.pl.com_apple_smb_server.allowguestaccess = false` |
+| `LASA-MACOS-V4-NET-0104` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | SMB file sharing requires packet signing | `mac4.pl.com_apple_smb_server.signingrequired = true` |
+| `LASA-MACOS-V4-NET-0105` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | SMB file sharing enforces SMB3/SMB2 minimum version | `mac4.pl.com_apple_smb_server.protocolversionmap >= 4` |
+| `LASA-MACOS-V4-NET-0106` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Legacy AFP server disables Guest access | `mac4.pl.com_apple_applefileserver.guestaccess = false` |
+| `LASA-MACOS-V4-NET-0107` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Bonjour multicast advertising is disabled | `mac4.pl.com_apple_mdnsresponder.nomulticastadvertisements = true` |
+| `LASA-MACOS-V4-NET-0108` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Remote Management restricts access from all local users | `mac4.pl.com_apple_remotemanagement.ard_alllocalusers = false` |
+| `LASA-MACOS-V4-NET-0109` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Remote Management menu extra hidden when inactive | `mac4.pl.com_apple_remotemanagement.loadremotemanagementmenuextra = false` |
+| `LASA-MACOS-V4-NET-0110` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | AirDrop discoverable mode is set to Off | `mac4.pl.com_apple_sharingd.discoverablemode = Off` |
+| `LASA-MACOS-V4-FS-0289` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/exports is root-owned without group/world write | `mac4.fmode.etc_exports = true` |
+| `LASA-MACOS-V4-FS-0294` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/cups/cupsd.conf is root-owned without group/world write | `mac4.fmode.etc_cups_cupsd_conf = true` |
+| `LASA-MACOS-V4-FS-0295` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/cups/cups-files.conf is root-owned without group/world write | `mac4.fmode.etc_cups_cups_files_conf = true` |
 
 ## Domain: `macos-software`
 
@@ -676,6 +1365,20 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-PKG-018` | `high` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Homebrew prefix directory is not world-writable | `macos.software.homebrew_prefix_perm_valid = true` |
 | `LASA-MACOS-PKG-019` | `medium` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | No end-of-life Python runtimes (<= 3.9) are installed in Homebrew | `macos.software.python_eol_absent = true` |
 | `LASA-MACOS-PKG-020` | `medium` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | No end-of-life Node.js runtimes (<= 18) are installed in Homebrew | `macos.software.node_eol_absent = true` |
+| `LASA-MACOS-V4-UPD-0072` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update checks automatically for updates | `mac4.pl.com_apple_softwareupdate.automaticcheckenabled = true` |
+| `LASA-MACOS-V4-UPD-0073` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update downloads macOS updates automatically | `mac4.pl.com_apple_softwareupdate.automaticdownload = true` |
+| `LASA-MACOS-V4-UPD-0074` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update installs macOS OS updates automatically | `mac4.pl.com_apple_softwareupdate.automaticallyinstallmacosupdates = true` |
+| `LASA-MACOS-V4-UPD-0075` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update installs XProtect/config data updates | `mac4.pl.com_apple_softwareupdate.configdatainstall = true` |
+| `LASA-MACOS-V4-UPD-0076` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update installs critical security updates | `mac4.pl.com_apple_softwareupdate.criticalupdateinstall = true` |
+| `LASA-MACOS-V4-UPD-0077` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Software Update installs App Store updates automatically | `mac4.pl.com_apple_softwareupdate.autoinstallappupdates = true` |
+| `LASA-MACOS-V4-UPD-0078` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Software Update check frequency <= 1 day | `mac4.pl.com_apple_softwareupdate.schedulefrequency <= 1` |
+| `LASA-MACOS-V4-APP-0254` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Microsoft AutoUpdate downloads Office updates automatically | `mac4.pl.com_microsoft_autoupdate2.howtocheck = AutomaticDownload` |
+| `LASA-MACOS-V4-APP-0255` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Microsoft AutoUpdate blocks Insider builds | `mac4.pl.com_microsoft_autoupdate2.disableinsidercheckbox = true` |
+| `LASA-MACOS-V4-APP-0256` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Microsoft AutoUpdate disables optional telemetry | `mac4.pl.com_microsoft_autoupdate2.sendalltelemetryenabled = false` |
+| `LASA-MACOS-V4-FS-0361` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /var/db/receipts is root-owned without group/world write | `mac4.fmode.var_db_receipts = true` |
+| `LASA-MACOS-V4-FS-0380` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /opt/homebrew is not world-writable | `mac4.fmode.opt_homebrew = true` |
+| `LASA-MACOS-V4-FS-0381` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /opt/homebrew/bin is not world-writable | `mac4.fmode.opt_homebrew_bin = true` |
+| `LASA-MACOS-V4-FS-0382` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /opt/homebrew/sbin is not world-writable | `mac4.fmode.opt_homebrew_sbin = true` |
 
 ## Domain: `macos-ssh`
 
@@ -709,6 +1412,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-SSH-026` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime <= 60s) | `macos.ssh.login_grace_time <= 60` |
 | `LASA-MACOS-SSH-027` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/ssh/sshd_config is owned by root and non-group/world-writable | `macos.ssh.sshd_config_perm_valid = true` |
 | `LASA-MACOS-SSH-028` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | OpenSSH LogLevel is INFO or VERBOSE for auditability | `macos.ssh.log_level_info_or_verbose = true` |
+| `LASA-MACOS-V4-FS-0257` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/ssh/sshd_config is root-owned without group/world write | `mac4.fmode.etc_ssh_sshd_config = true` |
+| `LASA-MACOS-V4-FS-0258` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/ssh/sshd_config.d is root-owned without group/world write | `mac4.fmode.etc_ssh_sshd_config_d = true` |
+| `LASA-MACOS-V4-FS-0259` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/ssh/ssh_config is root-owned without group/world write | `mac4.fmode.etc_ssh_ssh_config = true` |
+| `LASA-MACOS-V4-FS-0265` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/pam.d/sshd is root-owned without group/world write | `mac4.fmode.etc_pam_d_sshd = true` |
 
 ## Domain: `macos-startup`
 
@@ -751,13 +1458,23 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-STOR-020` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /private/tmp enforces the sticky bit (01777) | `macos.storage.tmp_sticky_bit = true` |
 | `LASA-MACOS-STOR-021` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /private/var/tmp enforces the sticky bit (01777) | `macos.storage.var_tmp_sticky_bit = true` |
 | `LASA-MACOS-STOR-022` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /cores directory is owned by root and not world-writable | `macos.storage.cores_dir_not_world_writable = true` |
+| `LASA-MACOS-V4-SYS-0011` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | XNU hibernation mode is defined and bounded | `mac4.sysctl.kern.hibernatemode <= 25` |
+| `LASA-MACOS-V4-SYS-0064` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | Root filesystem unmounted cleanly prior to boot | `mac4.sysctl.vfs.generic.root_unmounted_cleanly = 1` |
+| `LASA-MACOS-V4-STOR-0111` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Time Machine automatic backup is enabled | `mac4.pl.com_apple_timemachine.autobackup = true` |
+| `LASA-MACOS-V4-STOR-0112` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-hardened`, `macos-high-security` | Time Machine power requirement reviewed | `mac4.pl.com_apple_timemachine.requiresacpower = true` |
+| `LASA-MACOS-V4-STOR-0113` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Time Machine ignores unapproved external disks | `mac4.pl.com_apple_timemachine.donotoffernewdisksforbackup = true` |
+| `LASA-MACOS-V4-STOR-0114` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Automatic scheduled power-on events disabled | `mac4.pl.com_apple_autowake.poweron = false` |
+| `LASA-MACOS-V4-STOR-0115` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | Removable media mount-controls reviewed | `mac4.pl.com_apple_systemuiserver.mount_controls != allow` |
+| `LASA-MACOS-V4-FS-0290` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/fstab is root-owned without group/world write | `mac4.fmode.etc_fstab = true` |
+| `LASA-MACOS-V4-FS-0291` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/auto_master is root-owned without group/world write | `mac4.fmode.etc_auto_master = true` |
+| `LASA-MACOS-V4-FS-0378` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /Volumes is root-owned without group/world write | `mac4.fmode.volumes = true` |
 
 ## Domain: `macos-workloads`
 
 | ID | Severity | Mandatory baselines | Title | Expected secure state |
 | --- | --- | --- | --- | --- |
-| `LASA-MACOS-WKL-001` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Container runtime daemon (Docker Desktop, OrbStack, Colima) does not expose unauthenticated TCP API | `macos.workloads.container.tcp_exposed = false` |
-| `LASA-MACOS-WKL-002` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Container runtime Unix socket permissions are restricted to the owning user | `macos.workloads.container.socket_perm_issues = 0` |
+| `LASA-MACOS-WKL-001` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Container API ports have no non-loopback TCP listener | `macos.workloads.container.tcp_exposed = false` |
+| `LASA-MACOS-WKL-002` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Container runtime sockets deny world write permission | `macos.workloads.container.socket_perm_issues = 0` |
 | `LASA-MACOS-WKL-003` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Local PostgreSQL and MySQL database services are bound strictly to loopback | `macos.workloads.db.sql_exposed_count = 0` |
 | `LASA-MACOS-WKL-004` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Local Redis and MongoDB services are bound strictly to loopback | `macos.workloads.db.nosql_exposed_count = 0` |
 | `LASA-MACOS-WKL-005` | `high` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Local HTTP development servers (Node, Python, Nginx, Caddy) are not bound to 0.0.0.0 or :: | `macos.workloads.dev_http.non_loopback_count = 0` |
@@ -776,6 +1493,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-WKL-018` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | PostgreSQL port (5432) is not exposed externally | `macos.workloads.postgres_unexposed = true` |
 | `LASA-MACOS-WKL-019` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Redis port (6379) is not exposed externally | `macos.workloads.redis_unexposed = true` |
 | `LASA-MACOS-WKL-020` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | MySQL/MariaDB port (3306) is not exposed externally | `macos.workloads.mysql_unexposed = true` |
+| `LASA-MACOS-V4-FS-0296` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | /etc/apache2/httpd.conf is root-owned without group/world write | `mac4.fmode.etc_apache2_httpd_conf = true` |
 
 ## Domain: `network`
 
@@ -825,6 +1543,100 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-NET-042` | `low` | `hardened` | IPv6 temporary privacy extensions are preferred on workstations | `net.ipv6.conf.all.use_tempaddr >= 2` |
 | `LASA-NET-043` | `low` | `hardened` | ICMPv6 echo requests to anycast addresses are ignored | `net.ipv6.icmp.echo_ignore_anycast = 1` |
 | `LASA-NET-044` | `low` | `hardened` | ICMPv6 echo requests to multicast addresses are ignored | `net.ipv6.icmp.echo_ignore_multicast = 1` |
+| `LASA-LNX-NET-0101` | `low` | `hardened` | IPv4 BOOTP packet relaying is disabled on all interfaces | `lnx4.net.ipv4.conf.all.bootp_relay = 0` |
+| `LASA-LNX-NET-0103` | `low` | `hardened` | IPv4 drops unicast packets inside L2 multicast frames | `lnx4.net.ipv4.conf.all.drop_unicast_in_l2_multicast = 1` |
+| `LASA-LNX-NET-0104` | `high` | `server`, `hardened` | IPv4 forwarding is disabled on all interfaces | `lnx4.net.ipv4.conf.all.forwarding = 0` |
+| `LASA-LNX-NET-0105` | `low` | `hardened` | IPv4 IGMPv2 unsolicited report interval is bounded | `lnx4.net.ipv4.conf.all.igmpv2_unsolicited_report_interval >= 1000` |
+| `LASA-LNX-NET-0106` | `medium` | `server`, `hardened` | IPv4 multicast forwarding is disabled on all interfaces | `lnx4.net.ipv4.conf.all.mc_forwarding = 0` |
+| `LASA-LNX-NET-0107` | `medium` | `server`, `hardened` | IPv4 proxy ARP is disabled on all interfaces | `lnx4.net.ipv4.conf.all.proxy_arp = 0` |
+| `LASA-LNX-NET-0108` | `low` | `hardened` | IPv4 private VLAN proxy ARP is disabled | `lnx4.net.ipv4.conf.all.proxy_arp_pvlan = 0` |
+| `LASA-LNX-NET-0111` | `medium` | `server`, `hardened` | IPv4 default ARP announce is set to 2 | `lnx4.net.ipv4.conf.default.arp_announce >= 2` |
+| `LASA-LNX-NET-0112` | `medium` | `server`, `hardened` | IPv4 default ARP filter is enabled | `lnx4.net.ipv4.conf.default.arp_filter = 1` |
+| `LASA-LNX-NET-0113` | `medium` | `server`, `hardened` | IPv4 default ARP ignore is >= 1 | `lnx4.net.ipv4.conf.default.arp_ignore >= 1` |
+| `LASA-LNX-NET-0114` | `low` | `hardened` | IPv4 default BOOTP relaying is disabled | `lnx4.net.ipv4.conf.default.bootp_relay = 0` |
+| `LASA-LNX-NET-0115` | `medium` | `server`, `hardened` | IPv4 default drops gratuitous ARP | `lnx4.net.ipv4.conf.default.drop_gratuitous_arp = 1` |
+| `LASA-LNX-NET-0116` | `low` | `hardened` | IPv4 default drops unicast in L2 multicast | `lnx4.net.ipv4.conf.default.drop_unicast_in_l2_multicast = 1` |
+| `LASA-LNX-NET-0117` | `medium` | `server`, `hardened` | IPv4 default multicast forwarding is disabled | `lnx4.net.ipv4.conf.default.mc_forwarding = 0` |
+| `LASA-LNX-NET-0118` | `medium` | `server`, `hardened` | IPv4 default proxy ARP is disabled | `lnx4.net.ipv4.conf.default.proxy_arp = 0` |
+| `LASA-LNX-NET-0120` | `low` | `hardened` | IPv4 default shared media assumption is disabled | `lnx4.net.ipv4.conf.default.shared_media = 0` |
+| `LASA-LNX-NET-0121` | `low` | `hardened` | ICMP errors use primary address instead of leaking inbound interface | `lnx4.net.ipv4.icmp_errors_use_inbound_ifaddr = 0` |
+| `LASA-LNX-NET-0122` | `low` | `hardened` | ICMP error rate limit interval is >= 100ms | `lnx4.net.ipv4.icmp_ratelimit >= 100` |
+| `LASA-LNX-NET-0123` | `low` | `hardened` | ICMP error rate limit mask covers error types | `lnx4.net.ipv4.icmp_ratemask >= 1` |
+| `LASA-LNX-NET-0124` | `low` | `hardened` | IPv4 IGMP max group memberships per socket is bounded | `lnx4.net.ipv4.igmp_max_memberships <= 20` |
+| `LASA-LNX-NET-0125` | `low` | `hardened` | IPv4 IGMP max multicast source filter entries is bounded | `lnx4.net.ipv4.igmp_max_msf <= 10` |
+| `LASA-LNX-NET-0126` | `low` | `hardened` | IPv4 dynamic socket address rewriting is disabled | `lnx4.net.ipv4.ip_dynaddr = 0` |
+| `LASA-LNX-NET-0127` | `low` | `hardened` | IPv4 path MTU discovery is active | `lnx4.net.ipv4.ip_no_pmtu_disc = 0` |
+| `LASA-LNX-NET-0128` | `high` | `server`, `hardened` | Unprivileged users cannot bind privileged ports (< 1024) | `lnx4.net.ipv4.ip_unprivileged_port_start >= 1024` |
+| `LASA-LNX-NET-0129` | `low` | `hardened` | IPv4 fragment reassembly high memory threshold is bounded | `lnx4.net.ipv4.ipfrag_high_thresh <= 4194304` |
+| `LASA-LNX-NET-0130` | `low` | `hardened` | IPv4 fragment reassembly low memory threshold is bounded | `lnx4.net.ipv4.ipfrag_low_thresh <= 3145728` |
+| `LASA-LNX-NET-0131` | `low` | `hardened` | IPv4 fragment reassembly timeout is <= 30s | `lnx4.net.ipv4.ipfrag_time <= 30` |
+| `LASA-LNX-NET-0132` | `low` | `hardened` | Unprivileged ICMP ping group range is restricted | `lnx4.net.ipv4.ping_group_range != 0 2147483647` |
+| `LASA-LNX-NET-0133` | `low` | `hardened` | TCP does not abort connections abruptly on listen overflow | `lnx4.net.ipv4.tcp_abort_on_overflow = 0` |
+| `LASA-LNX-NET-0134` | `low` | `hardened` | TCP duplicate SACK option disabled on hardened profiles | `lnx4.net.ipv4.tcp_dsack = 0` |
+| `LASA-LNX-NET-0135` | `low` | `hardened` | TCP explicit congestion notification mode is bounded | `lnx4.net.ipv4.tcp_ecn <= 2` |
+| `LASA-LNX-NET-0136` | `low` | `hardened` | TCP Fast Open is disabled to avoid cookie/replay complexity | `lnx4.net.ipv4.tcp_fastopen = 0` |
+| `LASA-LNX-NET-0138` | `low` | `hardened` | TCP keepalive probe interval is <= 30s | `lnx4.net.ipv4.tcp_keepalive_intvl <= 30` |
+| `LASA-LNX-NET-0139` | `low` | `hardened` | TCP keepalive probe count is <= 5 | `lnx4.net.ipv4.tcp_keepalive_probes <= 5` |
+| `LASA-LNX-NET-0140` | `low` | `hardened` | TCP keepalive idle time is <= 600s | `lnx4.net.ipv4.tcp_keepalive_time <= 600` |
+| `LASA-LNX-NET-0141` | `low` | `hardened` | TCP maximum orphaned sockets cap is bounded | `lnx4.net.ipv4.tcp_max_orphans <= 16384` |
+| `LASA-LNX-NET-0143` | `low` | `hardened` | TCP TIME-WAIT bucket cap is bounded | `lnx4.net.ipv4.tcp_max_tw_buckets <= 262144` |
+| `LASA-LNX-NET-0144` | `low` | `hardened` | TCP orphan retry count is <= 3 | `lnx4.net.ipv4.tcp_orphan_retries <= 3` |
+| `LASA-LNX-NET-0145` | `low` | `hardened` | TCP retries1 threshold is <= 3 | `lnx4.net.ipv4.tcp_retries1 <= 3` |
+| `LASA-LNX-NET-0146` | `low` | `hardened` | TCP retries2 threshold is <= 8 | `lnx4.net.ipv4.tcp_retries2 <= 8` |
+| `LASA-LNX-NET-0147` | `low` | `hardened` | TCP SACK disabled on ultra-hardened hosts (mitigates SACK Panic class) | `lnx4.net.ipv4.tcp_sack = 0` |
+| `LASA-LNX-NET-0148` | `low` | `hardened` | TCP slow-start after idle is enabled | `lnx4.net.ipv4.tcp_slow_start_after_idle = 1` |
+| `LASA-LNX-NET-0149` | `low` | `hardened` | TCP outbound SYN retry count is <= 5 | `lnx4.net.ipv4.tcp_syn_retries <= 5` |
+| `LASA-LNX-NET-0151` | `low` | `hardened` | TCP timestamps disabled to avoid uptime fingerprinting | `lnx4.net.ipv4.tcp_timestamps = 0` |
+| `LASA-LNX-NET-0152` | `low` | `hardened` | TCP TIME-WAIT reuse is disabled on hardened servers | `lnx4.net.ipv4.tcp_tw_reuse = 0` |
+| `LASA-LNX-NET-0153` | `low` | `hardened` | TCP window scaling is enabled for resilient throughput | `lnx4.net.ipv4.tcp_window_scaling = 1` |
+| `LASA-LNX-NET-0154` | `low` | `hardened` | UDP minimum receive buffer is >= 4096 bytes | `lnx4.net.ipv4.udp_rmem_min >= 4096` |
+| `LASA-LNX-NET-0155` | `low` | `hardened` | UDP minimum send buffer is >= 4096 bytes | `lnx4.net.ipv4.udp_wmem_min >= 4096` |
+| `LASA-LNX-NET-0156` | `low` | `hardened` | IPv6 Duplicate Address Detection is enabled on all interfaces | `lnx4.net.ipv6.conf.all.accept_dad >= 1` |
+| `LASA-LNX-NET-0158` | `low` | `hardened` | IPv6 DAD transmits >= 1 probe | `lnx4.net.ipv6.conf.all.dad_transmits >= 1` |
+| `LASA-LNX-NET-0159` | `low` | `hardened` | IPv6 drops unicast packets inside L2 multicast frames | `lnx4.net.ipv6.conf.all.drop_unicast_in_l2_multicast = 1` |
+| `LASA-LNX-NET-0162` | `medium` | `server`, `hardened` | IPv6 multicast forwarding is disabled | `lnx4.net.ipv6.conf.all.mc_forwarding = 0` |
+| `LASA-LNX-NET-0163` | `low` | `hardened` | IPv6 unsolicited neighbor discovery notifications are disabled | `lnx4.net.ipv6.conf.all.ndisc_notify = 0` |
+| `LASA-LNX-NET-0164` | `medium` | `server`, `hardened` | IPv6 proxy NDP is disabled on all interfaces | `lnx4.net.ipv6.conf.all.proxy_ndp = 0` |
+| `LASA-LNX-NET-0165` | `low` | `hardened` | IPv6 router solicitation max interval is bounded | `lnx4.net.ipv6.conf.all.router_solicitation_max_interval >= 60` |
+| `LASA-LNX-NET-0166` | `low` | `hardened` | IPv6 router solicitations are disabled on statically configured servers | `lnx4.net.ipv6.conf.all.router_solicitations = 0` |
+| `LASA-LNX-NET-0167` | `medium` | `server`, `hardened` | IPv6 Segment Routing (SRv6) is disabled on all interfaces | `lnx4.net.ipv6.conf.all.seg6_enabled = 0` |
+| `LASA-LNX-NET-0169` | `low` | `hardened` | IPv6 default DAD is enabled | `lnx4.net.ipv6.conf.default.accept_dad >= 1` |
+| `LASA-LNX-NET-0171` | `low` | `hardened` | IPv6 default DAD transmits >= 1 probe | `lnx4.net.ipv6.conf.default.dad_transmits >= 1` |
+| `LASA-LNX-NET-0172` | `low` | `hardened` | IPv6 default drops unicast inside L2 multicast | `lnx4.net.ipv6.conf.default.drop_unicast_in_l2_multicast = 1` |
+| `LASA-LNX-NET-0173` | `high` | `server`, `hardened` | IPv6 default forwarding is disabled | `lnx4.net.ipv6.conf.default.forwarding = 0` |
+| `LASA-LNX-NET-0174` | `low` | `hardened` | IPv6 default max addresses per interface is bounded | `lnx4.net.ipv6.conf.default.max_addresses <= 16` |
+| `LASA-LNX-NET-0175` | `medium` | `server`, `hardened` | IPv6 default multicast forwarding is disabled | `lnx4.net.ipv6.conf.default.mc_forwarding = 0` |
+| `LASA-LNX-NET-0176` | `medium` | `server`, `hardened` | IPv6 default proxy NDP is disabled | `lnx4.net.ipv6.conf.default.proxy_ndp = 0` |
+| `LASA-LNX-NET-0177` | `low` | `hardened` | IPv6 default router solicitations disabled | `lnx4.net.ipv6.conf.default.router_solicitations = 0` |
+| `LASA-LNX-NET-0178` | `medium` | `server`, `hardened` | IPv6 default SRv6 is disabled | `lnx4.net.ipv6.conf.default.seg6_enabled = 0` |
+| `LASA-LNX-NET-0179` | `low` | `hardened` | IPv6 default privacy temporary addresses preferred | `lnx4.net.ipv6.conf.default.use_tempaddr >= 2` |
+| `LASA-LNX-NET-0180` | `low` | `hardened` | IPv6 ICMPv6 error rate limit interval is >= 100ms | `lnx4.net.ipv6.icmp.ratelimit >= 100` |
+| `LASA-LNX-NET-0181` | `low` | `hardened` | IPv6 fragment reassembly high memory threshold is bounded | `lnx4.net.ipv6.ip6frag_high_thresh <= 4194304` |
+| `LASA-LNX-NET-0182` | `low` | `hardened` | IPv6 fragment reassembly low memory threshold is bounded | `lnx4.net.ipv6.ip6frag_low_thresh <= 3145728` |
+| `LASA-LNX-NET-0183` | `low` | `hardened` | IPv6 fragment reassembly timeout is <= 30s | `lnx4.net.ipv6.ip6frag_time <= 30` |
+| `LASA-LNX-NET-0184` | `low` | `hardened` | Core BPF JIT enable state is explicit and bounded | `lnx4.net.core.bpf_jit_enable >= 1` |
+| `LASA-LNX-NET-0185` | `low` | `hardened` | Default network queueing discipline is explicitly configured | `lnx4.net.core.default_qdisc != ` |
+| `LASA-LNX-NET-0186` | `low` | `hardened` | Network warning message burst is bounded | `lnx4.net.core.message_burst <= 10` |
+| `LASA-LNX-NET-0187` | `low` | `hardened` | Network warning rate-limit cost is >= 5s | `lnx4.net.core.message_cost >= 5` |
+| `LASA-LNX-NET-0188` | `low` | `hardened` | Netdev receive backlog supports burst traffic | `lnx4.net.core.netdev_max_backlog >= 1000` |
+| `LASA-LNX-NET-0189` | `low` | `hardened` | Socket ancillary option memory cap is bounded | `lnx4.net.core.optmem_max <= 65536` |
+| `LASA-LNX-NET-0190` | `low` | `hardened` | Maximum socket receive buffer is bounded | `lnx4.net.core.rmem_max <= 16777216` |
+| `LASA-LNX-NET-0191` | `low` | `hardened` | Socket listen backlog cap is >= 128 | `lnx4.net.core.somaxconn >= 128` |
+| `LASA-LNX-NET-0192` | `low` | `hardened` | Maximum socket send buffer is bounded | `lnx4.net.core.wmem_max <= 16777216` |
+| `LASA-LNX-NET-0193` | `low` | `hardened` | Conntrack traffic accounting is enabled for telemetry | `lnx4.net.netfilter.nf_conntrack_acct = 1` |
+| `LASA-LNX-NET-0194` | `low` | `hardened` | Conntrack hash bucket count is >= 1024 | `lnx4.net.netfilter.nf_conntrack_buckets >= 1024` |
+| `LASA-LNX-NET-0195` | `low` | `hardened` | Conntrack logs invalid packets for anomaly visibility | `lnx4.net.netfilter.nf_conntrack_log_invalid >= 1` |
+| `LASA-LNX-NET-0196` | `low` | `hardened` | Conntrack table size resists connection-table exhaustion | `lnx4.net.netfilter.nf_conntrack_max >= 65536` |
+| `LASA-LNX-NET-0197` | `medium` | `server`, `hardened` | Conntrack rejects unestablished mid-stream TCP packets | `lnx4.net.netfilter.nf_conntrack_tcp_loose = 0` |
+| `LASA-LNX-NET-0198` | `low` | `hardened` | Conntrack SYN-RECV timeout is <= 30s | `lnx4.net.netfilter.nf_conntrack_tcp_timeout_syn_recv <= 30` |
+| `LASA-LNX-NET-0199` | `low` | `hardened` | Conntrack TIME-WAIT timeout is <= 60s | `lnx4.net.netfilter.nf_conntrack_tcp_timeout_time_wait <= 60` |
+| `LASA-LNX-CFG-0442` | `low` | `hardened` | systemd-resolved enables local DNS caching | `lnx4.cfg.resolved_conf.cache = yes` |
+| `LASA-LNX-CFG-0443` | `low` | `hardened` | systemd-resolved honors local /etc/hosts entries | `lnx4.cfg.resolved_conf.readetchosts = yes` |
+| `LASA-LNX-FS-0559` | `medium` | `server`, `hardened` | /etc/hosts is root-owned with mode <= 0644 | `lnx4.fmode.etc_hosts = true` |
+| `LASA-LNX-FS-0560` | `low` | `server`, `hardened` | /etc/hosts.allow is root-owned with mode <= 0644 | `lnx4.fmode.etc_hosts_allow = true` |
+| `LASA-LNX-FS-0561` | `low` | `server`, `hardened` | /etc/hosts.deny is root-owned with mode <= 0644 | `lnx4.fmode.etc_hosts_deny = true` |
+| `LASA-LNX-FS-0562` | `medium` | `server`, `hardened` | /etc/resolv.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_resolv_conf = true` |
+| `LASA-LNX-FS-0575` | `medium` | `server`, `hardened` | /etc/systemd/resolved.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_systemd_resolved_conf = true` |
 
 ## Domain: `packages`
 
@@ -838,6 +1650,27 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-PKG-006` | `low` | `server`, `hardened` | Local package repository metadata is reasonably fresh (<= 14 days) | `pkg.cache_age_hours <= 336` |
 | `LASA-PKG-007` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | Package manager enforces GPG checks on local packages and blocks insecure downgrades | `pkg.localpkg_gpgcheck = 1` |
 | `LASA-PKG-008` | `medium` | `server`, `hardened` | Deprecated global /etc/apt/trusted.gpg keyring is not used | `pkg.no_legacy_apt_trusted_gpg = 1` |
+| `LASA-LNX-CFG-0460` | `high` | `server`, `hardened` | DNF enforces GPG signature verification globally | `lnx4.cfg.dnf_conf.gpgcheck = 1` |
+| `LASA-LNX-CFG-0461` | `high` | `server`, `hardened` | DNF enforces GPG verification on local RPM installs | `lnx4.cfg.dnf_conf.localpkg_gpgcheck = 1` |
+| `LASA-LNX-CFG-0462` | `medium` | `server`, `hardened` | DNF enforces GPG verification on repository metadata | `lnx4.cfg.dnf_conf.repo_gpgcheck = 1` |
+| `LASA-LNX-CFG-0463` | `high` | `server`, `hardened` | DNF verifies TLS certificates when fetching packages | `lnx4.cfg.dnf_conf.sslverify = 1` |
+| `LASA-LNX-CFG-0464` | `low` | `hardened` | DNF removes unused dependencies cleanly | `lnx4.cfg.dnf_conf.clean_requirements_on_remove = True` |
+| `LASA-LNX-FS-0588` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/apt/trusted.gpg.d is root-owned with mode <= 0755 | `lnx4.fmode.etc_apt_trusted_gpg_d = true` |
+| `LASA-LNX-PKG-0643` | `critical` | `general`, `workstation`, `server`, `hardened` | APT rejects unauthenticated packages | `lnx4.pkg.99security.apt_get_allowunauthenticated = false` |
+| `LASA-LNX-PKG-0644` | `critical` | `general`, `workstation`, `server`, `hardened` | APT rejects insecure unsigned repositories | `lnx4.pkg.99security.acquire_allowinsecurerepositories = false` |
+| `LASA-LNX-PKG-0645` | `high` | `general`, `workstation`, `server`, `hardened` | APT forbids downgrading to insecure repositories | `lnx4.pkg.99security.acquire_allowdowngradetoinsecurerepositories = false` |
+| `LASA-LNX-PKG-0646` | `high` | `general`, `workstation`, `server`, `hardened` | APT verifies HTTPS peer certificates | `lnx4.pkg.99security.acquire_https_verify_peer = true` |
+| `LASA-LNX-PKG-0647` | `high` | `general`, `workstation`, `server`, `hardened` | APT verifies HTTPS hostname match | `lnx4.pkg.99security.acquire_https_verify_host = true` |
+| `LASA-LNX-PKG-0648` | `medium` | `server`, `hardened` | APT refreshes package lists automatically | `lnx4.pkg.20auto_upgrades.apt_periodic_update_package_lists = 1` |
+| `LASA-LNX-PKG-0649` | `medium` | `server`, `hardened` | APT applies unattended security upgrades | `lnx4.pkg.20auto_upgrades.apt_periodic_unattended_upgrade = 1` |
+| `LASA-LNX-PKG-0650` | `low` | `server`, `hardened` | APT periodically cleans stale package cache | `lnx4.pkg.20auto_upgrades.apt_periodic_autocleaninterval >= 7` |
+| `LASA-LNX-PKG-0651` | `low` | `server`, `hardened` | Unattended upgrades removes unused dependencies | `lnx4.pkg.50unattended_upgrades.unattended_upgrade_remove_unused_dependencies = true` |
+| `LASA-LNX-PKG-0652` | `low` | `server`, `hardened` | Unattended upgrades reboot policy explicitly configured | `lnx4.pkg.50unattended_upgrades.unattended_upgrade_automatic_reboot = false` |
+| `LASA-LNX-PKG-0653` | `high` | `general`, `workstation`, `server`, `hardened` | YUM enforces GPG package verification | `lnx4.pkg.yum_conf.gpgcheck = 1` |
+| `LASA-LNX-PKG-0654` | `high` | `general`, `workstation`, `server`, `hardened` | YUM enforces local package GPG verification | `lnx4.pkg.yum_conf.localpkg_gpgcheck = 1` |
+| `LASA-LNX-PKG-0655` | `high` | `general`, `workstation`, `server`, `hardened` | YUM verifies TLS certificates | `lnx4.pkg.yum_conf.sslverify = 1` |
+| `LASA-LNX-PKG-0656` | `high` | `general`, `workstation`, `server`, `hardened` | Zypper enforces GPG signature verification | `lnx4.pkg.zypp_conf.gpgcheck = true` |
+| `LASA-LNX-PKG-0657` | `low` | `server`, `hardened` | Zypper installs only required dependencies | `lnx4.pkg.zypp_conf.solver_onlyrequires = true` |
 
 ## Domain: `persistence`
 
@@ -850,6 +1683,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-PER-005` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Startup, udev, and linker hooks have safe ownership and permissions | `persist.writable_hooks_count = 0` |
 | `LASA-PER-006` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Extended startup and dispatcher hooks are root-owned and non-writable | `persist.writable_extended_hooks = 0` |
 | `LASA-PER-007` | `low` | `hardened` | Systemd user lingering is restricted on hardened hosts | `persist.systemd_linger_users = 0` |
+| `LASA-LNX-FS-0542` | `medium` | `server`, `hardened` | /etc/at.allow is root-owned with mode <= 0640 | `lnx4.fmode.etc_at_allow = true` |
+| `LASA-LNX-FS-0547` | `medium` | `server`, `hardened` | /etc/profile is root-owned with mode <= 0644 | `lnx4.fmode.etc_profile = true` |
+| `LASA-LNX-FS-0549` | `medium` | `server`, `hardened` | /etc/bashrc is root-owned with mode <= 0644 | `lnx4.fmode.etc_bashrc = true` |
+| `LASA-LNX-FS-0550` | `medium` | `server`, `hardened` | /etc/bash.bashrc is root-owned with mode <= 0644 | `lnx4.fmode.etc_bash_bashrc = true` |
+| `LASA-LNX-FS-0551` | `medium` | `server`, `hardened` | /etc/environment is root-owned with mode <= 0644 | `lnx4.fmode.etc_environment = true` |
 
 ## Domain: `services`
 
@@ -861,11 +1699,6 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SVC-004` | `medium` | `hardened` | Enabled root systemd services apply sandboxing directives | `svc.root_unhardened_count = 0` |
 | `LASA-SVC-005` | `medium` | `hardened` | Enabled systemd services enforce NoNewPrivileges=yes | `svc.missing_no_new_privs_count = 0` |
 | `LASA-SVC-006` | `medium` | `hardened` | Enabled systemd services enforce filesystem isolation via ProtectSystem | `svc.missing_protect_system_count = 0` |
-| `LASA-SVC-007` | `low` | `hardened` | Enabled systemd services enforce PrivateTmp and PrivateDevices | `svc.missing_private_tmp_count = 0 AND svc.missing_private_devices_count = 0` |
-| `LASA-SVC-008` | `low` | `hardened` | Enabled systemd services apply SystemCallFilter and RestrictSUIDSGID | `svc.missing_syscall_filter_count = 0 AND svc.missing_restrict_suid_sgid_count = 0` |
-| `LASA-SVC-009` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Init scripts and extended persistence hooks are not group- or world-writable | `svc.writable_init_scripts = 0 AND persist.writable_extended_hooks = 0` |
-| `LASA-SVC-010` | `medium` | `hardened` | Enabled systemd services enforce NoNewPrivileges=yes | `svc.missing_no_new_privs_count = 0` |
-| `LASA-SVC-011` | `medium` | `hardened` | Enabled systemd services restrict host filesystem writes via ProtectSystem | `svc.missing_protect_system_count = 0` |
 | `LASA-SVC-012` | `low` | `hardened` | Enabled systemd services isolate temporary storage via PrivateTmp=yes | `svc.missing_private_tmp_count = 0` |
 | `LASA-SVC-013` | `medium` | `hardened` | Enabled systemd services isolate physical devices via PrivateDevices=yes | `svc.missing_private_devices_count = 0` |
 | `LASA-SVC-014` | `medium` | `hardened` | Enabled systemd services protect kernel tunables and modules | `svc.missing_protect_kernel_count = 0` |
@@ -887,6 +1720,15 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SVC-030` | `medium` | `server`, `hardened` | systemd disables manager core dumping (DumpCore=no) | `systemd.system.dump_core_no = 1` |
 | `LASA-SVC-031` | `medium` | `server`, `hardened` | systemd sets DefaultLimitCORE=0 for all managed services | `systemd.system.default_limit_core_zero = 1` |
 | `LASA-SVC-032` | `low` | `hardened` | systemd-logind configures session idle lock or process cleanup | `systemd.logind.idle_or_kill_configured = 1` |
+| `LASA-LNX-CFG-0407` | `medium` | `server`, `hardened` | systemd disables interactive root crash shell | `lnx4.cfg.system_conf.crashshell = no` |
+| `LASA-LNX-CFG-0408` | `low` | `hardened` | systemd hides verbose boot service status on hardened consoles | `lnx4.cfg.system_conf.showstatus = no` |
+| `LASA-LNX-CFG-0409` | `low` | `hardened` | systemd default service start timeout is bounded | `lnx4.cfg.system_conf.defaulttimeoutstartsec <= 90` |
+| `LASA-LNX-CFG-0410` | `low` | `hardened` | systemd default service stop timeout is bounded | `lnx4.cfg.system_conf.defaulttimeoutstopsec <= 90` |
+| `LASA-LNX-CFG-0411` | `low` | `hardened` | systemd limits default tasks per unit <= 4096 | `lnx4.cfg.system_conf.defaulttasksmax <= 4096` |
+| `LASA-LNX-CFG-0415` | `low` | `hardened` | systemd manager log level avoids verbose debug leakage | `lnx4.cfg.system_conf.loglevel != debug` |
+| `LASA-LNX-CFG-0416` | `low` | `hardened` | systemd routes service stdout to journald | `lnx4.cfg.system_conf.defaultstandardoutput = journal` |
+| `LASA-LNX-CFG-0417` | `low` | `hardened` | systemd routes service stderr to journald | `lnx4.cfg.system_conf.defaultstandarderror = journal` |
+| `LASA-LNX-FS-0571` | `medium` | `server`, `hardened` | /etc/systemd/system.conf is root-owned with mode <= 0644 | `lnx4.fmode.etc_systemd_system_conf = true` |
 
 ## Domain: `ssh`
 
@@ -904,13 +1746,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SSH-010` | `medium` | `hardened` | SSH TCP port forwarding disabled | `ssh.allow_tcp_forwarding = no` |
 | `LASA-SSH-011` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | SSH user environment overrides disabled | `ssh.permit_user_environment = no` |
 | `LASA-SSH-012` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | SSH host-based authentication disabled | `ssh.hostbased_authentication = no` |
-| `LASA-SSH-013` | `medium` | `general`, `workstation`, `server`, `hardened`, `wsl` | SSH strict file permission checks enabled (StrictModes) | `ssh.strict_modes = yes` |
+| `LASA-SSH-013` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | SSH strict file permission checks enabled (StrictModes) | `ssh.strict_modes = yes` |
 | `LASA-SSH-014` | `medium` | `server`, `hardened` | SSH access restricted to explicit users or groups | `ssh.access_restricted = true` |
 | `LASA-SSH-015` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | No deprecated or weak SSH cryptographic algorithms configured | `ssh.weak_crypto_count = 0` |
 | `LASA-SSH-016` | `high` | `general`, `workstation`, `server`, `hardened`, `wsl` | SSH configuration and private host keys have strict permissions | `ssh.unsafe_file_perms = 0` |
-| `LASA-SSH-017` | `medium` | `hardened` | OpenSSH server disables SSH agent forwarding | `ssh.allow_agent_forwarding = no` |
 | `LASA-SSH-018` | `medium` | `server`, `hardened` | OpenSSH server disables PermitTunnel and GatewayPorts | `ssh.permit_tunnel = no AND ssh.gateway_ports = no` |
-| `LASA-SSH-019` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH server enforces StrictModes yes | `ssh.strict_modes = yes` |
 | `LASA-SSH-020` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSSH AuthorizedKeysCommand binary is root-owned and non-writable | `ssh.authorized_keys_command_unsafe = 0` |
 | `LASA-SSH-021` | `medium` | `server`, `hardened` | System-wide SSH client config enforces host key verification | `ssh.client_weak_trust_count = 0` |
 | `LASA-SSH-022` | `medium` | `server`, `hardened` | OpenSSH logs authentication events at VERBOSE or INFO level | `ssh.hardening.loglevel_verbose = 1` |
@@ -925,6 +1765,56 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SSH-031` | `low` | `server`, `hardened` | OpenSSH displays a legal authorization login banner | `ssh.hardening.banner_configured = 1` |
 | `LASA-SSH-032` | `medium` | `server`, `hardened` | OpenSSH limits multiplexed sessions per connection (MaxSessions <= 4) | `ssh.hardening.max_sessions <= 4` |
 | `LASA-SSH-033` | `low` | `hardened` | OpenSSH enforces explicit session rekeying limits (RekeyLimit) | `ssh.hardening.rekey_limit_configured = 1` |
+| `LASA-LNX-SSH-0311` | `medium` | `server`, `hardened` | OpenSSH disables TCP port forwarding | `lnx4.ssh.allowtcpforwarding = no` |
+| `LASA-LNX-SSH-0312` | `medium` | `server`, `hardened` | OpenSSH disables Unix domain socket forwarding | `lnx4.ssh.allowstreamlocalforwarding = no` |
+| `LASA-LNX-SSH-0313` | `medium` | `server`, `hardened` | OpenSSH disables tun/tap tunneling | `lnx4.ssh.permittunnel = no` |
+| `LASA-LNX-SSH-0314` | `high` | `server`, `hardened` | OpenSSH prohibits user environment file overrides | `lnx4.ssh.permituserenvironment = no` |
+| `LASA-LNX-SSH-0315` | `medium` | `server`, `hardened` | OpenSSH prohibits execution of ~/.ssh/rc scripts | `lnx4.ssh.permituserrc = no` |
+| `LASA-LNX-SSH-0316` | `medium` | `server`, `hardened` | OpenSSH prevents remote hosts from connecting to forwarded ports | `lnx4.ssh.gatewayports = no` |
+| `LASA-LNX-SSH-0317` | `high` | `server`, `hardened` | OpenSSH disables insecure host-based authentication | `lnx4.ssh.hostbasedauthentication = no` |
+| `LASA-LNX-SSH-0318` | `low` | `hardened` | OpenSSH disables duplicate MOTD printing | `lnx4.ssh.printmotd = no` |
+| `LASA-LNX-SSH-0319` | `low` | `hardened` | OpenSSH displays last login timestamp for anomaly awareness | `lnx4.ssh.printlastlog = yes` |
+| `LASA-LNX-SSH-0320` | `low` | `hardened` | OpenSSH disables spoofable TCPKeepAlive in favor of ClientAlive | `lnx4.ssh.tcpkeepalive = no` |
+| `LASA-LNX-SSH-0321` | `low` | `hardened` | OpenSSH disables reverse DNS lookup delays | `lnx4.ssh.usedns = no` |
+| `LASA-LNX-SSH-0322` | `low` | `hardened` | OpenSSH hides OS distribution banner during version exchange | `lnx4.ssh.debianbanner = no` |
+| `LASA-LNX-SSH-0323` | `low` | `hardened` | OpenSSH omits extra version addendum text | `lnx4.ssh.versionaddendum = none` |
+| `LASA-LNX-SSH-0324` | `medium` | `server`, `hardened` | OpenSSH disables legacy ChallengeResponseAuthentication | `lnx4.ssh.challengeresponseauthentication = no` |
+| `LASA-LNX-SSH-0325` | `medium` | `server`, `hardened` | OpenSSH disables keyboard-interactive password prompts | `lnx4.ssh.kbdinteractiveauthentication = no` |
+| `LASA-LNX-SSH-0326` | `high` | `server`, `hardened` | OpenSSH enables public key authentication | `lnx4.ssh.pubkeyauthentication = yes` |
+| `LASA-LNX-SSH-0327` | `critical` | `server`, `hardened` | OpenSSH explicitly rejects empty passwords | `lnx4.ssh.permitemptypasswords = no` |
+| `LASA-LNX-SSH-0328` | `low` | `hardened` | OpenSSH ignores user known_hosts for host-based auth | `lnx4.ssh.ignoreuserknownhosts = yes` |
+| `LASA-LNX-SSH-0329` | `low` | `hardened` | OpenSSH logs authentication events to AUTH syslog facility | `lnx4.ssh.syslogfacility = AUTH` |
+| `LASA-LNX-SSH-0330` | `medium` | `server`, `hardened` | OpenSSH LoginGraceTime is <= 60 seconds | `lnx4.ssh.logingracetime <= 60` |
+| `LASA-LNX-SSH-0331` | `medium` | `server`, `hardened` | OpenSSH MaxAuthTries is <= 4 | `lnx4.ssh.maxauthtries <= 4` |
+| `LASA-LNX-SSH-0332` | `medium` | `server`, `hardened` | OpenSSH ClientAliveInterval is <= 300 seconds | `lnx4.ssh.clientaliveinterval <= 300` |
+| `LASA-LNX-SSH-0333` | `medium` | `server`, `hardened` | OpenSSH ClientAliveCountMax is <= 3 | `lnx4.ssh.clientalivecountmax <= 3` |
+| `LASA-LNX-SSH-0334` | `low` | `hardened` | OpenSSH MaxSessions is <= 10 | `lnx4.ssh.maxsessions <= 10` |
+| `LASA-LNX-SSH-0335` | `medium` | `server`, `hardened` | OpenSSH binds any X11 forwarding strictly to localhost | `lnx4.ssh.x11uselocalhost = yes` |
+| `LASA-LNX-SSH-0336` | `low` | `hardened` | OpenSSH offsets X11 display numbers >= 10 | `lnx4.ssh.x11displayoffset >= 10` |
+| `LASA-LNX-SSH-0337` | `medium` | `server`, `hardened` | OpenSSH restricts permitted local port-forwarding destinations | `lnx4.ssh.permitopen = none` |
+| `LASA-LNX-SSH-0338` | `medium` | `server`, `hardened` | OpenSSH restricts permitted remote port-forwarding listeners | `lnx4.ssh.permitlisten = none` |
+| `LASA-LNX-SSH-0339` | `high` | `server`, `hardened` | OpenSSH disables password authentication | `lnx4.ssh.passwordauthentication = no` |
+| `LASA-LNX-SSH-0340` | `low` | `hardened` | OpenSSH enforces strict GSSAPI acceptor check | `lnx4.ssh.gssapistrictacceptorcheck = yes` |
+| `LASA-LNX-SSH-0341` | `low` | `hardened` | OpenSSH disables legacy GSSAPI key exchange | `lnx4.ssh.gssapikeyexchange = no` |
+| `LASA-LNX-SSH-0342` | `medium` | `server`, `hardened` | OpenSSH prevents fallback from Kerberos to local password | `lnx4.ssh.kerberosorlocalpasswd = no` |
+| `LASA-LNX-SSH-0343` | `low` | `hardened` | OpenSSH cleans up Kerberos tickets on logout | `lnx4.ssh.kerberosticketcleanup = yes` |
+| `LASA-LNX-SSH-0344` | `low` | `hardened` | OpenSSH does not expose authentication details to user sessions | `lnx4.ssh.exposeauthinfo = no` |
+| `LASA-LNX-SSH-0345` | `low` | `hardened` | OpenSSH does not unlink existing Unix sockets on bind | `lnx4.ssh.streamlocalbindunlink = no` |
+| `LASA-LNX-SSH-0346` | `medium` | `server`, `hardened` | OpenSSH enforces sandboxed privilege separation | `lnx4.ssh.useprivilegeseparation = sandbox` |
+| `LASA-LNX-SSH-0347` | `high` | `server`, `hardened` | OpenSSH permits SSH protocol version 2 only | `lnx4.ssh.protocol = 2` |
+| `LASA-LNX-SSH-0348` | `high` | `server`, `hardened` | OpenSSH disables legacy RhostsRSAAuthentication | `lnx4.ssh.rhostsrsaauthentication = no` |
+| `LASA-LNX-SSH-0349` | `medium` | `server`, `hardened` | OpenSSH disables SSHv1 RSAAuthentication | `lnx4.ssh.rsaauthentication = no` |
+| `LASA-LNX-SSH-0350` | `medium` | `server`, `hardened` | OpenSSH does not rely solely on deprecated DSA host keys | `lnx4.ssh.hostkeyalgorithms != ssh-dss` |
+| `LASA-LNX-SSH-0351` | `high` | `server`, `hardened` | OpenSSH does not configure DH group1 SHA-1 KEX | `lnx4.ssh.kexalgorithms != diffie-hellman-group1-sha1` |
+| `LASA-LNX-SSH-0352` | `high` | `server`, `hardened` | OpenSSH does not configure 3DES-CBC cipher | `lnx4.ssh.ciphers != 3des-cbc` |
+| `LASA-LNX-SSH-0353` | `high` | `server`, `hardened` | OpenSSH does not configure HMAC-MD5 MAC | `lnx4.ssh.macs != hmac-md5` |
+| `LASA-LNX-SSH-0354` | `medium` | `server`, `hardened` | OpenSSH requires >= 3072-bit RSA keys | `lnx4.ssh.requiredrsasize >= 3072` |
+| `LASA-LNX-SSH-0355` | `low` | `hardened` | OpenSSH bounds per-source concurrent unauthenticated startups | `lnx4.ssh.persourcemaxstartups <= 10` |
+| `LASA-LNX-SSH-0356` | `low` | `hardened` | OpenSSH configures per-source rate limit netblock size | `lnx4.ssh.persourcenetblocksize != 0` |
+| `LASA-LNX-SSH-0357` | `low` | `hardened` | OpenSSH disables leaking packet priority markers on hardened links | `lnx4.ssh.ipqos = none` |
+| `LASA-LNX-SSH-0358` | `low` | `hardened` | OpenSSH explicit connection refusal directive checked | `lnx4.ssh.refuseconnection = no` |
+| `LASA-LNX-SSH-0359` | `medium` | `server`, `hardened` | OpenSSH does not limit CA signatures to legacy ssh-rsa | `lnx4.ssh.casignaturealgorithms != ssh-rsa` |
+| `LASA-LNX-SSH-0360` | `high` | `server`, `hardened` | OpenSSH does not limit accepted pubkeys to deprecated ssh-dss | `lnx4.ssh.pubkeyacceptedalgorithms != ssh-dss` |
 
 ## Domain: `storage`
 
@@ -964,6 +1854,24 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-SUDO-013` | `medium` | `server`, `hardened` | sudo limits password authentication retries (Defaults passwd_tries <= 3) | `sudo.passwd_tries_bounded = 1` |
 | `LASA-SUDO-014` | `low` | `hardened` | sudo enables session I/O logging (Defaults log_input or log_output) | `sudo.log_io_enabled = 1` |
 | `LASA-SUDO-015` | `medium` | `server`, `hardened` | sudo authentication credential cache timeout is <= 15 minutes | `sudo.timestamp_timeout_min <= 15` |
+| `LASA-LNX-SUDO-0659` | `medium` | `hardened` | sudo requires a controlling TTY | `lnx4.sudo.requiretty = 1` |
+| `LASA-LNX-SUDO-0661` | `high` | `server`, `hardened` | sudo ignores current directory '.' in PATH | `lnx4.sudo.ignore_dot = 1` |
+| `LASA-LNX-SUDO-0662` | `medium` | `hardened` | sudo prevents spawned subshell execution by default | `lnx4.sudo.noexec = 1` |
+| `LASA-LNX-SUDO-0663` | `low` | `hardened` | sudo logs command input I/O metadata when enabled | `lnx4.sudo.log_input = 1` |
+| `LASA-LNX-SUDO-0664` | `low` | `hardened` | sudo includes year in audit log timestamps | `lnx4.sudo.log_year = 1` |
+| `LASA-LNX-SUDO-0665` | `low` | `hardened` | sudo includes hostname in audit log entries | `lnx4.sudo.log_host = 1` |
+| `LASA-LNX-SUDO-0666` | `medium` | `hardened` | sudo resets HOME to target user's home directory | `lnx4.sudo.always_set_home = 1` |
+| `LASA-LNX-SUDO-0667` | `low` | `hardened` | sudo matches groups by numeric GID | `lnx4.sudo.match_group_by_gid = 1` |
+| `LASA-LNX-SUDO-0668` | `low` | `hardened` | sudo matches fully qualified domain names | `lnx4.sudo.fqdn = 1` |
+| `LASA-LNX-SUDO-0669` | `low` | `hardened` | sudo flags repeated failed auth attempts | `lnx4.sudo.mail_badpass = 1` |
+| `LASA-LNX-SUDO-0670` | `low` | `hardened` | sudo disables non-professional insults flag | `lnx4.sudo.insults = 0` |
+| `LASA-LNX-SUDO-0671` | `low` | `hardened` | sudo enforces strict umask instead of permissive override | `lnx4.sudo.umask_override = 0` |
+| `LASA-LNX-SUDO-0672` | `high` | `server`, `hardened` | sudo refuses password prompts on unencrypted/visible PTYs | `lnx4.sudo.visiblepw = 0` |
+| `LASA-LNX-SUDO-0673` | `low` | `hardened` | sudo disables asterisk password length feedback | `lnx4.sudo.pwfeedback = 0` |
+| `LASA-LNX-SUDO-0674` | `medium` | `hardened` | sudo verifies password for all privileged rules | `lnx4.sudo.verifypw = all` |
+| `LASA-LNX-SUDO-0675` | `low` | `hardened` | sudo disables backgrounded privileged exec | `lnx4.sudo.exec_background = 0` |
+| `LASA-LNX-SUDO-0676` | `low` | `hardened` | sudo enables subcommand interception on hardened hosts | `lnx4.sudo.intercept = 1` |
+| `LASA-LNX-SUDO-0677` | `low` | `hardened` | sudo disallows arbitrary prompt spoofing | `lnx4.sudo.passprompt_override = 0` |
 
 ## Domain: `tls`
 
@@ -1080,6 +1988,130 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-AUTH-030` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Default credential delegation is disabled | `win.auth.cred_delegation_default_disabled = true` |
 | `LASA-WIN-AUTH-031` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | NTLM-only default credential delegation is disabled | `win.auth.cred_delegation_ntlm_disabled = true` |
 | `LASA-WIN-AUTH-032` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Remote UAC token filtering is enforced (LocalAccountTokenFilterPolicy = 0) | `win.auth.local_account_token_filter_disabled = true` |
+| `LASA-WIN-V4-AUTH-0093` | `medium` | `windows-hardened`, `windows-high-security` | LSA audits access to global system objects | `win4.auth.system_currentcontrolset_control_lsa_auditbaseobjects = 1` |
+| `LASA-WIN-V4-AUTH-0094` | `low` | `windows-hardened`, `windows-high-security` | LSA Bounds parameter reviewed | `win4.auth.system_currentcontrolset_control_lsa_bounds >= 0` |
+| `LASA-WIN-V4-AUTH-0095` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | LSA CrashOnAuditFail policy explicitly configured | `win4.auth.system_currentcontrolset_control_lsa_crashonauditfail = 0` |
+| `LASA-WIN-V4-AUTH-0099` | `low` | `windows-hardened`, `windows-high-security` | LSA audits backup/restore privilege usage | `win4.auth.system_currentcontrolset_control_lsa_fullprivilegeauditing = 1` |
+| `LASA-WIN-V4-AUTH-0105` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | LSA RestrictRemoteSAM access ACL is configured | `win4.auth.system_currentcontrolset_control_lsa_restrictremotesam != ` |
+| `LASA-WIN-V4-AUTH-0107` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Advanced Audit Policy overrides legacy audit categories | `win4.auth.system_currentcontrolset_control_lsa_scenoapplylegacyauditpolicy = 1` |
+| `LASA-WIN-V4-AUTH-0108` | `low` | `windows-hardened`, `windows-high-security` | LSA token leak detection delay is configured | `win4.auth.system_currentcontrolset_control_lsa_tokenleakdetectdelaysecs >= 30` |
+| `LASA-WIN-V4-AUTH-0109` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | LSA allows computer identity for NTLM | `win4.auth.system_currentcontrolset_control_lsa_usemachineid = 1` |
+| `LASA-WIN-V4-AUTH-0110` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | MSV1_0 enforces NTLMv2 + 128-bit minimum client session security | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_ntlmminclientsec >= 537395200` |
+| `LASA-WIN-V4-AUTH-0111` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | MSV1_0 enforces NTLMv2 + 128-bit minimum server session security | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_ntlmminserversec >= 537395200` |
+| `LASA-WIN-V4-AUTH-0112` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | MSV1_0 audits incoming NTLM traffic | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_auditreceivingntlmtraffic >= 2` |
+| `LASA-WIN-V4-AUTH-0113` | `high` | `windows-hardened`, `windows-high-security` | MSV1_0 denies outgoing NTLM traffic to remote servers | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_restrictsendingntlmtraffic >= 2` |
+| `LASA-WIN-V4-AUTH-0114` | `high` | `windows-hardened`, `windows-high-security` | MSV1_0 denies incoming NTLM traffic | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_restrictreceivingntlmtraffic >= 2` |
+| `LASA-WIN-V4-AUTH-0115` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | MSV1_0 disables null session fallback | `win4.auth.system_currentcontrolset_control_lsa_msv1_0_allownullsessionfallback = 0` |
+| `LASA-WIN-V4-AUTH-0116` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PKU2U blocks online identity authentication requests | `win4.auth.system_currentcontrolset_control_lsa_pku2u_allowonlineid = 0` |
+| `LASA-WIN-V4-AUTH-0117` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Kerberos allows only AES128/AES256 encryption types | `win4.auth.system_currentcontrolset_control_lsa_kerberos_parameters_supportedencryptiontypes = 2147483640` |
+| `LASA-WIN-V4-AUTH-0118` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Kerberos MaxTokenSize is bounded | `win4.auth.system_currentcontrolset_control_lsa_kerberos_parameters_maxtokensize <= 48000` |
+| `LASA-WIN-V4-AUTH-0119` | `low` | `windows-hardened`, `windows-high-security` | Kerberos error event logging is enabled | `win4.auth.system_currentcontrolset_control_lsa_kerberos_parameters_loglevel >= 1` |
+| `LASA-WIN-V4-AUTH-0120` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WDigest plaintext credential caching is disabled | `win4.auth.system_currentcontrolset_control_securityproviders_wdigest_uselogoncredential = 0` |
+| `LASA-WIN-V4-AUTH-0121` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WDigest Negotiate fallback is disabled | `win4.auth.system_currentcontrolset_control_securityproviders_wdigest_negotiate = 0` |
+| `LASA-WIN-V4-AUTH-0122` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | LDAP client enforces signing (LDAPClientIntegrity >= 1) | `win4.auth.system_currentcontrolset_services_ldap_ldapclientintegrity >= 1` |
+| `LASA-WIN-V4-AUTH-0123` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | LDAP client requests confidentiality encryption | `win4.auth.system_currentcontrolset_services_ldap_ldapclientconfidentiality >= 1` |
+| `LASA-WIN-V4-AUTH-0126` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC prompts administrators for consent or credentials | `win4.auth.software_microsoft_windows_currentversion_policies_system_consentpromptbehavioradmin >= 1` |
+| `LASA-WIN-V4-AUTH-0127` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC automatically denies elevation requests for standard users | `win4.auth.software_microsoft_windows_currentversion_policies_system_consentpromptbehavioruser = 0` |
+| `LASA-WIN-V4-AUTH-0128` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC detects installer execution for elevation | `win4.auth.software_microsoft_windows_currentversion_policies_system_enableinstallerdetection = 1` |
+| `LASA-WIN-V4-AUTH-0130` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC restricts UIAccess apps to secure filesystem paths | `win4.auth.software_microsoft_windows_currentversion_policies_system_enablesecureuiapaths = 1` |
+| `LASA-WIN-V4-AUTH-0131` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC prevents UIAccess apps disabling secure desktop | `win4.auth.software_microsoft_windows_currentversion_policies_system_enableuiadesktoptoggle = 0` |
+| `LASA-WIN-V4-AUTH-0132` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | UAC file/registry virtualization is enabled | `win4.auth.software_microsoft_windows_currentversion_policies_system_enablevirtualization = 1` |
+| `LASA-WIN-V4-AUTH-0135` | `high` | `windows-hardened`, `windows-high-security` | UAC elevates only signed and validated executables | `win4.auth.software_microsoft_windows_currentversion_policies_system_validateadmincodesignatures = 1` |
+| `LASA-WIN-V4-AUTH-0136` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Interactive logon requires Ctrl+Alt+Del | `win4.auth.software_microsoft_windows_currentversion_policies_system_disablecad = 0` |
+| `LASA-WIN-V4-AUTH-0137` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Interactive logon hides last signed-in username | `win4.auth.software_microsoft_windows_currentversion_policies_system_dontdisplaylastusername = 1` |
+| `LASA-WIN-V4-AUTH-0138` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Machine inactivity lock timeout is <= 900 seconds | `win4.auth.software_microsoft_windows_currentversion_policies_system_inactivitytimeoutsecs <= 900` |
+| `LASA-WIN-V4-AUTH-0139` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Requires logon before undocking device | `win4.auth.software_microsoft_windows_currentversion_policies_system_undockwithoutlogon = 0` |
+| `LASA-WIN-V4-AUTH-0140` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | Prevents shutdown from logon screen | `win4.auth.software_microsoft_windows_currentversion_policies_system_shutdownwithoutlogon = 0` |
+| `LASA-WIN-V4-AUTH-0142` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Allows delegating protected credentials (Restricted Admin) | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowprotectedcreds = 1` |
+| `LASA-WIN-V4-AUTH-0143` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks default credential delegation over NTLM | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowdefcredenti_a6d81ec23e = 0` |
+| `LASA-WIN-V4-AUTH-0144` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks saved credential delegation over NTLM | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowsavedcreden_ba06b3dd2f = 0` |
+| `LASA-WIN-V4-AUTH-0145` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks unconstrained fresh credential delegation | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowfreshcredentials = 0` |
+| `LASA-WIN-V4-AUTH-0146` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks fresh credential delegation over NTLM | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowfreshcreden_0d32c517d2 = 0` |
+| `LASA-WIN-V4-AUTH-0147` | `medium` | `windows-hardened`, `windows-high-security` | Denies credential delegation on high-security hosts | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_denydelegatedcredentials = 1` |
+| `LASA-WIN-V4-AUTH-0669` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Kerberos FAST armoring/claims enabled | `win4.auth.software_microsoft_windows_currentversion_policies_system_kerberos_paramet_10a8d1cf7b = 1` |
+| `LASA-WIN-V4-AUTH-0670` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Kerberos FAST armoring required | `win4.auth.software_microsoft_windows_currentversion_policies_system_kerberos_paramet_39529329f4 >= 2` |
+| `LASA-WIN-V4-AUTH-0671` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SSPI default credential reuse restricted | `win4.auth.system_currentcontrolset_control_lsa_sspi_allowdefaultcredentials = 0` |
+
+## Domain: `win-browser`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-EDG-0387` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge SmartScreen blocks potentially unwanted apps | `win4.edg.software_policies_microsoft_edge_smartscreenpuaenabled = 1` |
+| `LASA-WIN-V4-EDG-0388` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks overriding SmartScreen warnings | `win4.edg.software_policies_microsoft_edge_preventsmartscreenpromptoverride = 1` |
+| `LASA-WIN-V4-EDG-0389` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks overriding SmartScreen download warnings | `win4.edg.software_policies_microsoft_edge_preventsmartscreenpromptoverrideforfiles = 1` |
+| `LASA-WIN-V4-EDG-0390` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge built-in password manager disabled | `win4.edg.software_policies_microsoft_edge_passwordmanagerenabled = 0` |
+| `LASA-WIN-V4-EDG-0391` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge address autofill disabled | `win4.edg.software_policies_microsoft_edge_autofilladdressenabled = 0` |
+| `LASA-WIN-V4-EDG-0392` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge credit card autofill disabled | `win4.edg.software_policies_microsoft_edge_autofillcreditcardenabled = 0` |
+| `LASA-WIN-V4-EDG-0393` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge blocks HTTP Basic Auth over plaintext | `win4.edg.software_policies_microsoft_edge_basicauthoverhttpenabled = 0` |
+| `LASA-WIN-V4-EDG-0394` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge restricts dangerous file downloads | `win4.edg.software_policies_microsoft_edge_downloadrestrictions >= 1` |
+| `LASA-WIN-V4-EDG-0396` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge disables remote DevTools debugging | `win4.edg.software_policies_microsoft_edge_remotedebuggingallowed = 0` |
+| `LASA-WIN-V4-EDG-0397` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge disables background processes on exit | `win4.edg.software_policies_microsoft_edge_backgroundmodeenabled = 0` |
+| `LASA-WIN-V4-EDG-0398` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge uses OS DNS policy resolver | `win4.edg.software_policies_microsoft_edge_builtindnsclientenabled = 0` |
+| `LASA-WIN-V4-EDG-0399` | `low` | `windows-hardened`, `windows-high-security` | Edge restricts unmanaged browser sign-in | `win4.edg.software_policies_microsoft_edge_browsersignin = 0` |
+| `LASA-WIN-V4-EDG-0400` | `medium` | `windows-hardened`, `windows-high-security` | Edge disables browser profile sync | `win4.edg.software_policies_microsoft_edge_syncdisabled = 1` |
+| `LASA-WIN-V4-EDG-0401` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge typosquatting protection enabled | `win4.edg.software_policies_microsoft_edge_typosquattingcheckerenabled = 1` |
+| `LASA-WIN-V4-EDG-0402` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge Enhanced Security Mode enabled | `win4.edg.software_policies_microsoft_edge_enhancesecuritymode >= 1` |
+| `LASA-WIN-V4-EDG-0403` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks cross-origin HTTP auth prompts | `win4.edg.software_policies_microsoft_edge_allowcrossoriginauthprompt = 0` |
+| `LASA-WIN-V4-EDG-0404` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks third-party tracking cookies | `win4.edg.software_policies_microsoft_edge_blockthirdpartycookies = 1` |
+| `LASA-WIN-V4-EDG-0405` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge tracking prevention set to Balanced or Strict | `win4.edg.software_policies_microsoft_edge_trackingprevention >= 2` |
+| `LASA-WIN-V4-EDG-0406` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge does not allow mixed insecure content | `win4.edg.software_policies_microsoft_edge_insecurecontentallowedforurls = 0` |
+| `LASA-WIN-V4-EDG-0407` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge Startup Boost disabled | `win4.edg.software_policies_microsoft_edge_startupboostenabled = 0` |
+| `LASA-WIN-V4-EDG-0408` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge Shopping Assistant disabled | `win4.edg.software_policies_microsoft_edge_shoppingassistantenabled = 0` |
+| `LASA-WIN-V4-EDG-0409` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge Sidebar disabled | `win4.edg.software_policies_microsoft_edge_hubssidebarenabled = 0` |
+| `LASA-WIN-V4-EDG-0410` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge promotional recommendations disabled | `win4.edg.software_policies_microsoft_edge_showrecommendationsenabled = 0` |
+| `LASA-WIN-V4-EDG-0411` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge optional diagnostic data disabled | `win4.edg.software_policies_microsoft_edge_diagnosticdata = 0` |
+| `LASA-WIN-V4-EDG-0412` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge personalization reporting disabled | `win4.edg.software_policies_microsoft_edge_personalizationreportingenabled = 0` |
+| `LASA-WIN-V4-EDG-0413` | `low` | `windows-hardened`, `windows-high-security` | Edge SafeSearch policy reviewed | `win4.edg.software_policies_microsoft_edge_forcegooglesafesearch = 0` |
+| `LASA-WIN-V4-EDG-0414` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Edge hides always-open checkbox for external protocols | `win4.edg.software_policies_microsoft_edge_externalprotocoldialogshowalwaysopencheckbox = 0` |
+| `LASA-WIN-V4-EDG-0415` | `low` | `windows-hardened`, `windows-high-security` | Edge disables default audio capture | `win4.edg.software_policies_microsoft_edge_audiocaptureallowed = 0` |
+| `LASA-WIN-V4-EDG-0416` | `low` | `windows-hardened`, `windows-high-security` | Edge disables default video capture | `win4.edg.software_policies_microsoft_edge_videocaptureallowed = 0` |
+| `LASA-WIN-V4-EDG-0417` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks sites from tracking physical location | `win4.edg.software_policies_microsoft_edge_defaultgeolocationsetting = 2` |
+| `LASA-WIN-V4-EDG-0418` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks unsolicited site notifications | `win4.edg.software_policies_microsoft_edge_defaultnotificationssetting = 2` |
+| `LASA-WIN-V4-EDG-0419` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks pop-ups by default | `win4.edg.software_policies_microsoft_edge_defaultpopupssetting = 2` |
+| `LASA-WIN-V4-EDG-0420` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks Web Bluetooth access | `win4.edg.software_policies_microsoft_edge_defaultwebbluetoothguardsetting = 2` |
+| `LASA-WIN-V4-EDG-0421` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks WebUSB access | `win4.edg.software_policies_microsoft_edge_defaultwebusbguardsetting = 2` |
+| `LASA-WIN-V4-EDG-0422` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks Web Serial access | `win4.edg.software_policies_microsoft_edge_defaultserialguardsetting = 2` |
+| `LASA-WIN-V4-EDG-0423` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge blocks direct File System write API | `win4.edg.software_policies_microsoft_edge_defaultfilesystemwriteguardsetting = 2` |
+| `LASA-WIN-V4-EDG-0424` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Edge warns on insecure command-line flags | `win4.edg.software_policies_microsoft_edge_commandlineflagsecuritywarningsenabled = 1` |
+| `LASA-WIN-V4-EDG-0425` | `low` | `windows-hardened`, `windows-high-security` | Edge restricts Developer Tools on managed kiosks | `win4.edg.software_policies_microsoft_edge_developertoolsavailability = 2` |
+| `LASA-WIN-V4-CHR-0427` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome Safe Browsing checks trusted sources | `win4.chr.software_policies_google_chrome_safebrowsingfortrustedsourcesenabled = 1` |
+| `LASA-WIN-V4-CHR-0428` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome built-in password manager disabled | `win4.chr.software_policies_google_chrome_passwordmanagerenabled = 0` |
+| `LASA-WIN-V4-CHR-0429` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome address autofill disabled | `win4.chr.software_policies_google_chrome_autofilladdressenabled = 0` |
+| `LASA-WIN-V4-CHR-0430` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome credit card autofill disabled | `win4.chr.software_policies_google_chrome_autofillcreditcardenabled = 0` |
+| `LASA-WIN-V4-CHR-0431` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome blocks HTTP Basic Auth over plaintext | `win4.chr.software_policies_google_chrome_basicauthoverhttpenabled = 0` |
+| `LASA-WIN-V4-CHR-0432` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome restricts dangerous downloads | `win4.chr.software_policies_google_chrome_downloadrestrictions >= 1` |
+| `LASA-WIN-V4-CHR-0434` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables remote debugging | `win4.chr.software_policies_google_chrome_remotedebuggingallowed = 0` |
+| `LASA-WIN-V4-CHR-0435` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables background mode | `win4.chr.software_policies_google_chrome_backgroundmodeenabled = 0` |
+| `LASA-WIN-V4-CHR-0436` | `medium` | `windows-hardened`, `windows-high-security` | Chrome disables profile sync | `win4.chr.software_policies_google_chrome_syncdisabled = 1` |
+| `LASA-WIN-V4-CHR-0437` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks third-party cookies | `win4.chr.software_policies_google_chrome_blockthirdpartycookies = 1` |
+| `LASA-WIN-V4-CHR-0438` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks geolocation tracking | `win4.chr.software_policies_google_chrome_defaultgeolocationsetting = 2` |
+| `LASA-WIN-V4-CHR-0439` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks unsolicited notifications | `win4.chr.software_policies_google_chrome_defaultnotificationssetting = 2` |
+| `LASA-WIN-V4-CHR-0440` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks pop-ups by default | `win4.chr.software_policies_google_chrome_defaultpopupssetting = 2` |
+| `LASA-WIN-V4-CHR-0441` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks Web Bluetooth | `win4.chr.software_policies_google_chrome_defaultwebbluetoothguardsetting = 2` |
+| `LASA-WIN-V4-CHR-0442` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks WebUSB | `win4.chr.software_policies_google_chrome_defaultwebusbguardsetting = 2` |
+| `LASA-WIN-V4-CHR-0443` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks Web Serial | `win4.chr.software_policies_google_chrome_defaultserialguardsetting = 2` |
+| `LASA-WIN-V4-CHR-0444` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks File System write API | `win4.chr.software_policies_google_chrome_defaultfilesystemwriteguardsetting = 2` |
+| `LASA-WIN-V4-CHR-0445` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome hides always-open external protocol option | `win4.chr.software_policies_google_chrome_externalprotocoldialogshowalwaysopencheckbox = 0` |
+| `LASA-WIN-V4-CHR-0446` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables usage metrics reporting | `win4.chr.software_policies_google_chrome_metricsreportingenabled = 0` |
+| `LASA-WIN-V4-CHR-0447` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables URL-keyed anonymized telemetry | `win4.chr.software_policies_google_chrome_urlkeyedanonymizeddatacollectionenabled = 0` |
+| `LASA-WIN-V4-CHR-0448` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome warns on insecure flags | `win4.chr.software_policies_google_chrome_commandlineflagsecuritywarningsenabled = 1` |
+| `LASA-WIN-V4-CHR-0449` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Chrome blocks cross-origin auth prompts | `win4.chr.software_policies_google_chrome_allowcrossoriginauthprompt = 0` |
+| `LASA-WIN-V4-CHR-0450` | `low` | `windows-hardened`, `windows-high-security` | Chrome disables default audio capture | `win4.chr.software_policies_google_chrome_audiocaptureallowed = 0` |
+| `LASA-WIN-V4-CHR-0451` | `low` | `windows-hardened`, `windows-high-security` | Chrome disables default video capture | `win4.chr.software_policies_google_chrome_videocaptureallowed = 0` |
+| `LASA-WIN-V4-CHR-0452` | `low` | `windows-hardened`, `windows-high-security` | Chrome restricts DevTools on locked-down hosts | `win4.chr.software_policies_google_chrome_developertoolsavailability = 2` |
+| `LASA-WIN-V4-CHR-0453` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables Cast/Media Router discovery | `win4.chr.software_policies_google_chrome_enablemediarouter = 0` |
+| `LASA-WIN-V4-CHR-0454` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome disables legacy Cloud Print proxy | `win4.chr.software_policies_google_chrome_cloudprintproxyenabled = 0` |
+| `LASA-WIN-V4-CHR-0455` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Chrome prevents importing saved passwords | `win4.chr.software_policies_google_chrome_importsavedpasswords = 0` |
+| `LASA-WIN-V4-FFX-0649` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Firefox Shield studies disabled | `win4.ffx.software_policies_mozilla_firefox_disablefirefoxstudies = 1` |
+| `LASA-WIN-V4-FFX-0650` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Firefox Pocket integration disabled | `win4.ffx.software_policies_mozilla_firefox_disablepocket = 1` |
+| `LASA-WIN-V4-FFX-0651` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Firefox disables password reveal button | `win4.ffx.software_policies_mozilla_firefox_disablepasswordreveal = 1` |
+| `LASA-WIN-V4-FFX-0652` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Firefox disables built-in login saving | `win4.ffx.software_policies_mozilla_firefox_offertosavelogins = 0` |
+| `LASA-WIN-V4-FFX-0653` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Firefox password manager disabled | `win4.ffx.software_policies_mozilla_firefox_passwordmanagerenabled = 0` |
+| `LASA-WIN-V4-FFX-0654` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Firefox form history disabled | `win4.ffx.software_policies_mozilla_firefox_disableformhistory = 1` |
+| `LASA-WIN-V4-FFX-0655` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Firefox disables speculative network prefetch | `win4.ffx.software_policies_mozilla_firefox_networkprediction = 0` |
+| `LASA-WIN-V4-FFX-0656` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Firefox automatic security updates enabled | `win4.ffx.software_policies_mozilla_firefox_disableappupdate = 0` |
+| `LASA-WIN-V4-FFX-0657` | `low` | `windows-hardened`, `windows-high-security` | Firefox restricts about:config on managed kiosks | `win4.ffx.software_policies_mozilla_firefox_blockaboutconfig = 1` |
+| `LASA-WIN-V4-FFX-0658` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Firefox enforces HTTPS-Only Mode | `win4.ffx.software_policies_mozilla_firefox_httpsonlymode = 1` |
 
 ## Domain: `win-crypto`
 
@@ -1142,6 +2174,67 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-DEF-034` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Defender script scanning (AMSI) is enabled | `win.def.scan_scripts = true` |
 | `LASA-WIN-DEF-035` | `medium` | `windows-high-security`, `hardened` | Defender network file scanning is enabled | `win.def.scan_network_files = true` |
 | `LASA-WIN-DEF-036` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Defender on-access file protection is enabled | `win.def.on_access_protection = true` |
+| `LASA-WIN-V4-DEF-0003` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Microsoft Defender takes automatic remediation action | `win4.def.software_policies_microsoft_windows_defender_disableroutinelytakingaction = 0` |
+| `LASA-WIN-V4-DEF-0004` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Microsoft Defender service keep-alive is enabled | `win4.def.software_policies_microsoft_windows_defender_servicekeepalive = 1` |
+| `LASA-WIN-V4-DEF-0005` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Microsoft Defender fast service startup is enabled | `win4.def.software_policies_microsoft_windows_defender_allowfastservicestartup = 1` |
+| `LASA-WIN-V4-DEF-0006` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender blocks local admins from merging exclusions | `win4.def.software_policies_microsoft_windows_defender_disablelocaladminmerge = 1` |
+| `LASA-WIN-V4-DEF-0007` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender hides configured exclusions from local admins | `win4.def.software_policies_microsoft_windows_defender_hideexclusionsfromlocaladmins = 1` |
+| `LASA-WIN-V4-DEF-0008` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender hides configured exclusions from local users | `win4.def.software_policies_microsoft_windows_defender_hideexclusionsfromlocalusers = 1` |
+| `LASA-WIN-V4-DEF-0009` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender Potentially Unwanted Application blocking is enabled | `win4.def.software_policies_microsoft_windows_defender_puaprotection = 1` |
+| `LASA-WIN-V4-DEF-0010` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender randomizes scheduled scan times | `win4.def.software_policies_microsoft_windows_defender_randomizescheduletasktimes = 1` |
+| `LASA-WIN-V4-DEF-0012` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender behavior monitoring is enabled | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_disablebe_fd7495c49e = 0` |
+| `LASA-WIN-V4-DEF-0013` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scans all downloaded files and attachments | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_disableioavprotection = 0` |
+| `LASA-WIN-V4-DEF-0014` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender raw volume write notification is enabled | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_disablera_0518c3ba41 = 0` |
+| `LASA-WIN-V4-DEF-0015` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scans processes when real-time protection enables | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_disablesc_c2c8b24448 = 0` |
+| `LASA-WIN-V4-DEF-0016` | `low` | `windows-hardened`, `windows-high-security` | Defender information protection control is enabled | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_disablein_3026f1abfb = 0` |
+| `LASA-WIN-V4-DEF-0017` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scans both incoming and outgoing file activity | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_realtimescandirection = 0` |
+| `LASA-WIN-V4-DEF-0018` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of behavior monitoring | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_7b083ba9ed = 0` |
+| `LASA-WIN-V4-DEF-0019` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of downloaded file scanning | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_877895c4d9 = 0` |
+| `LASA-WIN-V4-DEF-0020` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of on-access protection | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_a5f8bc2907 = 0` |
+| `LASA-WIN-V4-DEF-0021` | `critical` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of real-time monitoring | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_5485140bac = 0` |
+| `LASA-WIN-V4-DEF-0022` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of script scanning | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_41e2075907 = 0` |
+| `LASA-WIN-V4-DEF-0023` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of real-time scan direction | `win4.def.software_policies_microsoft_windows_defender_real_time_protection_localsett_d411969ef1 = 0` |
+| `LASA-WIN-V4-DEF-0024` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender updates signatures before scheduled scans | `win4.def.software_policies_microsoft_windows_defender_scan_checkforsignaturesbeforerunningscan = 1` |
+| `LASA-WIN-V4-DEF-0025` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender enables catch-up full scans | `win4.def.software_policies_microsoft_windows_defender_scan_disablecatchupfullscan = 0` |
+| `LASA-WIN-V4-DEF-0026` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender enables catch-up quick scans | `win4.def.software_policies_microsoft_windows_defender_scan_disablecatchupquickscan = 0` |
+| `LASA-WIN-V4-DEF-0027` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender heuristic detection is enabled | `win4.def.software_policies_microsoft_windows_defender_scan_disableheuristics = 0` |
+| `LASA-WIN-V4-DEF-0028` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scans packed executables | `win4.def.software_policies_microsoft_windows_defender_scan_disablepackedexescanning = 0` |
+| `LASA-WIN-V4-DEF-0029` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scans NTFS reparse points | `win4.def.software_policies_microsoft_windows_defender_scan_disablereparsepointscanning = 0` |
+| `LASA-WIN-V4-DEF-0030` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Defender creates restore point before scanning | `win4.def.software_policies_microsoft_windows_defender_scan_disablerestorepoint = 0` |
+| `LASA-WIN-V4-DEF-0031` | `low` | `windows-hardened`, `windows-high-security` | Defender scans mapped network drives during full scan | `win4.def.software_policies_microsoft_windows_defender_scan_disablescanningmappednetw_89ba13f044 = 0` |
+| `LASA-WIN-V4-DEF-0032` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scan CPU load factor is bounded | `win4.def.software_policies_microsoft_windows_defender_scan_avgcpuloadfactor <= 50` |
+| `LASA-WIN-V4-DEF-0033` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender retains quarantined items >= 15 days | `win4.def.software_policies_microsoft_windows_defender_scan_purgeitemsafterdelay >= 15` |
+| `LASA-WIN-V4-DEF-0034` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scheduled scan day is explicitly configured | `win4.def.software_policies_microsoft_windows_defender_scan_scheduleday >= 0` |
+| `LASA-WIN-V4-DEF-0035` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender scan parameter type is configured | `win4.def.software_policies_microsoft_windows_defender_scan_scanparameters >= 1` |
+| `LASA-WIN-V4-DEF-0036` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender MAPS cloud reporting is enabled | `win4.def.software_policies_microsoft_windows_defender_spynet_spynetreporting >= 1` |
+| `LASA-WIN-V4-DEF-0037` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender Block at First Sight is enabled | `win4.def.software_policies_microsoft_windows_defender_spynet_disableblockatfirstseen = 0` |
+| `LASA-WIN-V4-DEF-0038` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents local override of MAPS reporting | `win4.def.software_policies_microsoft_windows_defender_spynet_localsettingoverridespynetreporting = 0` |
+| `LASA-WIN-V4-DEF-0039` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender automatic sample consent is configured | `win4.def.software_policies_microsoft_windows_defender_spynet_submitsamplesconsent >= 1` |
+| `LASA-WIN-V4-DEF-0040` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender allows fallback signature updates from Microsoft Update | `win4.def.software_policies_microsoft_windows_defender_signature_updates_forceupdatefrommu = 1` |
+| `LASA-WIN-V4-DEF-0041` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender checks for signature updates at startup | `win4.def.software_policies_microsoft_windows_defender_signature_updates_updateonstartup = 1` |
+| `LASA-WIN-V4-DEF-0042` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender checks for signature updates every <= 8 hours | `win4.def.software_policies_microsoft_windows_defender_signature_updates_signatureupdateinterval <= 8` |
+| `LASA-WIN-V4-DEF-0043` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender catch-up signature update interval is <= 1 day | `win4.def.software_policies_microsoft_windows_defender_signature_updates_signatureupd_322996122a <= 1` |
+| `LASA-WIN-V4-DEF-0044` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Defender updates signatures while on battery | `win4.def.software_policies_microsoft_windows_defender_signature_updates_disablesched_042d7e1107 = 0` |
+| `LASA-WIN-V4-DEF-0045` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender updates signatures when engine missing | `win4.def.software_policies_microsoft_windows_defender_signature_updates_disableupdat_a66f030565 = 0` |
+| `LASA-WIN-V4-DEF-0046` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender real-time signature delivery is enabled | `win4.def.software_policies_microsoft_windows_defender_signature_updates_realtimesign_d65e20d101 = 1` |
+| `LASA-WIN-V4-DEF-0047` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Defender signature failure notifications stay visible | `win4.def.software_policies_microsoft_windows_defender_signature_updates_signaturedis_dbcdb909a6 = 0` |
+| `LASA-WIN-V4-DEF-0048` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender Network Protection is set to Block | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_85b984b31e = 1` |
+| `LASA-WIN-V4-DEF-0049` | `high` | `windows-server`, `windows-hardened`, `windows-high-security` | Defender Network Protection is allowed on Windows Server | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_3dcb731845 = 1` |
+| `LASA-WIN-V4-DEF-0050` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender Network Protection covers down-level hosts | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_3e9777e98f = 1` |
+| `LASA-WIN-V4-DEF-0051` | `medium` | `windows-hardened`, `windows-high-security` | Defender Network Protection converts warn to block | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_9b836ad4a9 = 1` |
+| `LASA-WIN-V4-DEF-0052` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Defender Controlled Folder Access is enabled | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_e735da5135 = 1` |
+| `LASA-WIN-V4-DEF-0053` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender computes file hashes for threat telemetry | `win4.def.software_policies_microsoft_windows_defender_mpengine_enablefilehashcomputation = 1` |
+| `LASA-WIN-V4-DEF-0054` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender cloud block level is High or higher | `win4.def.software_policies_microsoft_windows_defender_mpengine_mpcloudblocklevel >= 2` |
+| `LASA-WIN-V4-DEF-0055` | `low` | `windows-hardened`, `windows-high-security` | Defender extended cloud check timeout >= 50s | `win4.def.software_policies_microsoft_windows_defender_mpengine_mpbafsextendedtimeout >= 50` |
+| `LASA-WIN-V4-DEF-0056` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender PUA engine flag is enabled | `win4.def.software_policies_microsoft_windows_defender_mpengine_mpenablepus = 1` |
+| `LASA-WIN-V4-DEF-0057` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Defender enhanced security notifications enabled | `win4.def.software_policies_microsoft_windows_defender_reporting_disableenhancednotifications = 0` |
+| `LASA-WIN-V4-DEF-0058` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender generic telemetry reporting enabled | `win4.def.software_policies_microsoft_windows_defender_reporting_disablegenericreports = 0` |
+| `LASA-WIN-V4-DEF-0059` | `low` | `windows-hardened`, `windows-high-security` | Defender verbose WPP tracing disabled | `win4.def.software_policies_microsoft_windows_defender_reporting_wpptracinglevel = 0` |
+| `LASA-WIN-V4-DEF-0659` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender ASR rules engine is enabled | `win4.def.software_policies_microsoft_windows_defender_windows_defender_exploit_guard_ef1ffa5c21 = 1` |
+| `LASA-WIN-V4-DEF-0660` | `medium` | `windows-hardened`, `windows-high-security` | Defender Device Control enforces strict default deny | `win4.def.software_policies_microsoft_windows_defender_device_control_defaultenforcement = 2` |
+| `LASA-WIN-V4-ASR-0805` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender ASR enforces Block mode: Use advanced protection against ransomware | `win4.asr.rule.c1db55abc21a4637bb3fa12568109d35 = 1` |
+| `LASA-WIN-V4-ASR-0814` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender ASR enforces Block mode: Block rebooting machine in Safe Mode | `win4.asr.rule.33ddedf1c6e047cb833ede6133960387 = 1` |
+| `LASA-WIN-V4-ASR-0815` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender ASR enforces Block mode: Block use of copied or impersonated system tools | `win4.asr.rule.c0033c00d16d4114a5a0dc9b3a7d2ceb = 1` |
 
 ## Domain: `win-exec`
 
@@ -1219,6 +2312,34 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-FW-032` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Windows Firewall Public profile logs dropped packets | `win.fw.public_log_dropped = true` |
 | `LASA-WIN-FW-033` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Windows Firewall Public profile disallows local firewall rule merging | `win.fw.public_local_merge_disabled = true` |
 | `LASA-WIN-FW-034` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Web Proxy Auto-Discovery (WPAD) spoofing vector is disabled | `win.fw.wpad_disabled = true` |
+| `LASA-WIN-V4-FW-0062` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile blocks outbound traffic by default | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_defaultoutboundaction = 1` |
+| `LASA-WIN-V4-FW-0063` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile suppresses user bypass notifications | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_disablenotifications = 1` |
+| `LASA-WIN-V4-FW-0064` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile disables unicast multicast responses | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_disableunicastresp_5e62dad60e = 1` |
+| `LASA-WIN-V4-FW-0065` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile disallows local policy rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_allowlocalpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0066` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile disallows local IPsec rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_allowlocalipsecpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0067` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile prohibits inbound rule exceptions | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_donotallowexceptions = 1` |
+| `LASA-WIN-V4-FW-0068` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile logs dropped packets | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_logging_logdroppedpackets = 1` |
+| `LASA-WIN-V4-FW-0069` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile logs successful connections | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_logging_logsuccess_2b4ac5b922 = 1` |
+| `LASA-WIN-V4-FW-0070` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall DomainProfile log size limit >= 16384 KB | `win4.fw.software_policies_microsoft_windowsfirewall_domainprofile_logging_logfilesizelimit >= 16384` |
+| `LASA-WIN-V4-FW-0073` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile blocks outbound traffic by default | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_defaultoutboundaction = 1` |
+| `LASA-WIN-V4-FW-0074` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile suppresses user bypass notifications | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_disablenotifications = 1` |
+| `LASA-WIN-V4-FW-0075` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile disables unicast multicast responses | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_disableunicastre_8a493f138d = 1` |
+| `LASA-WIN-V4-FW-0076` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile disallows local policy rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_allowlocalpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0077` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile disallows local IPsec rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_allowlocalipsecpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0078` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile prohibits inbound rule exceptions | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_donotallowexceptions = 1` |
+| `LASA-WIN-V4-FW-0079` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile logs dropped packets | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_logging_logdroppedpackets = 1` |
+| `LASA-WIN-V4-FW-0080` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile logs successful connections | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_logging_logsucce_928cdb0674 = 1` |
+| `LASA-WIN-V4-FW-0081` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall StandardProfile log size limit >= 16384 KB | `win4.fw.software_policies_microsoft_windowsfirewall_standardprofile_logging_logfilesizelimit >= 16384` |
+| `LASA-WIN-V4-FW-0084` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile blocks outbound traffic by default | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_defaultoutboundaction = 1` |
+| `LASA-WIN-V4-FW-0085` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile suppresses user bypass notifications | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_disablenotifications = 1` |
+| `LASA-WIN-V4-FW-0086` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile disables unicast multicast responses | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_disableunicastresp_ca71897cfc = 1` |
+| `LASA-WIN-V4-FW-0087` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile disallows local policy rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_allowlocalpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0088` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile disallows local IPsec rule merge | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_allowlocalipsecpolicymerge = 0` |
+| `LASA-WIN-V4-FW-0089` | `medium` | `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile prohibits inbound rule exceptions | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_donotallowexceptions = 1` |
+| `LASA-WIN-V4-FW-0090` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile logs dropped packets | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_logging_logdroppedpackets = 1` |
+| `LASA-WIN-V4-FW-0091` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile logs successful connections | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_logging_logsuccess_2396938f34 = 1` |
+| `LASA-WIN-V4-FW-0092` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall PublicProfile log size limit >= 16384 KB | `win4.fw.software_policies_microsoft_windowsfirewall_publicprofile_logging_logfilesizelimit >= 16384` |
+| `LASA-WIN-V4-FW-0661` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall policy version is modern | `win4.fw.software_policies_microsoft_windowsfirewall_policyversion >= 540` |
 
 ## Domain: `win-integrity`
 
@@ -1230,6 +2351,169 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-INT-004` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | AppCertDlls and KnownDLLs registry keys are unmodified and unhijacked | `win.int.known_appcert_dlls_tampered_count = 0` |
 | `LASA-WIN-INT-005` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | No unexpected Security or System Event Log clear events (Event ID 1102 / 104) observed recently | `win.int.security_log_cleared_count = 0` |
 | `LASA-WIN-INT-006` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | No orphaned unresolved SIDs remain in privileged local groups | `win.int.orphaned_privileged_sids_count = 0` |
+
+## Domain: `win-logging`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-LOG-0329` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Application Event Log is enabled | `win4.log.software_policies_microsoft_windows_eventlog_application_enabled = 1` |
+| `LASA-WIN-V4-LOG-0330` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Application Event Log max size >= 32768 KB | `win4.log.software_policies_microsoft_windows_eventlog_application_maxsize >= 32768` |
+| `LASA-WIN-V4-LOG-0331` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Application Event Log overwrite policy configured | `win4.log.software_policies_microsoft_windows_eventlog_application_retention = 0` |
+| `LASA-WIN-V4-LOG-0332` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Security Event Log is enabled | `win4.log.software_policies_microsoft_windows_eventlog_security_enabled = 1` |
+| `LASA-WIN-V4-LOG-0333` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Security Event Log max size >= 196608 KB | `win4.log.software_policies_microsoft_windows_eventlog_security_maxsize >= 196608` |
+| `LASA-WIN-V4-LOG-0334` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Security Event Log overwrite policy configured | `win4.log.software_policies_microsoft_windows_eventlog_security_retention = 0` |
+| `LASA-WIN-V4-LOG-0335` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Setup Event Log is enabled | `win4.log.software_policies_microsoft_windows_eventlog_setup_enabled = 1` |
+| `LASA-WIN-V4-LOG-0336` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Setup Event Log max size >= 32768 KB | `win4.log.software_policies_microsoft_windows_eventlog_setup_maxsize >= 32768` |
+| `LASA-WIN-V4-LOG-0337` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Setup Event Log overwrite policy configured | `win4.log.software_policies_microsoft_windows_eventlog_setup_retention = 0` |
+| `LASA-WIN-V4-LOG-0338` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows System Event Log is enabled | `win4.log.software_policies_microsoft_windows_eventlog_system_enabled = 1` |
+| `LASA-WIN-V4-LOG-0339` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows System Event Log max size >= 32768 KB | `win4.log.software_policies_microsoft_windows_eventlog_system_maxsize >= 32768` |
+| `LASA-WIN-V4-LOG-0340` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows System Event Log overwrite policy configured | `win4.log.software_policies_microsoft_windows_eventlog_system_retention = 0` |
+| `LASA-WIN-V4-LOG-0341` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell Script Block Logging is enabled | `win4.log.software_policies_microsoft_windows_powershell_scriptblocklogging_enablescr_685b176990 = 1` |
+| `LASA-WIN-V4-LOG-0342` | `medium` | `windows-hardened`, `windows-high-security` | PowerShell Script Block Invocation Logging is enabled | `win4.log.software_policies_microsoft_windows_powershell_scriptblocklogging_enablescr_dd28c290bf = 1` |
+| `LASA-WIN-V4-LOG-0343` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell Module Logging is enabled | `win4.log.software_policies_microsoft_windows_powershell_modulelogging_enablemodulelogging = 1` |
+| `LASA-WIN-V4-LOG-0344` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell Transcription logging is enabled | `win4.log.software_policies_microsoft_windows_powershell_transcription_enabletranscripting = 1` |
+| `LASA-WIN-V4-LOG-0345` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell Transcription includes invocation headers | `win4.log.software_policies_microsoft_windows_powershell_transcription_enableinvocationheader = 1` |
+| `LASA-WIN-V4-LOG-0346` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Process creation audit logs include command-line policy | `win4.log.software_microsoft_windows_currentversion_policies_system_audit_processcrea_212b0ee62e = 1` |
+| `LASA-WIN-V4-LOG-0347` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Error Reporting telemetry upload disabled | `win4.log.software_policies_microsoft_windows_windows_error_reporting_disabled = 1` |
+| `LASA-WIN-V4-LOG-0348` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WER prevents sending additional crash memory data | `win4.log.software_policies_microsoft_windows_windows_error_reporting_dontsendadditionaldata = 1` |
+| `LASA-WIN-V4-LOG-0349` | `low` | `windows-hardened`, `windows-high-security` | WER disables local queued dump storage | `win4.log.software_policies_microsoft_windows_windows_error_reporting_disablequeue = 1` |
+| `LASA-WIN-V4-LOG-0350` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows diagnostic telemetry restricted to Required/Security | `win4.log.software_policies_microsoft_windows_datacollection_allowtelemetry <= 1` |
+| `LASA-WIN-V4-LOG-0351` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows feedback prompts | `win4.log.software_policies_microsoft_windows_datacollection_donotshowfeedbacknotifications = 1` |
+| `LASA-WIN-V4-LOG-0352` | `low` | `windows-hardened`, `windows-high-security` | Disables OneSettings dynamic config downloads | `win4.log.software_policies_microsoft_windows_datacollection_disableonesettingsdownloads = 1` |
+| `LASA-WIN-V4-LOG-0353` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Limits enhanced diagnostic data | `win4.log.software_policies_microsoft_windows_datacollection_limitenhanceddiagnosticd_2551c44798 = 0` |
+| `LASA-WIN-V4-EXT-0730` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Sysmon operational event channel enabled when installed | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_sysmonoperat_8425c1a1ee = 1` |
+| `LASA-WIN-V4-EXT-0731` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Task Scheduler operational log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_taskschedule_5ca0a9b81f = 1` |
+| `LASA-WIN-V4-EXT-0732` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WMI-Activity operational log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_wmi_activity_93a87bcf7e = 1` |
+| `LASA-WIN-V4-EXT-0734` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell operational event log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_powershellop_7ad06a3741 = 1` |
+| `LASA-WIN-V4-EXT-0736` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Code Integrity operational log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_codeintegrit_33f3072d03 = 1` |
+| `LASA-WIN-V4-EXT-0740` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Defender operational event log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_windows_defe_251c9b41c9 = 1` |
+| `LASA-WIN-V4-EXT-0741` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Firewall operational event log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_microsoft_windows_windows_fire_bff77651a5 = 1` |
+| `LASA-WIN-V4-EXT-0778` | `medium` | `windows-server`, `windows-hardened`, `windows-high-security` | OpenSSH operational event log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_opensshoperational_enabled = 1` |
+| `LASA-WIN-V4-EXT-0779` | `medium` | `windows-server`, `windows-hardened`, `windows-high-security` | OpenSSH admin event log enabled | `win4.ext.software_policies_microsoft_windows_eventlog_opensshadmin_enabled = 1` |
+
+## Domain: `win-network`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-NET-0202` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP disables IPv4 source routing | `win4.net.system_currentcontrolset_services_tcpip_parameters_disableipsourcerouting = 2` |
+| `LASA-WIN-V4-NET-0203` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP ignores ICMP redirect messages | `win4.net.system_currentcontrolset_services_tcpip_parameters_enableicmpredirect = 0` |
+| `LASA-WIN-V4-NET-0204` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP disables dead gateway detection | `win4.net.system_currentcontrolset_services_tcpip_parameters_enabledeadgwdetect = 0` |
+| `LASA-WIN-V4-NET-0205` | `low` | `windows-hardened`, `windows-high-security` | TCP/IP hardens PMTU discovery against blackhole DoS | `win4.net.system_currentcontrolset_services_tcpip_parameters_enablepmtudiscovery = 0` |
+| `LASA-WIN-V4-NET-0206` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP KeepAliveTime is <= 5 minutes | `win4.net.system_currentcontrolset_services_tcpip_parameters_keepalivetime <= 300000` |
+| `LASA-WIN-V4-NET-0207` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP rejects NetBIOS name release attacks | `win4.net.system_currentcontrolset_services_tcpip_parameters_nonamereleaseondemand = 1` |
+| `LASA-WIN-V4-NET-0208` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP disables IRDP router discovery | `win4.net.system_currentcontrolset_services_tcpip_parameters_performrouterdiscovery = 0` |
+| `LASA-WIN-V4-NET-0209` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP enables SYN flood protection | `win4.net.system_currentcontrolset_services_tcpip_parameters_synattackprotect >= 1` |
+| `LASA-WIN-V4-NET-0210` | `low` | `windows-hardened`, `windows-high-security` | TCP/IP caps data retransmissions <= 3 | `win4.net.system_currentcontrolset_services_tcpip_parameters_tcpmaxdataretransmissions <= 3` |
+| `LASA-WIN-V4-NET-0211` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP disables IP routing on non-router hosts | `win4.net.system_currentcontrolset_services_tcpip_parameters_ipenablerouter = 0` |
+| `LASA-WIN-V4-NET-0212` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IP disables multicast forwarding | `win4.net.system_currentcontrolset_services_tcpip_parameters_enablemulticastforwarding = 0` |
+| `LASA-WIN-V4-NET-0213` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IPv6 disables IPv6 source routing | `win4.net.system_currentcontrolset_services_tcpip6_parameters_disableipsourcerouting = 2` |
+| `LASA-WIN-V4-NET-0214` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TCP/IPv6 transition technologies restricted | `win4.net.system_currentcontrolset_services_tcpip6_parameters_disabledcomponents >= 32` |
+| `LASA-WIN-V4-NET-0215` | `low` | `windows-hardened`, `windows-high-security` | IPv6 DHCPv6 disabled on hardened static servers | `win4.net.system_currentcontrolset_services_tcpip6_parameters_dhcpv6enable = 0` |
+| `LASA-WIN-V4-NET-0216` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | DNS Client disables LLMNR multicast resolution | `win4.net.software_policies_microsoft_windows_nt_dnsclient_enablemulticast = 0` |
+| `LASA-WIN-V4-NET-0217` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | DNS Client disables Smart Multi-Homed Name Resolution | `win4.net.software_policies_microsoft_windows_nt_dnsclient_disablesmartnameresolution = 1` |
+| `LASA-WIN-V4-NET-0218` | `low` | `windows-hardened`, `windows-high-security` | DNS Client disables parallel A/AAAA leaks | `win4.net.software_policies_microsoft_windows_nt_dnsclient_disableparallelaandaaaa = 1` |
+| `LASA-WIN-V4-NET-0219` | `low` | `windows-hardened`, `windows-high-security` | DNS Client configures DNS-over-HTTPS policy | `win4.net.software_policies_microsoft_windows_nt_dnsclient_dohpolicy >= 2` |
+| `LASA-WIN-V4-NET-0220` | `low` | `windows-hardened`, `windows-high-security` | DNS Client limits automatic DNS A record registration | `win4.net.software_policies_microsoft_windows_nt_dnsclient_registerdnsarecords = 0` |
+| `LASA-WIN-V4-NET-0221` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Connection Manager minimizes simultaneous network connections | `win4.net.software_policies_microsoft_windows_wcmsvc_grouppolicy_fminimizeconnections >= 1` |
+| `LASA-WIN-V4-NET-0222` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Connection Manager blocks non-domain network connections | `win4.net.software_policies_microsoft_windows_wcmsvc_grouppolicy_fblocknondomain = 1` |
+| `LASA-WIN-V4-NET-0223` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks network bridging on domain networks | `win4.net.software_policies_microsoft_windows_network_connections_nc_allownetbridge_nla = 0` |
+| `LASA-WIN-V4-NET-0224` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Internet Connection Sharing UI | `win4.net.software_policies_microsoft_windows_network_connections_nc_showsharedaccessui = 0` |
+| `LASA-WIN-V4-NET-0225` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Restricts network location changes on domain hosts | `win4.net.software_policies_microsoft_windows_network_connections_nc_stddomainusersetlocation = 1` |
+| `LASA-WIN-V4-NET-0227` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinINet disables legacy proxy autodetection | `win4.net.software_policies_microsoft_windows_wininet_disablelegacyproxydetection = 1` |
+| `LASA-WIN-V4-NET-0672` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hardened UNC path policy configured for NETLOGON | `win4.net.software_policies_microsoft_windows_networkprovider_hardenedpaths_netlogon >= 0` |
+| `LASA-WIN-V4-NET-0673` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hardened UNC path policy configured for SYSVOL | `win4.net.software_policies_microsoft_windows_networkprovider_hardenedpaths_sysvol >= 0` |
+| `LASA-WIN-V4-NET-0674` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables LLTD mapper I/O on domain networks | `win4.net.software_policies_microsoft_windows_lltd_allowlltdioondomain = 0` |
+| `LASA-WIN-V4-NET-0675` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables LLTD mapper I/O on public networks | `win4.net.software_policies_microsoft_windows_lltd_allowlltdioonpublicnet = 0` |
+| `LASA-WIN-V4-NET-0676` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables LLTD responder on domain networks | `win4.net.software_policies_microsoft_windows_lltd_allowrspndrondomain = 0` |
+| `LASA-WIN-V4-NET-0677` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables LLTD responder on public networks | `win4.net.software_policies_microsoft_windows_lltd_allowrspndronpublicnet = 0` |
+| `LASA-WIN-V4-NET-0678` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Link-Layer Topology Discovery mapper | `win4.net.software_policies_microsoft_windows_lltd_enablelltdio = 0` |
+| `LASA-WIN-V4-NET-0679` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Link-Layer Topology Discovery responder | `win4.net.software_policies_microsoft_windows_lltd_enablerspndr = 0` |
+| `LASA-WIN-V4-NET-0680` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables IPv6 6to4 transition tunneling | `win4.net.software_policies_microsoft_windows_tcpip_v6transition_6to4_state = 4` |
+| `LASA-WIN-V4-NET-0681` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables IPv6 ISATAP transition tunneling | `win4.net.software_policies_microsoft_windows_tcpip_v6transition_isatap_state = 4` |
+| `LASA-WIN-V4-NET-0682` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables IPv6 Teredo transition tunneling | `win4.net.software_policies_microsoft_windows_tcpip_v6transition_teredo_state = 4` |
+| `LASA-WIN-V4-NET-0683` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Microsoft Peer-to-Peer networking services | `win4.net.software_policies_microsoft_peernet_disabled = 1` |
+| `LASA-WIN-V4-NET-0685` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Connect Now registrars | `win4.net.software_policies_microsoft_windows_wcn_registrars_enableregistrars = 0` |
+| `LASA-WIN-V4-NET-0686` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables WCN flash config registrar | `win4.net.software_policies_microsoft_windows_wcn_registrars_disableflashconfigregistrar = 0` |
+| `LASA-WIN-V4-NET-0687` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables WCN in-band 802.11 registrar | `win4.net.software_policies_microsoft_windows_wcn_registrars_disableinband802dot11registrar = 0` |
+| `LASA-WIN-V4-NET-0688` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables WCN UPnP registrar | `win4.net.software_policies_microsoft_windows_wcn_registrars_disableupnpregistrar = 0` |
+| `LASA-WIN-V4-NET-0689` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables WCN WPD registrar | `win4.net.software_policies_microsoft_windows_wcn_registrars_disablewpdregistrar = 0` |
+
+## Domain: `win-office`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-OFF-0456` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_word_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0457` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_word_security_blockcontentexecutionfrominternet = 1` |
+| `LASA-WIN-V4-OFF-0458` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_word_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0459` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_word_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0460` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_word_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0461` | `low` | `windows-hardened`, `windows-high-security` | Office Word add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_word_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0462` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_word_security_protectedview_disable_44a604623c = 0` |
+| `LASA-WIN-V4-OFF-0463` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_word_security_protectedview_disable_60f536e0d5 = 0` |
+| `LASA-WIN-V4-OFF-0464` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Word keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_word_security_protectedview_disable_2093661223 = 0` |
+| `LASA-WIN-V4-OFF-0465` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_excel_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0466` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_excel_security_blockcontentexecutio_c788b77479 = 1` |
+| `LASA-WIN-V4-OFF-0467` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_excel_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0468` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_excel_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0469` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_excel_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0470` | `low` | `windows-hardened`, `windows-high-security` | Office Excel add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_excel_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0471` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_excel_security_protectedview_disabl_c520a32a44 = 0` |
+| `LASA-WIN-V4-OFF-0472` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_excel_security_protectedview_disabl_be073e2b53 = 0` |
+| `LASA-WIN-V4-OFF-0473` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Excel keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_excel_security_protectedview_disabl_cc92c0181f = 0` |
+| `LASA-WIN-V4-OFF-0474` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0475` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_blockcontentexe_51b594cb14 = 1` |
+| `LASA-WIN-V4-OFF-0476` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0477` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0478` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0479` | `low` | `windows-hardened`, `windows-high-security` | Office Powerpoint add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0480` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_protectedview_d_cf2cea43d2 = 0` |
+| `LASA-WIN-V4-OFF-0481` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_protectedview_d_567c599eda = 0` |
+| `LASA-WIN-V4-OFF-0482` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Powerpoint keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_powerpoint_security_protectedview_d_32ea7162ad = 0` |
+| `LASA-WIN-V4-OFF-0483` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_outlook_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0484` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_outlook_security_blockcontentexecut_723e1ba314 = 1` |
+| `LASA-WIN-V4-OFF-0485` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_outlook_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0486` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_outlook_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0487` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_outlook_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0488` | `low` | `windows-hardened`, `windows-high-security` | Office Outlook add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_outlook_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0489` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_outlook_security_protectedview_disa_4b8bc0b63b = 0` |
+| `LASA-WIN-V4-OFF-0490` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_outlook_security_protectedview_disa_4facdb1b24 = 0` |
+| `LASA-WIN-V4-OFF-0491` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Outlook keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_outlook_security_protectedview_disa_e1f1221f84 = 0` |
+| `LASA-WIN-V4-OFF-0492` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_publisher_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0493` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_publisher_security_blockcontentexec_c3d73a986f = 1` |
+| `LASA-WIN-V4-OFF-0494` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_publisher_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0495` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_publisher_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0496` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_publisher_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0497` | `low` | `windows-hardened`, `windows-high-security` | Office Publisher add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_publisher_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0498` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_publisher_security_protectedview_di_7e14c8f997 = 0` |
+| `LASA-WIN-V4-OFF-0499` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_publisher_security_protectedview_di_b76eecec6c = 0` |
+| `LASA-WIN-V4-OFF-0500` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Publisher keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_publisher_security_protectedview_di_2f739ee304 = 0` |
+| `LASA-WIN-V4-OFF-0501` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_visio_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0502` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_visio_security_blockcontentexecutio_40a7c2c39f = 1` |
+| `LASA-WIN-V4-OFF-0503` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_visio_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0504` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_visio_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0505` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_visio_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0506` | `low` | `windows-hardened`, `windows-high-security` | Office Visio add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_visio_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0507` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_visio_security_protectedview_disabl_2f4778f26f = 0` |
+| `LASA-WIN-V4-OFF-0508` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_visio_security_protectedview_disabl_5a2faddc4a = 0` |
+| `LASA-WIN-V4-OFF-0509` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Visio keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_visio_security_protectedview_disabl_fd26a28aee = 0` |
+| `LASA-WIN-V4-OFF-0510` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access disables macros except digitally signed | `win4.off.software_policies_microsoft_office_16_0_access_security_vbawarnings >= 3` |
+| `LASA-WIN-V4-OFF-0511` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access blocks macros in files from the Internet | `win4.off.software_policies_microsoft_office_16_0_access_security_blockcontentexecuti_d6538c1a43 = 1` |
+| `LASA-WIN-V4-OFF-0512` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access blocks OLE package execution | `win4.off.software_policies_microsoft_office_16_0_access_security_packagerprompt = 2` |
+| `LASA-WIN-V4-OFF-0513` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access disables ActiveX controls | `win4.off.software_policies_microsoft_office_16_0_access_security_disableallactivex = 1` |
+| `LASA-WIN-V4-OFF-0514` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access requires signed application add-ins | `win4.off.software_policies_microsoft_office_16_0_access_security_requireaddinsig = 1` |
+| `LASA-WIN-V4-OFF-0515` | `low` | `windows-hardened`, `windows-high-security` | Office Access add-in policy reviewed | `win4.off.software_policies_microsoft_office_16_0_access_security_noalladdin = 0` |
+| `LASA-WIN-V4-OFF-0516` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access keeps Protected View for Internet files | `win4.off.software_policies_microsoft_office_16_0_access_security_protectedview_disab_ef0304787d = 0` |
+| `LASA-WIN-V4-OFF-0517` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access keeps Protected View for email attachments | `win4.off.software_policies_microsoft_office_16_0_access_security_protectedview_disab_8a504e989a = 0` |
+| `LASA-WIN-V4-OFF-0518` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office Access keeps Protected View for unsafe locations | `win4.off.software_policies_microsoft_office_16_0_access_security_protectedview_disab_7141f4681e = 0` |
+| `LASA-WIN-V4-OFF-0519` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office retains hyperlink security warnings | `win4.off.software_policies_microsoft_office_16_0_common_security_disablehyperlinkwarning = 0` |
+| `LASA-WIN-V4-OFF-0520` | `low` | `windows-hardened`, `windows-high-security` | Office trusted protocols restricted | `win4.off.software_policies_microsoft_office_16_0_common_security_trustedprotocols = 0` |
+| `LASA-WIN-V4-OFF-0521` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office disables Dynamic Data Exchange (DDE) | `win4.off.software_policies_microsoft_office_16_0_common_security_allowdde = 0` |
+| `LASA-WIN-V4-OFF-0522` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office blocks legacy Flash content | `win4.off.software_policies_microsoft_office_16_0_common_security_enabledisableflash = 0` |
+| `LASA-WIN-V4-OFF-0523` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Office warns on unsigned macro/add-in content | `win4.off.software_policies_microsoft_office_16_0_common_security_disabletrustbarnoti_f3fbed9985 = 0` |
+| `LASA-WIN-V4-OFF-0524` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Outlook guards programmatic address book access | `win4.off.software_policies_microsoft_office_16_0_outlook_security_promptoomaddressin_983735cd5f = 0` |
+| `LASA-WIN-V4-OFF-0525` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Outlook guards programmatic email sending | `win4.off.software_policies_microsoft_office_16_0_outlook_security_promptoomsend = 0` |
+| `LASA-WIN-V4-OFF-0526` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Outlook guards programmatic attachment saving | `win4.off.software_policies_microsoft_office_16_0_outlook_security_promptoomsavetodisk = 0` |
+| `LASA-WIN-V4-OFF-0527` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Outlook restricts external unsafe targets | `win4.off.software_policies_microsoft_office_16_0_outlook_security_disableexternaltargets = 1` |
 
 ## Domain: `win-persist`
 
@@ -1268,6 +2552,19 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-BOOT-014` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Latest Windows security update was installed within 35 days | `win.boot.patch_age_days <= 35` |
 | `LASA-WIN-BOOT-015` | `medium` | `windows-workstation`, `windows-enterprise`, `windows-high-security`, `workstation`, `hardened` | BitLocker pre-boot authentication or TPM key protection is configured | `win.boot.bitlocker_preboot_protected = true` |
 | `LASA-WIN-BOOT-016` | `medium` | `windows-high-security`, `hardened` | Firmware SMM protection and hardware-enforced stack protection are enabled | `win.boot.smm_mitigation_enabled = true` |
+| `LASA-WIN-V4-KRN-0622` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Global timer resolution requests disabled | `win4.krn.system_currentcontrolset_control_session_manager_kernel_globaltimerresolutionrequests = 0` |
+| `LASA-WIN-V4-KRN-0623` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Clears virtual memory pagefile at shutdown | `win4.krn.system_currentcontrolset_control_session_manager_memory_management_clearpag_ac91b31c07 = 1` |
+| `LASA-WIN-V4-KRN-0624` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enables kernel/system ASLR image relocation | `win4.krn.system_currentcontrolset_control_session_manager_memory_management_moveimages = 1` |
+| `LASA-WIN-V4-KRN-0625` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enables CPU side-channel mitigations (Spectre/Meltdown/MDS) | `win4.krn.system_currentcontrolset_control_session_manager_memory_management_features_458c54a4e4 = 72` |
+| `LASA-WIN-V4-KRN-0626` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enables CPU mitigation override mask | `win4.krn.system_currentcontrolset_control_session_manager_memory_management_features_5b20506bbf = 3` |
+| `LASA-WIN-V4-KRN-0627` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Strengthens default permissions of internal system objects | `win4.krn.system_currentcontrolset_control_session_manager_protectionmode = 1` |
+| `LASA-WIN-V4-KRN-0628` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enables Safe DLL Search Mode | `win4.krn.system_currentcontrolset_control_session_manager_safedllsearchmode = 1` |
+| `LASA-WIN-V4-KRN-0629` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks loading DLLs from untrusted current working directories | `win4.krn.system_currentcontrolset_control_session_manager_cwdillegalindllsearch >= 1` |
+| `LASA-WIN-V4-KRN-0632` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | HVCI runtime scenario is UEFI-locked | `win4.krn.system_currentcontrolset_control_deviceguard_scenarios_hypervisorenforcedco_8301998d7a = 1` |
+| `LASA-WIN-V4-KRN-0635` | `medium` | `windows-hardened`, `windows-high-security` | DCOM disabled on hardened isolated hosts | `win4.krn.software_microsoft_ole_enabledcom = N` |
+| `LASA-WIN-V4-KRN-0636` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | DCOM default impersonation level restricted | `win4.krn.software_microsoft_ole_legacyimpersonationlevel = 2` |
+| `LASA-WIN-V4-KRN-0637` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | DCOM enforces packet integrity/privacy authentication | `win4.krn.software_microsoft_ole_legacyauthenticationlevel >= 5` |
+| `LASA-WIN-V4-KRN-0638` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts remote registry access | `win4.krn.system_currentcontrolset_control_securepipeservers_winreg_restrictremoteaccess = 1` |
 
 ## Domain: `win-policy`
 
@@ -1292,6 +2589,128 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-POL-017` | `low` | `windows-workstation`, `windows-enterprise`, `windows-high-security`, `workstation`, `hardened` | Windows tips and soft landing cloud suggestions are disabled | `win.pol.soft_landing_disabled = true` |
 | `LASA-WIN-POL-018` | `low` | `windows-workstation`, `windows-enterprise`, `windows-high-security`, `workstation`, `hardened` | Windows Advertising ID tracking is disabled by policy | `win.pol.advertising_id_disabled = true` |
 | `LASA-WIN-POL-019` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Personal Microsoft Accounts are blocked on enterprise devices | `win.pol.microsoft_accounts_blocked = true` |
+| `LASA-WIN-V4-POL-0538` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Recall AI snapshot analysis is disabled | `win4.pol.software_policies_microsoft_windows_windowsai_disableaidataanalysis = 1` |
+| `LASA-WIN-V4-POL-0539` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Recall enablement is blocked | `win4.pol.software_policies_microsoft_windows_windowsai_allowrecallenablement = 0` |
+| `LASA-WIN-V4-POL-0540` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Recall snapshot saving is disabled | `win4.pol.software_policies_microsoft_windows_windowsai_turnoffsavingsnapshots = 1` |
+| `LASA-WIN-V4-POL-0541` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Copilot integration is disabled on managed hosts | `win4.pol.software_policies_microsoft_windows_windowscopilot_turnoffwindowscopilot = 1` |
+| `LASA-WIN-V4-POL-0542` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Cortana assistant is disabled | `win4.pol.software_policies_microsoft_windows_windows_search_allowcortana = 0` |
+| `LASA-WIN-V4-POL-0543` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Search cannot use location data | `win4.pol.software_policies_microsoft_windows_windows_search_allowsearchtouselocation = 0` |
+| `LASA-WIN-V4-POL-0544` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Search disables web search telemetry | `win4.pol.software_policies_microsoft_windows_windows_search_disablewebsearch = 1` |
+| `LASA-WIN-V4-POL-0545` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables connected web search in Start menu | `win4.pol.software_policies_microsoft_windows_windows_search_connectedsearchuseweb = 0` |
+| `LASA-WIN-V4-POL-0546` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables cloud search indexing | `win4.pol.software_policies_microsoft_windows_windows_search_allowcloudsearch = 0` |
+| `LASA-WIN-V4-POL-0547` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents indexing encrypted files in plaintext search index | `win4.pol.software_policies_microsoft_windows_windows_search_allowindexingencryptedstoresoritems = 0` |
+| `LASA-WIN-V4-POL-0548` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Microsoft consumer experience promos | `win4.pol.software_policies_microsoft_windows_cloudcontent_disablewindowsconsumerfeatures = 1` |
+| `LASA-WIN-V4-POL-0549` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows tips/soft-landing content | `win4.pol.software_policies_microsoft_windows_cloudcontent_disablesoftlanding = 1` |
+| `LASA-WIN-V4-POL-0550` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables third-party suggestions | `win4.pol.software_policies_microsoft_windows_cloudcontent_disablethirdpartysuggestions = 1` |
+| `LASA-WIN-V4-POL-0551` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables tailored experiences using diagnostic data | `win4.pol.software_policies_microsoft_windows_cloudcontent_disabletailoredexperiences_8777ae39f2 = 1` |
+| `LASA-WIN-V4-POL-0552` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Spotlight features | `win4.pol.software_policies_microsoft_windows_cloudcontent_disablewindowsspotlightfeatures = 1` |
+| `LASA-WIN-V4-POL-0553` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Application Impact Telemetry | `win4.pol.software_policies_microsoft_windows_appcompat_aitenable = 0` |
+| `LASA-WIN-V4-POL-0554` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Program Compatibility inventory collector | `win4.pol.software_policies_microsoft_windows_appcompat_disableinventory = 1` |
+| `LASA-WIN-V4-POL-0555` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Steps Recorder | `win4.pol.software_policies_microsoft_windows_appcompat_disableuar = 1` |
+| `LASA-WIN-V4-POL-0556` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Program Compatibility Assistant policy reviewed | `win4.pol.software_policies_microsoft_windows_appcompat_disablepca = 0` |
+| `LASA-WIN-V4-POL-0558` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Installer prevents user control over installs | `win4.pol.software_policies_microsoft_windows_installer_enableusercontrol = 0` |
+| `LASA-WIN-V4-POL-0559` | `low` | `windows-hardened`, `windows-high-security` | Windows Installer restricts unmanaged MSI installs | `win4.pol.software_policies_microsoft_windows_installer_disablemsi = 2` |
+| `LASA-WIN-V4-POL-0560` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Installer disables SafeForScripting | `win4.pol.software_policies_microsoft_windows_installer_safeforscripting = 0` |
+| `LASA-WIN-V4-POL-0561` | `low` | `windows-hardened`, `windows-high-security` | Windows Installer disables media source installs | `win4.pol.software_policies_microsoft_windows_installer_disablemedia = 1` |
+| `LASA-WIN-V4-POL-0562` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Installer permits security patch installs | `win4.pol.software_policies_microsoft_windows_installer_disablepatch = 0` |
+| `LASA-WIN-V4-POL-0563` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinLogon warns of password expiry >= 14 days ahead | `win4.pol.software_policies_microsoft_windows_winlogon_passwordexpirywarning >= 14` |
+| `LASA-WIN-V4-POL-0564` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinLogon caches <= 4 domain logons | `win4.pol.software_policies_microsoft_windows_winlogon_cachedlogonscount <= 4` |
+| `LASA-WIN-V4-POL-0565` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts ejecting removable NTFS media to Administrators | `win4.pol.software_policies_microsoft_windows_winlogon_allocatedasd = 0` |
+| `LASA-WIN-V4-POL-0566` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts CD-ROM access to locally logged-on user | `win4.pol.software_policies_microsoft_windows_winlogon_allocatecdroms = 1` |
+| `LASA-WIN-V4-POL-0567` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts floppy access to locally logged-on user | `win4.pol.software_policies_microsoft_windows_winlogon_allocatefloppies = 1` |
+| `LASA-WIN-V4-POL-0568` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Requires domain controller verification to unlock | `win4.pol.software_policies_microsoft_windows_winlogon_forceunlocklogon = 1` |
+| `LASA-WIN-V4-POL-0570` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Screen saver lock grace period is 0 seconds | `win4.pol.software_microsoft_windows_currentversion_policies_winlogon_screensavergraceperiod = 0` |
+| `LASA-WIN-V4-POL-0571` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows LAPS password length >= 14 characters | `win4.pol.software_policies_microsoft_windows_laps_passwordlength >= 14` |
+| `LASA-WIN-V4-POL-0572` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows LAPS rotates passwords every <= 30 days | `win4.pol.software_policies_microsoft_windows_laps_passwordagedays <= 30` |
+| `LASA-WIN-V4-POL-0573` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows LAPS enforces complex character classes | `win4.pol.software_policies_microsoft_windows_laps_passwordcomplexity >= 3` |
+| `LASA-WIN-V4-POL-0574` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows LAPS backs up rotated passwords to AD/Entra | `win4.pol.software_policies_microsoft_windows_laps_backupdirectory >= 1` |
+| `LASA-WIN-V4-POL-0575` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows LAPS encrypts backed-up AD passwords | `win4.pol.software_policies_microsoft_windows_laps_adpasswordencryptionenabled = 1` |
+| `LASA-WIN-V4-POL-0577` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | App Installer experimental features disabled | `win4.pol.software_policies_microsoft_windows_appinstaller_enableexperimentalfeatures = 0` |
+| `LASA-WIN-V4-POL-0578` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | App Installer prohibits SHA-256 hash verification bypass | `win4.pol.software_policies_microsoft_windows_appinstaller_enablehashoverride = 0` |
+| `LASA-WIN-V4-POL-0579` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | App Installer blocks untrusted local manifest files | `win4.pol.software_policies_microsoft_windows_appinstaller_enablelocalmanifestfiles = 0` |
+| `LASA-WIN-V4-POL-0580` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | App Installer blocks ms-appinstaller:// protocol | `win4.pol.software_policies_microsoft_windows_appinstaller_enablemsappinstallerprotocol = 0` |
+| `LASA-WIN-V4-POL-0581` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Widgets / News and Interests disabled | `win4.pol.software_policies_microsoft_dsh_allownewsandinterests = 0` |
+| `LASA-WIN-V4-POL-0582` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Location service is disabled | `win4.pol.software_policies_microsoft_windows_locationandsensors_disablelocation = 1` |
+| `LASA-WIN-V4-POL-0583` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Location provider is disabled | `win4.pol.software_policies_microsoft_windows_locationandsensors_disablewindowslocationprovider = 1` |
+| `LASA-WIN-V4-POL-0584` | `low` | `windows-hardened`, `windows-high-security` | Windows sensors disabled on hardened hosts | `win4.pol.software_policies_microsoft_windows_locationandsensors_disablesensors = 1` |
+| `LASA-WIN-V4-POL-0585` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app camera access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccesscamera = 2` |
+| `LASA-WIN-V4-POL-0586` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app microphone access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccessmicrophone = 2` |
+| `LASA-WIN-V4-POL-0587` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app location access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccesslocation = 2` |
+| `LASA-WIN-V4-POL-0588` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app contacts access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccesscontacts = 2` |
+| `LASA-WIN-V4-POL-0589` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app calendar access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccesscalendar = 2` |
+| `LASA-WIN-V4-POL-0590` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app email access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccessemail = 2` |
+| `LASA-WIN-V4-POL-0591` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app messaging access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccessmessaging = 2` |
+| `LASA-WIN-V4-POL-0592` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app call history access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccesscallhistory = 2` |
+| `LASA-WIN-V4-POL-0593` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies background/default app account info access | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsaccessaccountinfo = 2` |
+| `LASA-WIN-V4-POL-0594` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies unnecessary apps running in background | `win4.pol.software_policies_microsoft_windows_appprivacy_letappsruninbackground = 2` |
+| `LASA-WIN-V4-POL-0595` | `low` | `windows-hardened`, `windows-high-security` | OneDrive consumer file sync disabled on isolated hosts | `win4.pol.software_policies_microsoft_windows_onedrive_disablefilesyncngsc = 1` |
+| `LASA-WIN-V4-POL-0596` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BITS background bandwidth limits configured | `win4.pol.software_policies_microsoft_windows_bits_enablebitsmaxbandwidth = 1` |
+| `LASA-WIN-V4-POL-0597` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BITS scheduled transfer rate bounded | `win4.pol.software_policies_microsoft_windows_bits_maxtransferrateonschedule <= 2000` |
+| `LASA-WIN-V4-POL-0599` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | VBS requires Secure Boot (and optionally DMA Protection) | `win4.pol.software_policies_microsoft_windows_deviceguard_requireplatformsecurityfeatures >= 1` |
+| `LASA-WIN-V4-POL-0603` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Kernel-mode Hardware-enforced Stack Protection enabled | `win4.pol.software_policies_microsoft_windows_deviceguard_configurekernelshadowstackslaunch = 1` |
+| `LASA-WIN-V4-POL-0604` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks automatic device metadata downloads | `win4.pol.software_policies_microsoft_windows_device_metadata_preventdevicemetadatafromnetwork = 1` |
+| `LASA-WIN-V4-POL-0605` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks unapproved automatic driver downloads | `win4.pol.software_policies_microsoft_windows_driversearching_dontsearchwindowsupdate = 1` |
+| `LASA-WIN-V4-POL-0606` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables driver update wizard WU search | `win4.pol.software_policies_microsoft_windows_driversearching_driverupdatewizardwusearchenabled = 0` |
+| `LASA-WIN-V4-POL-0607` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables unmanaged Windows File History | `win4.pol.software_policies_microsoft_windows_filehistory_disabled = 1` |
+| `LASA-WIN-V4-POL-0608` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables handwriting error reports | `win4.pol.software_policies_microsoft_windows_handwritingerrorreports_preventhandwrit_af12c4aa78 = 1` |
+| `LASA-WIN-V4-POL-0609` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables cloud message sync | `win4.pol.software_policies_microsoft_windows_messaging_allowmessagesync = 0` |
+| `LASA-WIN-V4-POL-0610` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Game DVR background recording | `win4.pol.software_policies_microsoft_windows_gamedvr_allowgamedvr = 0` |
+| `LASA-WIN-V4-POL-0611` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Advertising ID | `win4.pol.software_policies_microsoft_windows_advertisinginfo_disabledbygrouppolicy = 1` |
+| `LASA-WIN-V4-POL-0612` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Settings Sync | `win4.pol.software_policies_microsoft_windows_settingsync_disablesettingsync = 2` |
+| `LASA-WIN-V4-POL-0613` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents overriding disabled Settings Sync | `win4.pol.software_policies_microsoft_windows_settingsync_disablesettingsyncuseroverride = 1` |
+| `LASA-WIN-V4-POL-0614` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Disables lock screen camera access | `win4.pol.software_policies_microsoft_windows_personalization_nolockscreencamera = 1` |
+| `LASA-WIN-V4-POL-0615` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Disables lock screen slideshow | `win4.pol.software_policies_microsoft_windows_personalization_nolockscreenslideshow = 1` |
+| `LASA-WIN-V4-POL-0616` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Disables network connectivity during Modern Standby (battery) | `win4.pol.software_policies_microsoft_power_powersettings_f15576e8_98b7_4186_b944_eaf_e6bbc4648d = 0` |
+| `LASA-WIN-V4-POL-0617` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Disables network connectivity during Modern Standby (plugged in) | `win4.pol.software_policies_microsoft_power_powersettings_f15576e8_98b7_4186_b944_eaf_9d93ec52c9 = 0` |
+| `LASA-WIN-V4-POL-0618` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Requires password on wake from sleep (battery) | `win4.pol.software_policies_microsoft_power_powersettings_0e796bdb_100d_47d6_a2d5_f7d_fc0a30fb62 = 1` |
+| `LASA-WIN-V4-POL-0619` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Requires password on wake from sleep (plugged in) | `win4.pol.software_policies_microsoft_power_powersettings_0e796bdb_100d_47d6_a2d5_f7d_3d9bc2a74c = 1` |
+| `LASA-WIN-V4-POL-0662` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Event Forwarding subscription configured | `win4.pol.software_policies_microsoft_windows_eventlog_eventforwarding_subscriptionmanager_1 >= 0` |
+| `LASA-WIN-V4-POL-0663` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | WinRS disables remote shell access on workstations | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_allowremoteshellaccess = 0` |
+| `LASA-WIN-V4-POL-0664` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRS caps concurrent remote users <= 5 | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_maxconcurrentusers <= 5` |
+| `LASA-WIN-V4-POL-0665` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRS caps memory per shell <= 1024 MB | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_maxmemorypershellmb <= 1024` |
+| `LASA-WIN-V4-POL-0666` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRS caps processes per shell <= 25 | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_maxprocessespershell <= 25` |
+| `LASA-WIN-V4-POL-0667` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRS caps shells per user <= 5 | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_maxshellsperuser <= 5` |
+| `LASA-WIN-V4-POL-0668` | `medium` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRS shell idle timeout <= 15 minutes | `win4.pol.software_policies_microsoft_windows_winrm_service_winrs_idletimeout <= 900000` |
+| `LASA-WIN-V4-POL-0690` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | PowerShell execution policy explicitly governed | `win4.pol.software_policies_microsoft_windows_powershell_enablescripts = 1` |
+| `LASA-WIN-V4-POL-0691` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables remote troubleshooting server queries | `win4.pol.software_policies_microsoft_windows_scripteddiagnosticsprovider_policy_disa_e5a82121bb = 1` |
+| `LASA-WIN-V4-POL-0692` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Diagnostic Infrastructure execution | `win4.pol.software_policies_microsoft_windows_wdi_9c5a40da_b965_4fc3_8781_88dd50a6299_d6d46dd3d9 = 0` |
+| `LASA-WIN-V4-POL-0693` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables taskbar News and Interests feeds | `win4.pol.software_policies_microsoft_windows_windows_feeds_enablefeeds = 0` |
+| `LASA-WIN-V4-POL-0694` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks Store lookup for unknown file extensions | `win4.pol.software_policies_microsoft_windows_explorer_nousestoreopenwith = 1` |
+| `LASA-WIN-V4-POL-0695` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables new app alerts | `win4.pol.software_policies_microsoft_windows_explorer_nonewappalert = 1` |
+| `LASA-WIN-V4-POL-0696` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Keeps security notifications reachable | `win4.pol.software_policies_microsoft_windows_explorer_disablenotificationcenter = 0` |
+| `LASA-WIN-V4-POL-0697` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hides People taskbar integration | `win4.pol.software_policies_microsoft_windows_explorer_hidepeoplebar = 1` |
+| `LASA-WIN-V4-POL-0698` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables auto desktop shortcut clutter | `win4.pol.software_policies_microsoft_windows_explorer_disableedgedesktopshortcutcreation = 1` |
+| `LASA-WIN-V4-POL-0699` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Keeps Windows Explorer DEP protection enabled | `win4.pol.software_policies_microsoft_windows_explorer_nodataexecutionprevention = 0` |
+| `LASA-WIN-V4-POL-0700` | `medium` | `windows-hardened`, `windows-high-security` | Blocks installing arbitrary removable device drivers | `win4.pol.software_policies_microsoft_windows_deviceinstall_restrictions_denyremovable = 1` |
+| `LASA-WIN-V4-POL-0701` | `low` | `windows-hardened`, `windows-high-security` | Blocks installing unspecified device classes | `win4.pol.software_policies_microsoft_windows_deviceinstall_restrictions_denyunspecified = 1` |
+| `LASA-WIN-V4-POL-0702` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Allows administrators to override approved device installs | `win4.pol.software_policies_microsoft_windows_deviceinstall_restrictions_allowadmininstall = 1` |
+| `LASA-WIN-V4-POL-0703` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Windows Biometrics policy explicitly governed | `win4.pol.software_policies_microsoft_windows_biometrics_enabled = 1` |
+| `LASA-WIN-V4-POL-0704` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Windows Hello Face requires enhanced anti-spoofing | `win4.pol.software_policies_microsoft_windows_biometrics_facialfeatures_enhancedantispoofing = 1` |
+| `LASA-WIN-V4-POL-0705` | `low` | `windows-hardened`, `windows-high-security` | Prohibits domain PIN logon on hardened hosts | `win4.pol.software_policies_microsoft_windows_credentialprovider_prohibitdomainpinlogon = 1` |
+| `LASA-WIN-V4-POL-0706` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hides password reveal button on sign-in screen | `win4.pol.software_policies_microsoft_windows_credentialprovider_disablepasswordreveal = 1` |
+| `LASA-WIN-V4-POL-0707` | `low` | `windows-hardened`, `windows-high-security` | Disables NCSI active internet probing on isolated hosts | `win4.pol.software_policies_microsoft_windows_networkconnectivitystatusindicator_noactiveprobe = 1` |
+| `LASA-WIN-V4-POL-0708` | `critical` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon requires signed or sealed secure channel traffic | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_requiresignorseal = 1` |
+| `LASA-WIN-V4-POL-0709` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon encrypts secure channel traffic | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_sealsecurechannel = 1` |
+| `LASA-WIN-V4-POL-0710` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon signs secure channel traffic | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_signsecurechannel = 1` |
+| `LASA-WIN-V4-POL-0711` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon rotates computer account passwords | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_disablepasswordchange = 0` |
+| `LASA-WIN-V4-POL-0712` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon computer password max age <= 30 days | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_maximumpasswordage <= 30` |
+| `LASA-WIN-V4-POL-0713` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon requires strong session keys | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_requirestrongkey = 1` |
+| `LASA-WIN-V4-POL-0714` | `critical` | `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon enforces full Netlogon RPC sealing (Zerologon fix) | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_fullsecurechannelprotection = 1` |
+| `LASA-WIN-V4-POL-0715` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP client blocks unauthorized USB device classes | `win4.pol.software_policies_microsoft_windows_windows_nt_terminal_services_client_fen_ae2bcfdb10 = 1` |
+| `LASA-WIN-V4-POL-0716` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP client hardens USB redirection | `win4.pol.software_policies_microsoft_windows_windows_nt_terminal_services_client_fen_7d8998f778 = 80` |
+| `LASA-WIN-V4-EXT-0717` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Preserves Mark-of-the-Web zone info on downloaded files | `win4.ext.software_microsoft_windows_currentversion_policies_attachments_savezoneinformation = 2` |
+| `LASA-WIN-V4-EXT-0718` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Scans attachments with antivirus upon opening | `win4.ext.software_microsoft_windows_currentversion_policies_attachments_scanwithantivirus = 3` |
+| `LASA-WIN-V4-EXT-0719` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Displays Mark-of-the-Web unblock metadata in properties | `win4.ext.software_microsoft_windows_currentversion_policies_attachments_hidezoneinfoonproperties = 0` |
+| `LASA-WIN-V4-EXT-0720` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Software Restriction Policies check Authenticode signatures | `win4.ext.software_policies_microsoft_windows_safer_codeidentifiers_authenticodeenabled = 1` |
+| `LASA-WIN-V4-EXT-0721` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SRP enforces rules on all executable types | `win4.ext.software_policies_microsoft_windows_safer_codeidentifiers_transparentenabled = 1` |
+| `LASA-WIN-V4-EXT-0722` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SRP applies to all users including local administrators | `win4.ext.software_policies_microsoft_windows_safer_codeidentifiers_policyscope = 0` |
+| `LASA-WIN-V4-EXT-0723` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Connection Manager local policy active | `win4.ext.software_policies_microsoft_windows_wcmsvc_local_wcmpresent = 1` |
+| `LASA-WIN-V4-EXT-0724` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | Wireless LAN disabled on servers | `win4.ext.software_policies_microsoft_windows_wlansvc_grouppolicy_disablewlan = 1` |
+| `LASA-WIN-V4-EXT-0725` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | Bluetooth disabled on servers | `win4.ext.software_policies_microsoft_windows_bluetooth_disablebluetooth = 1` |
+| `LASA-WIN-V4-EXT-0726` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Wireless display pairing requires PIN | `win4.ext.software_policies_microsoft_windows_connect_requirepinforpairing = 1` |
+| `LASA-WIN-V4-EXT-0727` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables cloud app push notifications | `win4.ext.software_policies_microsoft_windows_currentversion_pushnotifications_noclou_39a2362c94 = 1` |
+| `LASA-WIN-V4-EXT-0728` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hides toast notifications on lock screen | `win4.ext.software_policies_microsoft_windows_currentversion_pushnotifications_notoas_ad4940c9b5 = 1` |
+| `LASA-WIN-V4-EXT-0729` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Display policy explicitly reviewed | `win4.ext.software_policies_microsoft_windows_display_disableautorotate = 0` |
 
 ## Domain: `win-remote`
 
@@ -1327,6 +2746,56 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-REM-028` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | WinRM client disallows Basic authentication | `win.rem.winrm_client_basic_disabled = true` |
 | `LASA-WIN-REM-029` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | WinRM client disallows unencrypted traffic | `win.rem.winrm_client_unencrypted_disabled = true` |
 | `LASA-WIN-REM-030` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Unsolicited Remote Assistance offers are disabled | `win.rem.remote_assistance_unsolicited_disabled = true` |
+| `LASA-WIN-V4-REM-0232` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP always prompts for password upon connection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fpromptforpassword = 1` |
+| `LASA-WIN-V4-REM-0233` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP encrypts all RPC traffic | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fencryptrpctraffic = 1` |
+| `LASA-WIN-V4-REM-0234` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables client drive redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisablecdm = 1` |
+| `LASA-WIN-V4-REM-0235` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables clipboard redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisableclip = 1` |
+| `LASA-WIN-V4-REM-0236` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables COM port redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisableccm = 1` |
+| `LASA-WIN-V4-REM-0237` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables LPT port redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisablelpt = 1` |
+| `LASA-WIN-V4-REM-0238` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables Plug and Play device redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisablepnpredir = 1` |
+| `LASA-WIN-V4-REM-0239` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Solicited Remote Assistance | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fallowtogethelp = 0` |
+| `LASA-WIN-V4-REM-0240` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Unsolicited Remote Assistance | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fallowunsolicited = 0` |
+| `LASA-WIN-V4-REM-0241` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP idle session limit is <= 15 minutes | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxidletime <= 900000` |
+| `LASA-WIN-V4-REM-0242` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disconnected session limit is <= 1 minute | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxdisconnectiontime <= 60000` |
+| `LASA-WIN-V4-REM-0243` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP deletes temp folders on session exit | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_deletetempdirsonexit = 1` |
+| `LASA-WIN-V4-REM-0244` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP uses isolated per-session temp directories | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_persessiontempdir = 1` |
+| `LASA-WIN-V4-REM-0245` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP limits users to a single active session | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fsinglesessionperuser = 1` |
+| `LASA-WIN-V4-REM-0246` | `low` | `windows-hardened`, `windows-high-security` | RDP disables automatic session reconnection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisableautoreconnect = 1` |
+| `LASA-WIN-V4-REM-0247` | `low` | `windows-hardened`, `windows-high-security` | RDP hardware enumeration policy reviewed | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_benumeratehwbeforesw = 0` |
+| `LASA-WIN-V4-REM-0248` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Client disables Basic authentication | `win4.rem.software_policies_microsoft_windows_winrm_client_allowbasic = 0` |
+| `LASA-WIN-V4-REM-0249` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Client disallows unencrypted traffic | `win4.rem.software_policies_microsoft_windows_winrm_client_allowunencryptedtraffic = 0` |
+| `LASA-WIN-V4-REM-0250` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Client disables Digest authentication | `win4.rem.software_policies_microsoft_windows_winrm_client_allowdigest = 0` |
+| `LASA-WIN-V4-REM-0251` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Client disables CredSSP delegation | `win4.rem.software_policies_microsoft_windows_winrm_client_allowcredssp = 0` |
+| `LASA-WIN-V4-REM-0252` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Service disables Basic authentication | `win4.rem.software_policies_microsoft_windows_winrm_service_allowbasic = 0` |
+| `LASA-WIN-V4-REM-0253` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Service disallows unencrypted traffic | `win4.rem.software_policies_microsoft_windows_winrm_service_allowunencryptedtraffic = 0` |
+| `LASA-WIN-V4-REM-0254` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Service prevents storing RunAs credentials | `win4.rem.software_policies_microsoft_windows_winrm_service_disablerunas = 1` |
+| `LASA-WIN-V4-REM-0255` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Service disables CredSSP authentication | `win4.rem.software_policies_microsoft_windows_winrm_service_allowcredssp = 0` |
+| `LASA-WIN-V4-REM-0256` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | WinRM Service disables automatic listener configuration | `win4.rem.software_policies_microsoft_windows_winrm_service_allowautoconfig = 0` |
+| `LASA-WIN-V4-REM-0257` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | WinRM Service allows Kerberos authentication | `win4.rem.software_policies_microsoft_windows_winrm_service_allowkerberos = 1` |
+| `LASA-WIN-V4-REM-0258` | `low` | `windows-hardened`, `windows-high-security` | WinRM Service restricts Negotiate fallback | `win4.rem.software_policies_microsoft_windows_winrm_service_allownegotiate = 0` |
+| `LASA-WIN-V4-REM-0261` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server enables packet signing | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_enablesecuritysignature = 1` |
+| `LASA-WIN-V4-REM-0262` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server enforces SMB 3 encryption | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_encryptdata = 1` |
+| `LASA-WIN-V4-REM-0263` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server rejects unencrypted client access | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_rejectunencryptedaccess = 1` |
+| `LASA-WIN-V4-REM-0264` | `medium` | `windows-hardened`, `windows-high-security` | SMB server disables default administrative shares | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_autoshareserver = 0` |
+| `LASA-WIN-V4-REM-0265` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | SMB workstation disables default administrative shares | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_autosharewks = 0` |
+| `LASA-WIN-V4-REM-0266` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server restricts anonymous null session access | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_restrictnullsessaccess = 1` |
+| `LASA-WIN-V4-REM-0267` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server disconnects clients when logon hours expire | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_enableforcedlogoff = 1` |
+| `LASA-WIN-V4-REM-0268` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server idle session disconnect <= 15 minutes | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_autodisconnect <= 15` |
+| `LASA-WIN-V4-REM-0269` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB server enforces SPN target name validation | `win4.rem.system_currentcontrolset_services_lanmanserver_parameters_smbservernamehardeninglevel >= 1` |
+| `LASA-WIN-V4-REM-0270` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB client requires packet signing | `win4.rem.system_currentcontrolset_services_lanmanworkstation_parameters_requiresecuritysignature = 1` |
+| `LASA-WIN-V4-REM-0271` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB client enables packet signing | `win4.rem.system_currentcontrolset_services_lanmanworkstation_parameters_enablesecuritysignature = 1` |
+| `LASA-WIN-V4-REM-0273` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB client blocks plaintext passwords | `win4.rem.system_currentcontrolset_services_lanmanworkstation_parameters_enableplaintextpassword = 0` |
+| `LASA-WIN-V4-REM-0274` | `high` | `windows-hardened`, `windows-high-security` | SMB client requires encryption | `win4.rem.system_currentcontrolset_services_lanmanworkstation_parameters_requireencryption = 1` |
+| `LASA-WIN-V4-REM-0275` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | SMB client audits insecure guest logon attempts | `win4.rem.system_currentcontrolset_services_lanmanworkstation_parameters_auditinsecureguestlogon = 1` |
+| `LASA-WIN-V4-REM-0276` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RPC restricts unauthenticated remote clients | `win4.rem.software_policies_microsoft_windows_nt_rpc_restrictremoteclients = 1` |
+| `LASA-WIN-V4-REM-0277` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RPC enforces authentication for Endpoint Mapper | `win4.rem.software_policies_microsoft_windows_nt_rpc_enableauthepresolution = 1` |
+| `LASA-WIN-V4-REM-0278` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Print Spooler rejects remote client connections (PrintNightmare) | `win4.rem.software_policies_microsoft_windows_nt_printers_registerspoolerremoterpcendpoint = 2` |
+| `LASA-WIN-V4-REM-0279` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables downloading print drivers over HTTP | `win4.rem.software_policies_microsoft_windows_nt_printers_disablewebpnpdownload = 1` |
+| `LASA-WIN-V4-REM-0280` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Internet/HTTP printing | `win4.rem.software_policies_microsoft_windows_nt_printers_disablehttpprinting = 1` |
+| `LASA-WIN-V4-REM-0281` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts print driver installation to Administrators | `win4.rem.software_policies_microsoft_windows_nt_printers_pointandprint_restrictdrive_1be04c8e0b = 1` |
+| `LASA-WIN-V4-REM-0282` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Requires warning and elevation on Point and Print install | `win4.rem.software_policies_microsoft_windows_nt_printers_pointandprint_nowarningnoel_95dcbdaede = 0` |
+| `LASA-WIN-V4-REM-0283` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Requires warning and elevation on Point and Print driver update | `win4.rem.software_policies_microsoft_windows_nt_printers_pointandprint_updatepromptsettings = 0` |
+| `LASA-WIN-V4-REM-0284` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enables Point and Print server restrictions | `win4.rem.software_policies_microsoft_windows_nt_printers_pointandprint_restricted = 1` |
 
 ## Domain: `win-services`
 
@@ -1408,6 +2877,135 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-STOR-018` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | BitLocker OS drive enforces Active Directory recovery key backup | `win.stor.bitlocker_os_require_ad_backup = true` |
 | `LASA-WIN-STOR-019` | `high` | `windows-high-security`, `hardened` | Removable storage devices deny direct execution | `win.stor.removable_deny_execute = true` |
 | `LASA-WIN-STOR-020` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | AutoPlay is disabled for non-volume devices (MTP/PTP) | `win.stor.no_autoplay_nonvolume = true` |
+| `LASA-WIN-V4-STOR-0285` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker OS drive uses XTS-AES 256-bit encryption | `win4.stor.software_policies_microsoft_fve_encryptionmethodwithxtsos >= 7` |
+| `LASA-WIN-V4-STOR-0286` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker fixed data drive uses XTS-AES 256-bit encryption | `win4.stor.software_policies_microsoft_fve_encryptionmethodwithxtsfdv >= 7` |
+| `LASA-WIN-V4-STOR-0287` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker removable drive uses XTS-AES 256-bit encryption | `win4.stor.software_policies_microsoft_fve_encryptionmethodwithxtsrdv >= 7` |
+| `LASA-WIN-V4-STOR-0288` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker uses Secure Boot for integrity validation | `win4.stor.software_policies_microsoft_fve_osallowsecurebootforintegrity = 1` |
+| `LASA-WIN-V4-STOR-0290` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker requires fixed data recovery key backup | `win4.stor.software_policies_microsoft_fve_fdvrequireactivedirectorybackup = 1` |
+| `LASA-WIN-V4-STOR-0291` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker requires removable recovery key backup | `win4.stor.software_policies_microsoft_fve_rdvrequireactivedirectorybackup = 1` |
+| `LASA-WIN-V4-STOR-0292` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker hides recovery key setup page from users | `win4.stor.software_policies_microsoft_fve_oshiderecoverypage = 1` |
+| `LASA-WIN-V4-STOR-0293` | `low` | `windows-hardened`, `windows-high-security` | BitLocker OS Data Recovery Agent policy reviewed | `win4.stor.software_policies_microsoft_fve_osmanagedra = 0` |
+| `LASA-WIN-V4-STOR-0294` | `low` | `windows-hardened`, `windows-high-security` | BitLocker user certificate policy reviewed | `win4.stor.software_policies_microsoft_fve_osenforceusercert = 0` |
+| `LASA-WIN-V4-STOR-0296` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | BitLocker disallows OS encryption without TPM | `win4.stor.software_policies_microsoft_fve_enablebdewithnotpm = 0` |
+| `LASA-WIN-V4-STOR-0299` | `medium` | `windows-hardened`, `windows-high-security` | BitLocker startup PIN length >= 6 | `win4.stor.software_policies_microsoft_fve_minimumpin >= 6` |
+| `LASA-WIN-V4-STOR-0300` | `medium` | `windows-hardened`, `windows-high-security` | BitLocker allows enhanced alphanumeric startup PINs | `win4.stor.software_policies_microsoft_fve_useenhancedpin = 1` |
+| `LASA-WIN-V4-STOR-0301` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks external DMA devices while locked | `win4.stor.software_policies_microsoft_fve_disableexternaldmaunderlock = 1` |
+| `LASA-WIN-V4-STOR-0303` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies write access to unencrypted fixed data drives | `win4.stor.software_policies_microsoft_fve_fdvdenywriteaccess = 1` |
+| `LASA-WIN-V4-STOR-0304` | `low` | `windows-hardened`, `windows-high-security` | BitLocker fixed drive passphrase policy reviewed | `win4.stor.software_policies_microsoft_fve_fdvpassphrase = 0` |
+| `LASA-WIN-V4-STOR-0305` | `low` | `windows-hardened`, `windows-high-security` | BitLocker OS user cert allowance reviewed | `win4.stor.software_policies_microsoft_fve_osallowusercert = 0` |
+| `LASA-WIN-V4-STOR-0306` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Allows hardware TCG storage encryption activation | `win4.stor.software_policies_microsoft_windows_enhancedstoragedevices_tcgsecurityacti_a0f709661b = 0` |
+| `LASA-WIN-V4-STOR-0308` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables AutoRun on all drive types | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_nodrivetypeautorun = 255` |
+| `LASA-WIN-V4-STOR-0309` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Sets default AutoRun behavior to do not execute | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_noautorun = 1` |
+| `LASA-WIN-V4-STOR-0310` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables AutoPlay for non-volume devices | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_noautoplayfornonvolume = 1` |
+| `LASA-WIN-V4-STOR-0311` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Keeps Explorer DEP enabled | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_nodataexecutionprevention = 0` |
+| `LASA-WIN-V4-STOR-0312` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Keeps Explorer heap termination on corruption enabled | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_noheapterminat_14117b0100 = 0` |
+| `LASA-WIN-V4-STOR-0313` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Enforces hardened shell protocol handling | `win4.stor.software_microsoft_windows_currentversion_policies_explorer_prexpsp2shellp_ea1570f048 = 0` |
+| `LASA-WIN-V4-STOR-0314` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies execution from Removable Disks | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630d_b6bf__2055c3b3d3 = 1` |
+| `LASA-WIN-V4-STOR-0315` | `medium` | `windows-hardened`, `windows-high-security` | Denies write access to Removable Disks | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630d_b6bf__49f40d4b72 = 1` |
+| `LASA-WIN-V4-STOR-0316` | `low` | `windows-hardened`, `windows-high-security` | Denies read access to Removable Disks | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630d_b6bf__9894720517 = 1` |
+| `LASA-WIN-V4-STOR-0317` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies execution from CD and DVD | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56308_b6bf__c6c3596a3e = 1` |
+| `LASA-WIN-V4-STOR-0318` | `medium` | `windows-hardened`, `windows-high-security` | Denies write access to CD and DVD | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56308_b6bf__894fa9ab72 = 1` |
+| `LASA-WIN-V4-STOR-0319` | `low` | `windows-hardened`, `windows-high-security` | Denies read access to CD and DVD | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56308_b6bf__f9658084a9 = 1` |
+| `LASA-WIN-V4-STOR-0320` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies execution from Floppy Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56311_b6bf__6cc9ebaaee = 1` |
+| `LASA-WIN-V4-STOR-0321` | `medium` | `windows-hardened`, `windows-high-security` | Denies write access to Floppy Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56311_b6bf__c7c721cbc4 = 1` |
+| `LASA-WIN-V4-STOR-0322` | `low` | `windows-hardened`, `windows-high-security` | Denies read access to Floppy Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f56311_b6bf__0cff2f7987 = 1` |
+| `LASA-WIN-V4-STOR-0323` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies execution from WPD Devices | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_6ac27878_a6fa__445a5401c1 = 1` |
+| `LASA-WIN-V4-STOR-0324` | `medium` | `windows-hardened`, `windows-high-security` | Denies write access to WPD Devices | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_6ac27878_a6fa__5e0dfa7da4 = 1` |
+| `LASA-WIN-V4-STOR-0325` | `low` | `windows-hardened`, `windows-high-security` | Denies read access to WPD Devices | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_6ac27878_a6fa__c53bc538ae = 1` |
+| `LASA-WIN-V4-STOR-0326` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Denies execution from Tape Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630b_b6bf__a94963cecc = 1` |
+| `LASA-WIN-V4-STOR-0327` | `medium` | `windows-hardened`, `windows-high-security` | Denies write access to Tape Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630b_b6bf__30c7397ad7 = 1` |
+| `LASA-WIN-V4-STOR-0328` | `low` | `windows-hardened`, `windows-high-security` | Denies read access to Tape Drives | `win4.stor.software_policies_microsoft_windows_removablestoragedevices_53f5630b_b6bf__964887c0d8 = 1` |
+
+## Domain: `win-tls`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-TLS-0149` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables Multi-Protocol Unified Hello (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_multi_bba4ad0972 = 0` |
+| `LASA-WIN-V4-TLS-0150` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel Multi-Protocol Unified Hello Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_multi_801c7e7e53 = 1` |
+| `LASA-WIN-V4-TLS-0151` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables Multi-Protocol Unified Hello (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_multi_1dbb819d75 = 0` |
+| `LASA-WIN-V4-TLS-0152` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel Multi-Protocol Unified Hello Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_multi_ab64cad6f3 = 1` |
+| `LASA-WIN-V4-TLS-0153` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables legacy PCT 1.0 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_pct_1_998b7e11ea = 0` |
+| `LASA-WIN-V4-TLS-0154` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel PCT 1.0 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_pct_1_8aa90057f8 = 1` |
+| `LASA-WIN-V4-TLS-0155` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables legacy PCT 1.0 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_pct_1_579298b360 = 0` |
+| `LASA-WIN-V4-TLS-0156` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel PCT 1.0 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_pct_1_6d88cebc7b = 1` |
+| `LASA-WIN-V4-TLS-0157` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables insecure SSL 2.0 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_2_5fe5abb01c = 0` |
+| `LASA-WIN-V4-TLS-0158` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel SSL 2.0 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_2_6cd2160219 = 1` |
+| `LASA-WIN-V4-TLS-0159` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables insecure SSL 2.0 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_2_5a370683da = 0` |
+| `LASA-WIN-V4-TLS-0160` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel SSL 2.0 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_2_adda37e1cd = 1` |
+| `LASA-WIN-V4-TLS-0161` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables insecure SSL 3.0 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_3_653115a72d = 0` |
+| `LASA-WIN-V4-TLS-0162` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel SSL 3.0 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_3_08cf731cd7 = 1` |
+| `LASA-WIN-V4-TLS-0163` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables insecure SSL 3.0 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_3_442e5b66ee = 0` |
+| `LASA-WIN-V4-TLS-0164` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel SSL 3.0 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_ssl_3_f9da054949 = 1` |
+| `LASA-WIN-V4-TLS-0165` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated TLS 1.0 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_7c8dcf66d9 = 0` |
+| `LASA-WIN-V4-TLS-0166` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.0 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_a8479cbe8c = 1` |
+| `LASA-WIN-V4-TLS-0167` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated TLS 1.0 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_2b840dc4f2 = 0` |
+| `LASA-WIN-V4-TLS-0168` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.0 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_467ceae1dc = 1` |
+| `LASA-WIN-V4-TLS-0169` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated TLS 1.1 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_50f07a5c90 = 0` |
+| `LASA-WIN-V4-TLS-0170` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.1 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_ffabb0bf9e = 1` |
+| `LASA-WIN-V4-TLS-0171` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated TLS 1.1 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_936e74d352 = 0` |
+| `LASA-WIN-V4-TLS-0172` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.1 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_fbc132fbd4 = 1` |
+| `LASA-WIN-V4-TLS-0173` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables TLS 1.2 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_014328edfd = 1` |
+| `LASA-WIN-V4-TLS-0174` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.2 Server DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_5642f3332f = 0` |
+| `LASA-WIN-V4-TLS-0175` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables TLS 1.2 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_209e7f6104 = 1` |
+| `LASA-WIN-V4-TLS-0176` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.2 Client DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_ae93af4ecb = 0` |
+| `LASA-WIN-V4-TLS-0177` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables TLS 1.3 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_3e9fad3536 = 1` |
+| `LASA-WIN-V4-TLS-0178` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.3 Server DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_259d0bf6bd = 0` |
+| `LASA-WIN-V4-TLS-0179` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables TLS 1.3 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_36a8bd9e0f = 1` |
+| `LASA-WIN-V4-TLS-0180` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel TLS 1.3 Client DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_tls_1_e2d8d9e9ee = 0` |
+| `LASA-WIN-V4-TLS-0181` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated DTLS 1.0 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__faf71fd00d = 0` |
+| `LASA-WIN-V4-TLS-0182` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel DTLS 1.0 Server DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__750b8eb734 = 1` |
+| `LASA-WIN-V4-TLS-0183` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables deprecated DTLS 1.0 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__da6391ac67 = 0` |
+| `LASA-WIN-V4-TLS-0184` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel DTLS 1.0 Client DisabledByDefault=1 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__160a7bb0d5 = 1` |
+| `LASA-WIN-V4-TLS-0185` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables DTLS 1.2 (Server) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__27f39166e1 = 1` |
+| `LASA-WIN-V4-TLS-0186` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel DTLS 1.2 Server DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__69925931a4 = 0` |
+| `LASA-WIN-V4-TLS-0187` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel enables DTLS 1.2 (Client) | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__3843969c83 = 1` |
+| `LASA-WIN-V4-TLS-0188` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel DTLS 1.2 Client DisabledByDefault=0 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_protocols_dtls__1c7fc92b75 = 0` |
+| `LASA-WIN-V4-TLS-0189` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher DES 56/56 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_des_5656_enabled = 0` |
+| `LASA-WIN-V4-TLS-0190` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher NULL | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_null_enabled = 0` |
+| `LASA-WIN-V4-TLS-0191` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC2 40/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc2_40128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0192` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC2 56/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc2_56128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0193` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC2 128/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc2_128128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0194` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC4 40/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc4_40128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0195` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC4 56/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc4_56128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0196` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC4 64/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc4_64128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0197` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher RC4 128/128 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_rc4_128128_enabled = 0` |
+| `LASA-WIN-V4-TLS-0198` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak cipher Triple DES 168 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_ciphers_triple__03e265022c = 0` |
+| `LASA-WIN-V4-TLS-0199` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Schannel disables weak hash algorithm MD5 | `win4.tls.system_currentcontrolset_control_securityproviders_schannel_hashes_md5_enabled = 0` |
+
+## Domain: `win-updates`
+
+| ID | Severity | Mandatory baselines | Title | Expected secure state |
+| --- | --- | --- | --- | --- |
+| `LASA-WIN-V4-UPD-0354` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Update OS upgrade policy reviewed | `win4.upd.software_policies_microsoft_windows_windowsupdate_disableosupgrade = 0` |
+| `LASA-WIN-V4-UPD-0355` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Windows Update restart notifications remain enabled | `win4.upd.software_policies_microsoft_windows_windowsupdate_setautorestartnotificationdisable = 0` |
+| `LASA-WIN-V4-UPD-0356` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Security quality updates are not indefinitely deferred | `win4.upd.software_policies_microsoft_windows_windowsupdate_deferqualityupdates = 0` |
+| `LASA-WIN-V4-UPD-0357` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Quality update deferral <= 7 days | `win4.upd.software_policies_microsoft_windows_windowsupdate_deferqualityupdatesperiodindays <= 7` |
+| `LASA-WIN-V4-UPD-0358` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Insider preview builds on production hosts | `win4.upd.software_policies_microsoft_windows_windowsupdate_managepreviewbuildspolicyvalue = 0` |
+| `LASA-WIN-V4-UPD-0359` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Update pins approved feature release version | `win4.upd.software_policies_microsoft_windows_windowsupdate_targetreleaseversion = 1` |
+| `LASA-WIN-V4-UPD-0360` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Automatic Windows Updates are not disabled | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_noautoupdate = 0` |
+| `LASA-WIN-V4-UPD-0361` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Update auto-downloads and installs updates | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_auoptions >= 3` |
+| `LASA-WIN-V4-UPD-0362` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Automatically installs minor Windows updates | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_autoinstallminorupdates = 1` |
+| `LASA-WIN-V4-UPD-0363` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Prevents disruptive auto-reboot with logged-on users | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_noautorebootwithloggedonusers = 1` |
+| `LASA-WIN-V4-UPD-0364` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Uses approved internal WSUS/WUfB endpoint | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_usewuserver = 1` |
+| `LASA-WIN-V4-UPD-0365` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Configures explicit update detection frequency | `win4.upd.software_policies_microsoft_windows_windowsupdate_au_detectionfrequencyenabled = 1` |
+| `LASA-WIN-V4-UPD-0366` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Delivery Optimization disables peer-to-peer update sharing | `win4.upd.software_policies_microsoft_windows_deliveryoptimization_dodownloadmode = 0` |
+| `LASA-WIN-V4-UPD-0367` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Restricts Delivery Optimization peer selection | `win4.upd.software_policies_microsoft_windows_deliveryoptimization_dorestrictpeerselectionby >= 1` |
+| `LASA-WIN-V4-UPD-0368` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Microsoft Store automatically updates apps | `win4.upd.software_policies_microsoft_windowsstore_autodownload = 4` |
+| `LASA-WIN-V4-UPD-0369` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables OS upgrades through Microsoft Store | `win4.upd.software_policies_microsoft_windowsstore_disableosupgrade = 1` |
+| `LASA-WIN-V4-UPD-0372` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Windows Defender SmartScreen is enabled | `win4.upd.software_policies_microsoft_windows_system_enablesmartscreen = 1` |
+| `LASA-WIN-V4-UPD-0373` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables domain convenience PIN logon | `win4.upd.software_policies_microsoft_windows_system_allowdomainpinlogon = 0` |
+| `LASA-WIN-V4-UPD-0374` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hides account details on sign-in screen | `win4.upd.software_policies_microsoft_windows_system_blockuserfromshowingaccountdetailsonsignin = 1` |
+| `LASA-WIN-V4-UPD-0375` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Hides network selection UI on lock screen | `win4.upd.software_policies_microsoft_windows_system_dontdisplaynetworkselectionui = 1` |
+| `LASA-WIN-V4-UPD-0376` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Prevents enumerating local users on sign-in screen | `win4.upd.software_policies_microsoft_windows_system_enumeratelocalusers = 0` |
+| `LASA-WIN-V4-UPD-0377` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Windows Activity Feed history | `win4.upd.software_policies_microsoft_windows_system_enableactivityfeed = 0` |
+| `LASA-WIN-V4-UPD-0378` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks publishing user activities | `win4.upd.software_policies_microsoft_windows_system_publishuseractivities = 0` |
+| `LASA-WIN-V4-UPD-0379` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks uploading user activities | `win4.upd.software_policies_microsoft_windows_system_uploaduseractivities = 0` |
+| `LASA-WIN-V4-UPD-0380` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables persistent clipboard history | `win4.upd.software_policies_microsoft_windows_system_allowclipboardhistory = 0` |
+| `LASA-WIN-V4-UPD-0381` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables cross-device clipboard sync | `win4.upd.software_policies_microsoft_windows_system_allowcrossdeviceclipboard = 0` |
+| `LASA-WIN-V4-UPD-0382` | `low` | `windows-hardened`, `windows-high-security` | Restricts interactive command prompt for standard users | `win4.upd.software_policies_microsoft_windows_system_disablecmd = 2` |
+| `LASA-WIN-V4-UPD-0383` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Connected Devices Platform | `win4.upd.software_policies_microsoft_windows_system_enablecdp = 0` |
+| `LASA-WIN-V4-UPD-0384` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Fast Startup hibernate bypass | `win4.upd.software_policies_microsoft_windows_system_hiberbootenabled = 0` |
+| `LASA-WIN-V4-UPD-0385` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Blocks Microsoft consumer accounts | `win4.upd.software_policies_microsoft_windows_system_noconnecteduser = 3` |
 
 ## Domain: `win-virt`
 
@@ -1440,6 +3038,24 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-WKL-012` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Windows OpenSSH Server host private keys and sshd_config have strict ACLs | `win.wkl.openssh.config_acls_hardened = true` |
 | `LASA-WIN-WKL-013` | `high` | `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-cloud-server`, `windows-container-host`, `windows-high-security`, `server`, `hardened` | Nginx or Apache HTTP Server on Windows enforces TLS and hides server version tokens | `win.wkl.http_alt.hardened = true` |
 | `LASA-WIN-WKL-014` | `high` | `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-cloud-server`, `windows-container-host`, `windows-high-security`, `server`, `hardened` | PostgreSQL or Redis on Windows binds securely and enforces authentication | `win.wkl.db_alt.hardened = true` |
+| `LASA-WIN-V4-VIRT-0528` | `low` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables networking by default | `win4.virt.software_policies_microsoft_windows_windowssandbox_allownetworking = 0` |
+| `LASA-WIN-V4-VIRT-0529` | `low` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables clipboard redirection | `win4.virt.software_policies_microsoft_windows_windowssandbox_allowclipboardredirection = 0` |
+| `LASA-WIN-V4-VIRT-0530` | `low` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables audio input | `win4.virt.software_policies_microsoft_windows_windowssandbox_allowaudioinput = 0` |
+| `LASA-WIN-V4-VIRT-0531` | `low` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables video input | `win4.virt.software_policies_microsoft_windows_windowssandbox_allowvideoinput = 0` |
+| `LASA-WIN-V4-VIRT-0532` | `medium` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables host folder mapping | `win4.virt.software_policies_microsoft_windows_windowssandbox_allowmappedfolders = 0` |
+| `LASA-WIN-V4-VIRT-0533` | `low` | `windows-hardened`, `windows-high-security` | Windows Sandbox disables printer redirection | `win4.virt.software_policies_microsoft_windows_windowssandbox_allowprinterredirection = 0` |
+| `LASA-WIN-V4-VIRT-0534` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | Hyper-V enablement policy reviewed | `win4.virt.software_policies_microsoft_windows_hyperv_disablehyperv = 0` |
+| `LASA-WIN-V4-VIRT-0535` | `low` | `windows-hardened`, `windows-high-security` | Hyper-V Enhanced Session clipboard restricted | `win4.virt.software_policies_microsoft_windows_hyperv_allowvmsessionclipboard = 0` |
+| `LASA-WIN-V4-VIRT-0536` | `low` | `windows-hardened`, `windows-high-security` | WSL availability restricted on locked-down hosts | `win4.virt.software_policies_wsl_allowwsl = 0` |
+| `LASA-WIN-V4-VIRT-0537` | `low` | `windows-hardened`, `windows-high-security` | WSL networking mode explicitly governed | `win4.virt.software_policies_wsl_allowwslnetworkingmode = 0` |
+| `LASA-WIN-V4-WKL-0639` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | IIS HTTP keep-alive configured | `win4.wkl.system_currentcontrolset_services_w3svc_parameters_allowkeepalive = 1` |
+| `LASA-WIN-V4-WKL-0640` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | DNS Server IDN encoding reviewed | `win4.wkl.system_currentcontrolset_services_dns_parameters_disableidnencoding = 0` |
+| `LASA-WIN-V4-WKL-0641` | `medium` | `windows-server`, `windows-hardened`, `windows-high-security` | DNS Server enables DNSSEC signing/validation | `win4.wkl.system_currentcontrolset_services_dns_parameters_enablednssec = 1` |
+| `LASA-WIN-V4-WKL-0642` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | DNS Server max cache TTL bounded | `win4.wkl.system_currentcontrolset_services_dns_parameters_maxcachettl <= 86400` |
+| `LASA-WIN-V4-WKL-0644` | `high` | `windows-server`, `windows-hardened`, `windows-high-security` | DNS Server source port randomization pool >= 2500 | `win4.wkl.system_currentcontrolset_services_dns_parameters_socketpoolsize >= 2500` |
+| `LASA-WIN-V4-WKL-0645` | `high` | `windows-server`, `windows-hardened`, `windows-high-security` | AD CS Certificate Authority auditing is enabled | `win4.wkl.system_currentcontrolset_services_certsvc_configuration_auditfilter >= 1` |
+| `LASA-WIN-V4-WKL-0646` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | TLS ECC curves policy reviewed | `win4.wkl.software_policies_microsoft_cryptography_configuration_ssl_00010002_ecccurves >= 0` |
+| `LASA-WIN-V4-WKL-0647` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Guest account hidden from logon special list | `win4.wkl.software_policies_microsoft_windows_winlogon_specialaccounts_userlist_guest = 0` |
 
 ## Domain: `win-workstation`
 
@@ -1504,6 +3120,41 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WKL-042` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | GitHub Actions self-hosted runner executes as a non-root user | `workload.github_runner.running_as_root = 0` |
 | `LASA-WKL-043` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Azure DevOps self-hosted agent executes as a non-root user | `workload.azdo_agent.running_as_root = 0` |
 | `LASA-WKL-044` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | libvirt/QEMU prohibits unauthenticated TCP management and unconfined root QEMU | `workload.libvirt.insecure_management = 0` |
+| `LASA-LNX-CFG-0477` | `medium` | `server`, `hardened` | Postfix binds strictly to loopback on non-MX hosts | `lnx4.cfg.main_cf.inet_interfaces = loopback-only` |
+| `LASA-LNX-CFG-0478` | `low` | `hardened` | Postfix disables SMTP VRFY account enumeration | `lnx4.cfg.main_cf.disable_vrfy_command = yes` |
+| `LASA-LNX-CFG-0479` | `high` | `server`, `hardened` | Postfix enforces TLS encryption for SMTP connections | `lnx4.cfg.main_cf.smtpd_tls_security_level = encrypt` |
+| `LASA-LNX-CFG-0480` | `low` | `hardened` | Postfix requires SMTP HELO/EHLO greeting | `lnx4.cfg.main_cf.smtpd_helo_required = yes` |
+| `LASA-LNX-CFG-0481` | `high` | `server`, `hardened` | Postfix prohibits plaintext SMTP authentication | `lnx4.cfg.main_cf.smtpd_tls_auth_only = yes` |
+| `LASA-LNX-CFG-0482` | `high` | `server`, `hardened` | Postfix excludes legacy SSL/TLS versions | `lnx4.cfg.main_cf.smtpd_tls_mandatory_protocols != SSLv2` |
+| `LASA-LNX-CFG-0483` | `high` | `server`, `hardened` | Samba requires SMB3 minimum protocol | `lnx4.cfg.smb_conf.server_min_protocol = SMB3` |
+| `LASA-LNX-CFG-0484` | `high` | `server`, `hardened` | Samba enforces mandatory SMB packet signing | `lnx4.cfg.smb_conf.server_signing = mandatory` |
+| `LASA-LNX-CFG-0485` | `high` | `server`, `hardened` | Samba enforces SMB encryption | `lnx4.cfg.smb_conf.smb_encrypt = required` |
+| `LASA-LNX-CFG-0486` | `high` | `server`, `hardened` | Samba prohibits anonymous guest mapping | `lnx4.cfg.smb_conf.map_to_guest = never` |
+| `LASA-LNX-CFG-0487` | `high` | `server`, `hardened` | Samba restricts anonymous enumeration | `lnx4.cfg.smb_conf.restrict_anonymous = 2` |
+| `LASA-LNX-CFG-0488` | `medium` | `server`, `hardened` | Samba prevents following symlinks inside shares | `lnx4.cfg.smb_conf.follow_symlinks = no` |
+| `LASA-LNX-CFG-0489` | `high` | `server`, `hardened` | Samba disables escaping share roots via wide links | `lnx4.cfg.smb_conf.wide_links = no` |
+| `LASA-LNX-CFG-0490` | `low` | `hardened` | Nginx hides server version header | `lnx4.cfg.nginx_conf.server_tokens = off` |
+| `LASA-LNX-CFG-0491` | `medium` | `server`, `hardened` | Nginx disables directory listings | `lnx4.cfg.nginx_conf.autoindex = off` |
+| `LASA-LNX-CFG-0492` | `medium` | `server`, `hardened` | Nginx prefers strong server-ordered TLS ciphers | `lnx4.cfg.nginx_conf.ssl_prefer_server_ciphers = on` |
+| `LASA-LNX-CFG-0493` | `medium` | `server`, `hardened` | Nginx disables stateless TLS session tickets for PFS | `lnx4.cfg.nginx_conf.ssl_session_tickets = off` |
+| `LASA-LNX-CFG-0494` | `low` | `hardened` | Nginx bounds maximum client request body size | `lnx4.cfg.nginx_conf.client_max_body_size != 0` |
+| `LASA-LNX-CFG-0495` | `low` | `hardened` | Nginx bounds HTTP keepalive timeout <= 65s | `lnx4.cfg.nginx_conf.keepalive_timeout <= 65` |
+| `LASA-LNX-CFG-0496` | `critical` | `server`, `hardened` | Redis enables protected mode | `lnx4.cfg.redis_conf.protected_mode = yes` |
+| `LASA-LNX-CFG-0497` | `high` | `server`, `hardened` | Redis binds strictly to loopback | `lnx4.cfg.redis_conf.bind = 127.0.0.1` |
+| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis requires client authentication | `lnx4.cfg.redis_conf.requirepass != ` |
+| `LASA-LNX-CFG-0499` | `high` | `server`, `hardened` | Redis blocks runtime config rewriting | `lnx4.cfg.redis_conf.enable_protected_configs = no` |
+| `LASA-LNX-CFG-0500` | `medium` | `server`, `hardened` | Redis disables DEBUG command | `lnx4.cfg.redis_conf.enable_debug_command = no` |
+| `LASA-LNX-CFG-0501` | `high` | `server`, `hardened` | Redis disables dynamic MODULE loading | `lnx4.cfg.redis_conf.enable_module_command = no` |
+| `LASA-LNX-CFG-0504` | `high` | `server`, `hardened` | MySQL/MariaDB binds strictly to loopback | `lnx4.cfg.my_cnf.bind_address = 127.0.0.1` |
+| `LASA-LNX-CFG-0505` | `high` | `server`, `hardened` | MySQL/MariaDB disables LOCAL INFILE client file reads | `lnx4.cfg.my_cnf.local_infile = 0` |
+| `LASA-LNX-CFG-0506` | `medium` | `server`, `hardened` | MySQL/MariaDB disables symlinked table files | `lnx4.cfg.my_cnf.symbolic_links = 0` |
+| `LASA-LNX-CFG-0507` | `low` | `hardened` | MySQL/MariaDB restricts SHOW DATABASES enumeration | `lnx4.cfg.my_cnf.skip_show_database = ON` |
+| `LASA-LNX-CFG-0508` | `high` | `server`, `hardened` | MySQL/MariaDB requires TLS transport for connections | `lnx4.cfg.my_cnf.require_secure_transport = ON` |
+| `LASA-LNX-CFG-0509` | `high` | `server`, `hardened` | cloud-init disables remote root SSH login | `lnx4.cfg.cloud_cfg.disable_root = true` |
+| `LASA-LNX-CFG-0510` | `high` | `server`, `hardened` | cloud-init disables SSH password authentication | `lnx4.cfg.cloud_cfg.ssh_pwauth = false` |
+| `LASA-LNX-CFG-0511` | `low` | `hardened` | cloud-init updates packages during provisioning | `lnx4.cfg.cloud_cfg.package_update = true` |
+| `LASA-LNX-FS-0605` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/docker/daemon.json is root-owned with mode <= 0644 | `lnx4.fmode.etc_docker_daemon_json = true` |
+| `LASA-LNX-FS-0606` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/containerd/config.toml is root-owned with mode <= 0644 | `lnx4.fmode.etc_containerd_config_toml = true` |
 
 ## Domain: `wsl`
 

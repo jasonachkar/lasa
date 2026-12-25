@@ -4,6 +4,7 @@
 package assessment
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -18,16 +19,18 @@ import (
 // PolicyFile represents an optional organizational baseline policy loaded via
 // --baseline-file, supporting composable overlays and expiring exceptions.
 type PolicyFile struct {
-	APIVersion        string            `yaml:"apiVersion"`
-	Name              string            `yaml:"name"`
-	Extends           string            `yaml:"extends"`
-	Overlays          []string          `yaml:"overlays,omitempty"`
-	MinAssurance      string            `yaml:"min_assurance,omitempty"`
-	ControlAssurance  map[string]string `yaml:"control_assurance,omitempty"`
-	MaxFreshnessHours int               `yaml:"max_freshness_hours,omitempty"`
-	Require           []string          `yaml:"require"`
-	Optional          []string          `yaml:"optional"`
-	Exclude           []ExcludedEntry   `yaml:"exclude"`
+	APIVersion         string            `yaml:"apiVersion"`
+	Name               string            `yaml:"name"`
+	Extends            string            `yaml:"extends"`
+	Overlays           []string          `yaml:"overlays,omitempty"`
+	MinAssurance       string            `yaml:"min_assurance,omitempty"`
+	ControlAssurance   map[string]string `yaml:"control_assurance,omitempty"`
+	MinCoveragePercent int               `yaml:"min_coverage_percent,omitempty"`
+	RequireSeverity    string            `yaml:"require_severity,omitempty"`
+	MaxFreshnessHours  int               `yaml:"max_freshness_hours,omitempty"`
+	Require            []string          `yaml:"require"`
+	Optional           []string          `yaml:"optional"`
+	Exclude            []ExcludedEntry   `yaml:"exclude"`
 }
 
 // ParseAssuranceLevel maps a canonical assurance level string to AssuranceLevel.
@@ -115,17 +118,17 @@ func IsValidBaseline(name string) bool {
 var NamedOverlayControls = map[string][]string{
 	// Linux workload/environment overlays (12)
 	"general":         {"LASA-KRN-001", "LASA-SSH-001", "LASA-SUDO-001", "LASA-AUTH-013"},
-	"hardened":        {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-SVC-010", "LASA-SVC-011", "LASA-MAC-007", "LASA-MAC-009"},
-	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-WKL-009", "LASA-WKL-012", "LASA-SSH-017", "LASA-SSH-018"},
-	"bastion":         {"LASA-SSH-017", "LASA-SSH-018", "LASA-SSH-019", "LASA-SSH-020", "LASA-LOG-008", "LASA-KRN-026"},
+	"hardened":        {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-SVC-005", "LASA-SVC-006", "LASA-MAC-005", "LASA-MAC-006"},
+	"internet-facing": {"LASA-TLS-001", "LASA-TLS-002", "LASA-TLS-003", "LASA-WKL-001", "LASA-WKL-009", "LASA-WKL-012", "LASA-SSH-009", "LASA-SSH-018"},
+	"bastion":         {"LASA-SSH-009", "LASA-SSH-018", "LASA-SSH-013", "LASA-SSH-020", "LASA-LOG-008", "LASA-KRN-026"},
 	"database":        {"LASA-WKL-002", "LASA-WKL-016", "LASA-WKL-017", "LASA-WKL-018", "LASA-WKL-020", "LASA-TLS-001", "LASA-CRED-001", "LASA-MNT-008"},
 	"ci-runner":       {"LASA-WKL-007", "LASA-WKL-040", "LASA-WKL-041", "LASA-WKL-042", "LASA-WKL-043", "LASA-SUDO-012", "LASA-CRED-002", "LASA-ELF-002"},
 	"workstation":     {"LASA-DSK-001", "LASA-DSK-003", "LASA-DSK-004", "LASA-DSK-005", "LASA-MNT-008", "LASA-CRED-002"},
-	"cloud-vm":        {"LASA-CLD-001", "LASA-CLD-002", "LASA-CLD-003", "LASA-CLD-004", "LASA-SSH-019", "LASA-CRED-002"},
+	"cloud-vm":        {"LASA-CLD-001", "LASA-CLD-002", "LASA-CLD-003", "LASA-CLD-004", "LASA-SSH-013", "LASA-CRED-002"},
 	"container-host":  {"LASA-SUDO-012", "LASA-CTR-001", "LASA-CTR-002", "LASA-CTR-003", "LASA-CTR-004"},
 	"k8s-node":        {"LASA-CRED-001", "LASA-CRED-002", "LASA-KRN-021", "LASA-KRN-026", "LASA-ELF-001"},
 	"wsl":             {"LASA-WSL-001", "LASA-WSL-002", "LASA-WSL-007"},
-	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-KRN-030", "LASA-KRN-032", "LASA-BOOT-005", "LASA-MAC-006", "LASA-MAC-009", "LASA-LOG-008"},
+	"high-assurance":  {"LASA-KRN-021", "LASA-KRN-022", "LASA-KRN-023", "LASA-KRN-026", "LASA-KRN-030", "LASA-KRN-032", "LASA-BOOT-005", "LASA-MAC-006", "LASA-LOG-008"},
 	// Windows baseline overlays (10)
 	"windows-workstation":       {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-001", "LASA-WIN-FW-002", "LASA-WIN-FW-003", "LASA-WIN-ACCT-014", "LASA-WIN-STOR-001"},
 	"windows-developer":         {"LASA-WIN-BOOT-001", "LASA-WIN-DEF-002", "LASA-WIN-FW-003", "LASA-WIN-ACCT-014", "LASA-WIN-AUTH-005", "LASA-WIN-SMB-001"},
@@ -186,8 +189,16 @@ func LoadPolicyFile(path string) (*PolicyFile, error) {
 		return nil, fmt.Errorf("baseline policy file exceeds 512 KiB limit")
 	}
 	var pf PolicyFile
-	if err := yaml.Unmarshal(raw, &pf); err != nil {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&pf); err != nil {
 		return nil, fmt.Errorf("decode baseline policy: %w", err)
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		return nil, fmt.Errorf("baseline must contain one YAML document")
+	}
+	if err := pf.normalize(); err != nil {
+		return nil, err
 	}
 	if pf.APIVersion != "" && pf.APIVersion != "lasa.baseline/v1" {
 		return nil, fmt.Errorf("unsupported baseline apiVersion %q (expected lasa.baseline/v1)", pf.APIVersion)

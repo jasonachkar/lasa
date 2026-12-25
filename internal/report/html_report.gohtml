@@ -18,7 +18,7 @@
   <main class="shell" id="scan-content">
     <header class="report-intro">
       <div class="title-line">
-        <h1>Linux attack surface report</h1>
+        <h1>{{safe .Heading}}</h1>
         <span class="coverage {{.Coverage}}">{{.Coverage}} coverage</span>
       </div>
       {{if .S.Host.Scope}}<p class="scope">{{safe .S.Host.Scope}}</p>{{end}}
@@ -31,11 +31,51 @@
       <p class="scope-counts">{{.Scope}}</p>
     </header>
     <nav class="report-nav" aria-label="Report sections">
+      {{if .S.Assessment}}<a href="#posture">Posture</a>{{end}}
       <a href="#findings">Findings</a>
       <a href="#coverage">Coverage</a>
       <a href="#diagnostics">Diagnostics</a>
       <a href="#all-evidence">Evidence</a>
     </nav>
+    {{if .S.Assessment}}
+    <section id="posture">
+      <div class="section-title">
+        <h2>Baseline posture &amp; evidence coverage</h2>
+        <p>{{safe .S.Assessment.Baseline}} · Conclusive {{.ConclusivePct}}</p>
+      </div>
+      <div class="distribution">
+        <ul class="severity-list" aria-label="Control outcomes">
+          <li class="{{if eq .S.Assessment.Verdict "PASS"}}low{{else if eq .S.Assessment.Verdict "FAIL"}}critical{{else}}medium{{end}}"><span>Verdict</span><strong>{{safe .S.Assessment.Verdict}}</strong></li>
+          <li><span>Total</span><strong>{{.S.Assessment.TotalControls}}</strong></li>
+          <li class="low"><span>Passed</span><strong>{{.S.Assessment.Passed}}</strong></li>
+          <li class="critical"><span>Failed</span><strong>{{.S.Assessment.Failed}}</strong></li>
+          <li class="medium"><span>Unknown</span><strong>{{.S.Assessment.Unknown}}</strong></li>
+          <li><span>N/A</span><strong>{{.S.Assessment.NotApplicable}}</strong></li>
+        </ul>
+      </div>
+      {{if .S.Assessment.VerdictReason}}<p class="scope">{{safe .S.Assessment.VerdictReason}}</p>{{end}}
+      {{if .UnknownReasons}}
+      <details class="collection"><summary>Why controls are unknown <span>{{len .UnknownReasons}} categories</span></summary>
+        <div class="table-scroll" role="region" tabindex="0" aria-label="Unknown reason breakdown">
+          <table><caption>Unknown reason breakdown</caption>
+            <thead><tr><th scope="col">Reason code</th><th scope="col">Count</th></tr></thead>
+            <tbody>{{range .UnknownReasons}}<tr><th scope="row"><code>{{safe .Code}}</code></th><td>{{.Count}}</td></tr>{{end}}</tbody>
+          </table>
+        </div>
+      </details>
+      {{end}}
+      {{if .S.Assessment.DomainSummary}}
+      <details class="collection"><summary>Summary by security domain <span>{{len .S.Assessment.DomainSummary}} domains</span></summary>
+        <div class="table-scroll" role="region" tabindex="0" aria-label="Domain summary">
+          <table><caption>Control summary by domain</caption>
+            <thead><tr><th scope="col">Domain</th><th scope="col">Total</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Unknown</th><th scope="col">N/A</th></tr></thead>
+            <tbody>{{range .S.Assessment.DomainSummary}}<tr><th scope="row"><code>{{safe .Domain}}</code></th><td>{{.Total}}</td><td>{{.Passed}}</td><td>{{.Failed}}</td><td>{{.Unknown}}</td><td>{{.NotApplicable}}</td></tr>{{end}}</tbody>
+          </table>
+        </div>
+      </details>
+      {{end}}
+    </section>
+    {{end}}
     <section id="findings">
       <div class="section-title">
         <h2>Findings</h2>

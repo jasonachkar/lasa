@@ -2,7 +2,6 @@ package assessment
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -372,183 +371,156 @@ func DarwinCatalog() []ControlSpec {
 	p1 := darwinCatalogPart1()
 	p2 := darwinCatalogPart2()
 	p3 := darwinCatalogPart3()
-	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3))
+	p4 := darwinCatalogPart4()
+	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3)+len(p4))
 	out = append(out, p1...)
 	out = append(out, p2...)
 	out = append(out, p3...)
+	out = append(out, p4...)
 	return out
 }
 
 // macApplicableIfObserved returns NOT_APPLICABLE when key is explicitly observed
-// with a value different from want. When key is missing or unobserved, the
-// control remains applicable so evaluation surfaces UNKNOWN rather than hiding
-// missing evidence behind NOT_APPLICABLE.
+// with a value different from want (attaching the proving observation ID). When
+// key is missing or unobserved, the control remains applicable so evaluation
+// surfaces UNKNOWN rather than hiding missing evidence behind NOT_APPLICABLE.
 func macApplicableIfObserved(key, want, reason string) func(*EvalContext) (bool, string) {
 	return func(ctx *EvalContext) (bool, string) {
-		o, ok := ctx.Obs[key]
-		if ok && o.State == domain.Observed && !strings.EqualFold(strings.TrimSpace(o.Value), want) {
-			return false, reason
+		if strings.EqualFold(want, "true") {
+			return checkBoolPresence(ctx, key, reason)
 		}
-		return true, ""
+		return checkObsNotEqual(ctx, key, want, reason)
 	}
 }
 
 // macEvalObs evaluates a macOS observation with strict fail-closed semantics:
 // missing, empty, unknown, or TCC-denied observations NEVER produce PASS.
-func macEvalObs(key string, check func(val string) (bool, string)) func(*EvalContext) evalOutcome {
+func macEvalObsStrict(key string, check func(val string, evIDs []string) evalOutcome) func(*EvalContext) evalOutcome {
 	return func(ctx *EvalContext) evalOutcome {
 		o, ok := ctx.Obs[key]
 		if !ok {
+			if ctx != nil && ctx.Conflicts != nil {
+				if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     "conflicting evidence",
+						Reason:     fmt.Sprintf("conflicting macOS evidence for %s", key),
+						ReasonCode: domain.ReasonConflictingEvidence,
+						Confidence: "low",
+						Evidence:   append([]string(nil), cids...),
+					}
+				}
+			}
 			return evalOutcome{
 				Status:     domain.ControlUnknown,
 				Actual:     "not collected",
 				Reason:     fmt.Sprintf("%s (%s)", macMissingEvidenceReason, key),
+				ReasonCode: domain.ReasonMissingEvidence,
 				Confidence: "low",
 			}
 		}
-		var evIDs []string
-		if o.ID != "" {
-			evIDs = []string{o.ID}
+		if bad, valid := validateObservation(ctx, key, o); !valid {
+			return bad
 		}
-		switch o.State {
-		case domain.NotApplicable:
-			return evalOutcome{
-				Status:     domain.ControlNotApplicable,
-				Actual:     strings.TrimSpace(o.Value),
-				Reason:     fmt.Sprintf("%s is not applicable on this macOS host", key),
-				Confidence: "high",
-				Evidence:   evIDs,
-			}
-		case domain.Observed:
-			val := strings.TrimSpace(o.Value)
-			if val == "" {
-				return evalOutcome{
-					Status:     domain.ControlUnknown,
-					Actual:     "empty",
-					Reason:     fmt.Sprintf("%s (empty value for %s)", macMissingEvidenceReason, key),
-					Confidence: "low",
-					Evidence:   evIDs,
-				}
-			}
-			pass, reason := check(val)
-			st := domain.ControlFail
-			if pass {
-				st = domain.ControlPass
-			}
-			return evalOutcome{
-				Status:     st,
-				Actual:     val,
-				Reason:     reason,
-				Confidence: "high",
-				Evidence:   evIDs,
-			}
-		default:
-			if o.ErrorCode == "PERMISSION_DENIED" || o.ReasonCode == domain.ReasonPermissionDenied {
-				return evalOutcome{
-					Status:     domain.ControlUnknown,
-					Actual:     "permission denied",
-					Reason:     fmt.Sprintf("%s (%s via %s)", macMissingEvidenceReason, key, o.Source),
-					Confidence: "low",
-					Evidence:   evIDs,
-				}
-			}
-			if o.ErrorCode == "ERROR" {
-				return evalOutcome{
-					Status:     domain.ControlError,
-					Actual:     "error",
-					Reason:     fmt.Sprintf("error collecting macOS evidence %s from %s", key, o.Source),
-					Confidence: "low",
-					Evidence:   evIDs,
-				}
-			}
-			return evalOutcome{
-				Status:     domain.ControlUnknown,
-				Actual:     string(o.State),
-				Reason:     fmt.Sprintf("%s (%s state=%s)", macMissingEvidenceReason, key, o.State),
-				Confidence: "low",
-				Evidence:   evIDs,
-			}
-		}
+		evIDs := obsEvidenceIDs(ctx, key, o)
+		return check(strings.TrimSpace(o.Value), evIDs)
 	}
 }
 
-func macEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		switch strings.ToLower(val) {
-		case "true", "1", "yes", "on", "enabled":
-			if want {
-				return true, fmt.Sprintf("observed %s=true", key)
-			}
-			return false, fmt.Sprintf("observed %s=true, expected false", key)
-		case "false", "0", "no", "off", "disabled":
-			if !want {
-				return true, fmt.Sprintf("observed %s=false", key)
-			}
-			return false, fmt.Sprintf("observed %s=false, expected true", key)
-		default:
-			return false, fmt.Sprintf("observed non-boolean %s=%q, expected %t", key, val, want)
+func macEvalObs(key string, check func(val string) (bool, string)) func(*EvalContext) evalOutcome {
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		pass, reason := check(val)
+		st := domain.ControlFail
+		if pass {
+			st = domain.ControlPass
 		}
+		return evalOutcome{
+			Status:     st,
+			Actual:     val,
+			Reason:     reason,
+			Confidence: "high",
+			Evidence:   evIDs,
+		}
+	})
+}
+
+func macEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		got, ok := parseStrictBool(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-boolean %s=%q, expected %t", key, val, want), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
+		}
+		if got == want {
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%t", key, got), Confidence: "high", Evidence: evIDs}
+		}
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%t, expected %t", key, got, want), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func macEvalZero(key string) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q, expected 0", key, val)
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictNonNegInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed invalid count %s=%q (expected non-negative integer)", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n == 0 {
-			return true, fmt.Sprintf("observed %s=0", key)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=0", key), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected 0", key, n)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected 0", key, n), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func macEvalMinInt(key string, minVal int) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q, expected >= %d", key, val, minVal)
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q, expected >= %d", key, val, minVal), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n >= minVal {
-			return true, fmt.Sprintf("observed %s=%d (>= %d)", key, n, minVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (>= %d)", key, n, minVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected >= %d", key, n, minVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected >= %d", key, n, minVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func macEvalMaxInt(key string, maxVal int) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q, expected 0..%d", key, val, maxVal)
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q, expected 0..%d", key, val, maxVal), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n >= 0 && n <= maxVal {
-			return true, fmt.Sprintf("observed %s=%d (0..%d)", key, n, maxVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (0..%d)", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected 0..%d", key, n, maxVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected 0..%d", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func macEvalRangeInt(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q, expected %d..%d", key, val, minVal, maxVal)
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q, expected %d..%d", key, val, minVal, maxVal), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n >= minVal && n <= maxVal {
-			return true, fmt.Sprintf("observed %s=%d (%d..%d)", key, n, minVal, maxVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (%d..%d)", key, n, minVal, maxVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected %d..%d", key, n, minVal, maxVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected %d..%d", key, n, minVal, maxVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func macEvalEq(key, want string) func(*EvalContext) evalOutcome {
-	return macEvalObs(key, func(val string) (bool, string) {
-		if strings.EqualFold(val, want) {
-			return true, fmt.Sprintf("observed %s=%s", key, val)
+	_, wantIsInt := parseStrictInt(want)
+	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		if wantIsInt {
+			if _, ok := parseStrictInt(val); !ok {
+				return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q, expected %s", key, val, want), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
+			}
 		}
-		return false, fmt.Sprintf("observed %s=%s, expected %s", key, val, want)
+		if strings.EqualFold(val, want) {
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%s", key, val), Confidence: "high", Evidence: evIDs}
+		}
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%s, expected %s", key, val, want), Confidence: "high", Evidence: evIDs}
 	})
 }
 

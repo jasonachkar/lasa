@@ -50,6 +50,10 @@ const (
 	ReasonNotApplicable       ReasonCode = "NOT_APPLICABLE"
 	ReasonParseError          ReasonCode = "PARSE_ERROR"
 	ReasonIncomplete          ReasonCode = "INCOMPLETE"
+	ReasonUnsupportedPlatform ReasonCode = "UNSUPPORTED_PLATFORM"
+	ReasonAPIUnavailable      ReasonCode = "API_UNAVAILABLE"
+	ReasonProtectedResource   ReasonCode = "PROTECTED_RESOURCE"
+	ReasonIntegrityFailure    ReasonCode = "INTEGRITY_FAILURE"
 )
 
 // AssuranceMetrics summarizes multi-dimensional evidence quality across a scan.

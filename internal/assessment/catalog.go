@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -11,9 +12,14 @@ import (
 // EvalContext provides indexed, read-only access to all normalized evidence
 // gathered in a Snapshot for deterministic control evaluation.
 type EvalContext struct {
-	Snapshot *domain.Snapshot
-	Obs      map[string]domain.Observation
-	Baseline string
+	Snapshot          *domain.Snapshot
+	Obs               map[string]domain.Observation
+	Conflicts         map[string][]string
+	Baseline          string
+	EvalTime          time.Time
+	MaxFreshnessHours int
+	appEvidence       []string
+	appUnknown        *evalOutcome
 }
 
 // ControlSpec defines one original, evidence-backed Linux security control.
@@ -50,6 +56,7 @@ type evalOutcome struct {
 	Status           domain.ControlStatus
 	Actual           string
 	Reason           string
+	ReasonCode       domain.ReasonCode
 	Confidence       string
 	Affected         []string
 	ResourceOutcomes []domain.ResourceOutcome
@@ -181,118 +188,86 @@ func appContainerOnly(c *EvalContext) (bool, string) {
 	return true, ""
 }
 func appSSHInstalled(c *EvalContext) (bool, string) {
-	inst, ok, _ := c.obsBool("ssh.installed")
-	if ok && !inst {
-		return false, "OpenSSH server is not installed on this host"
-	}
-	return true, ""
+	return checkBoolPresence(c, "ssh.installed", "OpenSSH server is not installed on this host")
 }
 func appSudoInstalled(c *EvalContext) (bool, string) {
-	inst, ok, _ := c.obsBool("sudo.installed")
-	if ok && !inst {
-		return false, "sudo is not installed on this host"
-	}
-	return true, ""
+	return checkBoolPresence(c, "sudo.installed", "sudo is not installed on this host")
 }
 func appSystemdPresent(c *EvalContext) (bool, string) {
-	pres, ok, _ := c.obsBool("svc.systemd_present")
-	if ok && !pres {
-		return false, "systemd is not present on this host"
-	}
-	return true, ""
+	return checkBoolPresence(c, "svc.systemd_present", "systemd is not present on this host")
 }
 func appCronPresent(c *EvalContext) (bool, string) {
-	pres, ok, _ := c.obsBool("cron.present")
-	if ok && !pres {
-		return false, "cron is not installed on this host"
-	}
-	return true, ""
+	return checkBoolPresence(c, "cron.present", "cron is not installed on this host")
 }
 func appGrubPresent(c *EvalContext) (bool, string) {
 	if ok, reason := appNativeHost(c); !ok {
 		return false, reason
 	}
-	pres, ok, _ := c.obsBool("boot.grub_present")
-	if ok && !pres {
-		return false, "GRUB configuration was not found on this host"
-	}
-	return true, ""
+	return checkBoolPresence(c, "boot.grub_present", "GRUB configuration was not found on this host")
 }
 
 // Generic evidence-backed evaluators that NEVER return PASS when evidence is missing!
-func evalObs(key string, check func(val string) (bool, string)) func(*EvalContext) evalOutcome {
+func evalObsStrict(key string, check func(val string, evIDs []string) evalOutcome) func(*EvalContext) evalOutcome {
 	return func(ctx *EvalContext) evalOutcome {
 		o, ok := ctx.Obs[key]
 		if !ok {
+			if ctx != nil && ctx.Conflicts != nil {
+				if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
+					return evalOutcome{
+						Status:     domain.ControlUnknown,
+						Actual:     "conflicting evidence",
+						Reason:     fmt.Sprintf("conflicting observations for %s (%d distinct values)", key, len(cids)),
+						ReasonCode: domain.ReasonConflictingEvidence,
+						Confidence: "low",
+						Evidence:   append([]string(nil), cids...),
+					}
+				}
+			}
 			return evalOutcome{
 				Status:     domain.ControlUnknown,
 				Actual:     "not collected",
 				Reason:     fmt.Sprintf("required observation %q was not collected", key),
+				ReasonCode: domain.ReasonMissingEvidence,
 				Confidence: "low",
 			}
 		}
-		var evIDs []string
-		if o.ID != "" {
-			evIDs = []string{o.ID}
+		if bad, valid := validateObservation(ctx, key, o); !valid {
+			return bad
 		}
-		switch o.State {
-		case domain.NotApplicable:
-			return evalOutcome{
-				Status:     domain.ControlNotApplicable,
-				Actual:     o.Value,
-				Reason:     fmt.Sprintf("%s is not supported or applicable on this host", key),
-				Confidence: "high",
-				Evidence:   evIDs,
-			}
-		case domain.Observed:
-			pass, reason := check(strings.TrimSpace(o.Value))
-			st := domain.ControlFail
-			if pass {
-				st = domain.ControlPass
-			}
-			return evalOutcome{
-				Status:     st,
-				Actual:     strings.TrimSpace(o.Value),
-				Reason:     reason,
-				Confidence: "high",
-				Evidence:   evIDs,
-			}
-		default:
-			if o.ErrorCode == "PERMISSION_DENIED" {
-				return evalOutcome{
-					Status:     domain.ControlUnknown,
-					Actual:     "permission denied",
-					Reason:     fmt.Sprintf("insufficient privileges to inspect %s (%s); run with --profile deep and root privileges", key, o.Source),
-					Confidence: "low",
-					Evidence:   evIDs,
-				}
-			}
-			if o.ErrorCode == "ERROR" {
-				return evalOutcome{
-					Status:     domain.ControlError,
-					Actual:     "error",
-					Reason:     fmt.Sprintf("error collecting %s from %s", key, o.Source),
-					Confidence: "low",
-					Evidence:   evIDs,
-				}
-			}
-			return evalOutcome{
-				Status:     domain.ControlUnknown,
-				Actual:     string(o.State),
-				Reason:     fmt.Sprintf("observation %s state is %s", key, o.State),
-				Confidence: "low",
-				Evidence:   evIDs,
-			}
-		}
+		evIDs := obsEvidenceIDs(ctx, key, o)
+		return check(strings.TrimSpace(o.Value), evIDs)
 	}
 }
 
-func evalEq(key, want string) func(*EvalContext) evalOutcome {
-	return evalObs(key, func(val string) (bool, string) {
-		if strings.EqualFold(val, want) {
-			return true, fmt.Sprintf("observed %s=%s", key, val)
+func evalObs(key string, check func(val string) (bool, string)) func(*EvalContext) evalOutcome {
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		pass, reason := check(val)
+		st := domain.ControlFail
+		if pass {
+			st = domain.ControlPass
 		}
-		return false, fmt.Sprintf("observed %s=%s, expected %s", key, val, want)
+		return evalOutcome{
+			Status:     st,
+			Actual:     val,
+			Reason:     reason,
+			Confidence: "high",
+			Evidence:   evIDs,
+		}
+	})
+}
+
+func evalEq(key, want string) func(*EvalContext) evalOutcome {
+	_, wantIsInt := parseStrictInt(want)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		if wantIsInt {
+			if _, ok := parseStrictInt(val); !ok {
+				return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q, expected %s", key, val, want), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
+			}
+		}
+		if strings.EqualFold(val, want) {
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%s", key, val), Confidence: "high", Evidence: evIDs}
+		}
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%s, expected %s", key, val, want), Confidence: "high", Evidence: evIDs}
 	})
 }
 
@@ -308,56 +283,67 @@ func evalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome {
 }
 
 func evalIntMin(key string, minVal int) func(*EvalContext) evalOutcome {
-	return evalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q", key, val)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n >= minVal {
-			return true, fmt.Sprintf("observed %s=%d (>= %d)", key, n, minVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (>= %d)", key, n, minVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected >= %d", key, n, minVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected >= %d", key, n, minVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func evalIntMax(key string, maxVal int) func(*EvalContext) evalOutcome {
-	return evalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q", key, val)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n <= maxVal {
-			return true, fmt.Sprintf("observed %s=%d (<= %d)", key, n, maxVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (<= %d)", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected <= %d", key, n, maxVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected <= %d", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func evalIntRange(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
-	return evalObs(key, func(val string) (bool, string) {
-		n, err := strconv.Atoi(val)
-		if err != nil {
-			return false, fmt.Sprintf("observed non-integer %s=%q", key, val)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
 		if n >= minVal && n <= maxVal {
-			return true, fmt.Sprintf("observed %s=%d (within %d..%d)", key, n, minVal, maxVal)
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (within %d..%d)", key, n, minVal, maxVal), Confidence: "high", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%d, expected between %d and %d", key, n, minVal, maxVal)
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected between %d and %d", key, n, minVal, maxVal), Confidence: "high", Evidence: evIDs}
 	})
 }
 
 func evalZero(key string) func(*EvalContext) evalOutcome {
-	return evalIntMax(key, 0)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		n, ok := parseStrictNonNegInt(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed invalid count %s=%q (expected non-negative integer)", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
+		}
+		if n == 0 {
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=0", key), Confidence: "high", Evidence: evIDs}
+		}
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected 0", key, n), Confidence: "high", Evidence: evIDs}
+	})
 }
 
 func evalBoolIs(key string, want bool) func(*EvalContext) evalOutcome {
-	return evalObs(key, func(val string) (bool, string) {
-		low := strings.ToLower(val)
-		got := low == "1" || low == "true" || low == "yes" || low == "on"
-		if got == want {
-			return true, fmt.Sprintf("observed %s=%s", key, val)
+	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
+		got, ok := parseStrictBool(val)
+		if !ok {
+			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-boolean %s=%q, expected %t", key, val, want), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
-		return false, fmt.Sprintf("observed %s=%s, expected %t", key, val, want)
+		if got == want {
+			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%s", key, val), Confidence: "high", Evidence: evIDs}
+		}
+		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%s, expected %t", key, val, want), Confidence: "high", Evidence: evIDs}
 	})
 }
 
@@ -1209,7 +1195,7 @@ func baseCatalog() []ControlSpec {
 			Evaluate: evalEq("ssh.hostbased_authentication", "no"),
 		},
 		{
-			ID: "LASA-SSH-013", Version: "1", Domain: "ssh", Severity: "medium",
+			ID: "LASA-SSH-013", Version: "2", Domain: "ssh", Severity: "high",
 			Title:        "SSH strict file permission checks enabled (StrictModes)",
 			Expected:     "ssh.strict_modes = yes",
 			Explanation:  "Ensures sshd rejects world/group-writable ~/.ssh directories and authorized_keys files.",
@@ -1217,7 +1203,7 @@ func baseCatalog() []ControlSpec {
 			Remediation:  "Set 'StrictModes yes' in /etc/ssh/sshd_config.",
 			Verification: "sudo sshd -T | grep -i '^strictmodes'",
 			References:   []string{"https://man.openbsd.org/sshd_config#StrictModes"},
-			MandatoryIn:  hostBaselines, Applicable: appSSHInstalled,
+			MandatoryIn:  allBaselines, Applicable: appSSHInstalled,
 			Evaluate: evalEq("ssh.strict_modes", "yes"),
 		},
 		{
@@ -2545,33 +2531,33 @@ func baseCatalog() []ControlSpec {
 	}
 }
 
-// Catalog returns LASA's full, deterministically ordered library of original,
-// evidence-backed security controls across all supported operating systems:
-// Linux (380) + Windows (380) + macOS (380) = 1,140 controls.
+// Catalog returns every original control. Legacy aliases and composite
+// selections are resolved at policy load time, never emitted as extra results.
 func Catalog() []ControlSpec {
+	out := linuxCatalog()
+	out = append(out, WindowsCatalog()...)
+	return append(out, DarwinCatalog()...)
+}
+
+func linuxCatalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
 	out = append(out, linuxV2Catalog()...)
 	out = append(out, linuxV3Catalog()...)
-	out = append(out, WindowsCatalog()...)
-	out = append(out, DarwinCatalog()...)
-	return out
+	return append(out, linuxV4Catalog()...)
 }
 
-// CatalogForOS returns all controls from Catalog() that apply to hostOS.
-// An empty hostOS defaults to "linux" to preserve backward compatibility with
-// legacy Linux snapshots that omitted Host.OS.
+// CatalogForOS avoids building two unrelated catalogs during a scan.
+// Empty OS is the legacy Linux representation.
 func CatalogForOS(hostOS string) []ControlSpec {
-	norm := strings.ToLower(strings.TrimSpace(hostOS))
-	if norm == "" {
-		norm = "linux"
+	switch strings.ToLower(strings.TrimSpace(hostOS)) {
+	case "", "linux":
+		return linuxCatalog()
+	case "windows":
+		return WindowsCatalog()
+	case "darwin":
+		return DarwinCatalog()
+	default:
+		return nil
 	}
-	all := Catalog()
-	out := make([]ControlSpec, 0, 256)
-	for _, spec := range all {
-		if ok, _ := spec.AppliesToOS(norm); ok {
-			out = append(out, spec)
-		}
-	}
-	return out
 }

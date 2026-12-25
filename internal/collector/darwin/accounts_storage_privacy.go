@@ -163,7 +163,7 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 		// If neither SMB nor AFP daemon is running and launchd disabled.plist confirms
 		// file sharing is disabled (or smb.server.plist was readable with no AllowGuestAccess
 		// while smbd/AppleFileServer are not running), report NotApplicable when confirmed off.
-		procs, _, perr := c.Host.Processes(MaxProcesses)
+		procs, partial, perr := c.Host.Processes(MaxProcesses)
 		smbRunning, afpRunning := false, false
 		if perr == nil {
 			for _, p := range procs {
@@ -175,7 +175,7 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 				}
 			}
 		}
-		if perr == nil && !smbRunning && !afpRunning && (smbDict != nil || afpDict != nil) {
+		if perr == nil && !partial && !smbRunning && !afpRunning && (smbDict != nil || afpDict != nil) {
 			emit(obsNA(hostID, "macos.accounts.guest_shares_enabled", "file_sharing_inactive", smbSrc, cid, now))
 		} else {
 			err := smbErr

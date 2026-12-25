@@ -234,12 +234,8 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", sysErr, now))
 	}
 
-	// Emit live XNU kernel/MACF/AMFI/network-stack sysctl observations when available.
-	if sysErr == nil && len(sys.IntSysctls) > 0 {
-		for k, v := range sys.IntSysctls {
-			b.Observations = append(b.Observations, obsObserved(hostID, "macos.sysctl."+k, strconv.FormatInt(v, 10), "sysctl:"+k, cid, now))
-		}
-	}
+	// ExtendedHardeningCollector owns the allowlisted macos.sysctl.* facts.
+	// A second emitter here would duplicate their content-addressed IDs.
 
 	// 5. Mounts & Signed System Volume (SSV) check.
 	mounts, mntErr := c.Host.Mounts()

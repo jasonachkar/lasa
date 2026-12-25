@@ -6,3 +6,7 @@
 # - 92E97FA1-2EDF-4476-BDD6-9DD0B4DDDC7B (Block Win32 API calls from Office macros)
 2d13d8c05af801b44aeb56e5d9507a56ee1d49bf:internal/collector/windows/defender_exec_audit.go:generic-api-key:197
 2d13d8c05af801b44aeb56e5d9507a56ee1d49bf:internal/collector/windows/defender_exec_audit.go:generic-api-key:200
+# Historical commit 647b50831204c8566cc9fcf5ab9e1c7fc187e493 description text
+# ("secret exposure in swap") adjacent to sysctl key "lnx4.sysctl.vm.swappiness"
+# falsely matched generic-api-key; reworded at HEAD.
+647b50831204c8566cc9fcf5ab9e1c7fc187e493:internal/controlspec/linux_v4.go:generic-api-key:73
