@@ -38,7 +38,7 @@ Run from an elevated Administrator terminal when you want full read visibility i
 
 ## What LASA collects and evaluates on Windows
 
-LASA includes 380 `LASA-WIN-*` controls across all 20 security domains and eleven read-only native collectors wired into every Windows scan (covering all 400 canonical catalog observation keys):
+LASA includes 1,058 `LASA-WIN-*` controls (380 v1–v3 + 678 zero-overlap v4 controls) and twelve read-only native collectors wired into every Windows scan (including offline `WinVerifyTrust`/`CryptCATAdmin`, bounded count-only `EvtQuery`, `NetLocalGroupGetMembers`/`LookupAccount`, and read-only COM/WMI bindings):
 
 | Collector | Domains covered | Native read-only sources |
 | --- | --- | --- |

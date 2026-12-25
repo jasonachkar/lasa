@@ -29,7 +29,7 @@ type SecureObsHostExport struct {
 	SnapshotCompletedAt time.Time                 `json:"snapshot_completed_at"`
 	ScannerVersion      string                    `json:"scanner_version"`
 	ScanID              string                    `json:"scan_id"`
-	OS                  string                    `json:"os"` // linux (future: windows, darwin)
+	OS                  string                    `json:"os"` // linux, windows, darwin
 	Architecture        string                    `json:"architecture"`
 	HostID              string                    `json:"host_id"`
 	Distribution        string                    `json:"distribution,omitempty"`

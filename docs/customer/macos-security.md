@@ -43,7 +43,7 @@ LASA never prompts for or disables System Integrity Protection (SIP) or Transpar
 
 ## What LASA collects and evaluates on macOS
 
-LASA includes 380 `LASA-MACOS-*` controls across all 20 security domains and seven read-only native collectors (covering all 392 canonical catalog observation keys, including native XNU `csrctl` SIP, `pcblist_n` TCP/UDP sockets, `proc_pidpath`, `vm.swapusage`, and AMFI/MACF/network sysctls):
+LASA includes 762 `LASA-MACOS-*` controls (380 v1–v3 + 382 zero-overlap v4 controls) and eight read-only native collectors (including native XNU `csrctl` SIP, `pcblist_n` TCP/UDP sockets, `proc_pidpath`, `vm.swapusage`, 100 AMFI/MACF/network sysctls, and pure-Go Mach-O CodeDirectory/CodeResources offline verification):
 
 | Collector | Domains covered | Native read-only sources |
 | --- | --- | --- |
