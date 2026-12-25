@@ -23,44 +23,44 @@ var (
 	procCryptCATAdminReleaseCatalogCtx  = modWintrust.NewProc("CryptCATAdminReleaseCatalogContext")
 	procCryptCATCatalogInfoFromContext  = modWintrust.NewProc("CryptCATCatalogInfoFromContext")
 
-	modWevtapi    = syswin.NewLazySystemDLL("wevtapi.dll")
-	procEvtQuery  = modWevtapi.NewProc("EvtQuery")
-	procEvtNext   = modWevtapi.NewProc("EvtNext")
-	procEvtClose  = modWevtapi.NewProc("EvtClose")
+	modWevtapi   = syswin.NewLazySystemDLL("wevtapi.dll")
+	procEvtQuery = modWevtapi.NewProc("EvtQuery")
+	procEvtNext  = modWevtapi.NewProc("EvtNext")
+	procEvtClose = modWevtapi.NewProc("EvtClose")
 
 	modNetapi32                 = syswin.NewLazySystemDLL("netapi32.dll")
 	procNetLocalGroupGetMembers = modNetapi32.NewProc("NetLocalGroupGetMembers")
 	procNetApiBufferFree        = modNetapi32.NewProc("NetApiBufferFree")
 
-	modOle32                  = syswin.NewLazySystemDLL("ole32.dll")
-	procCoInitializeEx        = modOle32.NewProc("CoInitializeEx")
-	procCoUninitialize        = modOle32.NewProc("CoUninitialize")
-	procCoCreateInstance      = modOle32.NewProc("CoCreateInstance")
-	procCoSetProxyBlanket     = modOle32.NewProc("CoSetProxyBlanket")
-	modOleAut32               = syswin.NewLazySystemDLL("oleaut32.dll")
-	procSysAllocString        = modOleAut32.NewProc("SysAllocString")
-	procSysFreeString         = modOleAut32.NewProc("SysFreeString")
-	procVariantClear          = modOleAut32.NewProc("VariantClear")
+	modOle32              = syswin.NewLazySystemDLL("ole32.dll")
+	procCoInitializeEx    = modOle32.NewProc("CoInitializeEx")
+	procCoUninitialize    = modOle32.NewProc("CoUninitialize")
+	procCoCreateInstance  = modOle32.NewProc("CoCreateInstance")
+	procCoSetProxyBlanket = modOle32.NewProc("CoSetProxyBlanket")
+	modOleAut32           = syswin.NewLazySystemDLL("oleaut32.dll")
+	procSysAllocString    = modOleAut32.NewProc("SysAllocString")
+	procSysFreeString     = modOleAut32.NewProc("SysFreeString")
+	procVariantClear      = modOleAut32.NewProc("VariantClear")
 )
 
 const (
-	wtdUINone                  uint32 = 2
-	wtdRevokeNone              uint32 = 0
-	wtdChoiceFile              uint32 = 1
-	wtdChoiceCatalog           uint32 = 2
-	wtdStateActionVerify       uint32 = 1
-	wtdStateActionClose        uint32 = 2
-	wtdCacheOnlyURLRetrieval   uint32 = 0x00001000 // Strictly offline: no CRL/OCSP fetches.
-	wtdDisableMD2MD4           uint32 = 0x00002000
+	wtdUINone                uint32 = 2
+	wtdRevokeNone            uint32 = 0
+	wtdChoiceFile            uint32 = 1
+	wtdChoiceCatalog         uint32 = 2
+	wtdStateActionVerify     uint32 = 1
+	wtdStateActionClose      uint32 = 2
+	wtdCacheOnlyURLRetrieval uint32 = 0x00001000 // Strictly offline: no CRL/OCSP fetches.
+	wtdDisableMD2MD4         uint32 = 0x00002000
 
-	evtQueryChannelPath        uint32 = 0x1
-	evtQueryReverseDirection   uint32 = 0x200
-	errNoMoreItems                    = 259
+	evtQueryChannelPath      uint32 = 0x1
+	evtQueryReverseDirection uint32 = 0x200
+	errNoMoreItems                  = 259
 
-	maxGroupMembersBuf uint32 = 1 << 20
-	maxEventBatch             = 64
-	maxClearedEventsCap       = 1000
-	maxCatalogPathChars       = 260
+	maxGroupMembersBuf  uint32 = 1 << 20
+	maxEventBatch              = 64
+	maxClearedEventsCap        = 1000
+	maxCatalogPathChars        = 260
 
 	coInitMultithreaded uint32 = 0x0
 	clsctxInprocServer  uint32 = 0x1
@@ -100,16 +100,16 @@ type winTrustFileInfo struct {
 }
 
 type winTrustCatalogInfo struct {
-	cbStruct              uint32
-	dwCatalogVersion      uint32
-	pcwszCatalogFilePath  *uint16
-	pcwszMemberTag        *uint16
-	pcwszMemberFilePath   *uint16
-	hMemberFile           syswin.Handle
-	pbCalculatedFileHash  *byte
-	cbCalculatedFileHash  uint32
-	pcCatalogContext      uintptr
-	hCatAdmin             uintptr
+	cbStruct             uint32
+	dwCatalogVersion     uint32
+	pcwszCatalogFilePath *uint16
+	pcwszMemberTag       *uint16
+	pcwszMemberFilePath  *uint16
+	hMemberFile          syswin.Handle
+	pbCalculatedFileHash *byte
+	cbCalculatedFileHash uint32
+	pcCatalogContext     uintptr
+	hCatAdmin            uintptr
 }
 
 type winTrustData struct {
@@ -129,8 +129,8 @@ type winTrustData struct {
 }
 
 type catalogInfo struct {
-	cbStruct     uint32
-	wszCatalog   [maxCatalogPathChars]uint16
+	cbStruct   uint32
+	wszCatalog [maxCatalogPathChars]uint16
 }
 
 type localGroupMembersInfo2 struct {
@@ -179,7 +179,7 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 		uintptr(unsafe.Pointer(&guidActionGenericVerifyV2)),
 		uintptr(unsafe.Pointer(&wtd)),
 	)
-	if uint32(ret) == 0 {
+	if win32Code(ret) == 0 {
 		return SignatureStatus{
 			Path:               cleaned,
 			Signed:             true,
@@ -202,7 +202,7 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 			VerificationMethod: "winverifytrust_catalog",
 		}, nil
 	}
-	code := uint32(ret)
+	code := win32Code(ret)
 	if catErr == nil && catCode != 0 {
 		code = catCode
 	}
@@ -300,7 +300,8 @@ func verifyCatalogSignatureOffline(cleaned string, pathPtr *uint16) (bool, uint3
 	ret, _, _ := procWinVerifyTrust.Call(0, uintptr(unsafe.Pointer(&guidActionGenericVerifyV2)), uintptr(unsafe.Pointer(&wtd)))
 	wtd.dwStateAction = wtdStateActionClose
 	_, _, _ = procWinVerifyTrust.Call(0, uintptr(unsafe.Pointer(&guidActionGenericVerifyV2)), uintptr(unsafe.Pointer(&wtd)))
-	return uint32(ret) == 0, uint32(ret), nil
+	code := win32Code(ret)
+	return code == 0, code, nil
 }
 
 // CountLogClearEvents performs bounded, count-only EvtQuery scans for Security
@@ -353,8 +354,8 @@ func countChannelEventID(channel, xpath string, maxEvents int) (int, error) {
 	var handles [maxEventBatch]uintptr
 	for total < maxEvents {
 		want := uint32(maxEventBatch)
-		if rem := maxEvents - total; rem < maxEventBatch {
-			want = uint32(rem)
+		if rem := maxEvents - total; rem > 0 && rem < maxEventBatch {
+			want = uint32(rem) // #nosec G115 -- rem is strictly bounded to (0, maxEventBatch=64)
 		}
 		var returned uint32
 		r, _, errNext := procEvtNext.Call(
@@ -516,9 +517,17 @@ func allocBSTR(s string) uintptr {
 	return b
 }
 
+func win32Code(v uintptr) uint32 {
+	return uint32(v) // #nosec G115 -- Win32 HRESULT/status codes occupy the low 32 bits of uintptr
+}
+
+func hresultFailed(hr uintptr) bool {
+	return (hr & 0x80000000) != 0
+}
+
 func connectWMIReadOnly(namespace string) (*comObject, func(), error) {
 	hr, _, _ := procCoInitializeEx.Call(0, uintptr(coInitMultithreaded))
-	didInit := uint32(hr) == 0 || uint32(hr) == 1
+	didInit := win32Code(hr) == 0 || win32Code(hr) == 1
 	cleanupInit := func() {
 		if didInit {
 			_, _, _ = procCoUninitialize.Call()
@@ -533,9 +542,9 @@ func connectWMIReadOnly(namespace string) (*comObject, func(), error) {
 		uintptr(unsafe.Pointer(&iidIWbemLocator)),
 		uintptr(unsafe.Pointer(&locator)),
 	)
-	if int32(hr) < 0 || locator == nil {
+	if hresultFailed(hr) || locator == nil {
 		cleanupInit()
-		return nil, nil, fmt.Errorf("%w: CoCreateInstance(IWbemLocator) hr=0x%08x", ErrAPIUnavailable, uint32(hr))
+		return nil, nil, fmt.Errorf("%w: CoCreateInstance(IWbemLocator) hr=0x%08x", ErrAPIUnavailable, win32Code(hr))
 	}
 
 	nsBSTR := allocBSTR(namespace)
@@ -554,13 +563,14 @@ func connectWMIReadOnly(namespace string) (*comObject, func(), error) {
 		nsBSTR, 0, 0, 0, 0, 0, 0,
 		uintptr(unsafe.Pointer(&svc)),
 	)
-	if int32(hr) < 0 || svc == nil {
+	if hresultFailed(hr) || svc == nil {
 		locator.release()
 		cleanupInit()
-		if uint32(hr) == 0x80041003 || uint32(hr) == 0x80070005 {
+		code := win32Code(hr)
+		if code == 0x80041003 || code == 0x80070005 {
 			return nil, nil, ErrAccessDenied
 		}
-		return nil, nil, fmt.Errorf("%w: ConnectServer(%s) hr=0x%08x", ErrAPIUnavailable, namespace, uint32(hr))
+		return nil, nil, fmt.Errorf("%w: ConnectServer(%s) hr=0x%08x", ErrAPIUnavailable, namespace, code)
 	}
 
 	_, _, _ = procCoSetProxyBlanket.Call(
@@ -609,11 +619,12 @@ func execWQL(svc *comObject, wql string) (*comObject, error) {
 		0,
 		uintptr(unsafe.Pointer(&enumObj)),
 	)
-	if int32(hr) < 0 || enumObj == nil {
-		if uint32(hr) == 0x80041003 || uint32(hr) == 0x80070005 {
+	if hresultFailed(hr) || enumObj == nil {
+		code := win32Code(hr)
+		if code == 0x80041003 || code == 0x80070005 {
 			return nil, ErrAccessDenied
 		}
-		return nil, fmt.Errorf("%w: ExecQuery hr=0x%08x", ErrAPIUnavailable, uint32(hr))
+		return nil, fmt.Errorf("%w: ExecQuery hr=0x%08x", ErrAPIUnavailable, code)
 	}
 	return enumObj, nil
 }
@@ -641,7 +652,7 @@ func countWMIClassInstances(svc *comObject, wql string) (int, error) {
 		if obj != nil {
 			obj.release()
 		}
-		if ret == 0 || int32(hr) < 0 {
+		if ret == 0 || hresultFailed(hr) {
 			break
 		}
 		count++
@@ -668,7 +679,7 @@ func queryEncryptableVolumesWMI(svc *comObject) ([]BitLockerVolumeStatus, error)
 			uintptr(unsafe.Pointer(&obj)),
 			uintptr(unsafe.Pointer(&ret)),
 		)
-		if ret == 0 || obj == nil || int32(hr) < 0 {
+		if ret == 0 || obj == nil || hresultFailed(hr) {
 			if obj != nil {
 				obj.release()
 			}
@@ -701,7 +712,7 @@ func wmiGetProp(obj *comObject, name string) (comVariant, bool) {
 		uintptr(unsafe.Pointer(&val)),
 		0, 0,
 	)
-	if int32(hr) < 0 {
+	if hresultFailed(hr) {
 		return val, false
 	}
 	return val, true
@@ -716,11 +727,11 @@ func wmiGetString(obj *comObject, name string) string {
 	if val.vt != 8 { // VT_BSTR
 		return ""
 	}
-	bstr := *(*uintptr)(unsafe.Pointer(&val.data[0]))
-	if bstr == 0 {
+	bstr := *(**uint16)(unsafe.Pointer(&val.data[0]))
+	if bstr == nil {
 		return ""
 	}
-	return syswin.UTF16PtrToString((*uint16)(unsafe.Pointer(bstr)))
+	return syswin.UTF16PtrToString(bstr)
 }
 
 func wmiGetUint32(obj *comObject, name string) uint32 {

@@ -37,8 +37,8 @@ type LocalGroupMember struct {
 // BitLockerVolumeStatus captures non-sensitive local BitLocker protection state
 // for a volume. Recovery passwords and keys are NEVER queried or stored.
 type BitLockerVolumeStatus struct {
-	DriveLetter      string `json:"drive_letter"`
-	IsOSVolume       bool   `json:"is_os_volume"`
+	DriveLetter          string `json:"drive_letter"`
+	IsOSVolume           bool   `json:"is_os_volume"`
 	ProtectionStatus     uint32 `json:"protection_status"` // 0=Off, 1=On, 2=Unknown
 	HasTPMProtector      bool   `json:"has_tpm_protector"`
 	TPMProtectorObserved bool   `json:"tpm_protector_observed,omitempty"`

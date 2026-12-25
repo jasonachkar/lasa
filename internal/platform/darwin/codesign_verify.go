@@ -18,17 +18,17 @@ import (
 
 // Additional Apple Code Signing slot and hash-type constants (<Security/CSCommon.h>).
 const (
-	CSSlotCodeDirectory  uint32 = 0
-	CSSlotInfoSlot       uint32 = 1 // special slot -1
-	CSSlotResourceDir    uint32 = 3 // special slot -3 (CodeResources)
-	CSSlotEntitlements   uint32 = 5 // special slot -5
-	CSSlotCMSSignature   uint32 = 0x10000
-	CSSlotStapledTicket  uint32 = 0x10001
+	CSSlotCodeDirectory uint32 = 0
+	CSSlotInfoSlot      uint32 = 1 // special slot -1
+	CSSlotResourceDir   uint32 = 3 // special slot -3 (CodeResources)
+	CSSlotEntitlements  uint32 = 5 // special slot -5
+	CSSlotCMSSignature  uint32 = 0x10000
+	CSSlotStapledTicket uint32 = 0x10001
 
-	CSHashTypeSHA1           uint8 = 1
-	CSHashTypeSHA256         uint8 = 2
-	CSHashTypeSHA256Trunc    uint8 = 3
-	CSHashTypeSHA384         uint8 = 4
+	CSHashTypeSHA1        uint8 = 1
+	CSHashTypeSHA256      uint8 = 2
+	CSHashTypeSHA256Trunc uint8 = 3
+	CSHashTypeSHA384      uint8 = 4
 )
 
 // SignatureVerification separates signature presence, cryptographic CodeDirectory

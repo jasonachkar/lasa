@@ -4,8 +4,8 @@
       "path": ".gitleaksignore",
       "tool": "gitleaks",
       "rule": "generic-api-key",
-      "count": 2,
-      "reason": "public Microsoft Defender ASR rule GUIDs in one historical commit",
+      "count": 3,
+      "reason": "public Microsoft Defender ASR rule GUIDs in commit 2d13d8c0 and sysctl description wording in commit 647b5083 (reworded at HEAD)",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -199,6 +199,33 @@
       "expires": "2027-06-30"
     },
     {
+      "path": "internal/platform/darwin/codesign_verify.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 5,
+      "reason": "read-only offline Mach-O binary and app bundle signature/seal verification paths",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/darwin/codesign_verify.go",
+      "tool": "gosec",
+      "rule": "G401",
+      "count": 1,
+      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 SHA-1 slots",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/darwin/codesign_verify.go",
+      "tool": "gosec",
+      "rule": "G505",
+      "count": 1,
+      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 SHA-1 slots",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
       "path": "internal/platform/darwin/platform_darwin.go",
       "tool": "gosec",
       "rule": "G115",
@@ -213,6 +240,24 @@
       "rule": "G115",
       "count": 10,
       "reason": "len(rec) and n are non-negative; bounded above by len(rec); SQLite big-endian two's-complement 8-bit integer; SQLite two's-complement 16-bit integer; SQLite two's-complement 32-bit integer; SQLite two's-complement 64-bit integer; rem >= 0 guarded above; bounded above by rem",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/windows/native_apis_windows.go",
+      "tool": "gosec",
+      "rule": "G115",
+      "count": 2,
+      "reason": "Win32 HRESULT/status codes occupy low 32 bits of uintptr; EvtNext batch remainder is bounded to (0, maxEventBatch=64)",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/platform/windows/native_apis_windows.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "read-only offline catalog signature verification of scoped system binary",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },

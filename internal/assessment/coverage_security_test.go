@@ -500,11 +500,11 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 	if out := evalIntMin("k.five", 10)(ctxHelper); out.Status != domain.ControlFail {
 		t.Fatalf("evalIntMin fail = %s", out.Status)
 	}
-	if out := evalIntMin("k.badint", 1)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntMin non-int = %s", out.Status)
+	if out := evalIntMin("k.badint", 1)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntMin non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
-	if out := evalIntMax("k.badint", 10)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntMax non-int = %s", out.Status)
+	if out := evalIntMax("k.badint", 10)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntMax non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
 	if out := evalIntRange("k.five", 1, 10)(ctxHelper); out.Status != domain.ControlPass {
 		t.Fatalf("evalIntRange pass = %s", out.Status)
@@ -512,8 +512,8 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 	if out := evalIntRange("k.five", 10, 20)(ctxHelper); out.Status != domain.ControlFail {
 		t.Fatalf("evalIntRange fail = %s", out.Status)
 	}
-	if out := evalIntRange("k.badint", 1, 10)(ctxHelper); out.Status != domain.ControlFail {
-		t.Fatalf("evalIntRange non-int = %s", out.Status)
+	if out := evalIntRange("k.badint", 1, 10)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
+		t.Fatalf("evalIntRange non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
 
 	makeObs := func(kv map[string]string) map[string]domain.Observation {

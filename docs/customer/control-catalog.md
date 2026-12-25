@@ -391,7 +391,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-KRN-0060` | `low` | `hardened` | VM overcommit ratio is <= 80% when strict overcommit is active | `lnx4.sysctl.vm.overcommit_ratio <= 80` |
 | `LASA-LNX-KRN-0061` | `low` | `hardened` | Swap read-ahead page cluster size is <= 3 | `lnx4.sysctl.vm.page_cluster <= 3` |
 | `LASA-LNX-KRN-0062` | `low` | `server`, `hardened` | Kernel does not panic host on container/user OOM | `lnx4.sysctl.vm.panic_on_oom = 0` |
-| `LASA-LNX-KRN-0063` | `low` | `server` | VM swappiness is <= 60 to minimize secret exposure in swap | `lnx4.sysctl.vm.swappiness <= 60` |
+| `LASA-LNX-KRN-0063` | `low` | `server` | VM swappiness is <= 60 to minimize sensitive data exposure in swap | `lnx4.sysctl.vm.swappiness <= 60` |
 | `LASA-LNX-KRN-0064` | `low` | `server` | VM reserves minimal user-space recovery memory | `lnx4.sysctl.vm.user_reserve_kbytes >= 8192` |
 | `LASA-LNX-KRN-0065` | `low` | `server` | VFS inode/dentry cache pressure is >= 50 | `lnx4.sysctl.vm.vfs_cache_pressure >= 50` |
 | `LASA-LNX-KRN-0066` | `low` | `server` | Zone reclaim mode prevents NUMA starvation on servers | `lnx4.sysctl.vm.zone_reclaim_mode = 0` |

@@ -385,6 +385,11 @@ func collectScopedSnapshot(t *testing.T, root string, host HostBinding, scanID s
 	if len(batch.Files) == 0 {
 		t.Fatal("native filesystem collector returned no files")
 	}
+	for _, obs := range batch.Observations {
+		if obs.At.After(completed) {
+			completed = obs.At
+		}
+	}
 	snap := &domain.Snapshot{
 		ScanID: scanID, Profile: "deep", Completed: completed,
 		Host: domain.Host{

@@ -62,15 +62,15 @@ func html(s domain.Snapshot) ([]byte, error) {
 	}
 	totals := summarizeFindings(s.Findings)
 	data := struct {
-		S                                                  domain.Snapshot
+		S                                                    domain.Snapshot
 		Heading, Version, Started, Duration, Coverage, Scope string
-		ConclusivePct                                      string
-		Active, Suppressed                                 int
-		Findings                                           []htmlFinding
-		Counts                                             []severityCount
-		UnknownReasons                                     []reasonCount
-		Gaps, Expected                                     []diagnosticGroup
-		Notes                                              []string
+		ConclusivePct                                        string
+		Active, Suppressed                                   int
+		Findings                                             []htmlFinding
+		Counts                                               []severityCount
+		UnknownReasons                                       []reasonCount
+		Gaps, Expected                                       []diagnosticGroup
+		Notes                                                []string
 	}{
 		S: s, Heading: htmlReportTitle(s.Host.OS), Version: scannerVersion(s), Duration: scanDuration(s), Coverage: coverageStatus(s), Scope: scanScope(s),
 		Active: totals.active, Suppressed: totals.suppressed,

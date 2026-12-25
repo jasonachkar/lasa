@@ -483,16 +483,6 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 	return hex.EncodeToString(sum[:])
 }
 
-func obsByID(list []domain.Observation) map[string]domain.Observation {
-	out := make(map[string]domain.Observation, len(list))
-	for _, o := range list {
-		if o.ID != "" {
-			out[o.ID] = o
-		}
-	}
-	return out
-}
-
 // deriveControlAssurance computes conservative, claim-specific assurance from
 // the actual supporting observations ONLY. Never invents assurance from the
 // control's domain name, and for conjunctive multi-observation claims uses the
