@@ -12,12 +12,15 @@ only where they compile.
 import argparse
 import os
 import re
-import subprocess
+import shutil
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TARGET = re.compile(r"^func (Fuzz\w*)\(\w+ \*testing\.F\)", re.M)
+# Resolved once. A missing toolchain fails on first use, never silently.
+GO = shutil.which("go") or "go-not-found"
 PLATFORMS = (("linux", "amd64"), ("linux", "arm64"), ("windows", "amd64"), ("darwin", "arm64"))
 
 
@@ -25,8 +28,8 @@ def discover(goos=None, goarch=None, root=ROOT):
     env = dict(os.environ)
     if goos:
         env.update(GOOS=goos, GOARCH=goarch, CGO_ENABLED="0")
-    listing = subprocess.run(
-        ["go", "list", "-f",
+    listing = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
+        [GO, "list", "-f",
          '{{.ImportPath}}|{{.Dir}}|{{join .TestGoFiles ","}},{{join .XTestGoFiles ","}}', "./..."],
         cwd=root, env=env, check=True, capture_output=True, text=True).stdout
     found = []
@@ -56,7 +59,7 @@ def shard(targets, index, total):
 
 
 def verify():
-    module = subprocess.run(["go", "list", "-m"], cwd=ROOT, check=True,
+    module = subprocess.run([GO, "list", "-m"], cwd=ROOT, check=True,  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
                             capture_output=True, text=True).stdout.strip()
     reachable = set()
     for goos, goarch in PLATFORMS:
@@ -105,8 +108,8 @@ def main(argv=None):
     rows = []
     for package, target in selected:
         print(f"::group::{package} {target}", flush=True)
-        code = subprocess.run(
-            ["go", "test", package, "-run", "^$", "-fuzz", f"^{target}$",
+        code = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
+            [GO, "test", package, "-run", "^$", "-fuzz", f"^{target}$",
              f"-fuzztime={args.fuzztime}", f"-parallel={args.parallel}"], cwd=ROOT).returncode
         print("::endgroup::", flush=True)
         if code:

@@ -5,7 +5,7 @@ import argparse
 import json
 import os
 import re
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 
 
@@ -32,7 +32,7 @@ def api(endpoint, method="GET", body=None):
     command = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
     if body is not None:
         command += ["--input", "-"]
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
         command, input=json.dumps(body) if body is not None else None,
         capture_output=True, text=True, check=False,
         env={**os.environ, "GH_PROMPT_DISABLED": "1"},

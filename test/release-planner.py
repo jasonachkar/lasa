@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 import tempfile
 import unittest
@@ -36,7 +36,7 @@ class TempGitRepo:
         git_bin = shutil.which("git")
         if not git_bin:
             raise RuntimeError("git executable not found on PATH")
-        return subprocess.check_output([git_bin, "-C", str(self.path), *args], text=True).strip()
+        return subprocess.check_output([git_bin, "-C", str(self.path), *args], text=True).strip()  # nosec B603 # argv list, no shell; test-only inputs
 
     def write(self, rel: str, content: str) -> None:
         p = self.path / rel
@@ -219,11 +219,11 @@ class ReleasePlannerTests(unittest.TestCase):
             (site / "0.3.0" / "build-info.json").write_text(json.dumps({"version": "0.3.0"}))
 
             cmd = [sys.executable, str(ROOT / "scripts" / "release" / "verify-version-consistency.py"), "0.3.0", "--site", str(site)]
-            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertEqual(subprocess.run(cmd, capture_output=True).returncode, 0)  # nosec B603 # argv list, no shell; test-only inputs
 
             # Corrupt manifest version -> must fail!
             (site / "releases" / "stable.json").write_text(json.dumps({"schema": "lasa.release/v1", "version": "0.2.2", "release_notes_url": "https://github.com/jasonachkar/lasa/releases/tag/v0.2.2"}))
-            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)
+            self.assertNotEqual(subprocess.run(cmd, capture_output=True).returncode, 0)  # nosec B603 # argv list, no shell; test-only inputs
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import unicodedata
 
 root = Path(__file__).resolve().parent.parent
@@ -130,7 +130,7 @@ for file in (site / "astro.config.mjs", site / "package-lock.json"):
 git_bin = shutil.which("git")
 if not git_bin:
     raise SystemExit("git executable not found on PATH")
-revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], cwd=root, text=True).strip()
+revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], cwd=root, text=True).strip()  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
 (public / "build-info.json").write_text(
     json.dumps({
         "source_revision": revision,

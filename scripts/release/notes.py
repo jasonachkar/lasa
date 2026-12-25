@@ -17,7 +17,7 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 from typing import Any
 
@@ -61,7 +61,7 @@ def git(repo: Path, *args: str) -> str:
     git_bin = shutil.which("git")
     if not git_bin:
         return ""
-    proc = subprocess.run(
+    proc = subprocess.run(  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
         [git_bin, "-C", str(repo), *args],
         capture_output=True,
         text=True,

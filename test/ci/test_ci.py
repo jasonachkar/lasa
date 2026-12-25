@@ -126,6 +126,15 @@ class ExceptionTest(unittest.TestCase):
         self.assertIn("registered", self.problems({("a.go", "gosec", "G1"): 2})[0])
         self.assertIn("lower it", self.problems({})[0])
 
+    def test_python_suppressions_are_read_from_comments_only(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a.py").write_text('x = "# nosec"\ny()  # nosec B404 B603 # reason\n')
+            (root / "b.py").write_text("z()  # nosec\n")
+            found, problems = exceptions.inventory(["a.py", "b.py"], root)
+        self.assertEqual(found, {("a.py", "bandit", "B404"): 1, ("a.py", "bandit", "B603"): 1})
+        self.assertEqual(len(problems), 1, problems)
+
     def test_blanket_suppression_and_ignore_files_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

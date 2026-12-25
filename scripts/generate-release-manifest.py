@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 
 
@@ -51,7 +51,7 @@ def main() -> None:
         git_bin = shutil.which("git")
         if not git_bin:
             sys.exit("git executable not found on PATH")
-        revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], text=True).strip()
+        revision = subprocess.check_output([git_bin, "rev-parse", "HEAD"], text=True).strip()  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         sys.exit(f"Invalid source revision: {revision}")
 

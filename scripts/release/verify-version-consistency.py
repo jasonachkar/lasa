@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 
 SEMVER_RE = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
@@ -54,7 +54,7 @@ def check_assets(assets: Path, version: str) -> None:
     if dpkg_deb:
         for arch in ("amd64", "arm64"):
             deb = assets / f"lasa_{version}_{arch}.deb"
-            got = subprocess.check_output([dpkg_deb, "-f", str(deb), "Version"], text=True).strip()
+            got = subprocess.check_output([dpkg_deb, "-f", str(deb), "Version"], text=True).strip()  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
             if got != version:
                 fail(f"{deb.name} Version={got!r}, want {version!r}")
 
@@ -63,7 +63,7 @@ def check_assets(assets: Path, version: str) -> None:
     if rpm_bin:
         for linux_arch in ("x86_64", "aarch64"):
             rpm_file = assets / f"lasa-{version}-1.{linux_arch}.rpm"
-            got = subprocess.check_output([rpm_bin, "-qp", "--qf", "%{VERSION}", str(rpm_file)], text=True).strip()
+            got = subprocess.check_output([rpm_bin, "-qp", "--qf", "%{VERSION}", str(rpm_file)], text=True).strip()  # nosec B603 # argv list, no shell; arguments are fixed, local paths or workflow-provided revisions
             if got != version:
                 fail(f"{rpm_file.name} VERSION={got!r}, want {version!r}")
 

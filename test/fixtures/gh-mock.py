@@ -11,7 +11,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import sys
 import tempfile
 from pathlib import Path
@@ -46,7 +46,7 @@ def log(entry):
 
 
 def git(*args, cwd=None, capture=True):
-    result = subprocess.run([_tool("git"), *args], cwd=cwd, check=True, text=True,
+    result = subprocess.run([_tool("git"), *args], cwd=cwd, check=True, text=True,  # nosec B603 # argv list, no shell; test-only inputs
                             capture_output=capture)
     return result.stdout.strip() if capture else ""
 
@@ -56,14 +56,14 @@ def bare(repo):
 
 
 def read_file(repo, ref, path):
-    return subprocess.run([_tool("git"), "--git-dir", str(bare(repo)), "show", f"{ref}:{path}"],
+    return subprocess.run([_tool("git"), "--git-dir", str(bare(repo)), "show", f"{ref}:{path}"],  # nosec B603 # argv list, no shell; test-only inputs
                           check=True, capture_output=True).stdout
 
 
 def jq(data, expression):
     if expression is None:
         return json.dumps(data) if not isinstance(data, str) else data
-    out = subprocess.run([_tool("jq"), "-r", expression], input=json.dumps(data), text=True,
+    out = subprocess.run([_tool("jq"), "-r", expression], input=json.dumps(data), text=True,  # nosec B603 # argv list, no shell; test-only inputs
                          capture_output=True)
     if out.returncode:
         sys.stderr.write(out.stderr)
@@ -127,7 +127,7 @@ def publish_release(state, run_id):
         home = Path(work) / "gnupg"
         home.mkdir(mode=0o700)
         gpg_bin = _tool("gpg")
-        subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--import"], input=secret,
+        subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--import"], input=secret,  # nosec B603 # argv list, no shell; test-only inputs
                        text=True, check=True, capture_output=True)
         site = Path(work) / "site"
         git("clone", "-q", str(bare(source)), str(site))
@@ -139,14 +139,14 @@ def publish_release(state, run_id):
         for args in (["--clearsign", "--output", str(stable / "InRelease")],
                      ["--armor", "--detach-sign", "--output", str(stable / "Release.gpg")]):
             # --pinentry-mode error: fails if the uploaded subkey needs a passphrase.
-            subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--yes", "--pinentry-mode", "error",
+            subprocess.run([gpg_bin, "--homedir", str(home), "--batch", "--yes", "--pinentry-mode", "error",  # nosec B603 # argv list, no shell; test-only inputs
                             "--local-user", subkey + "!", *args, str(stable / "Release")],
                            check=True, capture_output=True)
         git("add", "-A", cwd=site)
         git("-c", "user.name=CI", "-c", "user.email=ci@example.invalid", "commit", "-q", "-m",
             f"Publish v{version}", cwd=site)
         git("push", "-q", "origin", "HEAD:main", cwd=site)
-        subprocess.run([_tool("gpgconf"), "--homedir", str(home), "--kill", "all"], capture_output=True)
+        subprocess.run([_tool("gpgconf"), "--homedir", str(home), "--kill", "all"], capture_output=True)  # nosec B603 # argv list, no shell; test-only inputs
     run.update(status="completed", conclusion="success")
     log(f"published v{version}")
 
