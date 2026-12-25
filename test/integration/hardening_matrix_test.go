@@ -3,12 +3,14 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/cli"
+	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/correlation"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/graph"
@@ -32,7 +34,7 @@ func makeHostObs(hostID string, kv map[string]string, states map[string]domain.S
 }
 
 func hardenedLinuxKV() map[string]string {
-	return map[string]string{
+	m := map[string]string{
 		"platform.environment":                       "native",
 		"kernel.randomize_va_space":                  "2",
 		"kernel.kptr_restrict":                       "2",
@@ -250,6 +252,39 @@ func hardenedLinuxKV() map[string]string {
 		"pkg.localpkg_gpgcheck":                        "1",
 		"pkg.no_legacy_apt_trusted_gpg":                "1",
 	}
+	for _, w := range []string{
+		"nginx", "apache", "caddy", "haproxy", "traefik",
+		"postgresql", "mysql", "mongodb", "redis", "memcached",
+		"elasticsearch", "opensearch", "rabbitmq", "kafka", "mosquitto",
+		"samba", "nfs", "vsftpd", "bind", "unbound", "dnsmasq",
+		"postfix", "dovecot", "exim", "grafana", "prometheus",
+		"jenkins", "gitlab_runner", "github_runner", "azdo_agent", "libvirt",
+	} {
+		m["workload."+w+".present"] = "false"
+	}
+	for _, it := range controlspec.LinuxV4 {
+		switch it.Eval {
+		case controlspec.EvalBool:
+			m[it.Key] = it.Want
+		case controlspec.EvalNotEq:
+			if it.Want == "" {
+				m[it.Key] = "configured"
+			} else {
+				m[it.Key] = it.Want + "-hardened"
+			}
+		case controlspec.EvalMin:
+			m[it.Key] = strconv.Itoa(it.Num + 1)
+		case controlspec.EvalMax:
+			m[it.Key] = strconv.Itoa(it.Num)
+		default:
+			if it.Want == "" {
+				m[it.Key] = "configured"
+			} else {
+				m[it.Key] = it.Want
+			}
+		}
+	}
+	return m
 }
 
 func cloneKV(in map[string]string) map[string]string {
