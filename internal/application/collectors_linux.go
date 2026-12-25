@@ -98,6 +98,7 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			credentials.Collector{Root: root, RootPath: "/", HostID: host.ID},
 			cloud.Collector{Root: root, Sys: sys, HostID: host.ID},
 			hardening.Collector{Root: root, Proc: proc, RootPath: "/", HostID: host.ID},
+			hardening.V4Collector{Root: root, Proc: proc, Sys: sys, RootPath: "/", HostID: host.ID},
 			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
 		}
 		if c.Profile == "sensor" {

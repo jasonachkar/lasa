@@ -371,10 +371,12 @@ func DarwinCatalog() []ControlSpec {
 	p1 := darwinCatalogPart1()
 	p2 := darwinCatalogPart2()
 	p3 := darwinCatalogPart3()
-	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3))
+	p4 := darwinCatalogPart4()
+	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3)+len(p4))
 	out = append(out, p1...)
 	out = append(out, p2...)
 	out = append(out, p3...)
+	out = append(out, p4...)
 	return out
 }
 

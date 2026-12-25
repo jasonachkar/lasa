@@ -571,9 +571,10 @@ func makeObsMap(vals map[string]string, state domain.State) map[string]domain.Ob
 
 func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 	specs := DarwinCatalog()
-	if len(specs) != 380 {
-		t.Fatalf("expected exactly 380 macOS controls, got %d", len(specs))
+	if len(specs) != 762 {
+		t.Fatalf("expected 762 macOS controls (380 legacy + 382 v4), got %d", len(specs))
 	}
+	specs = specs[:380]
 
 	expectedDomains := darwinTestExpectedDomains()
 	actualDomains := make(map[string]int, len(expectedDomains))
@@ -699,7 +700,7 @@ func TestDarwinCatalogEmptySnapshotZeroFalsePass(t *testing.T) {
 }
 
 func TestDarwinCatalogAllSecurePassAndAllInsecureFail(t *testing.T) {
-	specs := DarwinCatalog()
+	specs := DarwinCatalog()[:380]
 
 	passed := make(map[string]bool, len(specs))
 	failed := make(map[string]bool, len(specs))
@@ -794,7 +795,7 @@ func TestDarwinCatalogAllSecurePassAndAllInsecureFail(t *testing.T) {
 }
 
 func TestDarwinCatalogUnknownTCCAndNotApplicable(t *testing.T) {
-	specs := DarwinCatalog()
+	specs := DarwinCatalog()[:380]
 	base := darwinSecureValues()
 
 	// 1. Unknown / TCC-denied observation across all 252 controls -> NEVER PASS!

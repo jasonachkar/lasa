@@ -2543,7 +2543,8 @@ func linuxCatalog() []ControlSpec {
 	out := baseCatalog()
 	out = append(out, extendedCatalog()...)
 	out = append(out, linuxV2Catalog()...)
-	return append(out, linuxV3Catalog()...)
+	out = append(out, linuxV3Catalog()...)
+	return append(out, linuxV4Catalog()...)
 }
 
 // CatalogForOS avoids building two unrelated catalogs during a scan.

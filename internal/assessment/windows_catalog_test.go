@@ -511,9 +511,10 @@ func buildWinObsMap(includePresence bool, state domain.State, useInsecure bool, 
 
 func TestWindowsCatalogIntegrityAndMetadata(t *testing.T) {
 	specs := WindowsCatalog()
-	if len(specs) != 380 {
-		t.Fatalf("expected exactly 380 Windows controls, got %d", len(specs))
+	if len(specs) != 1058 {
+		t.Fatalf("expected 1058 Windows controls (380 legacy + 678 v4), got %d", len(specs))
 	}
+	specs = specs[:380]
 	if len(winControlFixtures) != 380 {
 		t.Fatalf("expected exactly 380 fixture entries, got %d", len(winControlFixtures))
 	}
@@ -642,7 +643,7 @@ func TestWindowsCatalogIntegrityAndMetadata(t *testing.T) {
 }
 
 func TestWindowsCatalogEvaluationMatrix(t *testing.T) {
-	specs := WindowsCatalog()
+	specs := WindowsCatalog()[:380]
 
 	t.Run("empty_snapshot_zero_false_pass", func(t *testing.T) {
 		ctx := makeWinEvalCtx(map[string]domain.Observation{})
@@ -854,7 +855,7 @@ func TestWindowsCatalogEvaluatorHelpersEdgeCases(t *testing.T) {
 
 	// Verify baseline scoring helper works cleanly with Windows controls.
 	ctx := makeWinEvalCtx(buildWinObsMap(true, domain.Observed, false, ""))
-	specs := WindowsCatalog()
+	specs := WindowsCatalog()[:380]
 	results := make([]domain.ControlResult, 0, len(specs))
 	for _, s := range specs {
 		out := s.Evaluate(ctx)

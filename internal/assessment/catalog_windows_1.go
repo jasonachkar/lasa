@@ -38,10 +38,12 @@ func WindowsCatalog() []ControlSpec {
 	p1 := windowsCatalogPart1()
 	p2 := windowsCatalogPart2()
 	p3 := windowsCatalogPart3()
-	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3))
+	p4 := windowsCatalogPart4()
+	out := make([]ControlSpec, 0, len(p1)+len(p2)+len(p3)+len(p4))
 	out = append(out, p1...)
 	out = append(out, p2...)
 	out = append(out, p3...)
+	out = append(out, p4...)
 	return out
 }
 
