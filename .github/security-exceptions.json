@@ -46,15 +46,6 @@
       "expires": "2027-06-30"
     },
     {
-      "path": "internal/cli/network.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 1,
-      "reason": "explicitly supplied by operator via --report",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
       "path": "internal/collector/firewall/legacy_iptables.go",
       "tool": "gosec",
       "rule": "G103",
@@ -150,24 +141,6 @@
       "rule": "G115",
       "count": 2,
       "reason": "length bounded by maxDPAPIBytes above",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
-      "path": "internal/fleet/fleet.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 1,
-      "reason": "explicitly configured local fleet state file path",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
-      "path": "internal/netsec/modes.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 1,
-      "reason": "explicitly supplied offline topology import file via --import",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },

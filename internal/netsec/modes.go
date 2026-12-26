@@ -2,14 +2,13 @@ package netsec
 
 import (
 	jsonv2 "encoding/json/v2"
-
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/storage"
 )
 
 const (
@@ -73,21 +72,22 @@ func ParseTopologyImport(raw []byte) (TopologyImport, error) {
 
 // LoadTopologyImportFile reads a bounded offline topology JSON file.
 func LoadTopologyImportFile(path string) (TopologyImport, error) {
-	fi, err := os.Lstat(path)
+	imp, _, err := ReadTopology(path, maxImportBytes)
+	return imp, err
+}
+
+// ReadTopology charges the bytes actually read against the caller's remaining
+// budget. The size check and bounded read refer to the same open regular file.
+func ReadTopology(path string, remaining int64) (TopologyImport, int64, error) {
+	if remaining <= 0 {
+		return TopologyImport{}, 0, fmt.Errorf("network input budget exhausted")
+	}
+	raw, err := storage.Read(path, min(remaining, maxImportBytes))
 	if err != nil {
-		return TopologyImport{}, err
+		return TopologyImport{}, 0, fmt.Errorf("cannot read a bounded regular topology file")
 	}
-	if !fi.Mode().IsRegular() {
-		return TopologyImport{}, fmt.Errorf("topology import must be a regular file")
-	}
-	if fi.Size() > maxImportBytes {
-		return TopologyImport{}, fmt.Errorf("topology import exceeds %d-byte limit", maxImportBytes)
-	}
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicitly supplied by user via --import
-	if err != nil {
-		return TopologyImport{}, err
-	}
-	return ParseTopologyImport(raw)
+	imp, err := ParseTopologyImport(raw)
+	return imp, int64(len(raw)), err
 }
 
 // BuildLocalPassiveEnvironment extracts Mode A (strictly passive, zero network

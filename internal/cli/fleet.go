@@ -68,15 +68,13 @@ func fleetCommand() *cobra.Command {
 			if tokenEnv != "" {
 				tok = os.Getenv(tokenEnv)
 			}
-			st, err := fleet.Load(statePath)
-			if err != nil {
-				return failure("CONFIG_INVALID", "fleet enroll", statePath, err)
+			if ttlHours < 1 || ttlHours > 24*366 {
+				return failure("CONFIG_INVALID", "fleet enroll", "--ttl-hours", fmt.Errorf("choose 1 to 8784 hours"))
 			}
-			if err := st.Enroll(assetID, netsec.AssetClass(classStr), scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC()); err != nil {
-				return failure("CONFIG_INVALID", "fleet enroll", assetID, err)
-			}
-			if err := fleet.Save(statePath, st); err != nil {
-				return err
+			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+				return st.Enroll(assetID, netsec.AssetClass(classStr), scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC())
+			}); err != nil {
+				return failure("CONFIG_INVALID", "fleet enroll", "--state", err)
 			}
 			return write(c, []byte(fmt.Sprintf("Enrolled %s under scope %s (token stored as SHA-256 fingerprint only).\n", report.Safe(assetID), report.Safe(scope))), "")
 		},
@@ -93,15 +91,10 @@ func fleetCommand() *cobra.Command {
 		Short: "Immediately revoke an enrolled device",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			st, err := fleet.Load(statePath)
-			if err != nil {
-				return failure("CONFIG_INVALID", "fleet revoke", statePath, err)
-			}
-			if err := st.Revoke(assetID, time.Now().UTC()); err != nil {
-				return failure("CONFIG_INVALID", "fleet revoke", assetID, err)
-			}
-			if err := fleet.Save(statePath, st); err != nil {
-				return err
+			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+				return st.Revoke(assetID, time.Now().UTC())
+			}); err != nil {
+				return failure("CONFIG_INVALID", "fleet revoke", "--state", err)
 			}
 			return write(c, []byte(fmt.Sprintf("Revoked %s.\n", report.Safe(assetID))), "")
 		},

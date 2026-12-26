@@ -6,11 +6,7 @@ package fleet
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
@@ -51,6 +47,7 @@ type DriftEvent struct {
 
 // State holds the bounded, strictly private (0600) local fleet registry.
 type State struct {
+	revision          [sha256.Size]byte
 	Schema            string           `json:"schema"`
 	OrganizationScope string           `json:"organization_scope,omitempty"`
 	SyncEnabled       bool             `json:"sync_enabled"`
@@ -64,50 +61,6 @@ type State struct {
 func FingerprintCredential(token string) string {
 	sum := sha256.Sum256([]byte(strings.TrimSpace(token)))
 	return "sha256:" + hex.EncodeToString(sum[:])
-}
-
-// Load reads a fleet registry from disk, returning an empty initialized State if absent.
-func Load(path string) (State, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- explicitly configured fleet state path
-	if err != nil {
-		if os.IsNotExist(err) {
-			return State{Schema: StateSchema, UpdatedAt: time.Now().UTC()}, nil
-		}
-		return State{}, err
-	}
-	var st State
-	if err := json.Unmarshal(raw, &st); err != nil {
-		return State{}, fmt.Errorf("invalid fleet state: %w", err)
-	}
-	if st.Schema != StateSchema {
-		return State{}, fmt.Errorf("unexpected fleet state schema %q", st.Schema)
-	}
-	return st, nil
-}
-
-// Save atomically persists the fleet state with strict 0700 dir and 0600 file perms.
-func Save(path string, st State) error {
-	if len(st.Devices) > MaxEnrolledAssets {
-		return fmt.Errorf("enrolled device budget exceeded (%d)", MaxEnrolledAssets)
-	}
-	if len(st.Drift) > MaxQueueEntries {
-		st.Drift = st.Drift[len(st.Drift)-MaxQueueEntries:]
-	}
-	st.Schema = StateSchema
-	st.UpdatedAt = time.Now().UTC()
-	sort.Slice(st.Devices, func(i, j int) bool { return st.Devices[i].AssetID < st.Devices[j].AssetID })
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	raw, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // Enroll adds or updates an explicitly authorized device. Rejects empty scope or token.

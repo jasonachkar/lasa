@@ -485,6 +485,9 @@ func (s *State) LockExclusive() error {
 		return fmt.Errorf("state directory is closed")
 	}
 	f, err := lockWindowsFile(filepath.Join(s.path, ".state.lock"))
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
+		return fmt.Errorf("%w: %w", errStateBusy, err)
+	}
 	if err != nil {
 		return err
 	}
@@ -528,9 +531,14 @@ func (s *State) ReadPrivateFile(base string, limit int64, pol PrivateFilePolicy)
 		return nil, err
 	}
 	full := filepath.Join(s.path, base)
-	h, err := openNoFollowHandle(full, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, nil)
+	h, err := openNoFollowHandle(full, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, nil)
 	if err != nil {
 		return nil, err
+	}
+	var infoLink windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &infoLink); err != nil || infoLink.NumberOfLinks != 1 {
+		_ = windows.CloseHandle(h)
+		return nil, fmt.Errorf("private state requires a single file link")
 	}
 	if err := verifyPrivateOwnerAndDACL(h, !pol.RequireOwnerEUID); err != nil {
 		_ = windows.CloseHandle(h)

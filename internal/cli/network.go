@@ -3,38 +3,85 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
+	"github.com/jasonachkar/lasa/internal/storage"
 	"github.com/spf13/cobra"
 )
 
+const (
+	maxNetworkInputs = 256
+	maxNetworkBytes  = 128 << 20
+)
+
 func loadEnvironment(reportPaths, importPaths []string) (netsec.Environment, error) {
+	return loadEnvironmentWithin(reportPaths, importPaths, maxNetworkBytes)
+}
+
+func loadEnvironmentWithin(reportPaths, importPaths []string, remaining int64) (netsec.Environment, error) {
+	if len(reportPaths)+len(importPaths) > maxNetworkInputs {
+		return netsec.Environment{}, fmt.Errorf("supply at most %d files", maxNetworkInputs)
+	}
 	var snaps []domain.Snapshot
-	for _, rp := range reportPaths {
-		if fi, err := os.Lstat(rp); err != nil || !fi.Mode().IsRegular() || fi.Size() > report.MaxInput {
-			return netsec.Environment{}, fmt.Errorf("invalid report file %q", rp)
+	for i, rp := range reportPaths {
+		if remaining <= 0 {
+			return netsec.Environment{}, fmt.Errorf("aggregate network input budget exhausted")
 		}
-		raw, err := os.ReadFile(rp) // #nosec G304 -- explicitly supplied by operator via --report
+		raw, err := storage.Read(rp, min(remaining, report.MaxInput))
 		if err != nil {
-			return netsec.Environment{}, err
+			return netsec.Environment{}, fmt.Errorf("report %d requires a readable regular file within input limits", i+1)
 		}
+		remaining -= int64(len(raw))
 		s, err := report.Decode(raw)
 		if err != nil {
-			return netsec.Environment{}, err
+			return netsec.Environment{}, fmt.Errorf("report %d failed schema or evidence validation", i+1)
 		}
-		snaps = append(snaps, s)
+		if len(s.Interfaces) > 128 {
+			return netsec.Environment{}, fmt.Errorf("report interface limit exceeded")
+		}
+		for _, iface := range s.Interfaces {
+			if len(iface.Addresses) > 128 {
+				return netsec.Environment{}, fmt.Errorf("report address limit exceeded")
+			}
+		}
+		// Release local process, package, file and evidence graphs after validation.
+		part := domain.Snapshot{Host: s.Host, Profile: s.Profile, ScanID: s.ScanID, Completed: s.Completed, Assessment: s.Assessment, Interfaces: s.Interfaces}
+		if len(reportPaths) == 1 && len(importPaths) == 0 {
+			part.Sockets = s.Sockets
+		}
+		snaps = append(snaps, part)
 	}
 	var imports []netsec.TopologyImport
+	assets, connections, relationships, segments, evidence := len(snaps), 0, 0, 0, 0
 	for _, ip := range importPaths {
-		imp, err := netsec.LoadTopologyImportFile(ip)
+		imp, n, err := netsec.ReadTopology(ip, remaining)
 		if err != nil {
 			return netsec.Environment{}, err
+		}
+		remaining -= n
+		assets += len(imp.Assets)
+		connections += len(imp.Connections)
+		relationships += len(imp.Relationships)
+		segments += len(imp.Segments)
+		for _, a := range imp.Assets {
+			evidence += len(a.Evidence) + len(a.DeviceEvidence)
+		}
+		for _, c := range imp.Connections {
+			if c.Evidence != nil {
+				evidence++
+			}
+		}
+		for _, r := range imp.Relationships {
+			if r.Evidence != nil {
+				evidence++
+			}
+		}
+		if assets > netsec.MaxTopologyAssets || connections > netsec.MaxTopologyConnections || segments > netsec.MaxTopologySegments || relationships > netsec.MaxTopologyRelationships || evidence > netsec.MaxTopologyEvidence {
+			return netsec.Environment{}, fmt.Errorf("aggregate topology or evidence budget exceeded")
 		}
 		imports = append(imports, imp)
 	}
@@ -69,11 +116,14 @@ func networkCommand() *cobra.Command {
 	}
 
 	emitOut := func(c *cobra.Command, data []byte) error {
+		if len(data) > report.MaxInput {
+			return failure("RESOURCE_LIMIT", "network export", "--output", fmt.Errorf("network report exceeds output limit"))
+		}
 		if output != "" {
-			if err := os.MkdirAll(filepath.Dir(output), 0o700); err != nil {
-				return err
+			if err := storage.AtomicWithParents(output, data); err != nil {
+				return failure("OUTPUT_WRITE_FAILED", "network export", "--output", fmt.Errorf("cannot persist a private report at the supplied destination"))
 			}
-			return os.WriteFile(output, data, 0o600)
+			return nil
 		}
 		return write(c, data, "")
 	}
