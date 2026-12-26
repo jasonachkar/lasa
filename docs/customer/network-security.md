@@ -17,7 +17,8 @@ LASA checks signed evidence against an independently trusted key and an authoriz
 ## Strict Privacy & Non-Exploitation Boundaries
 
 - Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact addresses, interface prefixes, MAC addresses, discovery identifiers derived from those values, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.
-- Credentials and authentication material are removed from every output path, including detailed topology exports.
+- Redirected terminal output follows the same privacy rules as a saved report. Summary exports use aliases local to that report. Do not use them to identify a device across scans.
+- Detailed exports include only recognized fields and validated addresses. Imported free text and credential fields stay out of the report even with `--include-topology`. Treat detailed exports as private.
 - `lasa network discover` remains passive by default. Absence from a later neighbor table is recorded as reduced visibility, not proof that a device left the environment.
 - MAC vendor prefixes and hostnames may support a low-confidence classification. They never establish a verified model, identity, or security assessment.
 - `lasa network impact` models **hypothetical** defensive blast radius using bounded, cycle-safe graph traversal. It never asserts an asset is compromised and never emits exploit sequences or payloads.

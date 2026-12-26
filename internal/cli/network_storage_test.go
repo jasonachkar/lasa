@@ -2,11 +2,12 @@ package cli
 
 import (
 	"bytes"
-	"github.com/jasonachkar/lasa/internal/netsec"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/jasonachkar/lasa/internal/netsec"
 )
 
 const emptyTopology = `{"schema":"lasa.network.report/v1","source":"fixture"}`
@@ -181,5 +182,49 @@ func TestRejectTooManyNetworkInputs(t *testing.T) {
 	}
 	if _, err := loadEnvironment(nil, paths); err == nil {
 		t.Fatal("unlimited topology files")
+	}
+}
+
+func TestRedirectedNetworkTerminalIsShareable(t *testing.T) {
+	p := networkFixture(t, `{"schema":"lasa.network.report/v1","source":"fixture","assets":[{"id":"10.18.62.9","class":"nas"},{"id":"finance-backup.example","class":"printer"}],"connections":[{"id":"c1","source_asset_id":"10.18.62.9","dest_asset_id":"finance-backup.example","service":"OrchidFixture029471"}]}`)
+	for _, cmdName := range []string{"inventory", "connections", "impact", "topology", "posture", "devices", "counterfactual"} {
+		cmd := networkCommand()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SilenceUsage = true
+		args := []string{cmdName, "--import", p, "--format", "terminal"}
+		if cmdName == "impact" {
+			args = append(args, "--asset", "10.18.62.9")
+		}
+		cmd.SetArgs(args)
+		if err := cmd.Execute(); err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{"10.18.62.9", "finance-backup.example", "OrchidFixture029471"} {
+			if bytes.Contains(buf.Bytes(), []byte(s)) {
+				t.Errorf("piped %s exposed an asset or free text", cmdName)
+			}
+		}
+	}
+}
+
+func TestNetworkDiagnosticsDoNotEchoInputs(t *testing.T) {
+	p := networkFixture(t, emptyTopology)
+	const secret = "fixture-private-id\x1b[31m"
+	for _, args := range [][]string{{"impact", "--asset", secret}, {"inventory", "--format", secret}} {
+		cmd := networkCommand()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs(append(args, "--import", p))
+		cmd.SilenceUsage = true
+		err := cmd.Execute()
+		if err == nil {
+			t.Fatal("invalid request succeeded")
+		}
+		buf.WriteString(err.Error())
+		if bytes.Contains(buf.Bytes(), []byte("fixture-private-id")) {
+			t.Errorf("%s diagnostic echoed private data", args[0])
+		}
 	}
 }

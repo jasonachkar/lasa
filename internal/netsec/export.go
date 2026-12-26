@@ -4,51 +4,96 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"sort"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-const (
-	redactedAddress  = "redacted-address"
-	redactedHostname = "redacted-hostname"
-	redactedRange    = "redacted-range"
-	redactedIdentity = "redacted-identity"
-	redactedMAC      = "redacted-mac"
-)
-
-// ExportOptions controls the single network export policy used by CLI, HTML,
-// SARIF, SecureObs, TUI and persisted artifacts.
+// ExportOptions has one disclosure boundary for every network renderer. An
+// interactive destination must be a real operator terminal, never a pipe.
 type ExportOptions struct {
-	// IncludeTopology emits detailed addresses, connections and trust edges.
-	// Credentials and authentication material remain excluded even when true.
 	IncludeTopology bool
-	// Interactive is the local operator view. It may show authorized topology
-	// details, but secrets are still removed.
-	Interactive bool
+	Interactive     bool
 }
 
-// Shareable reports whether the destination is an externally shareable export.
-func (o ExportOptions) Shareable() bool {
-	return !o.Interactive
+func (o ExportOptions) Shareable() bool { return !o.Interactive }
+func (o ExportOptions) detailed() bool  { return o.Interactive || o.IncludeTopology }
+
+const redactedIdentity = "redacted-identity"
+
+var localInventoryLabel = regexp.MustCompile(`^[a-z]{2,12}-[0-9]{1,6}$`)
+
+type exportPolicy struct {
+	opt              ExportOptions
+	assets, segments map[string]string
 }
 
-// ExportEnvironment returns a deep copy with the export policy applied.
-// Assessment logic must continue to use the unredacted environment.
-func ExportEnvironment(env Environment, opt ExportOptions) Environment {
-	out := cloneEnvironment(env)
-	scrubSecrets(&out)
-	if opt.Interactive || opt.IncludeTopology {
-		out.TopologyRedactedDefault = false
-		out.InventorySummary = SummarizeInventory(cloneAssets(out.Assets), DefaultEvidenceAge, exportNow(out))
-		return out
+func exportPolicyFor(env Environment, opt ExportOptions) exportPolicy {
+	p := exportPolicy{opt: opt, assets: make(map[string]string, len(env.Assets)), segments: make(map[string]string, len(env.Segments))}
+	for i, a := range env.Assets {
+		name := redactedIdentity + "-" + strconv.Itoa(i+1)
+		if opt.detailed() {
+			switch {
+			case a.ID == "local:observer":
+				name = a.ID
+			case strings.HasPrefix(a.ID, "neigh:") && colonlessMAC(a.ID):
+				name = a.ID
+			case opt.Interactive && localInventoryLabel.MatchString(a.ID):
+				name = a.ID
+			default:
+				if addr, err := netip.ParseAddr(a.ID); err == nil && addr.Zone() == "" {
+					name = addr.String()
+				}
+			}
+		}
+		p.assets[a.ID] = name
 	}
-	redactTopology(&out)
-	out.InventorySummary = SummarizeInventory(cloneAssets(out.Assets), DefaultEvidenceAge, exportNow(out))
-	out.TopologyRedactedDefault = true
+	for i, s := range env.Segments {
+		p.segments[s.ID] = "segment-" + strconv.Itoa(i+1)
+	}
+	return p
+}
+
+func allowed[T ~string](v, fallback T, valid ...T) T {
+	if slices.Contains(valid, v) {
+		return v
+	}
+	return fallback
+}
+
+func mapped(id string, keys map[string]string) string {
+	if id == "" {
+		return ""
+	}
+	if label, ok := keys[id]; ok {
+		return label
+	}
+	return redactedIdentity
+}
+func mappedIDs(ids []string, keys map[string]string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = mapped(id, keys)
+	}
 	return out
+}
+
+func sourceLabel(s string) string {
+	if domain.EvidenceSource(s).Valid() {
+		return s
+	}
+	if strings.HasPrefix(s, "lasa_host_report:") {
+		return "lasa_host_report"
+	}
+	return allowed(s, "unverified", "passive_neighbor", "passive_local_socket", "passive_local_listener", "lasa_host_report")
 }
 
 func exportNow(env Environment) time.Time {
@@ -58,632 +103,297 @@ func exportNow(env Environment) time.Time {
 	return env.GeneratedAt
 }
 
-// ExportImpact applies the same identity and secret policy to compromise-impact
-// reports. Relationship paths remain available as defensive labels.
-func ExportImpact(rep CompromiseImpactReport, env Environment, opt ExportOptions) CompromiseImpactReport {
-	exported := ExportEnvironment(env, opt)
-	idMap := identityMap(env, exported)
-	out := rep
-	out.SourceAssetID = mapIdentity(rep.SourceAssetID, idMap)
-	out.Disclaimer = domain.ScrubText(rep.Disclaimer)
-	if len(rep.Affected) == 0 {
-		return out
+// ExportEnvironment constructs a new, field-allowlisted view. Never copy free
+// text from imports, raw observations, grants, tags, notes or credentials, even
+// for an operator who requested addresses and edges.
+func ExportEnvironment(env Environment, opt ExportOptions) Environment {
+	p := exportPolicyFor(env, opt)
+	mode := allowed(env.Mode, ModeOfflineCombined, ModeLocalPassive, ModeOfflineCombined, ModeAuthorizedFleet)
+	out := Environment{Schema: NetworkReportSchema, Mode: mode, GeneratedAt: env.GeneratedAt, Scope: string(mode),
+		HostControls: env.HostControls, TopologyRedactedDefault: !opt.detailed(), Truncated: env.Truncated}
+	if env.Scope == "local_passive_discovery" && mode == ModeLocalPassive {
+		out.Scope = env.Scope
 	}
-	affected := make([]AffectedAsset, len(rep.Affected))
-	for i, a := range rep.Affected {
-		a.AssetID = mapIdentity(a.AssetID, idMap)
-		a.Explanation = redactText(a.Explanation, opt)
-		a.DefensiveAction = domain.ScrubText(a.DefensiveAction)
-		a.Containment = redactText(a.Containment, opt)
-		a.Reachability = domain.ScrubText(a.Reachability)
-		a.AuthStatus = domain.ScrubText(a.AuthStatus)
-		if len(a.RelationshipPath) > 0 {
-			path := make([]string, len(a.RelationshipPath))
-			for j, p := range a.RelationshipPath {
-				path[j] = mapIdentity(p, idMap)
-			}
-			a.RelationshipPath = path
-		}
-		affected[i] = a
+	if env.Truncated {
+		out.TruncationReason = "Network evidence is incomplete. Review the local collection limits."
 	}
-	out.Affected = affected
-	return out
-}
-
-// ExportCounterfactual applies identity and secret redaction to simulation output.
-func ExportCounterfactual(res CounterfactualResult, env Environment, opt ExportOptions) CounterfactualResult {
-	exported := ExportEnvironment(env, opt)
-	idMap := identityMap(env, exported)
-	out := res
-	out.Summary = redactText(res.Summary, opt)
-	if len(res.AppliedChanges) == 0 {
-		return out
-	}
-	changes := make([]CounterfactualChange, len(res.AppliedChanges))
-	for i, ch := range res.AppliedChanges {
-		ch.AssetID = mapIdentity(ch.AssetID, idMap)
-		ch.TargetID = mapIdentity(ch.TargetID, idMap)
-		ch.SegmentID = mapIdentity(ch.SegmentID, idMap)
-		ch.Note = redactText(ch.Note, opt)
-		changes[i] = ch
-	}
-	out.AppliedChanges = changes
-	return out
-}
-
-func identityMap(original, exported Environment) map[string]string {
-	idMap := make(map[string]string, len(original.Assets))
-	for i, a := range original.Assets {
-		if i < len(exported.Assets) {
-			idMap[a.ID] = exported.Assets[i].ID
-		}
-	}
-	return idMap
-}
-
-func cloneEnvironment(env Environment) Environment {
-	out := env
-	out.Assets = cloneAssets(env.Assets)
-	out.Segments = cloneSegments(env.Segments)
-	out.Connections = cloneConnections(env.Connections)
-	out.Relationships = cloneRelationships(env.Relationships)
-	out.DeviceResults = cloneDeviceResults(env.DeviceResults)
-	out.SegmentationFindings = cloneFindings(env.SegmentationFindings)
-	out.CrossAssetResults = append([]CrossAssetResult(nil), env.CrossAssetResults...)
-	out.MissingVisibilityHints = append([]string(nil), env.MissingVisibilityHints...)
-	out.InventorySummary = cloneInventory(env.InventorySummary)
-	return out
-}
-
-func cloneAssets(in []Asset) []Asset {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]Asset, len(in))
-	for i, a := range in {
-		a.Interfaces = append([]NetworkInterface(nil), a.Interfaces...)
-		for j := range a.Interfaces {
-			a.Interfaces[j].Addresses = append([]string(nil), a.Interfaces[j].Addresses...)
-		}
-		a.Segments = append([]string(nil), a.Segments...)
-		a.ObservedAddresses = append([]string(nil), a.ObservedAddresses...)
-		a.Conflicts = append([]string(nil), a.Conflicts...)
-		a.Tags = append([]string(nil), a.Tags...)
-		a.Evidence = append([]domain.EvidenceRecord(nil), a.Evidence...)
-		if a.DeviceEvidence != nil {
-			cp := make(map[string]string, len(a.DeviceEvidence))
-			for k, v := range a.DeviceEvidence {
-				cp[k] = v
-			}
-			a.DeviceEvidence = cp
-		}
-		if a.PostureSummary != nil {
-			p := *a.PostureSummary
-			a.PostureSummary = &p
-		}
-		out[i] = a
-	}
-	return out
-}
-
-func cloneSegments(in []NetworkSegment) []NetworkSegment {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]NetworkSegment, len(in))
-	for i, s := range in {
-		s.PolicyRefs = append([]string(nil), s.PolicyRefs...)
-		out[i] = s
-	}
-	return out
-}
-
-func cloneConnections(in []ConnectionRecord) []ConnectionRecord {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]ConnectionRecord, len(in))
-	for i, c := range in {
-		c.Notes = append([]string(nil), c.Notes...)
-		if c.Evidence != nil {
-			ev := *c.Evidence
-			c.Evidence = &ev
-		}
-		out[i] = c
-	}
-	return out
-}
-
-func cloneRelationships(in []TrustRelationship) []TrustRelationship {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]TrustRelationship, len(in))
-	for i, r := range in {
-		if r.Evidence != nil {
-			ev := *r.Evidence
-			r.Evidence = &ev
-		}
-		out[i] = r
-	}
-	return out
-}
-
-func cloneDeviceResults(in []DeviceControlResult) []DeviceControlResult {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]DeviceControlResult, len(in))
-	for i, r := range in {
-		r.EvidenceIDs = append([]string(nil), r.EvidenceIDs...)
-		out[i] = r
-	}
-	return out
-}
-
-func cloneFindings(in []SegmentationFinding) []SegmentationFinding {
-	if len(in) == 0 {
-		return nil
-	}
-	out := make([]SegmentationFinding, len(in))
-	for i, f := range in {
-		f.AssetIDs = append([]string(nil), f.AssetIDs...)
-		f.SegmentIDs = append([]string(nil), f.SegmentIDs...)
-		out[i] = f
-	}
-	return out
-}
-
-func cloneInventory(in InventorySummary) InventorySummary {
-	out := in
-	if in.ByClass != nil {
-		out.ByClass = make(map[AssetClass]int, len(in.ByClass))
-		for k, v := range in.ByClass {
-			out.ByClass[k] = v
-		}
-	}
-	if in.ByEnrollment != nil {
-		out.ByEnrollment = make(map[EnrollmentStatus]int, len(in.ByEnrollment))
-		for k, v := range in.ByEnrollment {
-			out.ByEnrollment[k] = v
-		}
-	}
-	if in.ByClassification != nil {
-		out.ByClassification = make(map[ClassificationState]int, len(in.ByClassification))
-		for k, v := range in.ByClassification {
-			out.ByClassification[k] = v
-		}
-	}
-	if len(in.Conflicts) > 0 {
-		out.Conflicts = make([]IdentityConflict, len(in.Conflicts))
-		for i, c := range in.Conflicts {
-			c.AssetIDs = append([]string(nil), c.AssetIDs...)
-			out.Conflicts[i] = c
-		}
-	}
-	return out
-}
-
-func scrubSecrets(env *Environment) {
-	env.Scope = domain.ScrubText(env.Scope)
-	for i := range env.Assets {
-		a := &env.Assets[i]
-		a.Hostname = domain.ScrubText(a.Hostname)
-		a.Vendor = domain.ScrubText(a.Vendor)
-		a.Model = domain.ScrubText(a.Model)
-		a.EvidenceSource = domain.ScrubText(a.EvidenceSource)
-		for k, v := range a.DeviceEvidence {
-			if domain.IsSensitiveKey(k) || domain.ContainsSensitivePattern(v) {
-				a.DeviceEvidence[k] = domain.RedactedValue
-			} else {
-				a.DeviceEvidence[k] = domain.ScrubText(v)
-			}
-		}
-		for j := range a.Evidence {
-			a.Evidence[j].Limitations = scrubStrings(a.Evidence[j].Limitations)
-		}
-	}
-	for i := range env.Connections {
-		env.Connections[i].Notes = scrubStrings(env.Connections[i].Notes)
-		env.Connections[i].EvidenceSource = domain.ScrubText(env.Connections[i].EvidenceSource)
-	}
-	for i := range env.Relationships {
-		env.Relationships[i].MitigationNote = domain.ScrubText(env.Relationships[i].MitigationNote)
-		env.Relationships[i].EvidenceSource = domain.ScrubText(env.Relationships[i].EvidenceSource)
-	}
-	for i := range env.DeviceResults {
-		env.DeviceResults[i].Reason = domain.ScrubText(env.DeviceResults[i].Reason)
-		env.DeviceResults[i].Evidence = domain.ScrubText(env.DeviceResults[i].Evidence)
-		env.DeviceResults[i].Remediation = domain.ScrubText(env.DeviceResults[i].Remediation)
-	}
-	for i := range env.SegmentationFindings {
-		env.SegmentationFindings[i].Title = domain.ScrubText(env.SegmentationFindings[i].Title)
-		env.SegmentationFindings[i].Detail = domain.ScrubText(env.SegmentationFindings[i].Detail)
-		env.SegmentationFindings[i].Remediation = domain.ScrubText(env.SegmentationFindings[i].Remediation)
-		env.SegmentationFindings[i].Evidence = domain.ScrubText(env.SegmentationFindings[i].Evidence)
-	}
-	env.MissingVisibilityHints = scrubStrings(env.MissingVisibilityHints)
-	for i := range env.InventorySummary.Conflicts {
-		env.InventorySummary.Conflicts[i].Detail = domain.ScrubText(env.InventorySummary.Conflicts[i].Detail)
-		env.InventorySummary.Conflicts[i].Value = domain.ScrubText(env.InventorySummary.Conflicts[i].Value)
-	}
-}
-
-func redactTopology(env *Environment) {
-	tokens := replaceTokensSorted(sensitiveTokens(*env))
-	idMap := make(map[string]string, len(env.Assets))
-	redactedN := 0
-	for i := range env.Assets {
-		a := &env.Assets[i]
-		orig := a.ID
-		a.ID = redactIdentifier(a.ID)
-		if a.ID != orig && a.ID == redactedIdentity {
-			redactedN++
-			a.ID = fmt.Sprintf("%s-%d", redactedIdentity, redactedN)
-		}
-		idMap[orig] = a.ID
-		a.StableHostID = redactOptionalIdentity(a.StableHostID)
-		a.BootID = redactOptionalIdentity(a.BootID)
-		a.Hostname = redactHostname(a.Hostname)
-		a.ManagedBy = redactOptionalIdentity(a.ManagedBy)
-		a.HostedBy = redactOptionalIdentity(a.HostedBy)
-		a.Owner = redactOptionalIdentity(a.Owner)
-		a.ObservedAddresses = redactAddresses(a.ObservedAddresses)
-		for j := range a.Interfaces {
-			a.Interfaces[j].Addresses = redactAddresses(a.Interfaces[j].Addresses)
-			if a.Interfaces[j].MAC != "" {
-				a.Interfaces[j].MAC = redactedMAC
-			}
-			a.Interfaces[j].Name = redactIdentifier(a.Interfaces[j].Name)
-		}
-		a.Conflicts = replaceTokens(scrubStrings(a.Conflicts), tokens)
-		for k, v := range a.DeviceEvidence {
-			a.DeviceEvidence[k] = replaceTokenString(redactText(v, ExportOptions{}), tokens)
-		}
-	}
-	for i := range env.Segments {
-		env.Segments[i].CIDR = redactCIDR(env.Segments[i].CIDR)
-		env.Segments[i].Name = redactHostname(env.Segments[i].Name)
-	}
-	env.Connections = nil
-	env.Relationships = nil
-	for i := range env.DeviceResults {
-		env.DeviceResults[i].AssetID = mapIdentity(env.DeviceResults[i].AssetID, idMap)
-		env.DeviceResults[i].Evidence = replaceTokenString(redactText(env.DeviceResults[i].Evidence, ExportOptions{}), tokens)
-		env.DeviceResults[i].Reason = replaceTokenString(redactText(env.DeviceResults[i].Reason, ExportOptions{}), tokens)
-	}
-	for i := range env.SegmentationFindings {
-		f := &env.SegmentationFindings[i]
-		f.Detail = replaceTokenString(redactText(f.Detail, ExportOptions{}), tokens)
-		f.Evidence = replaceTokenString(redactText(f.Evidence, ExportOptions{}), tokens)
-		f.Title = replaceTokenString(f.Title, tokens)
-		for j, id := range f.AssetIDs {
-			f.AssetIDs[j] = mapIdentity(id, idMap)
-		}
-	}
-	env.MissingVisibilityHints = replaceTokens(env.MissingVisibilityHints, tokens)
-	env.Scope = replaceTokenString(env.Scope, tokens)
-}
-
-func scrubStrings(in []string) []string {
-	if len(in) == 0 {
-		return in
-	}
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = domain.ScrubText(s)
-	}
-	return out
-}
-
-func redactAddresses(in []string) []string {
-	if len(in) == 0 {
-		return in
-	}
-	out := make([]string, 0, len(in))
-	for _, addr := range in {
-		if strings.TrimSpace(addr) == "" {
-			continue
-		}
-		out = append(out, redactedAddress)
-	}
-	return out
-}
-
-func redactCIDR(cidr string) string {
-	if strings.TrimSpace(cidr) == "" {
-		return ""
-	}
-	return redactedRange
-}
-
-func redactHostname(name string) string {
-	if strings.TrimSpace(name) == "" {
-		return name
-	}
-	return redactedHostname
-}
-
-func redactOptionalIdentity(id string) string {
-	if strings.TrimSpace(id) == "" {
-		return id
-	}
-	return redactedIdentity
-}
-
-func redactIdentifier(id string) string {
-	if id == "" {
-		return id
-	}
-	if identifierSensitive(id) {
-		return redactedIdentity
-	}
-	return id
-}
-
-func mapIdentity(id string, idMap map[string]string) string {
-	if id == "" {
-		return id
-	}
-	if mapped, ok := idMap[id]; ok {
-		return mapped
-	}
-	return redactIdentifier(id)
-}
-
-func redactText(s string, opt ExportOptions) string {
-	s = domain.ScrubText(s)
-	if opt.Interactive || opt.IncludeTopology {
-		return s
-	}
-	fields := strings.Fields(s)
-	for i, f := range fields {
-		trim := strings.Trim(f, ".,;:()[]")
-		switch {
-		case sensitiveAddress(trim) || looksLikeMAC(trim):
-			fields[i] = strings.ReplaceAll(f, trim, redactedAddress)
-		case strings.Contains(trim, "/") && (sensitiveAddress(trim) || addressHost(trim) != trim):
-			fields[i] = strings.ReplaceAll(f, trim, redactedRange)
-		case looksInternalHostname(trim):
-			fields[i] = strings.ReplaceAll(f, trim, redactedHostname)
-		}
-	}
-	return strings.Join(fields, " ")
-}
-
-func looksInternalHostname(s string) bool {
-	s = strings.ToLower(strings.TrimSpace(s))
-	if s == "" || !strings.Contains(s, ".") || sensitiveAddress(s) {
-		return false
-	}
-	for _, suffix := range []string{".lan", ".local", ".internal", ".corp", ".home", ".intranet", ".localhost"} {
-		if strings.HasSuffix(s, suffix) {
-			return true
-		}
-	}
-	return false
-}
-
-func sensitiveTokens(env Environment) []string {
-	seen := map[string]bool{}
-	var out []string
-	add := func(v string) {
-		v = strings.TrimSpace(v)
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		out = append(out, v)
-	}
+	out.Assets = make([]Asset, 0, len(env.Assets))
 	for _, a := range env.Assets {
-		add(a.Hostname)
-		add(a.StableHostID)
-		add(a.BootID)
-		add(a.ManagedBy)
-		add(a.HostedBy)
-		add(a.Owner)
-		if identifierSensitive(a.ID) {
-			add(a.ID)
-			if mac := colonlessMACValue(a.ID); mac != "" {
-				add(mac)
-			}
-		}
-		for _, addr := range a.ObservedAddresses {
-			add(addr)
-			add(addressHost(addr))
-		}
-		for _, iface := range a.Interfaces {
-			add(iface.MAC)
-			if mac := normalizeExportMAC(iface.MAC); mac != "" {
-				add(mac)
-			}
-			for _, addr := range iface.Addresses {
-				add(addr)
-				add(addressHost(addr))
-			}
-		}
+		out.Assets = append(out.Assets, p.asset(a))
 	}
+	out.InventorySummary = SummarizeInventory(out.Assets, DefaultEvidenceAge, exportNow(env))
+	// Compare identities before hiding them. Surrogate identifiers must not
+	// create or erase a conflict in the displayed counts.
+	conflicts := DetectIdentityConflicts(env.Assets)
+	for _, c := range conflicts {
+		out.InventorySummary.Conflicts = append(out.InventorySummary.Conflicts, IdentityConflict{Kind: c.Kind, AssetIDs: mappedIDs(c.AssetIDs, p.assets), Detail: "Review overlapping identities before correlating devices."})
+	}
+	out.InventorySummary.ConflictCount = len(conflicts)
+	out.InventorySummary.Truncated = env.Truncated
 	for _, s := range env.Segments {
-		if looksInternalHostname(s.Name) || sensitiveAddress(s.Name) {
-			add(s.Name)
-		}
-		add(s.CIDR)
-	}
-	return out
-}
-
-func replaceTokens(in []string, tokens []string) []string {
-	if len(in) == 0 {
-		return in
-	}
-	out := make([]string, len(in))
-	for i, s := range in {
-		out[i] = replaceTokenString(s, tokens)
-	}
-	return out
-}
-
-func replaceTokensSorted(tokens []string) []string {
-	out := append([]string(nil), tokens...)
-	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
-	return out
-}
-
-func replaceTokenString(s string, tokens []string) string {
-	for _, tok := range tokens {
-		if tok == "" || !strings.Contains(s, tok) {
-			continue
-		}
-		repl := redactedIdentity
-		switch {
-		case identifierSensitive(tok):
-			repl = redactedIdentity
-		case sensitiveAddress(tok):
-			repl = redactedAddress
-		case looksLikeMAC(tok):
-			repl = redactedMAC
-		case strings.Contains(tok, "/") && addressHost(tok) != tok:
-			repl = redactedRange
-		case looksInternalHostname(tok) || strings.Contains(tok, "."):
-			repl = redactedHostname
-		}
-		s = strings.ReplaceAll(s, tok, repl)
-	}
-	return s
-}
-
-func sensitiveAddress(s string) bool {
-	host := addressHost(s)
-	ip := net.ParseIP(host)
-	if ip == nil {
-		addr, err := netip.ParseAddr(host)
-		if err != nil {
-			return false
-		}
-		return sensitiveIP(addr)
-	}
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	return sensitiveIP(addr.Unmap())
-}
-
-func sensitiveIP(addr netip.Addr) bool {
-	if !addr.IsValid() {
-		return false
-	}
-	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
-		return true
-	}
-	if addr.Is4() {
-		a := addr.As4()
-		// Carrier-grade NAT 100.64.0.0/10 is an internal range, not a public identity.
-		if a[0] == 100 && a[1] >= 64 && a[1] <= 127 {
-			return true
-		}
-		if a == [4]byte{255, 255, 255, 255} {
-			return true
-		}
-	}
-	return false
-}
-
-func looksLikeMAC(s string) bool {
-	hw, err := net.ParseMAC(s)
-	return err == nil && len(hw) >= 6
-}
-
-func addressHost(s string) string {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return s
-	}
-	if host, _, err := net.SplitHostPort(s); err == nil {
-		s = host
-	}
-	if i := strings.IndexByte(s, '%'); i >= 0 {
-		s = s[:i]
-	}
-	if host, _, ok := strings.Cut(s, "/"); ok && net.ParseIP(host) != nil {
-		return host
-	}
-	return s
-}
-
-func identifierSensitive(id string) bool {
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return false
-	}
-	if strings.HasPrefix(strings.ToLower(id), "neigh:") {
-		return true
-	}
-	if sensitiveAddress(id) || looksLikeMAC(id) || colonlessMAC(id) || containsIPv4(id) {
-		return true
-	}
-	body := id
-	if strings.HasPrefix(strings.ToLower(id), "neigh:") {
-		body = id[len("neigh:"):]
-	}
-	if sensitiveAddress(body) || looksLikeMAC(body) || colonlessMAC(body) {
-		return true
-	}
-	restored := strings.ReplaceAll(body, "-", ":")
-	host, _, _ := strings.Cut(restored, "%")
-	return sensitiveAddress(host) || sensitiveAddress(restored)
-}
-
-func colonlessMAC(s string) bool {
-	return colonlessMACValue(s) != ""
-}
-
-func colonlessMACValue(s string) string {
-	s = strings.TrimSpace(s)
-	if strings.HasPrefix(strings.ToLower(s), "neigh:") {
-		s = s[len("neigh:"):]
-	}
-	if len(s) != 12 {
-		return ""
-	}
-	for _, c := range s {
-		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
-			return ""
-		}
-	}
-	return strings.ToLower(s)
-}
-
-func normalizeExportMAC(mac string) string {
-	hw, err := net.ParseMAC(strings.TrimSpace(mac))
-	if err != nil || len(hw) < 6 {
-		return ""
-	}
-	return strings.ReplaceAll(strings.ToLower(hw.String()), ":", "")
-}
-
-func containsIPv4(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] < '0' || s[i] > '9' {
-			continue
-		}
-		j := i
-		dots := 0
-		for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.') {
-			if s[j] == '.' {
-				dots++
+		seg := NetworkSegment{ID: mapped(s.ID, p.segments), Zone: "unknown"}
+		if opt.detailed() {
+			seg.Name = seg.ID
+			seg.VLAN = s.VLAN
+			seg.Zone = exportZone(s.Zone)
+			seg.Guest = s.Guest
+			seg.Untrusted = s.Untrusted
+			seg.Sensitive = IsSensitiveSegment(s)
+			if prefix, err := netip.ParsePrefix(s.CIDR); err == nil {
+				seg.CIDR = prefix.String()
 			}
-			j++
 		}
-		if dots == 3 && sensitiveAddress(s[i:j]) {
-			return true
-		}
-		i = j
+		out.Segments = append(out.Segments, seg)
 	}
-	return false
+	if opt.detailed() {
+		for i, c := range env.Connections {
+			out.Connections = append(out.Connections, p.connection(c, i, exportNow(env)))
+		}
+		for i, r := range env.Relationships {
+			out.Relationships = append(out.Relationships, p.relationship(r, i, exportNow(env)))
+		}
+	}
+	for _, f := range env.SegmentationFindings {
+		out.SegmentationFindings = append(out.SegmentationFindings, p.finding(f))
+	}
+	for _, d := range env.DeviceResults {
+		if dr, ok := p.device(d); ok {
+			out.DeviceResults = append(out.DeviceResults, dr)
+		}
+	}
+	for _, r := range env.CrossAssetResults {
+		if _, ok := exportCrossSpecs[r.ControlID]; !ok {
+			continue
+		}
+		out.CrossAssetResults = append(out.CrossAssetResults, CrossAssetResult{ControlID: r.ControlID, Status: exportStatus(r.Status), Reason: exportOutcomeReason(r.Status), AssetIDs: mappedIDs(r.AssetIDs, p.assets)})
+	}
+	out.MissingVisibilityHints = visibilityNotes(env)
+	return out
 }
 
-// SensitiveShareableToken reports whether a token is redacted from default exports.
-func SensitiveShareableToken(s string) bool {
-	return sensitiveAddress(s) || looksLikeMAC(s) || identifierSensitive(s)
+func visibilityNotes(env Environment) []string {
+	var notes []string
+	if env.Mode == ModeLocalPassive {
+		notes = append(notes, "Local observations cannot establish upstream policy, internet reachability or device authorization.",
+			"A missing neighbor entry does not establish that a device left the network.")
+	}
+	if len(env.MissingVisibilityHints) > 0 {
+		notes = append(notes, "Visibility is incomplete. Check local permissions and supply fresh authorized policy evidence.")
+	}
+	if env.Truncated {
+		notes = append(notes, "Collection reached a limit. Review the scope before relying on these results.")
+	}
+	return notes
+}
+
+func (p exportPolicy) asset(a Asset) Asset {
+	out := Asset{
+		ID: mapped(a.ID, p.assets), Class: allowed(a.Class, AssetUnmanaged, AllAssetClasses...),
+		ClassificationState: allowed(a.ClassificationState, ClassUnknown, ClassVerified, ClassHighConfidence, ClassLowConfidence, ClassInferred, ClassAmbiguous, ClassConflicting, ClassUnknown),
+		Enrollment:          allowed(a.Enrollment, EnrollmentUnverified, EnrollmentEnrolled, EnrollmentUnverified, EnrollmentRevoked, EnrollmentImported),
+		AssessmentCapable:   a.AssessmentCapable, EvidenceSource: sourceLabel(a.EvidenceSource), Stale: a.Stale,
+		FirstObserved: a.FirstObserved, LastObserved: a.LastObserved, LastAssessed: a.LastAssessed,
+		OSFamily: allowed(a.OSFamily, "", "linux", "windows", "darwin", "macos"),
+	}
+	if a.PostureSummary != nil {
+		summary := *a.PostureSummary
+		summary.Verdict = allowed(summary.Verdict, "INCONCLUSIVE", "PASS", "FAIL", "INCONCLUSIVE")
+		out.PostureSummary = &summary
+	}
+	if p.opt.detailed() {
+		out.ObservedAddresses = normalizedAddresses(a.ObservedAddresses)
+		out.Segments = mappedIDs(a.Segments, p.segments)
+		out.ManagedBy = mapped(a.ManagedBy, p.assets)
+		out.HostedBy = mapped(a.HostedBy, p.assets)
+		out.Criticality = allowed(a.Criticality, "", "critical", "high", "medium", "low")
+	}
+	for i, iface := range a.Interfaces {
+		ni := NetworkInterface{Name: "interface-" + strconv.Itoa(i+1)}
+		if p.opt.detailed() {
+			ni.Addresses = normalizedAddresses(iface.Addresses)
+			ni.SegmentID = mapped(iface.SegmentID, p.segments)
+			ni.VLAN = iface.VLAN
+			ni.IsVPN, ni.IsNAT = iface.IsVPN, iface.IsNAT
+			if mac, err := net.ParseMAC(iface.MAC); err == nil {
+				ni.MAC = mac.String()
+			}
+		}
+		out.Interfaces = append(out.Interfaces, ni)
+	}
+	return out
+}
+
+func normalizedAddresses(addrs []string) []string {
+	var result []string
+	for _, s := range addrs {
+		if a, err := netip.ParseAddr(s); err == nil {
+			result = append(result, a.WithZone("").String())
+			continue
+		}
+		if p, err := netip.ParsePrefix(s); err == nil {
+			result = append(result, p.String())
+		}
+	}
+	return result
+}
+
+func exportZone(s string) string {
+	return allowed(s, "unknown", "corp", "server", "servers", "management", "mgmt", "admin", "dmz", "guest", "iot", "peripheral", "storage", "cloud", "production", "prod", "vpn", "internal", "untrusted")
+}
+
+func exportEvidenceState(v EvidenceState) EvidenceState {
+	return allowed(v, EvUnknown, EvVerifiedStrong, EvVerifiedWeak, EvPartial, EvNotApplicable)
+}
+
+func (p exportPolicy) connection(c ConnectionRecord, i int, now time.Time) ConnectionRecord {
+	if !c.verified(now) {
+		source := c.EvidenceSource
+		c = untrustedConnection(c)
+		c.EvidenceSource = source
+	}
+	return ConnectionRecord{ID: "connection-" + strconv.Itoa(i+1),
+		SourceAssetID: mapped(c.SourceAssetID, p.assets), DestAssetID: mapped(c.DestAssetID, p.assets),
+		Kind:      allowed(c.Kind, "", ConnHostToHost, ConnHostToRouter, ConnHostToPrinter, ConnHostToStorage, ConnHostToCloud, ConnGuestToHost, ConnWorkloadToSvc, ConnIdentityToRes),
+		Direction: allowed(c.Direction, "unknown", "inbound", "outbound", "bidirectional"),
+		Transport: allowed(c.Transport, "unknown", "tcp", "udp", "tcp6", "udp6", "tls", "ssh", "smb3", "ipps", "quic"),
+		DestPort:  c.DestPort, Zone: exportZone(c.Zone), IsAdminPlane: c.IsAdminPlane, ObservedAt: c.ObservedAt,
+		Service:           allowed(strings.ToLower(c.Service), "unknown", "ssh", "smb", "smb3", "nfs", "http", "https", "telnet", "rdp", "winrm", "snmp", "dns", "ipps", "ipp", "ftp", "smtp", "ntp", "vpn", "ldap", "ldaps"),
+		State:             allowed(c.State, ConnUnknown, ConnObserved, ConnConfigured, ConnPotential, ConnVerifiedPolicyReachable, ConnBlockedByPolicy),
+		TransportSecurity: exportEvidenceState(c.TransportSecurity), EndpointAuth: exportEvidenceState(c.EndpointAuth), Authorization: exportEvidenceState(c.Authorization),
+		Isolation: exportEvidenceState(c.Isolation), HostPosture: exportEvidenceState(c.HostPosture), EvidenceSource: sourceLabel(c.EvidenceSource)}
+}
+
+func relationLabel(kind string) string {
+	return allowed(kind, "unknown", "connected_to", "managed_by", "runs_as", "authorized_to_access", "depends_on", "hosted_by", "exposed_through", "protected_by", "restricted_by", "shares_zone_with", "backup_target", "admin_trust", "shared_storage", "identity_provider", "vpn", "certificate_trust", "management", "container_host", "hypervisor")
+}
+
+func (p exportPolicy) relationship(r TrustRelationship, i int, now time.Time) TrustRelationship {
+	if !r.verified(now) {
+		r = untrustedRelationship(r)
+	}
+	return TrustRelationship{ID: "relationship-" + strconv.Itoa(i+1), FromAssetID: mapped(r.FromAssetID, p.assets), ToAssetID: mapped(r.ToAssetID, p.assets), Type: relationLabel(r.Type),
+		Confidence: allowed(r.Confidence, "unknown", "high", "medium", "low", "verified"), EvidenceSource: sourceLabel(r.EvidenceSource),
+		ObservedAt: r.ObservedAt, ExpiresAt: r.ExpiresAt, Mitigated: r.Mitigated}
+}
+
+var exportCrossSpecs = func() map[string]controlspec.CrossAssetControlSpec {
+	m := make(map[string]controlspec.CrossAssetControlSpec)
+	for _, s := range controlspec.CrossAssetControls {
+		m[s.ID] = s
+	}
+	return m
+}()
+var exportDeviceSpecs = func() map[string]controlspec.DeviceControlSpec {
+	m := make(map[string]controlspec.DeviceControlSpec)
+	for _, s := range controlspec.NetworkDeviceControls {
+		m[s.ID] = s
+	}
+	return m
+}()
+
+func (p exportPolicy) finding(f SegmentationFinding) SegmentationFinding {
+	spec, ok := exportCrossSpecs[f.RuleID]
+	if !ok {
+		return SegmentationFinding{RuleID: "UNCLASSIFIED", Title: "Network evidence needs review", Severity: "medium"}
+	}
+	ids := mappedIDs(f.AssetIDs, p.assets)
+	result := SegmentationFinding{RuleID: spec.ID, Severity: allowed(f.Severity, spec.Severity, "critical", "high", "medium", "low", "informational"), Title: spec.Title, AssetIDs: ids, Detail: spec.Description, Remediation: spec.Remediation}
+	if len(ids) > 0 {
+		result.Detail += " Review " + strings.Join(ids[:min(len(ids), 4)], ", ") + "."
+	}
+	if p.opt.detailed() {
+		result.SegmentIDs = mappedIDs(f.SegmentIDs, p.segments)
+	}
+	return result
+}
+func exportStatus(s domain.ControlStatus) domain.ControlStatus {
+	return allowed(s, domain.ControlUnknown, domain.ControlPass, domain.ControlFail, domain.ControlError, domain.ControlNotAssessed, domain.ControlNotApplicable)
+}
+func exportOutcomeReason(s domain.ControlStatus) string {
+	switch s {
+	case domain.ControlPass:
+		return "The verified evidence meets the control requirements."
+	case domain.ControlFail:
+		return "The evidence shows a condition that needs correction."
+	case domain.ControlNotApplicable:
+		return "The control does not apply in this scope."
+	case domain.ControlError:
+		return "Evaluation failed. Check collection diagnostics."
+	case domain.ControlNotAssessed:
+		return "The selected policy excluded this control."
+	default:
+		return "Fresh authorized evidence is missing or incomplete."
+	}
+}
+
+func (p exportPolicy) device(r DeviceControlResult) (DeviceControlResult, bool) {
+	spec, ok := exportDeviceSpecs[r.ControlID]
+	if !ok {
+		return DeviceControlResult{}, false
+	}
+	d := DeviceControlResult{ControlID: spec.ID, AssetID: mapped(r.AssetID, p.assets), Category: string(spec.Category), Domain: spec.Domain, Severity: spec.Severity,
+		Title: spec.Title, Remediation: spec.Remediation, Status: exportStatus(r.Status), Verification: domain.Unverified, Reason: exportOutcomeReason(r.Status)}
+	if r.Verification.Valid() {
+		d.Verification = r.Verification
+	}
+	d.ReasonCode = allowed(r.ReasonCode, domain.ReasonMissingEvidence, "", domain.ReasonOK, domain.ReasonMissingEvidence, domain.ReasonScopeMismatch, domain.ReasonIncomplete, domain.ReasonUnauthenticated, domain.ReasonAuthorizationRevoked, domain.ReasonIntegrityInvalid, domain.ReasonStaleEvidence, domain.ReasonConflictingEvidence, domain.ReasonParseError)
+	if d.Status == domain.ControlUnknown && d.ReasonCode != domain.ReasonMissingEvidence {
+		d.incomplete(d.ReasonCode)
+	}
+	return d, true
+}
+
+// ExportImpact never releases a raw path, impact explanation or asset label
+// from an imported report. Default output contains aggregate tiers only.
+func ExportImpact(rep CompromiseImpactReport, env Environment, opt ExportOptions) CompromiseImpactReport {
+	p := exportPolicyFor(env, opt)
+	out := CompromiseImpactReport{Hypothetical: true, SourceAssetID: mapped(rep.SourceAssetID, p.assets), StrongCount: rep.StrongCount, ConditionalCnt: rep.ConditionalCnt, ProtectedCount: rep.ProtectedCount, UnknownCount: rep.UnknownCount, Truncated: rep.Truncated, Disclaimer: "This hypothetical analysis describes defensive dependencies. It cannot establish compromise or predict exploitation."}
+	if rep.Truncated {
+		out.TruncationReason = "Analysis incomplete. Check the graph limits and available evidence."
+	}
+	if !opt.detailed() {
+		return out
+	}
+	for _, a := range rep.Affected {
+		next := AffectedAsset{AssetID: mapped(a.AssetID, p.assets), Class: allowed(a.Class, AssetUnmanaged, AllAssetClasses...), HopDepth: a.HopDepth,
+			Tier: allowed(a.Tier, ImpactInsufficientEvidence, ImpactStrongTrustDependency, ImpactConditionalExposure, ImpactProtectedByControls)}
+		for i, part := range a.RelationshipPath {
+			label := mapped(part, p.assets)
+			if i%2 == 1 {
+				label = relationLabel(part)
+			}
+			next.RelationshipPath = append(next.RelationshipPath, label)
+		}
+		next.Explanation = fmt.Sprintf("The hypothetical dependency crosses %d boundaries.", a.HopDepth)
+		switch next.Tier {
+		case ImpactProtectedByControls:
+			next.DefensiveAction = "Keep monitoring the verified boundary controls."
+		case ImpactStrongTrustDependency:
+			next.DefensiveAction = "Prioritize review of access rights and isolation."
+		case ImpactConditionalExposure:
+			next.DefensiveAction = "Verify authentication, authorization and boundary policy."
+		default:
+			next.DefensiveAction = "Collect fresh authorized evidence for this dependency."
+		}
+		out.Affected = append(out.Affected, next)
+	}
+	return out
+}
+
+// ExportCounterfactual emits typed simulated changes and recomputed text.
+func ExportCounterfactual(res CounterfactualResult, env Environment, opt ExportOptions) CounterfactualResult {
+	p := exportPolicyFor(env, opt)
+	out := res
+	out.AppliedChanges = nil
+	for _, ch := range res.AppliedChanges {
+		change := CounterfactualChange{Kind: allowed(ch.Kind, "unknown", ChangeSegmentZone, ChangeRestrictAdminTrust, ChangeIsolateUnmanaged, ChangeRequireStrongCrypto)}
+		if opt.detailed() {
+			change.AssetID = mapped(ch.AssetID, p.assets)
+			change.TargetID = mapped(ch.TargetID, p.assets)
+			change.SegmentID = mapped(ch.SegmentID, p.segments)
+		}
+		out.AppliedChanges = append(out.AppliedChanges, change)
+	}
+	out.Summary = fmt.Sprintf("Simulation only. Segmentation findings change from %d to %d. Strong trust dependencies change from %d to %d.", out.BeforeFindingsCount, out.AfterFindingsCount, out.BeforeStrongImpactAssets, out.AfterStrongImpactAssets)
+	return out
 }

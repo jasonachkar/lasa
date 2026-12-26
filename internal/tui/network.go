@@ -31,7 +31,7 @@ var networkEnrollments = []netsec.EnrollmentStatus{"", netsec.EnrollmentEnrolled
 
 // NewNetworkModel builds an interactive network view over an already collected environment.
 func NewNetworkModel(env netsec.Environment, opts Options) NetworkModel {
-	return NetworkModel{env: env, opts: opts, width: 80, height: 24}
+	return NetworkModel{env: netsec.ExportEnvironment(env, netsec.ExportOptions{Interactive: true}), opts: opts, width: 80, height: 24}
 }
 
 func (m NetworkModel) Init() tea.Cmd { return nil }

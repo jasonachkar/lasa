@@ -102,7 +102,7 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 		assetByID[a.ID] = a
 	}
 	if _, ok := assetByID[sourceAssetID]; !ok {
-		return CompromiseImpactReport{}, fmt.Errorf("source asset %q not found in environment", sourceAssetID)
+		return CompromiseImpactReport{}, fmt.Errorf("source asset not found in environment")
 	}
 
 	now := env.GeneratedAt

@@ -81,7 +81,7 @@ func RenderNetworkJSON(env netsec.Environment, includeTopology, interactive bool
 		payload.MissingVisibility = exported.MissingVisibilityHints
 	}
 	if payload.Posture != nil {
-		sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
+		sum := netsec.SummarizePosture(exported, netsec.PostureFilter{})
 		payload.Posture = &sum
 	}
 	if payload.Impact != nil {
@@ -169,7 +169,7 @@ func redactTerminalIdentifiers(s string) string {
 // Detailed topology is omitted unless includeTopology is explicitly true.
 func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([]byte, error) {
 	exported := netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: includeTopology})
-	sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
+	sum := netsec.SummarizePosture(exported, netsec.PostureFilter{})
 	scope := strings.TrimSpace(exported.Scope)
 	if scope == "" {
 		scope = "local"
@@ -240,6 +240,6 @@ func ValidateNetworkFormat(format string) error {
 	case "terminal", "json", "html", "sarif", "secureobs":
 		return nil
 	default:
-		return fmt.Errorf("unsupported format %q; choose terminal, json, html, sarif or secureobs", format)
+		return fmt.Errorf("unsupported format. Choose terminal, json, html, sarif or secureobs")
 	}
 }

@@ -137,8 +137,6 @@ func networkCommand() *cobra.Command {
 		})
 	}
 
-	exportView := func() bool { return output != "" }
-
 	emitOut := func(c *cobra.Command, data []byte) error {
 		if len(data) > report.MaxInput {
 			return failure("RESOURCE_LIMIT", "network export", "--output", fmt.Errorf("network report exceeds output limit"))
@@ -152,8 +150,9 @@ func networkCommand() *cobra.Command {
 		return write(c, data, "")
 	}
 
-	viewOptions := func() netsec.ExportOptions {
-		interactive := !exportView() && format == "terminal"
+	viewOptions := func(c *cobra.Command) netsec.ExportOptions {
+		_, tty := terminalWidth(c.OutOrStdout())
+		interactive := output == "" && tty && format == "terminal"
 		return netsec.ExportOptions{IncludeTopology: includeTopology, Interactive: interactive}
 	}
 
@@ -205,7 +204,7 @@ func networkCommand() *cobra.Command {
 			}
 			env = applyFilter(env)
 			if interactiveUI {
-				if format != "terminal" || output != "" {
+				if !viewOptions(c).Interactive {
 					return failure("CONFIG_INVALID", "network inventory", "--interactive", fmt.Errorf("interactive view requires terminal output"))
 				}
 				return tui.RunNetwork(c.Context(), env, tuiOptions(c), c.InOrStdin(), c.OutOrStdout())
@@ -213,7 +212,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			lines := []string{fmt.Sprintf("Mode: %s | Total assets: %d | Stale: %d | Conflicts: %d", view.Mode, view.InventorySummary.Total, view.InventorySummary.StaleCount, view.InventorySummary.ConflictCount)}
 			for _, a := range view.Assets {
@@ -241,7 +240,7 @@ func networkCommand() *cobra.Command {
 			}
 			env = applyFilter(env)
 			if interactiveUI {
-				if format != "terminal" || output != "" {
+				if !viewOptions(c).Interactive {
 					return failure("CONFIG_INVALID", "network posture", "--interactive", fmt.Errorf("interactive view requires terminal output"))
 				}
 				return tui.RunNetwork(c.Context(), env, tuiOptions(c), c.InOrStdin(), c.OutOrStdout())
@@ -250,7 +249,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Posture: &sum, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			lines := []string{
 				fmt.Sprintf("Mode: %s | Assets: %d (enrolled=%d, unverified=%d, stale=%d)", sum.Mode, sum.TotalAssets, sum.EnrolledAssets, sum.UnverifiedAssets, sum.StaleAssets),
@@ -285,9 +284,9 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Assets: env.Assets, Segments: env.Segments, Connections: env.Connections, Relationships: env.Relationships, SegmentationFindings: env.SegmentationFindings})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
-			lines := []string{fmt.Sprintf("Segments: %d | Connections: %d | Trust relationships: %d | Findings: %d", len(view.Segments), len(view.Connections), len(view.Relationships), len(view.SegmentationFindings))}
+			lines := []string{fmt.Sprintf("Segments: %d | Connections: %d | Trust relationships: %d | Findings: %d", len(env.Segments), len(env.Connections), len(env.Relationships), len(view.SegmentationFindings))}
 			for _, f := range view.SegmentationFindings {
 				lines = append(lines, fmt.Sprintf("  [%s] %s: %s", strings.ToUpper(f.Severity), f.RuleID, f.Title))
 			}
@@ -315,7 +314,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Connections: env.Connections})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			var lines []string
 			for _, conn := range view.Connections {
@@ -360,7 +359,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Impact: &rep})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			exported := netsec.ExportImpact(rep, env, opt)
 			lines := []string{
 				fmt.Sprintf("HYPOTHETICAL DEFENSIVE IMPACT (source=%s)", exported.SourceAssetID),
@@ -401,7 +400,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Counterfactual: &res})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			exported := netsec.ExportCounterfactual(res, env, opt)
 			lines := []string{exported.Summary}
 			if opt.Interactive {
@@ -430,10 +429,10 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets, Connections: env.Connections, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			lines := []string{
-				fmt.Sprintf("Passive discovery: assets=%d neighbors_unverified=%d connections=%d", view.InventorySummary.Total, view.InventorySummary.ByEnrollment[netsec.EnrollmentUnverified], len(view.Connections)),
+				fmt.Sprintf("Passive discovery: assets=%d neighbors_unverified=%d connections=%d", view.InventorySummary.Total, view.InventorySummary.ByEnrollment[netsec.EnrollmentUnverified], len(env.Connections)),
 				"Discovery does not enroll devices or authorize assessment.",
 			}
 			for _, a := range view.Assets {
@@ -478,7 +477,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			var lines []string
 			for _, a := range view.Assets {
@@ -508,7 +507,7 @@ func networkCommand() *cobra.Command {
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{MissingVisibility: env.MissingVisibilityHints, Summary: env.InventorySummary})
 			}
-			opt := viewOptions()
+			opt := viewOptions(c)
 			lines := []string{
 				"Passive discovery is enabled. Active probes and packet capture remain disabled.",
 				fmt.Sprintf("Local interfaces: %d | Cached neighbors: %d | Routes: %d | Sockets: %d", len(snap.Interfaces), len(snap.Neighbors), len(snap.Routes), len(snap.Sockets)),
