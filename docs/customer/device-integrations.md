@@ -18,6 +18,6 @@ Every integration is read-only. Unsupported operations return an error. Missing 
 | Structured config import | Router, firewall, switch, NAS, AP | `lasa.device.config/v1` | Matching asset ID | Named boolean settings | Treating import JSON as verified PASS |
 | Printer HTTPS | Printer | HTTPS GET `/DevMgmt/ProductConfigDyn.xml` or status XML | Authorized origin and token | Legacy protocol flags when present in the management document | Print jobs, address books, IPP POST; encrypted-only management from HTTPS reachability |
 
-Private management addresses require an explicit authorized CIDR. Loopback, link-local and cloud metadata destinations remain blocked unless a fixture or administrator grant explicitly allows that exact scope.
+Private management addresses require an explicit authorized CIDR. A compatibility flag cannot open unrestricted private-network access. Loopback, link-local and cloud metadata destinations remain blocked unless a fixture or administrator grant explicitly allows that exact scope.
 
 Hardware or vendor firmware not listed as tested must be treated as unsupported or unknown rather than fully assessed.

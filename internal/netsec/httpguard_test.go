@@ -208,6 +208,14 @@ func TestSafeAPIClientRequiresExplicitPrivateScope(t *testing.T) {
 	if _, err := client.FetchReadOnly(context.Background(), "https://fw.internal/api"); err == nil || !strings.Contains(err.Error(), "SSRF") {
 		t.Fatalf("private destination without authorized CIDR was allowed: %v", err)
 	}
+	client.AllowPrivate = true
+	if _, err := client.FetchReadOnly(context.Background(), "https://fw.internal/api"); err == nil || !strings.Contains(err.Error(), "SSRF") {
+		t.Fatalf("AllowPrivate without an authorized CIDR opened unrestricted private access: %v", err)
+	}
+	client.AllowedCIDRs = []string{"192.168.0.0/16"}
+	if _, err := client.FetchReadOnly(context.Background(), "https://fw.internal/api"); err == nil || !strings.Contains(err.Error(), "SSRF") {
+		t.Fatalf("AllowPrivate with a non-matching CIDR opened private access: %v", err)
+	}
 	client.AllowedCIDRs = []string{"10.1.2.0/24"}
 	_, err := client.FetchReadOnly(context.Background(), "https://fw.internal/api")
 	if err != nil && strings.Contains(err.Error(), "SSRF") {

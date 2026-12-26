@@ -37,7 +37,7 @@ type SafeAPIClient struct {
 	AllowedHosts   map[string]bool
 	AllowedOrigins map[string]bool
 	AllowedCIDRs   []string
-	AllowPrivate   bool // retained for compatibility; private destinations still require an explicit CIDR or this flag
+	AllowPrivate   bool // retained for compatibility; private destinations always require an explicit authorized CIDR
 	AllowLoopback  bool
 	Timeout        time.Duration
 	MinInterval    time.Duration
@@ -254,9 +254,6 @@ func (c *SafeAPIClient) privateAllowed(ip net.IP) bool {
 	if !ip.IsPrivate() {
 		return true
 	}
-	if c.AllowPrivate && len(c.AllowedCIDRs) == 0 {
-		return true
-	}
 	addr, ok := netip.AddrFromSlice(ip)
 	if !ok {
 		return false
@@ -375,7 +372,7 @@ func ValidateManagementDestination(ctx context.Context, host string, allowedCIDR
 	if host == "" {
 		return fmt.Errorf("management destination is required")
 	}
-	client := &SafeAPIClient{AllowedCIDRs: allowedCIDRs, AllowLoopback: allowLoopback, AllowPrivate: len(allowedCIDRs) > 0}
+	client := &SafeAPIClient{AllowedCIDRs: allowedCIDRs, AllowLoopback: allowLoopback}
 	return client.validateResolved(ctx, host)
 }
 
