@@ -48,9 +48,10 @@ type BitLockerVolumeStatus struct {
 // WMISubscriptionSummary summarizes permanent WMI event subscriptions in
 // root\subscription without exporting command lines or script payloads.
 type WMISubscriptionSummary struct {
-	FilterCount   int `json:"filter_count"`
-	ConsumerCount int `json:"consumer_count"`
-	BindingCount  int `json:"binding_count"`
+	FilterCount   int  `json:"filter_count"`
+	ConsumerCount int  `json:"consumer_count"`
+	BindingCount  int  `json:"binding_count"`
+	Truncated     bool `json:"truncated,omitempty"`
 }
 
 // ExtendedNativeProvider is implemented by NativeProvider on Windows (and by

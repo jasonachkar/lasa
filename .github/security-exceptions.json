@@ -211,8 +211,8 @@
       "path": "internal/platform/darwin/codesign_verify.go",
       "tool": "gosec",
       "rule": "G401",
-      "count": 1,
-      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 SHA-1 slots",
+      "count": 2,
+      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 and legacy CMS SHA-1 digests",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },

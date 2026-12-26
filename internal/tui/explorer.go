@@ -95,6 +95,7 @@ type ExplorerModel struct {
 
 // NewModel builds an interactive explorer state for the given snapshot.
 func NewModel(s domain.Snapshot, opts Options) ExplorerModel {
+	s = domain.SanitizeSnapshot(s)
 	m := ExplorerModel{
 		snapshot:    s,
 		opts:        opts,

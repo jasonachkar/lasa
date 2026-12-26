@@ -43,12 +43,14 @@ var ErrExportLimit = fmt.Errorf("report exceeds the %d MiB export limit even aft
 // Marshal produces the canonical JSON export: sorted, with empty collections
 // encoded as [] or {} rather than null.
 func Marshal(s domain.Snapshot) ([]byte, error) {
+	s = domain.SanitizeSnapshot(s)
 	s.Sort()
 	domain.EmptyCollections(&s)
 	return json.MarshalIndent(s, "", "  ")
 }
 
 func Render(s domain.Snapshot, format string) ([]byte, error) {
+	s = domain.SanitizeSnapshot(s)
 	s.Sort()
 	domain.EmptyCollections(&s)
 	switch format {

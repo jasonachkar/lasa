@@ -1,0 +1,44 @@
+# Advanced Host Security, Network Posture, Trust Graph & Cross-Machine Risk Initiative
+
+Last updated: 2026-12-25  
+LASA branch: `feature/advanced-host-network-security-readiness` (base: `d6a6fe9` / `v0.11.0`)  
+Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a9bf4b3`)
+
+## Security Advisory Determination (`LASA-LNX-CFG-0498`)
+
+- **Affected release:** **LASA `v0.11.0`** (tag `v0.11.0` / commit `d6a6fe9`, merged in PR #74).
+- **Issue:** `LASA-LNX-CFG-0498` (`lnx4.cfg.redis_conf.requirepass`) previously used `LinuxConfigKV` with `EvalNotEq ""`, causing the raw `requirepass` value from `/etc/redis/redis.conf` to be copied into the observation `Value` field and emitted into JSON/HTML/terminal reports.
+- **Advisory required:** **YES.** Publish a GitHub Security Advisory for `v0.11.0` advising users who scanned Linux hosts running Redis with `requirepass` configured and exported/shared those reports to upgrade to the patched release and rotate the Redis `requirepass` credential.
+- **Fix:** `LASA-LNX-CFG-0498` now uses `LinuxConfigPresence` (emitting only `"configured"` / `"absent"` / `Unknown`), backed by centralized `internal/domain/sensitive.go` sanitization across observations, findings, diagnostics, JSON, HTML, SARIF, terminal, TUI, and SecureObs exports. Never retains raw values, reversible encodings, or hashes of secrets.
+
+## Workstream Checklist
+
+- [x] Phase 0: Create isolated worktrees preserving unrelated parent changes.
+- [ ] Phase 1: P0 security defects (3.1 sensitive observations, 3.2 Windows signature coverage & COM/WMI lifecycle, 3.3 macOS multi-arch/CMS/nested verification & production wiring, 3.4 Linux descriptor-pinned stat, effective config include/Match precedence & module disablement).
+- [ ] Phase 2: Baseline macOS UNKNOWN inventory, reduce avoidable UNKNOWNs (without fabricating evidence), add targeted `lasa reassess`, enhance `lasa doctor`.
+- [ ] Phase 3: Security research gap inventory, independent vendor-truth tests, device & cross-asset controls, vulnerability applicability (`KEV`/`EPSS`/RPI), MITRE ATT&CK & D3FEND mappings.
+- [ ] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
+- [ ] Phase 5: CLI (`network`, `fleet`, `reassess`, `report --interactive`), interactive TUI explorer tabs, self-contained offline HTML environment report with inline SVG topology.
+- [ ] Phase 6: Fuzz tests, performance benchmarks, docs & regenerated control catalog, full local CI checks.
+- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation.
+- [ ] Phase 8: Push both branches, open coordinated PRs (do NOT auto-merge), verify CI green, deliver final acceptance report.
+
+## macOS Conclusive Coverage Tracking
+
+| Stage | Total Controls | PASS | FAIL | UNKNOWN | N/A | Conclusive % (excl. N/A) |
+|---|---:|---:|---:|---:|---:|---:|
+| Baseline (`v0.11.0`, PR #74) | 762 | 351 | 80 | 294 | 37 | 59.4% |
+| Post-Phase 2 (measured below) | TBD | TBD | TBD | TBD | TBD | TBD |
+
+## Verification Matrix
+
+| Check | Evidence Type | Status |
+|---|---|---|
+| Synthetic secret non-leakage (JSON/HTML/SARIF/terminal/TUI/SecureObs) | Unit tests | Pending |
+| Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | Pending |
+| macOS real Mach-O multi-arch, CMS, bundle seal, fake-ticket rejection | Native `darwin/arm64` tests | Pending |
+| Linux include/Match precedence + `blacklist`-only vs `install /bin/false` | Unit tests + `GOOS=linux` vet/build | Pending |
+| Default local scan makes zero network requests | Regression test | Pending |
+| Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | Pending |
+| Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | Pending |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | Pending |

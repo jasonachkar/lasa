@@ -52,7 +52,19 @@ func TestVerifyMachOSignatureRealAndTampered(t *testing.T) {
 	if err != nil {
 		t.Fatalf("verify tampered copy failed: %v", err)
 	}
-	if tv.CodeHashesValid {
-		t.Fatalf("tampered binary MUST fail CodeHashesValid check, got %+v", tv)
+	if tv.CodeHashesValid || tv.AllSlicesValid {
+		t.Fatalf("tampered binary MUST fail CodeHashesValid and AllSlicesValid checks, got %+v", tv)
+	}
+	if tv.StapledTicketVerifiedOffline {
+		t.Fatalf("offline scan must never mark stapled ticket verified offline")
+	}
+	if isLikelyTicketHeader([]byte("contains s8ch marker mid-file")) {
+		t.Fatalf("naive mid-file s8ch marker must NOT be treated as a stapled ticket")
+	}
+	if isLikelyTicketHeader([]byte("s8ch")) {
+		t.Fatalf("truncated s8ch header must NOT be treated as a stapled ticket")
+	}
+	if !isLikelyTicketHeader([]byte("s8ch\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00")) {
+		t.Fatalf("valid-length s8ch header should be recognized as local ticket metadata only")
 	}
 }

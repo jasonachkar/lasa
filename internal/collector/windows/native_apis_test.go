@@ -129,3 +129,54 @@ func TestWindowsExtendedNativeAPIsObservedAndHonestFallback(t *testing.T) {
 		}
 	}
 }
+
+type partialSigMockProvider struct {
+	*extMockProvider
+	failPaths map[string]error
+	unsigned  map[string]bool
+}
+
+func (m *partialSigMockProvider) VerifyFileSignature(path string) (winplat.SignatureStatus, error) {
+	if err, ok := m.failPaths[path]; ok {
+		return winplat.SignatureStatus{}, err
+	}
+	return winplat.SignatureStatus{
+		Path:               path,
+		Signed:             !m.unsigned[path],
+		VerificationMethod: "winverifytrust_embedded",
+	}, nil
+}
+
+func TestWindowsPartialSignatureCoverageNeverReportsZeroPass(t *testing.T) {
+	base := winplat.NewMemoryProvider()
+	p := &partialSigMockProvider{
+		extMockProvider: &extMockProvider{
+			MemoryProvider: base,
+			wmiSubs:        winplat.WMISubscriptionSummary{BindingCount: 0, Truncated: true},
+		},
+		failPaths: map[string]error{`C:\Windows\System32\lsass.exe`: winplat.ErrAccessDenied},
+		unsigned:  map[string]bool{},
+	}
+	b := (PersistenceIntegritySSHCollector{Provider: p}).Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if o := byKey["win.int.unsigned_system32_binaries_count"]; o.State != domain.Unknown || o.ReasonCode != domain.ReasonPartialEvidence {
+		t.Fatalf("partial scan with 0 failures MUST return Unknown(PARTIAL_EVIDENCE), got %+v", o)
+	}
+	if o := byKey["win.pers.wmi_suspicious_subscriptions_count"]; o.State != domain.Unknown || o.ReasonCode != domain.ReasonPartialEvidence {
+		t.Fatalf("truncated WMI scan with 0 bindings MUST return Unknown(PARTIAL_EVIDENCE), got %+v", o)
+	}
+
+	// Now one verified unsigned binary establishes FAIL even when another binary is unavailable.
+	p.unsigned[`C:\Windows\System32\cmd.exe`] = true
+	b2 := (PersistenceIntegritySSHCollector{Provider: p}).Collect(context.Background())
+	for _, o := range b2.Observations {
+		if o.Key == "win.int.unsigned_system32_binaries_count" {
+			if o.State != domain.Observed || o.Value != "1" || o.Completeness != "partial" {
+				t.Fatalf("verified unsigned binary must report Observed=1 partial, got %+v", o)
+			}
+		}
+	}
+}
