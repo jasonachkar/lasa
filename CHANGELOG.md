@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+- Security: fleet host reports now require a bound Ed25519 identity and a matching signed snapshot manifest. A stored enrollment-token fingerprint alone no longer authenticates a report, and a report from another host ID is rejected.
+- Security: SNMPv3 collection validates destination addresses before connecting, using the same loopback, link-local, metadata and authorized-CIDR rules as HTTPS management APIs.
 - Security: Redis authentication is recorded as configured or absent, and saved reports are sanitized before persistence and re-export. If a v0.11.0 report from a Redis host was shared, rotate that Redis credential and upgrade.
+- Fleet scheduling now queues health checks, retains previous verdicts when a device is unavailable, and can collect authorized device providers without treating API reachability as a verified PASS.
+- `--format secureobs` for network commands now emits the coordinated `lasa.network.report/v1` contract used by SecureObs fleet ingestion.
 - Security: macOS code-signing verification now requires a matching signer certificate, current validity, and code-signing usage. Apple publisher status requires a verified chain to an Apple root. Partial Windows Authenticode results stay incomplete instead of producing a signature PASS.
 - Linux configuration checks fail closed when an Include target cannot be read, so configuration text alone cannot establish effective enforcement.
 - `lasa doctor --report` classifies UNKNOWN controls by missing permission, expired evidence, insufficient visibility and related causes.

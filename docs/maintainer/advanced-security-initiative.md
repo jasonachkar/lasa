@@ -21,7 +21,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
 - [x] Phase 6: Fuzz tests, 10/100/500-asset benchmarks, docs & regenerated control catalog, full local CI checks.
 - [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. A local LASA ingestion lab covers tenant isolation, replay prevention and finding lifecycle; live SecureObs credentials and Dashboard verification remain outstanding.
-- [ ] Phase 8: Push the LASA branch, keep coordinated PRs unmerged, verify CI, and deliver an honest acceptance report. Catalog expansion toward 3,500–4,000 controls, 90% conclusive coverage, native Windows/Linux discovery validation, vendor hardware validation, and fleet OS service units remain open.
+- [ ] Phase 8: Push the LASA branch, keep coordinated PRs unmerged, verify CI, and deliver an honest acceptance report. Catalog expansion toward 3,500–4,000 controls, 90% conclusive coverage, native Windows/Linux discovery validation, vendor hardware validation, live SecureObs Dashboard verification, and mTLS fleet transport remain open. Packaged systemd, launchd and Windows scheduled-task units now exist for `lasa fleet run`.
 
 ## macOS Conclusive Coverage Tracking
 
@@ -43,14 +43,15 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 
 | Check | Evidence Type | Status |
 |---|---|---|
-| Synthetic secret non-leakage (JSON/HTML/SARIF/terminal/TUI/SecureObs) | Unit tests | Pending |
-| Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | Pending |
-| macOS real Mach-O multi-arch, CMS, bundle seal, fake-ticket rejection | Native `darwin/arm64` tests | Pending |
-| Linux include/Match precedence + `blacklist`-only vs `install /bin/false` | Unit tests + `GOOS=linux` vet/build | Pending |
+| Synthetic secret non-leakage (JSON/HTML/SARIF/terminal/TUI/SecureObs) | Unit tests | PASS (local Darwin and Linux) |
+| Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | PASS (cross-build and Windows staticcheck); native Windows CI pending this push |
+| macOS real Mach-O multi-arch, CMS, bundle seal, fake-ticket rejection | Native `darwin/arm64` tests | PASS (`go test ./internal/platform/darwin`) |
+| Linux include/Match precedence + `blacklist`-only vs `install /bin/false` | Unit tests + `GOOS=linux` vet/build | PASS (Linux Docker `go test` / vet) |
 | Default local scan makes zero network requests | Regression test (`TestDefaultLocalScanMakesZeroNetworkRequests`) | PASS |
 | Fuzzing (`FuzzTopologyImport` 449,314 execs; `FuzzGraphImpactInputs` 393,480 execs) | Go native fuzzing | PASS |
 | Environment benchmarks (Apple M5: 10=7.4µs, 100=56.2µs, 500=325.5µs) | Go benchmark | PASS |
 | Separated original rule counts (`lasa controls summary`) | 2,755 native host + 32 network infra + 22 device-specific + 12 cross-asset = 2,821 | PASS |
 | Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | Pending |
 | Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | Pending |
-| LASA CI (all workflows + CodeQL) | GitHub Actions | Pending |
+| Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | Pending — previous run on `f32b860` failed; this push is required to re-verify |

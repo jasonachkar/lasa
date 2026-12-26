@@ -229,23 +229,27 @@ lasa network doctor
 lasa network inventory --report host.report.json
 lasa network posture --report host.report.json --import topology.json
 lasa network posture --report host.report.json --class router --enrollment enrolled
+lasa network posture --report host.report.json --interactive
 ```
 
 `lasa network discover` reads local interface, neighbor, routing and existing socket metadata. It never sends discovery probes, never captures packets, and never enrolls a discovered device. Shareable exports redact private addresses and topology details unless `--include-topology` is supplied. Unsupported `--format` values return an error instead of falling back to terminal output.
 
-Network inventory, devices, posture, topology, connections, impact and counterfactual commands accept `--class`, `--enrollment`, `--segment`, `--severity`, `--outcome`, `--evidence-status` and `--stale`. Filters apply to the assets, findings and posture totals together. Posture summaries include native host control totals from included reports and device control totals from authorized or imported evidence.
+Network inventory, devices, posture, topology, connections, impact and counterfactual commands accept `--class`, `--enrollment`, `--segment`, `--severity`, `--outcome`, `--evidence-status` and `--stale`. Filters apply to the assets, findings and posture totals together. Posture summaries include native host control totals from included reports and device control totals from authorized or imported evidence. `--interactive` opens the local network explorer, where `c`, `s`, `e` and `f` cycle class, severity, enrollment and stale filters.
 
 ## `lasa fleet`
 
 ```sh
 lasa fleet init --scope org:prod
-lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod
+lasa keys export-public --dir ~/.lasa/keys --output host.pub.json
+lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod --identity-key host.pub.json
+lasa scan --format json --output host.report.json --signing-key-dir ~/.lasa/keys
 lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-nonce
+lasa fleet rotate --asset host:srv-01
 lasa fleet run
 lasa fleet doctor
 ```
 
-Enrollment tokens are read from an environment variable, never from the command line. Discovered neighbors are not enrolled automatically.
+Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units.
 
 ## `lasa update`
 

@@ -4,7 +4,9 @@
 
 ## Current integration boundary
 
-LASA writes a local JSON snapshot using `lasa.report/v1`. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports.
+LASA writes a local JSON snapshot using `lasa.report/v1`. Network posture can also be exported with `--format secureobs`, which emits the coordinated `lasa.network.report/v1` contract. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports.
+
+Default SecureObs network exports omit private addresses, MAC addresses, raw connections and detailed topology. They include asset class, classification state, enrollment, staleness, segmentation findings and missing-visibility hints.
 
 A SecureObs-side adapter can ingest authorized reports from a controlled file transfer, deployment agent or ingestion service. That adapter owns authentication, transport, tenant authorization, encryption, retention and audit logging. Never infer authorization from the report's host ID alone.
 
