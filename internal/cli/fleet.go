@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -8,9 +9,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/deviceprovider"
+	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/fleet"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
+	"github.com/jasonachkar/lasa/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -32,11 +36,21 @@ func fleetCommand() *cobra.Command {
 	root.PersistentFlags().StringVar(&statePath, "state", defaultFleetStatePath(), "path to private (0600) fleet state JSON")
 	root.PersistentFlags().StringVar(&format, "format", "terminal", "terminal or json")
 
+	requireFleetFormat := func() error {
+		if format != "terminal" && format != "json" {
+			return fmt.Errorf("unsupported format %q; choose terminal or json", format)
+		}
+		return nil
+	}
+
 	statusCmd := &cobra.Command{
 		Use:   "status",
 		Short: "Show enrolled/revoked fleet devices, freshness, and drift events",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFleetFormat(); err != nil {
+				return failure("CONFIG_INVALID", "fleet status", "--format", err)
+			}
 			st, err := fleet.Load(statePath)
 			if err != nil {
 				return failure("CONFIG_INVALID", "fleet status", statePath, err)
@@ -57,7 +71,8 @@ func fleetCommand() *cobra.Command {
 		},
 	}
 
-	var assetID, classStr, scope, tokenEnv, schedule string
+	var assetID, classStr, scope, tokenEnv, schedule, identityKey, providerID, origin, credentialEnv, usernameEnv, importPath string
+	var cidrs []string
 	var ttlHours int
 	enrollCmd := &cobra.Command{
 		Use:   "enroll",
@@ -71,12 +86,34 @@ func fleetCommand() *cobra.Command {
 			if ttlHours < 1 || ttlHours > 24*366 {
 				return failure("CONFIG_INVALID", "fleet enroll", "--ttl-hours", fmt.Errorf("choose 1 to 8784 hours"))
 			}
+			class := netsec.AssetClass(classStr)
 			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
-				return st.Enroll(assetID, netsec.AssetClass(classStr), scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC())
+				if err := st.Enroll(assetID, class, scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC()); err != nil {
+					return err
+				}
+				if identityKey != "" {
+					raw, err := storage.Read(identityKey, 1<<16)
+					if err != nil {
+						return fmt.Errorf("identity public key is unreadable")
+					}
+					rec, err := evidence.ParsePublicKeyRecord(raw)
+					if err != nil {
+						return err
+					}
+					if err := st.BindIdentity(assetID, rec); err != nil {
+						return err
+					}
+				} else if class == netsec.AssetLinuxServer || class == netsec.AssetLinuxWorkstation || class == netsec.AssetWindowsServer || class == netsec.AssetWindowsWorkstation || class == netsec.AssetMacOSWorkstation {
+					return fmt.Errorf("host enrollment requires --identity-key with the host Ed25519 public key")
+				}
+				if providerID != "" || origin != "" || importPath != "" {
+					return st.BindIntegration(assetID, providerID, origin, credentialEnv, usernameEnv, importPath, cidrs)
+				}
+				return nil
 			}); err != nil {
 				return failure("CONFIG_INVALID", "fleet enroll", "--state", err)
 			}
-			return write(c, []byte(fmt.Sprintf("Enrolled %s under scope %s (token stored as SHA-256 fingerprint only).\n", report.Safe(assetID), report.Safe(scope))), "")
+			return write(c, []byte(fmt.Sprintf("Enrolled %s under scope %s. Token fingerprint and public identity are stored; plaintext secrets are not.\n", report.Safe(assetID), report.Safe(scope))), "")
 		},
 	}
 	enrollCmd.Flags().StringVar(&assetID, "asset", "", "stable asset ID")
@@ -85,6 +122,13 @@ func fleetCommand() *cobra.Command {
 	enrollCmd.Flags().StringVar(&tokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing enrollment token (never passed on CLI argv)")
 	enrollCmd.Flags().StringVar(&schedule, "schedule", "24h", "desired assessment schedule hint")
 	enrollCmd.Flags().IntVar(&ttlHours, "ttl-hours", 720, "credential expiration window in hours")
+	enrollCmd.Flags().StringVar(&identityKey, "identity-key", "", "path to the enrolled host Ed25519 public key record")
+	enrollCmd.Flags().StringVar(&providerID, "provider", "", "authorized read-only provider ID")
+	enrollCmd.Flags().StringVar(&origin, "origin", "", "authorized management origin")
+	enrollCmd.Flags().StringSliceVar(&cidrs, "cidr", nil, "authorized destination CIDR")
+	enrollCmd.Flags().StringVar(&credentialEnv, "credential-env", "", "environment variable containing the provider credential")
+	enrollCmd.Flags().StringVar(&usernameEnv, "username-env", "", "environment variable containing the provider username")
+	enrollCmd.Flags().StringVar(&importPath, "import", "", "authorized offline evidence path")
 
 	revokeCmd := &cobra.Command{
 		Use:   "revoke",
@@ -100,6 +144,27 @@ func fleetCommand() *cobra.Command {
 		},
 	}
 	revokeCmd.Flags().StringVar(&assetID, "asset", "", "stable asset ID to revoke")
+
+	var rotateTokenEnv string
+	rotateCmd := &cobra.Command{
+		Use:   "rotate",
+		Short: "Rotate an enrolled device credential fingerprint",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			tok := os.Getenv(rotateTokenEnv)
+			if strings.TrimSpace(tok) == "" {
+				return failure("CONFIG_INVALID", "fleet rotate", "--token-env", fmt.Errorf("replacement enrollment token is empty"))
+			}
+			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+				return st.Rotate(assetID, tok, time.Now().UTC())
+			}); err != nil {
+				return failure("CONFIG_INVALID", "fleet rotate", "--state", err)
+			}
+			return write(c, []byte(fmt.Sprintf("Rotated credential for %s.\n", report.Safe(assetID))), "")
+		},
+	}
+	rotateCmd.Flags().StringVar(&assetID, "asset", "", "enrolled asset ID")
+	rotateCmd.Flags().StringVar(&rotateTokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing the replacement enrollment token")
 
 	var initScope string
 	initCmd := &cobra.Command{
@@ -148,12 +213,85 @@ func fleetCommand() *cobra.Command {
 		st.ScheduleDue(time.Now().UTC())
 		return nil
 	})
-	runCmd := simpleFleetCmd("run", "Run queued fleet assessments without resolving offline findings", &statePath, func(c *cobra.Command, st *fleet.State) error {
-		now := time.Now().UTC()
-		st.ScheduleDue(now)
-		st.RunQueued(c.Context(), now)
-		return nil
-	})
+	var loop bool
+	var loopInterval time.Duration
+	runCmd := &cobra.Command{
+		Use:   "run",
+		Short: "Run queued fleet assessments without resolving offline findings",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			runOnce := func() error {
+				now := time.Now().UTC()
+				if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+					st.ScheduleDue(now)
+					st.RunQueued(c.Context(), now)
+					return nil
+				}); err != nil {
+					return err
+				}
+				st, err := fleet.Load(statePath)
+				if err != nil {
+					return err
+				}
+				type outcome struct {
+					id      string
+					verdict string
+					err     error
+				}
+				var results []outcome
+				for _, job := range st.Jobs {
+					if job.Status != "awaiting_collection" {
+						continue
+					}
+					dev := fleetDevice(st, job.AssetID)
+					if dev == nil {
+						continue
+					}
+					verdict, collectErr := collectEnrolledDevice(c.Context(), *dev)
+					results = append(results, outcome{id: dev.AssetID, verdict: verdict, err: collectErr})
+				}
+				return fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+					for _, res := range results {
+						if res.err != nil {
+							_ = st.MarkUnavailable(res.id, "authorized collection failed", time.Now().UTC())
+							continue
+						}
+						verdict := res.verdict
+						if verdict == "" {
+							verdict = "INCONCLUSIVE"
+						}
+						_ = st.RecordAssessment(res.id, verdict, time.Now().UTC())
+						st.CompleteAwaiting(res.id)
+					}
+					return nil
+				})
+			}
+			if err := runOnce(); err != nil {
+				return failure("CONFIG_INVALID", "fleet run", "--state", err)
+			}
+			if !loop {
+				return write(c, []byte("Fleet run completed.\n"), "")
+			}
+			if loopInterval < time.Minute {
+				return failure("CONFIG_INVALID", "fleet run", "--interval", fmt.Errorf("loop interval must be at least 1m"))
+			}
+			ticker := time.NewTicker(loopInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-c.Context().Done():
+					return c.Context().Err()
+				case <-ticker.C:
+					if err := runOnce(); err != nil {
+						return failure("CONFIG_INVALID", "fleet run", "--state", err)
+					}
+				}
+			}
+		},
+	}
+	runCmd.Flags().BoolVar(&loop, "loop", false, "keep scheduling and running assessments until canceled")
+	runCmd.Flags().DurationVar(&loopInterval, "interval", 15*time.Minute, "delay between looped fleet runs")
+
 	historyCmd := &cobra.Command{
 		Use:   "history",
 		Short: "Show fleet assessment jobs and accepted reports",
@@ -214,7 +352,7 @@ func fleetCommand() *cobra.Command {
 		},
 	}
 
-	root.AddCommand(statusCmd, enrollCmd, revokeCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
+	root.AddCommand(statusCmd, enrollCmd, revokeCmd, rotateCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
 	return root
 }
 
@@ -232,4 +370,51 @@ func simpleFleetCmd(use, short string, statePath *string, mutate func(*cobra.Com
 			return write(c, []byte("Fleet "+use+" completed.\n"), "")
 		},
 	}
+}
+
+func fleetDevice(st fleet.State, assetID string) *fleet.EnrolledDevice {
+	for i := range st.Devices {
+		if st.Devices[i].AssetID == assetID {
+			return &st.Devices[i]
+		}
+	}
+	return nil
+}
+
+func collectEnrolledDevice(ctx context.Context, dev fleet.EnrolledDevice) (string, error) {
+	if strings.TrimSpace(dev.ProviderID) == "" {
+		return "", fmt.Errorf("no authorized provider configured")
+	}
+	var provider deviceprovider.Provider
+	for _, p := range deviceprovider.Registry() {
+		if p.ID() == dev.ProviderID {
+			provider = p
+			break
+		}
+	}
+	if provider == nil {
+		return "", fmt.Errorf("unknown provider %q", dev.ProviderID)
+	}
+	target := deviceprovider.Target{
+		AssetID:       dev.AssetID,
+		Class:         dev.Class,
+		Scope:         dev.Scope,
+		Origin:        dev.Origin,
+		AllowedCIDRs:  dev.AllowedCIDRs,
+		CredentialEnv: dev.CredentialEnv,
+		UsernameEnv:   dev.UsernameEnv,
+		ImportPath:    dev.ImportPath,
+		Authorized:    true,
+		ExpiresAt:     dev.ExpiresAt,
+	}
+	res, err := provider.Collect(ctx, target)
+	if err != nil {
+		return "", err
+	}
+	if _, err := provider.Normalize(res); err != nil {
+		return "", err
+	}
+	// Provider evidence remains unverified, so the fleet verdict stays inconclusive
+	// until independently authenticated receipts are supplied.
+	return "INCONCLUSIVE", nil
 }

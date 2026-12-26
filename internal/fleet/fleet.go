@@ -40,6 +40,15 @@ type EnrolledDevice struct {
 	Unavailable          bool              `json:"unavailable,omitempty"`
 	IntegrationOK        bool              `json:"integration_ok"`
 	HealthNote           string            `json:"health_note,omitempty"`
+	IdentityKeyID        string            `json:"identity_key_id,omitempty"`
+	IdentityPublicKey    string            `json:"identity_public_key,omitempty"`
+	ProviderID           string            `json:"provider_id,omitempty"`
+	Origin               string            `json:"origin,omitempty"`
+	AllowedCIDRs         []string          `json:"allowed_cidrs,omitempty"`
+	CredentialEnv        string            `json:"credential_env,omitempty"`
+	UsernameEnv          string            `json:"username_env,omitempty"`
+	ImportPath           string            `json:"import_path,omitempty"`
+	LastHealthAt         time.Time         `json:"last_health_at,omitempty"`
 }
 
 // DriftEvent captures a posture or enrollment transition across scheduled assessments.

@@ -353,14 +353,39 @@ func vendorGET(ctx context.Context, id string, t Target, classes []netsec.AssetC
 	} else {
 		header.Set("Authorization", "Bearer "+secret)
 	}
-	if _, err := getJSON(ctx, t, path, header); err != nil {
+	raw, err := getJSON(ctx, t, path, header)
+	if err != nil {
 		return Result{}, err
 	}
 	now := time.Now().UTC()
-	return Result{ProviderID: id, AssetID: t.AssetID, CollectedAt: now, Evidence: []domain.EvidenceRecord{
+	res := Result{ProviderID: id, AssetID: t.AssetID, CollectedAt: now, Observations: observeInventory(raw), Evidence: []domain.EvidenceRecord{
 		evidenceRecord(t.AssetID, id, t.Scope, "dev.mgmt.encrypted_only", strings.HasPrefix(t.Origin, "https://"), now, domain.SourceIntegration),
 		evidenceRecord(t.AssetID, id, t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
-	}}, nil
+	}}
+	res.Limitations = append(res.Limitations, "Reachability and inventory fields do not by themselves establish firmware support or configuration integrity.")
+	return res, nil
+}
+
+func observeInventory(raw []byte) map[string]string {
+	out := map[string]string{}
+	var payload map[string]any
+	if json.Unmarshal(raw, &payload) != nil {
+		if len(raw) > 0 {
+			out["response_bytes"] = fmt.Sprintf("%d", len(raw))
+		}
+		return out
+	}
+	for _, key := range []string{"version", "Version", "product_version", "firmware", "board-name", "architecture"} {
+		if v, ok := payload[key]; ok {
+			out[key] = fmt.Sprint(v)
+		}
+	}
+	if data, ok := payload["data"].(map[string]any); ok {
+		if v, ok := data["version"]; ok {
+			out["version"] = fmt.Sprint(v)
+		}
+	}
+	return out
 }
 
 func basicAuthHeader(user, secret string) string {

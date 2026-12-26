@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -76,6 +77,9 @@ func (st *State) Rotate(assetID, newToken string, now time.Time) error {
 		if d.Status != "enrolled" {
 			return fmt.Errorf("cannot rotate credential for revoked device %q", assetID)
 		}
+		if strings.TrimSpace(newToken) == "" {
+			return fmt.Errorf("rotation requires a non-empty credential")
+		}
 		d.AuthFingerprint = FingerprintCredential(newToken)
 		d.CredentialGeneration++
 		st.Drift = append(st.Drift, DriftEvent{At: now, AssetID: assetID, Kind: "credential_rotated", Detail: "enrollment credential rotated"})
@@ -117,6 +121,9 @@ func (st *State) SubmitReport(assetID, token, nonce, reportPath string, now time
 	if err != nil {
 		return err
 	}
+	if err := authenticateHostReport(dev, snap); err != nil {
+		return err
+	}
 	if !dev.LastReportCompleted.IsZero() && !snap.Completed.After(dev.LastReportCompleted) {
 		return fmt.Errorf("non-monotonic assessment metadata rejected")
 	}
@@ -131,6 +138,7 @@ func (st *State) SubmitReport(assetID, token, nonce, reportPath string, now time
 	dev.LastScanID = snap.ScanID
 	dev.LastReportCompleted = snap.Completed
 	dev.ReportPath = reportPath
+	st.completeAwaiting(assetID)
 	st.UsedNonces = append(st.UsedNonces, nonce)
 	if len(st.UsedNonces) > MaxNonceHistory {
 		st.UsedNonces = st.UsedNonces[len(st.UsedNonces)-MaxNonceHistory:]
@@ -159,7 +167,7 @@ func (st *State) ScheduleDue(now time.Time) {
 	}
 	seen := map[string]bool{}
 	for _, j := range st.Jobs {
-		if j.Status == "queued" || j.Status == "running" {
+		if j.Status == "queued" || j.Status == "running" || j.Status == "awaiting_report" || j.Status == "awaiting_collection" {
 			seen[j.AssetID+"|"+j.Kind] = true
 		}
 	}
@@ -178,13 +186,16 @@ func (st *State) ScheduleDue(now time.Time) {
 			interval = parseSetting(st.Settings.CriticalReassess, DefaultCriticalInterval)
 		}
 		due := d.LastAssessedAt.IsZero() || now.Sub(d.LastAssessedAt) >= interval
-		if !due || seen[d.AssetID+"|"+kind] {
-			continue
+		if due && !seen[d.AssetID+"|"+kind] && len(st.Jobs) < MaxQueueEntries {
+			st.Jobs = append(st.Jobs, Job{ID: fmt.Sprintf("%s:%s:%d", d.AssetID, kind, now.UnixNano()), AssetID: d.AssetID, Kind: kind, Status: "queued", DueAt: now, UpdatedAt: now})
+			seen[d.AssetID+"|"+kind] = true
 		}
-		if len(st.Jobs) >= MaxQueueEntries {
-			break
+		healthInterval := parseSetting(st.Settings.HealthInterval, DefaultHealthInterval)
+		healthDue := d.LastHealthAt.IsZero() || now.Sub(d.LastHealthAt) >= healthInterval
+		if healthDue && !seen[d.AssetID+"|health"] && len(st.Jobs) < MaxQueueEntries {
+			st.Jobs = append(st.Jobs, Job{ID: fmt.Sprintf("%s:health:%d", d.AssetID, now.UnixNano()), AssetID: d.AssetID, Kind: "health", Status: "queued", DueAt: now, UpdatedAt: now})
+			seen[d.AssetID+"|health"] = true
 		}
-		st.Jobs = append(st.Jobs, Job{ID: d.AssetID + ":" + kind + ":" + now.Format("20060102150405"), AssetID: d.AssetID, Kind: kind, Status: "queued", DueAt: now, UpdatedAt: now})
 	}
 }
 
@@ -225,7 +236,20 @@ func (st *State) RunQueued(ctx context.Context, now time.Time) {
 				mu.Unlock()
 				return
 			}
-			if dev.ReportPath == "" {
+			if job.Kind == "health" {
+				mu.Lock()
+				dev.LastHealthAt = now
+				job.Status = "completed"
+				job.Detail = "enrollment health evaluated"
+				if !dev.ExpiresAt.IsZero() && now.After(dev.ExpiresAt) {
+					dev.IntegrationOK = false
+					dev.HealthNote = "enrollment credential expired"
+					job.Detail = "enrollment credential expired"
+				}
+				mu.Unlock()
+				return
+			}
+			if dev.ReportPath == "" && hostClass(dev.Class) {
 				mu.Lock()
 				_ = st.MarkUnavailable(dev.AssetID, "no authenticated report available", now)
 				job.Status = "offline"
@@ -233,30 +257,17 @@ func (st *State) RunQueued(ctx context.Context, now time.Time) {
 				mu.Unlock()
 				return
 			}
-			raw, err := storage.Read(dev.ReportPath, report.MaxInput)
-			if err != nil {
-				mu.Lock()
-				_ = st.MarkUnavailable(dev.AssetID, "enrolled report unavailable", now)
-				job.Status = "offline"
-				job.Detail = "previous verdict retained"
-				mu.Unlock()
-				return
-			}
-			snap, err := report.Decode(raw)
 			mu.Lock()
 			defer mu.Unlock()
-			if err != nil {
-				job.Status = "failed"
-				job.Detail = "report validation failed"
+			if hostClass(dev.Class) {
+				_ = st.MarkUnavailable(dev.AssetID, "awaiting a fresh authenticated host report", now)
+				job.Status = "awaiting_report"
+				job.Detail = "previous verdict retained until a newly authenticated report is submitted"
 				return
 			}
-			verdict := "INCONCLUSIVE"
-			if snap.Assessment != nil {
-				verdict = string(snap.Assessment.Verdict)
-			}
-			_ = st.RecordAssessment(dev.AssetID, verdict, now)
-			job.Status = "completed"
-			job.Detail = "assessed from authenticated local report"
+			_ = st.MarkUnavailable(dev.AssetID, "authorized device collection requires a configured provider run", now)
+			job.Status = "awaiting_collection"
+			job.Detail = "previous verdict retained"
 		}(i)
 	}
 	wg.Wait()

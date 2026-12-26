@@ -50,6 +50,14 @@ func validateState(st State) error {
 				return errors.New("assessment interval must be between 15m and 720h")
 			}
 		}
+		if d.IdentityPublicKey != "" {
+			if len(d.IdentityPublicKey) != 64 || len(d.IdentityKeyID) > 80 || d.IdentityKeyID == "" {
+				return errors.New("invalid enrolled identity key")
+			}
+		}
+		if len(d.ProviderID) > 64 || len(d.Origin) > 512 || len(d.CredentialEnv) > 128 || len(d.UsernameEnv) > 128 || len(d.ImportPath) > 4096 || len(d.AllowedCIDRs) > 16 {
+			return errors.New("invalid enrolled integration configuration")
+		}
 	}
 	for _, e := range st.Drift {
 		if e.At.IsZero() || !validFleetID.MatchString(e.AssetID) || !validFleetID.MatchString(e.Kind) || len(e.Detail) > 512 {
@@ -57,7 +65,7 @@ func validateState(st State) error {
 		}
 	}
 	for _, j := range st.Jobs {
-		if j.ID == "" || !validFleetID.MatchString(j.AssetID) || j.Kind == "" || j.Status == "" || j.DueAt.IsZero() || j.UpdatedAt.IsZero() || len(j.Detail) > 512 {
+		if j.ID == "" || !validFleetID.MatchString(j.AssetID) || j.Kind == "" || j.Status == "" || j.DueAt.IsZero() || j.UpdatedAt.IsZero() || len(j.Detail) > 512 || len(j.ID) > 256 {
 			return errors.New("invalid fleet job")
 		}
 	}
