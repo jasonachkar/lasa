@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Network JSON exports include `scope` and `generated_at`. SecureObs ingestion still uses `--format secureobs`.
 - Authorized UniFi and vSphere collectors now read documented configuration endpoints. Wireless security and guest isolation are recorded only from returned UniFi fields. vSphere SSH, shell and NTP responses stay observations and do not claim firmware support. Collected evidence remains unverified until an independent receipt is checked.
 - Authorized MikroTik, OPNsense, Proxmox and printer collectors now read documented configuration endpoints. Version or update-status responses no longer claim vendor firmware support. Collected evidence remains unverified until an independent receipt is checked.
 - `lasa fleet sync --enable --output` writes a redacted SecureObs network export of enrolled assets and reports a missing credential. LASA still does not upload reports.

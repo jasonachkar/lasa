@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/netsec"
@@ -15,6 +16,8 @@ const SecureObsNetworkSchema = netsec.NetworkReportSchema
 type NetworkExport struct {
 	Schema               string                            `json:"schema"`
 	Mode                 netsec.OperatingMode              `json:"mode,omitempty"`
+	Scope                string                            `json:"scope,omitempty"`
+	GeneratedAt          time.Time                         `json:"generated_at,omitempty"`
 	Summary              any                               `json:"summary,omitempty"`
 	Posture              *netsec.EnvironmentPostureSummary `json:"posture,omitempty"`
 	Assets               []netsec.Asset                    `json:"assets,omitempty"`
@@ -39,6 +42,12 @@ func RenderNetworkJSON(env netsec.Environment, includeTopology, interactive bool
 	exported := netsec.ExportEnvironment(env, opt)
 	payload.Schema = netsec.NetworkReportSchema
 	payload.Mode = exported.Mode
+	scope := strings.TrimSpace(exported.Scope)
+	if scope == "" {
+		scope = "local"
+	}
+	payload.Scope = scope
+	payload.GeneratedAt = exported.GeneratedAt
 	payload.TopologyRedacted = exported.TopologyRedactedDefault
 	payload.IncludeTopology = includeTopology && !exported.TopologyRedactedDefault
 	if payload.Summary != nil {

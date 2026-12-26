@@ -151,6 +151,9 @@ func TestNetworkDiscoverIsPassiveAndDoesNotRequireReports(t *testing.T) {
 	if !bytes.Contains(out, []byte("local_passive")) && !bytes.Contains(out, []byte("passive")) {
 		t.Fatalf("discover JSON missing passive mode: %s", out)
 	}
+	if !bytes.Contains(out, []byte(`"scope": "local_passive_discovery"`)) && !bytes.Contains(out, []byte(`"scope":"local_passive_discovery"`)) {
+		t.Fatalf("discover JSON missing scope: %s", out)
+	}
 	if bytes.Contains(out, []byte(`"enrollment":"enrolled"`)) {
 		t.Fatal("passive discovery enrolled a device")
 	}

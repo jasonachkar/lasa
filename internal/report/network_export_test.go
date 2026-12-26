@@ -69,6 +69,28 @@ func TestNetworkExportCanariesAcrossFormats(t *testing.T) {
 	}
 }
 
+func TestNetworkJSONExportIncludesScopeAndGeneratedAt(t *testing.T) {
+	generated := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
+	env := netsec.Environment{
+		Schema: netsec.NetworkReportSchema, Mode: netsec.ModeLocalPassive, Scope: "local_passive_discovery", GeneratedAt: generated,
+		Assets: []netsec.Asset{{ID: "local:observer", Class: netsec.AssetMacOSWorkstation, Enrollment: netsec.EnrollmentUnverified}},
+	}
+	raw, err := RenderNetworkJSON(env, false, false, NetworkExport{Assets: env.Assets})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["scope"] != "local_passive_discovery" {
+		t.Fatalf("JSON export scope = %v", doc["scope"])
+	}
+	if doc["generated_at"] != generated.Format(time.RFC3339Nano) && doc["generated_at"] != generated.Format(time.RFC3339) {
+		t.Fatalf("JSON export generated_at = %v", doc["generated_at"])
+	}
+}
+
 func TestSharedFleetContractFixtureHasRequiredFields(t *testing.T) {
 	raw, err := os.ReadFile("../../testdata/contracts/lasa-network-report-v1.min.json")
 	if err != nil {
