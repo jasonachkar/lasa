@@ -37,6 +37,7 @@ type ApplicabilityInput struct {
 	BackportFixed      bool
 	PatchSuperseded    bool
 	ServiceExposed     bool
+	ServiceRunning     *bool
 	ControlMitigated   bool
 	AssetCriticality   string // critical, high, medium, low
 	Severity           string // critical, high, medium, low
@@ -56,6 +57,7 @@ type RiskPrioritizationIndex struct {
 	EPSSScore        float64             `json:"epss_score,omitempty"`
 	IsCompromiseProb bool                `json:"is_compromise_probability"` // Always false
 	Rationale        []string            `json:"rationale,omitempty"`
+	PriorityChangers []string            `json:"priority_changers,omitempty"`
 }
 
 // AssessApplicabilityAndRPI computes conservative applicability and a transparent
@@ -85,9 +87,12 @@ func AssessApplicabilityAndRPI(in ApplicabilityInput) RiskPrioritizationIndex {
 		rpi.Rationale = append(rpi.Rationale, "distribution backport or superseding patch addresses advisory")
 		rpi.Score = 0
 		return rpi
-	} else if in.VersionMatched && in.BuildMatched && in.EvidenceConfidence == "high" {
+	} else if in.VersionMatched && in.BuildMatched && in.EvidenceConfidence == "high" && (in.ServiceRunning == nil || *in.ServiceRunning) {
 		rpi.Applicability = ApplicabilityConfirmedAffected
 		rpi.Rationale = append(rpi.Rationale, "product version, build, and high-confidence inventory match advisory")
+	} else if in.VersionMatched && in.ServiceRunning != nil && !*in.ServiceRunning {
+		rpi.Applicability = ApplicabilityPotentiallyAffected
+		rpi.Rationale = append(rpi.Rationale, "installed version matches advisory, but the related service is not running")
 	} else if in.VersionMatched {
 		rpi.Applicability = ApplicabilityPotentiallyAffected
 		rpi.Rationale = append(rpi.Rationale, "version matches advisory but build/feature applicability unverified")
@@ -144,7 +149,31 @@ func AssessApplicabilityAndRPI(in ApplicabilityInput) RiskPrioritizationIndex {
 		score = 100
 	}
 	rpi.Score = int(math.Round(score))
+	rpi.PriorityChangers = priorityChangers(in, rpi.Applicability)
 	return rpi
+}
+
+func priorityChangers(in ApplicabilityInput, status ApplicabilityStatus) []string {
+	var out []string
+	if status != ApplicabilityConfirmedNotAffected {
+		out = append(out, "verified distribution backport or superseding patch")
+	}
+	if in.ServiceRunning == nil {
+		out = append(out, "verified runtime service state")
+	}
+	if !in.ServiceExposed {
+		out = append(out, "verified exposure of the affected service")
+	}
+	if !in.ControlMitigated {
+		out = append(out, "verified defensive control that blocks the relevant attack path")
+	}
+	if in.EvidenceConfidence != "high" || !in.BuildMatched {
+		out = append(out, "high-confidence package revision and vendor build evidence")
+	}
+	if in.Intel.IntelUpdatedAt.IsZero() {
+		out = append(out, "fresh offline vulnerability intelligence")
+	}
+	return out
 }
 
 func severityBasePoints(sev string) float64 {

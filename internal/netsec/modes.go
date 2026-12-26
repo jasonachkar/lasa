@@ -163,6 +163,7 @@ func BuildLocalPassiveEnvironment(snap domain.Snapshot, now time.Time) Environme
 	env.InventorySummary = SummarizeInventory(env.Assets, 72*time.Hour, now)
 	env.SegmentationFindings = AnalyzeSegmentation(&env)
 	attachCrossAssetResults(&env)
+	addHostControlTotals(&env, []domain.Snapshot{snap})
 	return env
 }
 
@@ -231,7 +232,46 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 	}
 	env.SegmentationFindings = AnalyzeSegmentation(&env)
 	attachCrossAssetResults(&env)
+	addHostControlTotals(&env, snaps)
 	return env
+}
+
+func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
+	if env.hostControlsByAsset == nil {
+		env.hostControlsByAsset = map[string]HostControlTotals{}
+	}
+	for _, snap := range snaps {
+		id := "host:" + snap.Host.ID
+		var tot HostControlTotals
+		if snap.Assessment != nil {
+			tot.Passed = snap.Assessment.Passed
+			tot.Failed = snap.Assessment.Failed
+			tot.Unknown = snap.Assessment.Unknown
+			tot.NotApplicable = snap.Assessment.NotApplicable
+			tot.Errors = snap.Assessment.Errors
+		} else {
+			for _, r := range snap.ControlResults {
+				switch r.Status {
+				case domain.ControlPass:
+					tot.Passed++
+				case domain.ControlFail:
+					tot.Failed++
+				case domain.ControlUnknown:
+					tot.Unknown++
+				case domain.ControlNotApplicable:
+					tot.NotApplicable++
+				case domain.ControlError:
+					tot.Errors++
+				}
+			}
+		}
+		env.hostControlsByAsset[id] = tot
+		env.HostControls.Passed += tot.Passed
+		env.HostControls.Failed += tot.Failed
+		env.HostControls.Unknown += tot.Unknown
+		env.HostControls.NotApplicable += tot.NotApplicable
+		env.HostControls.Errors += tot.Errors
+	}
 }
 
 func assetFromSnapshot(snap domain.Snapshot, enroll EnrollmentStatus) Asset {

@@ -75,9 +75,11 @@ func makeSyntheticEnv(n int) Environment {
 	return Environment{Schema: NetworkReportSchema, Mode: ModeOfflineCombined, GeneratedAt: now, Assets: assets, Segments: segs, Connections: conns, Relationships: rels}
 }
 
-func BenchmarkEnvironmentAnalysis10(b *testing.B)  { benchEnv(b, 10) }
-func BenchmarkEnvironmentAnalysis100(b *testing.B) { benchEnv(b, 100) }
-func BenchmarkEnvironmentAnalysis500(b *testing.B) { benchEnv(b, 500) }
+func BenchmarkEnvironmentAnalysis10(b *testing.B)    { benchEnv(b, 10) }
+func BenchmarkEnvironmentAnalysis100(b *testing.B)   { benchEnv(b, 100) }
+func BenchmarkEnvironmentAnalysis500(b *testing.B)   { benchEnv(b, 500) }
+func BenchmarkEnvironmentAnalysis1000(b *testing.B)  { benchEnv(b, 1000) }
+func BenchmarkEnvironmentAnalysis10000(b *testing.B) { benchEnv(b, 10000) }
 
 func benchEnv(b *testing.B, n int) {
 	env := makeSyntheticEnv(n)

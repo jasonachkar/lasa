@@ -61,4 +61,25 @@ func TestAssessApplicabilityAndRPI(t *testing.T) {
 	if mit.Score >= kev.Score {
 		t.Fatalf("expected mitigated score (%d) < unmitigated (%d)", mit.Score, kev.Score)
 	}
+
+	stopped := AssessApplicabilityAndRPI(ApplicabilityInput{
+		VersionMatched:     true,
+		BuildMatched:       true,
+		EvidenceConfidence: "high",
+		Severity:           "critical",
+		ServiceRunning:     boolPtr(false),
+		Intel:              IntelMetadata{CISAKEV: true, IntelUpdatedAt: now},
+		EvaluatedAt:        now,
+	})
+	if stopped.Applicability == ApplicabilityConfirmedAffected {
+		t.Fatalf("stopped runtime service must not confirm exploitability: %+v", stopped)
+	}
+	if stopped.IsCompromiseProb {
+		t.Fatal("risk score must never be described as compromise probability")
+	}
+	if len(stopped.PriorityChangers) == 0 {
+		t.Fatal("priority explanation must state which evidence could change the priority")
+	}
 }
+
+func boolPtr(v bool) *bool { return &v }

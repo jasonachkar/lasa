@@ -106,6 +106,8 @@ func networkCommand() *cobra.Command {
 	var format, output, sourceAsset string
 	var includeTopology bool
 	var maxDepth int
+	var filterClass, filterEnrollment, filterSegment, filterSeverity, filterOutcome, filterEvidence string
+	var filterStale bool
 
 	addCommon := func(cmd *cobra.Command) {
 		cmd.Flags().StringArrayVar(&reportPaths, "report", nil, "LASA host JSON report file(s) to include")
@@ -113,6 +115,25 @@ func networkCommand() *cobra.Command {
 		cmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
 		cmd.Flags().StringVar(&output, "output", "", "write output to file path")
 		cmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
+		cmd.Flags().StringVar(&filterClass, "class", "", "filter by device class")
+		cmd.Flags().StringVar(&filterEnrollment, "enrollment", "", "filter by enrollment status")
+		cmd.Flags().StringVar(&filterSegment, "segment", "", "filter by network segment")
+		cmd.Flags().StringVar(&filterSeverity, "severity", "", "filter findings and device controls by severity")
+		cmd.Flags().StringVar(&filterOutcome, "outcome", "", "filter device controls by PASS, FAIL, UNKNOWN or NOT_APPLICABLE")
+		cmd.Flags().StringVar(&filterEvidence, "evidence-status", "", "filter device controls by evidence verification status")
+		cmd.Flags().BoolVar(&filterStale, "stale", false, "show only stale assets")
+	}
+
+	applyFilter := func(env netsec.Environment) netsec.Environment {
+		return netsec.FilterEnvironment(env, netsec.PostureFilter{
+			Class:          netsec.AssetClass(filterClass),
+			Enrollment:     netsec.EnrollmentStatus(filterEnrollment),
+			SegmentID:      filterSegment,
+			Severity:       filterSeverity,
+			Outcome:        filterOutcome,
+			EvidenceStatus: filterEvidence,
+			OnlyStale:      filterStale,
+		})
 	}
 
 	exportView := func() bool { return output != "" }
@@ -181,6 +202,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network inventory", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}
@@ -210,6 +232,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network posture", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Posture: &sum, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
@@ -218,6 +241,7 @@ func networkCommand() *cobra.Command {
 			view := netsec.ExportEnvironment(env, opt)
 			lines := []string{
 				fmt.Sprintf("Mode: %s | Assets: %d (enrolled=%d, unverified=%d, stale=%d)", sum.Mode, sum.TotalAssets, sum.EnrolledAssets, sum.UnverifiedAssets, sum.StaleAssets),
+				fmt.Sprintf("Host controls: pass=%d fail=%d unknown=%d", sum.HostControlsPassed, sum.HostControlsFailed, sum.HostControlsUnknown),
 				fmt.Sprintf("Device controls: pass=%d fail=%d unknown=%d (conclusive=%.1f%%)", sum.DeviceControlsPassed, sum.DeviceControlsFailed, sum.DeviceControlsUnknown, sum.ConclusiveCoveragePct),
 				fmt.Sprintf("Segmentation findings: critical=%d high=%d medium=%d | RPI=%d/100 (not compromise probability)", sum.SegmentationCritical, sum.SegmentationHigh, sum.SegmentationMedium, sum.RiskPrioritizationIdx),
 			}
@@ -244,6 +268,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network topology", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Assets: env.Assets, Segments: env.Segments, Connections: env.Connections, Relationships: env.Relationships, SegmentationFindings: env.SegmentationFindings})
 			}
@@ -273,6 +298,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network connections", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Connections: env.Connections})
 			}
@@ -313,6 +339,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network impact", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			rep, err := netsec.AnalyzeCompromiseImpact(env, sourceAsset, netsec.ImpactOptions{MaxDepth: maxDepth})
 			if err != nil {
 				return failure("CONFIG_INVALID", "network impact", "--asset", err)
@@ -352,6 +379,7 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network counterfactual", "--report/--import", err)
 			}
+			env = applyFilter(env)
 			changes := []netsec.CounterfactualChange{
 				{Kind: netsec.ChangeIsolateUnmanaged},
 				{Kind: netsec.ChangeRestrictAdminTrust, AssetID: sourceAsset},
@@ -433,6 +461,7 @@ func networkCommand() *cobra.Command {
 					return failure("CONFIG_INVALID", "network devices", "--report/--import", err)
 				}
 			}
+			env = applyFilter(env)
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}

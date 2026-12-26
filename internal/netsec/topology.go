@@ -75,7 +75,18 @@ type Environment struct {
 	Truncated               bool                  `json:"truncated,omitempty"`
 	TruncationReason        string                `json:"truncation_reason,omitempty"`
 	InventorySummary        InventorySummary      `json:"inventory_summary"`
-	TopologyRedactedDefault bool                  `json:"topology_redacted_default,omitempty"`
+	HostControls            HostControlTotals     `json:"host_controls,omitempty"`
+	hostControlsByAsset     map[string]HostControlTotals
+	TopologyRedactedDefault bool `json:"topology_redacted_default,omitempty"`
+}
+
+// HostControlTotals aggregates native host control outcomes from included reports.
+type HostControlTotals struct {
+	Passed        int `json:"passed"`
+	Failed        int `json:"failed"`
+	Unknown       int `json:"unknown"`
+	NotApplicable int `json:"not_applicable"`
+	Errors        int `json:"errors"`
 }
 
 // AnalyzeSegmentation evaluates cross-asset segmentation, dual-homed hosts,

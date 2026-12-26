@@ -10,12 +10,15 @@ import (
 // PostureFilter selects subsets across device class, OS, segment, severity,
 // enrollment, and freshness without hiding unknown coverage.
 type PostureFilter struct {
-	Class      AssetClass
-	OSFamily   string
-	SegmentID  string
-	Enrollment EnrollmentStatus
-	Owner      string
-	OnlyStale  bool
+	Class          AssetClass
+	OSFamily       string
+	SegmentID      string
+	Enrollment     EnrollmentStatus
+	Owner          string
+	OnlyStale      bool
+	Severity       string
+	Outcome        string
+	EvidenceStatus string
 }
 
 // EnvironmentPostureSummary reports multi-level posture separately from
@@ -31,6 +34,9 @@ type EnvironmentPostureSummary struct {
 	DeviceControlsPassed  int                  `json:"device_controls_passed"`
 	DeviceControlsFailed  int                  `json:"device_controls_failed"`
 	DeviceControlsUnknown int                  `json:"device_controls_unknown"`
+	HostControlsPassed    int                  `json:"host_controls_passed"`
+	HostControlsFailed    int                  `json:"host_controls_failed"`
+	HostControlsUnknown   int                  `json:"host_controls_unknown"`
 	ConclusiveCoveragePct float64              `json:"conclusive_coverage_percent"`
 	SegmentationCritical  int                  `json:"segmentation_critical"`
 	SegmentationHigh      int                  `json:"segmentation_high"`
@@ -87,9 +93,12 @@ func SummarizePosture(env Environment, filter PostureFilter) EnvironmentPostureS
 			out.DeviceControlsUnknown++
 		}
 	}
-	totalDC := out.DeviceControlsPassed + out.DeviceControlsFailed + out.DeviceControlsUnknown
+	out.HostControlsPassed = env.HostControls.Passed
+	out.HostControlsFailed = env.HostControls.Failed
+	out.HostControlsUnknown = env.HostControls.Unknown
+	totalDC := out.DeviceControlsPassed + out.DeviceControlsFailed + out.DeviceControlsUnknown + out.HostControlsPassed + out.HostControlsFailed + out.HostControlsUnknown
 	if totalDC > 0 {
-		out.ConclusiveCoveragePct = 100 * float64(out.DeviceControlsPassed+out.DeviceControlsFailed) / float64(totalDC)
+		out.ConclusiveCoveragePct = 100 * float64(out.DeviceControlsPassed+out.DeviceControlsFailed+out.HostControlsPassed+out.HostControlsFailed) / float64(totalDC)
 	}
 	for _, f := range env.SegmentationFindings {
 		switch strings.ToLower(f.Severity) {
