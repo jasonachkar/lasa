@@ -35,3 +35,5 @@ Run `lasa controls summary` to view current counts separated by:
 - **Cross-asset trust & exposure controls**: `12`
 
 CVE advisory records, repeated resource evaluations, and framework mappings are never counted as additional original rules.
+
+Authorized device integrations are listed in [Device integration support matrix](device-integrations.md). A reachable API or imported configuration is not a verified PASS until independent evidence receipts are checked.

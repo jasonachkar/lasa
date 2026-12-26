@@ -8,7 +8,7 @@ LASA's fleet subsystem (`lasa fleet`) manages explicitly enrolled devices and au
 - **No plaintext token storage**: Enrollment tokens are supplied via environment variable (`--token-env`, never argv) and stored strictly as non-reversible `sha256:` fingerprints.
 - **Immediate revocation**: `lasa fleet revoke --asset <id>` immediately blocks subsequent assessment ingestion and logs a drift event.
 - **Credential expiration & drift tracking**: Expired enrollments reject updates honestly; verdict transitions (`PASS` → `FAIL`, etc.) are logged in bounded drift history.
-- **Read-only integration guard**: `internal/netsec.SafeAPIClient` enforces explicit host allowlisting, HTTPS-only transport, SSRF blocking (loopback, link-local, cloud metadata `169.254.169.254` / `fd00:ec2::254`, and unapproved private IPs), cross-origin redirect rejection, timeouts, and 4 MiB response caps.
+- **Read-only integration guard**: `internal/netsec.SafeAPIClient` enforces explicit origin allowlisting, HTTPS-only transport, TLS verification, connection-time destination checks, SSRF blocking (loopback, link-local, cloud metadata `169.254.169.254` / `fd00:ec2::254`, and private IPs outside an authorized CIDR), cross-origin redirect rejection, timeouts, rate limits, and 4 MiB response caps.
 
 ## Commands
 
