@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Linux process collection records a descriptor that closed after listing, leaves that process `fd_complete=false`, and keeps process coverage complete when the process identity is re-verified. `LASA-CTR-001` is no longer forced UNKNOWN by that expected race.
+- Passive discovery classifies local `vmnet` and `vmenet` interfaces as virtualization bridges inferred from interface names only.
 - Security: private management destinations always require an explicit authorized CIDR. `AllowPrivate` no longer opens unrestricted private-network access.
 - Linux SSH, sudo, hardening and logging configuration parsers, plus host and network report renderers, now have dedicated fuzz targets.
 - Passive discovery now reads Windows IPv6 neighbor and routing tables through IP Helper APIs, and records local Linux bridge-member visibility without authorizing those peers.

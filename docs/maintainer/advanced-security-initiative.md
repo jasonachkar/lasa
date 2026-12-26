@@ -53,8 +53,10 @@ These figures are from an unprivileged Debian 13 `golang:1.27.5` container scan,
 | After optional software and file-mode absence | 935 | 83 | 14 | 78 | 760 | 55.4% |
 | After Docker/containerd `/run` sockets, journald presence and systemd file-mode absence | 935 | 83 | 14 | 64 | 774 | 60.2% |
 | After unused PAM pwquality/faillock applicability | 935 | 83 | 14 | 42 | 796 | **69.8%** |
+| After a later re-scan hit a vanished scanner file descriptor | 935 | 82 | 14 | 43 | 796 | 69.1% |
+| After vanished descriptors stopped marking process coverage incomplete | 935 | 83 | 14 | 42 | 796 | **69.8%** |
 
-The latest container re-scan converted 22 pwquality and faillock controls from UNKNOWN to NOT_APPLICABLE because `/etc/pam.d` was readable and neither `pam_pwquality` nor `pam_faillock` was enabled. Remaining 42 UNKNOWNs are legitimate gaps:
+The latest container re-scan converted 22 pwquality and faillock controls from UNKNOWN to NOT_APPLICABLE because `/etc/pam.d` was readable and neither `pam_pwquality` nor `pam_faillock` was enabled. A later scan then reported 82 PASS and 43 UNKNOWN because two `/proc/<pid>/fd` entries belonging to the scanner itself closed between listing and `readlink`. That marked process coverage incomplete, so `LASA-CTR-001` stayed UNKNOWN even though capability evidence for the live processes was present. Process collection now records those vanished descriptors, leaves that process `fd_complete=false`, and keeps process coverage complete when the process identity is re-verified. Five consecutive container scans after that correction returned 83 PASS, 14 FAIL, 42 UNKNOWN and 69.8% conclusive coverage. Two of those scans still observed vanished descriptors. Remaining 42 UNKNOWNs are legitimate gaps:
 - Unset `login.defs` keys, including `FAIL_DELAY`.
 - Missing systemd, coredump, logind, resolved and timesyncd configuration files. Compiled defaults are not treated as collected evidence.
 - Missing optional APT drop-in files on an APT host.
