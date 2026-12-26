@@ -69,6 +69,32 @@ func TestNetworkExportCanariesAcrossFormats(t *testing.T) {
 	}
 }
 
+func TestNetworkJSONExportKeepsEmptySegmentationFindings(t *testing.T) {
+	env := netsec.Environment{
+		Schema: netsec.NetworkReportSchema, Mode: netsec.ModeLocalPassive, Scope: "local_passive_discovery", GeneratedAt: time.Now().UTC(),
+		Assets: []netsec.Asset{{ID: "local:observer", Class: netsec.AssetLinuxServer, Enrollment: netsec.EnrollmentUnverified}},
+	}
+	raw, err := RenderNetworkJSON(env, false, false, NetworkExport{Assets: env.Assets, SegmentationFindings: env.SegmentationFindings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	findings, ok := doc["segmentation_findings"]
+	if !ok {
+		t.Fatal("JSON export omitted empty segmentation_findings")
+	}
+	arr, ok := findings.([]any)
+	if !ok {
+		t.Fatalf("segmentation_findings = %#v, want array", findings)
+	}
+	if len(arr) != 0 {
+		t.Fatalf("segmentation_findings = %#v, want empty array", arr)
+	}
+}
+
 func TestNetworkJSONExportIncludesScopeAndGeneratedAt(t *testing.T) {
 	generated := time.Date(2026, 12, 26, 3, 0, 0, 0, time.UTC)
 	env := netsec.Environment{

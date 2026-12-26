@@ -24,7 +24,7 @@ type NetworkExport struct {
 	Connections          []netsec.ConnectionRecord         `json:"connections,omitempty"`
 	Segments             []netsec.NetworkSegment           `json:"segments,omitempty"`
 	Relationships        []netsec.TrustRelationship        `json:"relationships,omitempty"`
-	SegmentationFindings []netsec.SegmentationFinding      `json:"segmentation_findings,omitempty"`
+	SegmentationFindings []netsec.SegmentationFinding      `json:"segmentation_findings"`
 	MissingVisibility    []string                          `json:"missing_visibility,omitempty"`
 	Impact               *netsec.CompromiseImpactReport    `json:"impact,omitempty"`
 	Counterfactual       *netsec.CounterfactualResult      `json:"counterfactual,omitempty"`
@@ -73,8 +73,9 @@ func RenderNetworkJSON(env netsec.Environment, includeTopology, interactive bool
 			payload.Relationships = nil
 		}
 	}
-	if payload.SegmentationFindings != nil {
-		payload.SegmentationFindings = exported.SegmentationFindings
+	payload.SegmentationFindings = exported.SegmentationFindings
+	if payload.SegmentationFindings == nil {
+		payload.SegmentationFindings = []netsec.SegmentationFinding{}
 	}
 	if payload.MissingVisibility != nil {
 		payload.MissingVisibility = exported.MissingVisibilityHints
