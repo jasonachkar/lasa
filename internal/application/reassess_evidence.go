@@ -39,6 +39,16 @@ func (p refreshPlan) index(prev, fresh domain.Snapshot) (*refreshEvidence, error
 		byIdentity: make(map[observationIdentity][]domain.Observation),
 		selected:   make(map[string]bool), untouched: make(map[string]bool),
 	}
+	coverage := make(map[string]domain.Coverage, len(prev.Coverage))
+	for _, c := range prev.Coverage {
+		if !p.collectors[c.Collector] {
+			continue
+		}
+		if coverage[c.Collector].Collector != "" || c.Version == "" || c.Started.Before(prev.Started) || c.Completed.Before(c.Started) || c.Completed.After(prev.Completed) {
+			return nil, errors.New("invalid or duplicate original collector window")
+		}
+		coverage[c.Collector] = c
+	}
 	latest := map[string]time.Time{}
 	for _, c := range prev.ControlResults {
 		if c.Reassessment != nil {
@@ -49,14 +59,30 @@ func (p refreshPlan) index(prev, fresh domain.Snapshot) (*refreshEvidence, error
 			}
 		}
 	}
+	validOriginal := func(o domain.Observation) bool {
+		if o.OSScope != "" && o.OSScope != prev.Host.OS {
+			return false
+		}
+		if !p.collectors[o.Collector] {
+			return true
+		}
+		c, ok := coverage[o.Collector]
+		if !ok {
+			return false
+		}
+		if o.At.After(prev.Completed) {
+			return !o.At.After(latest[o.ID])
+		}
+		return !o.At.Before(c.Started) && !o.At.After(c.Completed)
+	}
 	for _, o := range prev.HistoricalObservations {
-		if o.ID == "" || r.previous[o.ID].ID != "" || o.At.After(fresh.Started) || o.At.Before(prev.Started) {
+		if o.ID == "" || r.previous[o.ID].ID != "" || !validOriginal(o) || o.At.After(fresh.Started) || o.At.Before(prev.Started) {
 			return nil, errors.New("invalid superseded observation")
 		}
 		r.previous[o.ID] = o
 	}
 	for _, o := range prev.Observations {
-		if o.ID == "" || r.previous[o.ID].ID != "" || o.At.After(fresh.Started) || o.At.Before(prev.Started) || (o.At.After(prev.Completed) && o.At.After(latest[o.ID])) {
+		if o.ID == "" || r.previous[o.ID].ID != "" || !validOriginal(o) || o.At.After(fresh.Started) || o.At.Before(prev.Started) || (o.At.After(prev.Completed) && o.At.After(latest[o.ID])) {
 			return nil, errors.New("invalid or ambiguous historical observation")
 		}
 		r.previous[o.ID] = o
@@ -67,7 +93,7 @@ func (p refreshPlan) index(prev, fresh domain.Snapshot) (*refreshEvidence, error
 		}
 		r.coverage[c.Collector] = c
 	}
-	for _, c := range prev.Coverage {
+	for _, c := range coverage {
 		if newSource, ok := r.coverage[c.Collector]; ok && (c.Version != newSource.Version || c.Scope != newSource.Scope) {
 			return nil, fmt.Errorf("collector %s changed version or scope, run a full scan", newSource.Collector)
 		}
@@ -125,6 +151,16 @@ func resourceIDs(c domain.ControlResult, host string) []string {
 	slices.Sort(ids)
 	return slices.Compact(ids)
 }
+
+// A disappeared subject remains bound to its original identity across retries.
+// The replacement result cannot establish the old resource's security state.
+func originalResources(c domain.ControlResult, host string) []string {
+	if c.ReasonCode == domain.ReasonResourceDisappeared && c.Reassessment != nil {
+		return slices.Clone(c.Reassessment.ResourceIDs)
+	}
+	return resourceIDs(c, host)
+}
+
 func conclusive(status domain.ControlStatus) bool {
 	return status == domain.ControlPass || status == domain.ControlFail || status == domain.ControlNotApplicable
 }
@@ -143,7 +179,7 @@ func (r *refreshEvidence) receipt(old, next domain.ControlResult, spec assessmen
 		receipt.Collectors = append(receipt.Collectors, domain.CollectorReceipt{ID: name, Version: c.Version, Completed: c.Completed, Complete: c.Complete})
 	}
 	if next.ReasonCode == domain.ReasonResourceDisappeared {
-		receipt.ResourceIDs = resourceIDs(old, fresh.Host.ID)
+		receipt.ResourceIDs = originalResources(old, fresh.Host.ID)
 		return receipt, nil
 	}
 	for _, id := range receipt.EvidenceIDs {
@@ -202,9 +238,20 @@ func (r *refreshEvidence) mergeObservations(prev domain.Snapshot, out *domain.Sn
 	out.HistoricalObservations = nil
 	out.Observations = make([]domain.Observation, 0, len(prev.Observations)+len(r.selected))
 	for _, o := range prev.HistoricalObservations {
-		if r.untouched[o.ID] && !r.selected[o.ID] {
-			out.HistoricalObservations = append(out.HistoricalObservations, o)
+		if !r.untouched[o.ID] {
+			continue
 		}
+		if !r.selected[o.ID] {
+			out.HistoricalObservations = append(out.HistoricalObservations, o)
+			continue
+		}
+		if identityOf(o) != identityOf(r.current[o.ID]) || o.Collector != r.current[o.ID].Collector {
+			return errors.New("archived evidence identifier belongs to a different resource")
+		}
+		// An A -> B -> A re-observation uses the old content ID. Keep the
+		// unselected control's original time and date the new evidence in its receipt.
+		out.Observations = append(out.Observations, o)
+		delete(r.selected, o.ID)
 	}
 	for _, o := range prev.Observations {
 		if o.Derived && o.Collector == "graph" {
@@ -227,6 +274,20 @@ func (r *refreshEvidence) mergeObservations(prev domain.Snapshot, out *domain.Sn
 	}
 	for _, id := range slices.Sorted(maps.Keys(r.selected)) {
 		out.Observations = append(out.Observations, r.current[id])
+	}
+	active := make(map[string]bool, len(out.Observations))
+	for _, o := range out.Observations {
+		if active[o.ID] {
+			return errors.New("ambiguous refreshed observation identity")
+		}
+		active[o.ID] = true
+	}
+	for _, o := range out.Observations {
+		for _, id := range o.Evidence {
+			if !active[id] {
+				return errors.New("an unselected observation depends on superseded evidence, run a full scan")
+			}
+		}
 	}
 	sort.Slice(out.HistoricalObservations, func(i, j int) bool { return out.HistoricalObservations[i].ID < out.HistoricalObservations[j].ID })
 	return nil
@@ -262,7 +323,7 @@ func (p refreshPlan) merge(ctx context.Context, prev, fresh domain.Snapshot, e E
 		if !ok {
 			return ReassessResult{}, fmt.Errorf("missing refreshed result for %s", before.ID)
 		}
-		if len(before.ResourceOutcomes) > 0 && !slices.Equal(resourceIDs(before, prev.Host.ID), resourceIDs(after, fresh.Host.ID)) {
+		if (len(before.ResourceOutcomes) > 0 || before.ReasonCode == domain.ReasonResourceDisappeared) && !slices.Equal(originalResources(before, prev.Host.ID), resourceIDs(after, fresh.Host.ID)) {
 			// A new process or inode cannot close a finding for an old one.
 			// Retain historical subject IDs in the receipt, never as fresh PASS evidence.
 			after.Status = domain.ControlUnknown
