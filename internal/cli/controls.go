@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/assessment"
+	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/spf13/cobra"
 )
@@ -129,5 +130,57 @@ func controlsCommand() *cobra.Command {
 	list.Flags().StringVar(&baselineFilter, "baseline", "", "filter to controls mandatory in a built-in baseline")
 	list.Flags().StringVar(&format, "format", "terminal", "terminal or json")
 	root.AddCommand(list)
+
+	var sumFormat string
+	summary := &cobra.Command{
+		Use:   "summary",
+		Short: "Show strictly separated original control counts by platform and category",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if sumFormat != "terminal" && sumFormat != "json" {
+				return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("expected terminal or json"))
+			}
+			lnx := len(assessment.CatalogForOS("linux"))
+			win := len(assessment.CatalogForOS("windows"))
+			mac := len(assessment.CatalogForOS("darwin"))
+			netInfra, devSpec := 0, 0
+			for _, dc := range controlspec.NetworkDeviceControls {
+				if dc.Category == controlspec.CategoryNetworkInfra {
+					netInfra++
+				} else {
+					devSpec++
+				}
+			}
+			xAsset := len(controlspec.CrossAssetControls)
+			doc := map[string]any{
+				"schema": "lasa.controls.summary/v1",
+				"native_host": map[string]int{
+					"linux":   lnx,
+					"windows": win,
+					"macos":   mac,
+					"total":   lnx + win + mac,
+				},
+				"network_infrastructure": netInfra,
+				"device_specific":        devSpec,
+				"cross_asset_trust":      xAsset,
+				"total_original_rules":   lnx + win + mac + netInfra + devSpec + xAsset,
+				"note":                   "Counts exclude repeated resource evaluations, CVE advisory records, and framework mappings.",
+			}
+			if sumFormat == "json" {
+				raw, err := json.MarshalIndent(doc, "", "  ")
+				if err != nil {
+					return err
+				}
+				return write(c, raw, "")
+			}
+			out := fmt.Sprintf(
+				"Native host controls: %d (linux=%d, windows=%d, macos=%d)\nNetwork infrastructure controls: %d\nDevice-specific controls: %d\nCross-asset trust & exposure controls: %d\nTotal original rules: %d\n",
+				lnx+win+mac, lnx, win, mac, netInfra, devSpec, xAsset, lnx+win+mac+netInfra+devSpec+xAsset,
+			)
+			return write(c, []byte(out), "")
+		},
+	}
+	summary.Flags().StringVar(&sumFormat, "format", "terminal", "terminal or json")
+	root.AddCommand(summary)
 	return root
 }
