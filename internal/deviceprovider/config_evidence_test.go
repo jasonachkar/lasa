@@ -203,6 +203,206 @@ func TestPrinterHTTPSCollectsLegacyProtocolEvidenceFromStatusXML(t *testing.T) {
 	}
 }
 
+func TestUniFiCollectsWirelessAndGuestEvidenceWithoutRetainingSecrets(t *testing.T) {
+	const siteID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const corpID = "11111111-2222-3333-4444-555555555555"
+	const guestID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	const guestNet = "bbbbbbbb-cccc-dddd-eeee-ffffffffffff"
+	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("UniFi used %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/proxy/network/integration/v1/sites":
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + siteID + `","name":"Lab Site","internalReference":"default"}]}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts":
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"` + corpID + `","name":"Corp-SSID","enabled":true,"securityConfiguration":{"type":"WPA3_ENTERPRISE"},"network":{"type":"SPECIFIC","networkId":"cccccccc-dddd-eeee-ffff-000000000001"}},
+				{"id":"` + guestID + `","name":"Guest-SSID","enabled":true,"securityConfiguration":{"type":"WPA3_PERSONAL"},"network":{"type":"SPECIFIC","networkId":"` + guestNet + `"}}
+			]}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts/" + corpID:
+			_, _ = w.Write([]byte(`{"id":"` + corpID + `","name":"Corp-SSID","enabled":true,"clientIsolationEnabled":false,"securityConfiguration":{"type":"WPA3_ENTERPRISE","passphrase":"CANARY-UNIFI-PSK"},"network":{"type":"SPECIFIC","networkId":"cccccccc-dddd-eeee-ffff-000000000001"}}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts/" + guestID:
+			_, _ = w.Write([]byte(`{"id":"` + guestID + `","name":"Guest-SSID","enabled":true,"clientIsolationEnabled":true,"hotspotConfiguration":{"type":"CAPTIVE_PORTAL"},"securityConfiguration":{"type":"WPA3_PERSONAL","passphrase":"CANARY-UNIFI-GUEST"},"network":{"type":"SPECIFIC","networkId":"` + guestNet + `"}}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/networks":
+			_, _ = w.Write([]byte(`{"data":[
+				{"id":"cccccccc-dddd-eeee-ffff-000000000001","name":"Corporate","enabled":true,"isolationEnabled":false,"management":"GATEWAY"},
+				{"id":"` + guestNet + `","name":"Guest","enabled":true,"isolationEnabled":true,"management":"GATEWAY"}
+			]}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/devices":
+			_, _ = w.Write([]byte(`{"data":[{"id":"dddddddd-eeee-ffff-0000-111111111111","name":"AP-1","firmwareVersion":"7.0.0","mac":"aa:bb:cc:dd:ee:ff","ip":"10.9.8.7"}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	defer srv.Close()
+	t.Setenv("UNIFI_KEY", "fixture-unifi")
+	res, err := (UniFi{}).Collect(context.Background(), Target{
+		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
+		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := evidenceMap(res)
+	if !got["dev.wifi.strong_security"] {
+		t.Fatalf("expected strong wireless evidence, got %+v", res.Evidence)
+	}
+	if !got["dev.guest.isolated"] {
+		t.Fatalf("expected guest isolation evidence, got %+v", res.Evidence)
+	}
+	if _, claimed := got["dev.firmware.supported"]; claimed {
+		t.Fatal("UniFi firmwareVersion must not claim firmware support")
+	}
+	encoded := stringify(res)
+	for _, leak := range []string{"fixture-unifi", "CANARY-UNIFI-PSK", "CANARY-UNIFI-GUEST", "Corp-SSID", "Guest-SSID", "aa:bb:cc:dd:ee:ff", "10.9.8.7"} {
+		if strings.Contains(encoded, leak) {
+			t.Fatalf("UniFi result retained %q", leak)
+		}
+	}
+	for _, ev := range res.Evidence {
+		if ev.Verification != "unverified" {
+			t.Fatalf("UniFi evidence claimed verification: %+v", ev)
+		}
+	}
+}
+
+func TestUniFiOpenWirelessAndUnisolatedGuestFailClosed(t *testing.T) {
+	const siteID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	const guestID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/proxy/network/integration/v1/sites":
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + siteID + `","name":"Lab","internalReference":"default"}]}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts":
+			_, _ = w.Write([]byte(`{"data":[{"id":"` + guestID + `","name":"Open-Guest","enabled":true,"securityConfiguration":{"type":"OPEN"},"network":{"type":"NATIVE"}}]}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts/" + guestID:
+			_, _ = w.Write([]byte(`{"id":"` + guestID + `","enabled":true,"clientIsolationEnabled":false,"hotspotConfiguration":{"type":"CAPTIVE_PORTAL"},"securityConfiguration":{"type":"OPEN"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	defer srv.Close()
+	t.Setenv("UNIFI_KEY", "fixture-unifi")
+	res, err := (UniFi{}).Collect(context.Background(), Target{
+		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
+		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := evidenceMap(res)
+	if strong, ok := got["dev.wifi.strong_security"]; !ok || strong {
+		t.Fatalf("open wireless must produce a failing security evidence value, got %+v", res.Evidence)
+	}
+	if isolated, ok := got["dev.guest.isolated"]; !ok || isolated {
+		t.Fatalf("unisolated guest must produce a failing isolation evidence value, got %+v", res.Evidence)
+	}
+}
+
+func TestUniFiSitesOnlyFixtureRemainsReachableWithoutInventedConfig(t *testing.T) {
+	srv, pool, origin := vendorServer(t, "/proxy/network/integration/v1/sites", `{"data":[]}`)
+	defer srv.Close()
+	t.Setenv("UNIFI_KEY", "fixture-unifi")
+	res, err := (UniFi{}).Collect(context.Background(), Target{
+		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
+		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := evidenceMap(res)
+	if !got["dev.inventory.api_reachable"] {
+		t.Fatal("empty site inventory lost reachability evidence")
+	}
+	if _, ok := got["dev.wifi.strong_security"]; ok {
+		t.Fatal("empty site inventory invented wireless evidence")
+	}
+	if _, ok := got["dev.guest.isolated"]; ok {
+		t.Fatal("empty site inventory invented guest isolation evidence")
+	}
+}
+
+func TestVSphereCollectsApplianceAccessWithoutClaimingFirmwareSupport(t *testing.T) {
+	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("vSphere used %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/appliance/system/version":
+			_, _ = w.Write([]byte(`{"version":"8.0.2","product":"VMware vCenter Server"}`))
+		case "/api/appliance/access/ssh":
+			_, _ = w.Write([]byte(`true`))
+		case "/api/appliance/access/shell":
+			_, _ = w.Write([]byte(`{"enabled":false,"timeout":0}`))
+		case "/api/appliance/ntp":
+			_, _ = w.Write([]byte(`["10.0.0.53","ntp.lab.internal"]`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	defer srv.Close()
+	t.Setenv("VS_TOKEN", "fixture-vsphere")
+	res, err := (VSphere{}).Collect(context.Background(), Target{
+		AssetID: "hv-1", Class: netsec.AssetHypervisor, Scope: "lab", Origin: origin,
+		CredentialEnv: "VS_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Observations["version"] != "8.0.2" {
+		t.Fatalf("expected vSphere version observation, got %+v", res.Observations)
+	}
+	if res.Observations["ssh_enabled"] != "true" {
+		t.Fatalf("expected SSH access observation, got %+v", res.Observations)
+	}
+	if res.Observations["shell_enabled"] != "false" {
+		t.Fatalf("expected shell access observation, got %+v", res.Observations)
+	}
+	if res.Observations["ntp_server_count"] != "2" {
+		t.Fatalf("expected NTP server count, got %+v", res.Observations)
+	}
+	if _, claimed := evidenceMap(res)["dev.firmware.supported"]; claimed {
+		t.Fatal("vSphere version must not claim firmware support")
+	}
+	encoded := stringify(res)
+	for _, leak := range []string{"fixture-vsphere", "10.0.0.53", "ntp.lab.internal"} {
+		if strings.Contains(encoded, leak) {
+			t.Fatalf("vSphere result retained %q", leak)
+		}
+	}
+	for _, ev := range res.Evidence {
+		if ev.Verification != "unverified" {
+			t.Fatalf("vSphere evidence claimed verification: %+v", ev)
+		}
+	}
+}
+
+func TestVSphereEmptySSHResponseDoesNotClaimDisabledAccess(t *testing.T) {
+	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/appliance/system/version":
+			_, _ = w.Write([]byte(`{"version":"8.0"}`))
+		case "/api/appliance/access/ssh":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	defer srv.Close()
+	t.Setenv("VS_TOKEN", "fixture-vsphere")
+	res, err := (VSphere{}).Collect(context.Background(), Target{
+		AssetID: "hv-1", Class: netsec.AssetHypervisor, Scope: "lab", Origin: origin,
+		CredentialEnv: "VS_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Observations["ssh_enabled"] == "false" {
+		t.Fatal("empty SSH response was treated as disabled access")
+	}
+}
+
 func evidenceMap(res Result) map[string]bool {
 	out := map[string]bool{}
 	for _, ev := range res.Evidence {

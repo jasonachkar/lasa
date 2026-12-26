@@ -138,35 +138,16 @@ type UniFi struct{}
 
 func (UniFi) ID() string { return "unifi-api" }
 func (UniFi) Capabilities() Capability {
-	return Capability{ID: "unifi-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"UniFi OS API key GET"}, PermissionNotes: "Uses a pre-issued API key. Interactive login POST is not performed.", Limitations: []string{"Controller login flows that require POST are unsupported; supply an API key."}}
+	return Capability{ID: "unifi-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"UniFi Network Integration API GET /proxy/network/integration/v1 or /v1"}, PermissionNotes: "Uses a pre-issued API key. Interactive login POST is not performed.", Limitations: []string{"Controller login flows that require POST are unsupported; supply an API key.", "Firmware version strings do not establish vendor support. SSID names, MAC addresses and wireless secrets are never retained."}}
 }
 func (UniFi) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetWirelessAP, netsec.AssetNetworkSwitch, netsec.AssetRouter}
 }
 func (UniFi) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable"}
+	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable", "dev.wifi.strong_security", "dev.guest.isolated"}
 }
 func (p UniFi) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
-}
-func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
-	if err := p.Authorize(t); err != nil {
-		return Result{}, err
-	}
-	token, err := credentialFromEnv(t.CredentialEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	header := http.Header{}
-	header.Set("X-API-KEY", token)
-	if _, err := getJSON(ctx, t, "/proxy/network/integration/v1/sites", header); err != nil {
-		return Result{}, err
-	}
-	now := time.Now().UTC()
-	return Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Evidence: []domain.EvidenceRecord{
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
-	}}, nil
 }
 func (p UniFi) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p UniFi) Health(_ context.Context, t Target) Health {
@@ -207,7 +188,7 @@ type VSphere struct{}
 
 func (VSphere) ID() string { return "vsphere-api" }
 func (VSphere) Capabilities() Capability {
-	return Capability{ID: "vsphere-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"vSphere REST /api/appliance/system/version"}, PermissionNotes: "Requires a pre-issued session token. Session-creating POST is not performed.", Limitations: []string{"VM guest memory and disks are never inspected."}}
+	return Capability{ID: "vsphere-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"vSphere REST /api/appliance/system/version", "vSphere REST /api/appliance/access/ssh", "vSphere REST /api/appliance/access/shell", "vSphere REST /api/appliance/ntp"}, PermissionNotes: "Requires a pre-issued session token. Session-creating POST is not performed.", Limitations: []string{"VM guest memory and disks are never inspected.", "Appliance version, SSH, shell and NTP observations do not establish firmware support, MFA or management-plane isolation."}}
 }
 func (VSphere) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetHypervisor}
@@ -217,25 +198,6 @@ func (VSphere) SupportedEvidence() []string {
 }
 func (p VSphere) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
-}
-func (p VSphere) Collect(ctx context.Context, t Target) (Result, error) {
-	if err := p.Authorize(t); err != nil {
-		return Result{}, err
-	}
-	token, err := credentialFromEnv(t.CredentialEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	header := http.Header{}
-	header.Set("vmware-api-session-id", token)
-	if _, err := getJSON(ctx, t, "/api/appliance/system/version", header); err != nil {
-		return Result{}, err
-	}
-	now := time.Now().UTC()
-	return Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Evidence: []domain.EvidenceRecord{
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
-	}}, nil
 }
 func (p VSphere) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p VSphere) Health(_ context.Context, t Target) Health {
