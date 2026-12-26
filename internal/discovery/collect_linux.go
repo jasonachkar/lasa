@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strconv"
@@ -17,6 +18,15 @@ import (
 )
 
 func platformCollect(ctx context.Context, snap *Snapshot) {
+	for i := range snap.Interfaces {
+		name := snap.Interfaces[i].Name
+		if _, err := os.Stat("/sys/class/net/" + name + "/bridge"); err == nil {
+			snap.Interfaces[i].Bridge = true
+		}
+		if _, err := os.Stat("/sys/class/net/" + name + "/tun_flags"); err == nil {
+			snap.Interfaces[i].VPN = true
+		}
+	}
 	if raw, err := readBounded("/proc/net/arp", 1<<20); err == nil {
 		if neigh, perr := ParseLinuxARP(raw); perr == nil {
 			snap.Neighbors = append(snap.Neighbors, neigh...)
@@ -73,20 +83,36 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {
-	f, err := os.Open(path)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
 	if err != nil {
 		return nil, err
 	}
+	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
-	buf := make([]byte, limit+1)
-	n, err := f.Read(buf)
-	if n > int(limit) {
-		return nil, fmt.Errorf("%s exceeds bound", path)
-	}
-	if err != nil && n == 0 {
+	st, err := f.Stat()
+	if err != nil {
 		return nil, err
 	}
-	return buf[:n], nil
+	if !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", path)
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("%s exceeds bound", path)
+	}
+	return raw, nil
+}
+
+func interfaceNameByIndex(ifaces []Interface, index int) string {
+	for _, iface := range ifaces {
+		if iface.Index == index {
+			return iface.Name
+		}
+	}
+	return ""
 }
 
 func dumpLinuxNeighbors(ctx context.Context, ifaces []Interface) ([]Neighbor, error) {
@@ -100,8 +126,9 @@ func dumpLinuxNeighbors(ctx context.Context, ifaces []Interface) ([]Neighbor, er
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, err
 	}
-	req := make([]byte, unix.NLMSG_HDRLEN+unix.SizeofNdMsg)
-	binary.LittleEndian.PutUint32(req[0:4], uint32(len(req)))
+	const neighDumpLen = unix.NLMSG_HDRLEN + unix.SizeofNdMsg
+	req := make([]byte, neighDumpLen)
+	binary.LittleEndian.PutUint32(req[0:4], neighDumpLen)
 	binary.LittleEndian.PutUint16(req[4:6], unix.RTM_GETNEIGH)
 	binary.LittleEndian.PutUint16(req[6:8], unix.NLM_F_REQUEST|unix.NLM_F_DUMP)
 	binary.LittleEndian.PutUint32(req[8:12], 1)

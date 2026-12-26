@@ -6,11 +6,14 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"syscall"
+	"net/netip"
 
 	"github.com/jasonachkar/lasa/internal/platform/darwin"
+	"golang.org/x/net/route"
 	"golang.org/x/sys/unix"
 )
+
+const maxRIBBytes = 8 << 20
 
 func platformCollect(_ context.Context, snap *Snapshot) {
 	if neigh, err := dumpDarwinNeighbors(); err == nil {
@@ -49,29 +52,20 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 }
 
 func dumpDarwinNeighbors() ([]Neighbor, error) {
-	rib, err := syscall.RouteRIB(syscall.NET_RT_FLAGS, syscall.RTF_LLINFO)
-	if err != nil {
-		return nil, err
-	}
-	msgs, err := syscall.ParseRoutingMessage(rib)
+	msgs, err := fetchDarwinRIB(route.RIBType(unix.NET_RT_FLAGS), unix.RTF_LLINFO)
 	if err != nil {
 		return nil, err
 	}
 	var out []Neighbor
 	for _, msg := range msgs {
-		rm, ok := msg.(*syscall.RouteMessage)
-		if !ok {
+		rm, ok := msg.(*route.RouteMessage)
+		if !ok || len(rm.Addrs) <= unix.RTAX_DST {
 			continue
 		}
-		sas, err := syscall.ParseRoutingSockaddr(rm)
-		if err != nil || len(sas) <= syscall.RTAX_DST {
-			continue
-		}
-		addr := sockaddrIP(sas[syscall.RTAX_DST])
-		mac := ""
-		iface := ""
-		if len(sas) > syscall.RTAX_GATEWAY {
-			mac, iface = sockaddrLink(sas[syscall.RTAX_GATEWAY])
+		addr := routeAddr(rm.Addrs[unix.RTAX_DST])
+		mac, iface := "", ""
+		if len(rm.Addrs) > unix.RTAX_GATEWAY {
+			mac, iface = routeLink(rm.Addrs[unix.RTAX_GATEWAY])
 		}
 		if addr == "" {
 			continue
@@ -89,31 +83,22 @@ func dumpDarwinNeighbors() ([]Neighbor, error) {
 }
 
 func dumpDarwinRoutes() ([]Route, error) {
-	rib, err := syscall.RouteRIB(syscall.NET_RT_DUMP, 0)
-	if err != nil {
-		return nil, err
-	}
-	msgs, err := syscall.ParseRoutingMessage(rib)
+	msgs, err := fetchDarwinRIB(route.RIBTypeRoute, 0)
 	if err != nil {
 		return nil, err
 	}
 	var out []Route
 	for _, msg := range msgs {
-		rm, ok := msg.(*syscall.RouteMessage)
-		if !ok {
+		rm, ok := msg.(*route.RouteMessage)
+		if !ok || len(rm.Addrs) <= unix.RTAX_DST {
 			continue
 		}
-		sas, err := syscall.ParseRoutingSockaddr(rm)
-		if err != nil || len(sas) <= syscall.RTAX_DST {
-			continue
-		}
-		dest := sockaddrIP(sas[syscall.RTAX_DST])
-		gw := ""
-		iface := ""
-		if len(sas) > syscall.RTAX_GATEWAY {
-			gw = sockaddrIP(sas[syscall.RTAX_GATEWAY])
+		dest := routeAddr(rm.Addrs[unix.RTAX_DST])
+		gw, iface := "", ""
+		if len(rm.Addrs) > unix.RTAX_GATEWAY {
+			gw = routeAddr(rm.Addrs[unix.RTAX_GATEWAY])
 			if gw == "" {
-				_, iface = sockaddrLink(sas[syscall.RTAX_GATEWAY])
+				_, iface = routeLink(rm.Addrs[unix.RTAX_GATEWAY])
 			}
 		}
 		if dest == "" {
@@ -131,35 +116,39 @@ func dumpDarwinRoutes() ([]Route, error) {
 	return out, nil
 }
 
-func sockaddrIP(sa syscall.Sockaddr) string {
-	switch v := sa.(type) {
-	case *syscall.SockaddrInet4:
-		return net.IPv4(v.Addr[0], v.Addr[1], v.Addr[2], v.Addr[3]).String()
-	case *syscall.SockaddrInet6:
-		return net.IP(v.Addr[:]).String()
+func fetchDarwinRIB(typ route.RIBType, arg int) ([]route.Message, error) {
+	rib, err := route.FetchRIB(unix.AF_UNSPEC, typ, arg)
+	if err != nil {
+		return nil, err
+	}
+	if len(rib) > maxRIBBytes {
+		return nil, fmt.Errorf("routing information base exceeds %d-byte bound", maxRIBBytes)
+	}
+	return route.ParseRIB(typ, rib)
+}
+
+func routeAddr(a route.Addr) string {
+	switch v := a.(type) {
+	case *route.Inet4Addr:
+		return netip.AddrFrom4(v.IP).String()
+	case *route.Inet6Addr:
+		addr := netip.AddrFrom16(v.IP)
+		if v.ZoneID != 0 {
+			addr = addr.WithZone(fmt.Sprintf("%d", v.ZoneID))
+		}
+		return addr.String()
 	default:
 		return ""
 	}
 }
 
-func sockaddrLink(sa syscall.Sockaddr) (mac, iface string) {
-	v, ok := sa.(*syscall.SockaddrDatalink)
+func routeLink(a route.Addr) (mac, iface string) {
+	v, ok := a.(*route.LinkAddr)
 	if !ok {
 		return "", ""
 	}
-	if v.Alen >= 6 {
-		hw := make(net.HardwareAddr, v.Alen)
-		for i := 0; i < int(v.Alen) && i < len(v.Data); i++ {
-			hw[i] = byte(v.Data[i+int(v.Nlen)])
-		}
-		mac = hw.String()
+	if len(v.Addr) >= 6 {
+		mac = net.HardwareAddr(v.Addr).String()
 	}
-	if v.Nlen > 0 {
-		name := make([]byte, v.Nlen)
-		for i := 0; i < int(v.Nlen) && i < len(v.Data); i++ {
-			name[i] = byte(v.Data[i])
-		}
-		iface = string(name)
-	}
-	return mac, iface
+	return mac, v.Name
 }

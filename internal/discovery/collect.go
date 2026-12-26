@@ -78,15 +78,3 @@ func boundSnapshot(snap *Snapshot) {
 		snap.Truncated = true
 	}
 }
-
-func interfaceNameByIndex(ifaces []Interface, index int) string {
-	for _, iface := range ifaces {
-		if iface.Index == index {
-			return iface.Name
-		}
-	}
-	if index == 0 {
-		return ""
-	}
-	return ""
-}

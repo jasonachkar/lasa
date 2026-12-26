@@ -364,6 +364,21 @@ func originPort(u *url.URL) string {
 	return "443"
 }
 
+// ValidateManagementDestination resolves a management host and rejects
+// destinations outside the authorized network scope. SNMP and HTTPS collectors
+// share this check so a later connection cannot bypass earlier allowlisting.
+func ValidateManagementDestination(ctx context.Context, host string, allowedCIDRs []string, allowLoopback bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	host = strings.TrimSpace(host)
+	if host == "" {
+		return fmt.Errorf("management destination is required")
+	}
+	client := &SafeAPIClient{AllowedCIDRs: allowedCIDRs, AllowLoopback: allowLoopback, AllowPrivate: len(allowedCIDRs) > 0}
+	return client.validateResolved(ctx, host)
+}
+
 func isBlockedIP(ip net.IP, allowPrivate bool) bool {
 	if ip == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
 		return true

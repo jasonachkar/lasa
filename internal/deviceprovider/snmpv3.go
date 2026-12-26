@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -53,6 +54,9 @@ func (p SNMPv3) Collect(ctx context.Context, t Target) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	if err := netsec.ValidateManagementDestination(ctx, host, t.AllowedCIDRs, t.AllowLoopback); err != nil {
+		return Result{}, err
+	}
 	sysDescr, err := snmpGet(ctx, host, port, user, secret)
 	if err != nil {
 		return Result{}, err
@@ -92,12 +96,11 @@ func snmpTarget(origin string) (string, uint16, error) {
 		host := u.Hostname()
 		port := uint16(161)
 		if u.Port() != "" {
-			var p int
-			fmt.Sscanf(u.Port(), "%d", &p)
-			if p <= 0 || p > 65535 {
-				return "", 0, fmt.Errorf("invalid SNMP port")
+			parsed, err := parseSNMPPort(u.Port())
+			if err != nil {
+				return "", 0, err
 			}
-			port = uint16(p)
+			port = parsed
 		}
 		return host, port, nil
 	}
@@ -105,9 +108,19 @@ func snmpTarget(origin string) (string, uint16, error) {
 	if err != nil {
 		return origin, 161, nil
 	}
-	var p int
-	fmt.Sscanf(portStr, "%d", &p)
-	return host, uint16(p), nil
+	port, err := parseSNMPPort(portStr)
+	if err != nil {
+		return "", 0, err
+	}
+	return host, port, nil
+}
+
+func parseSNMPPort(portStr string) (uint16, error) {
+	p, err := strconv.Atoi(portStr)
+	if err != nil || p < 1 || p > 65535 {
+		return 0, fmt.Errorf("invalid SNMP port")
+	}
+	return uint16(p), nil
 }
 
 func liveSNMPGet(ctx context.Context, host string, port uint16, user, secret string) (string, error) {

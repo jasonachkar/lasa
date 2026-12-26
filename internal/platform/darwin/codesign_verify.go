@@ -297,14 +297,6 @@ func openAllMachOSlices(r io.ReaderAt, size int64) ([]machoSlice, error) {
 	return []machoSlice{{arch: mf.Cpu.String(), offset: 0, size: size, file: mf}}, nil
 }
 
-func openPrimaryMachOSlice(r io.ReaderAt, size int64) (int64, int64, *macho.File, error) {
-	slices, err := openAllMachOSlices(r, size)
-	if err != nil || len(slices) == 0 {
-		return 0, 0, nil, err
-	}
-	return slices[0].offset, slices[0].size, slices[0].file, nil
-}
-
 func isLikelyTicketHeader(raw []byte) bool {
 	// Require Apple ticket magic ("s8ch") AND minimum header length so arbitrary
 	// strings inside CodeResources plists never trigger false positives.

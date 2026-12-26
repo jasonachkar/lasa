@@ -43,11 +43,12 @@ func TestVerifyMachOSignatureRealAndTampered(t *testing.T) {
 		t.Fatalf("open %s: %v", src, err)
 	}
 	st, _ := f.Stat()
-	sliceOff, _, _, err := openPrimaryMachOSlice(f, st.Size())
+	slices, err := openAllMachOSlices(f, st.Size())
 	_ = f.Close()
-	if err != nil {
-		t.Fatalf("openPrimaryMachOSlice: %v", err)
+	if err != nil || len(slices) == 0 {
+		t.Fatalf("openAllMachOSlices: %v slices=%d", err, len(slices))
 	}
+	sliceOff := slices[0].offset
 	tamperAt := int(sliceOff) + 512
 	if tamperAt >= len(raw) {
 		t.Fatalf("unexpectedly small binary %d", len(raw))
