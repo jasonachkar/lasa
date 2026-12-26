@@ -319,6 +319,7 @@ type MemoryHost struct {
 	Sockets      []SocketEntry
 	HomebrewPkgs []HomebrewPkg
 	ReceiptPkgs  []ReceiptPkg
+	StatErrors   map[string]error
 }
 
 // NewMemoryHost initializes an empty MemoryHost with allocated maps.
@@ -361,6 +362,9 @@ func (m *MemoryHost) Stat(p string) (FileStat, error) {
 		return FileStat{}, ErrPrivacyBlocked
 	}
 	key := normalizeFixturePath(p)
+	if err, ok := m.StatErrors[key]; ok {
+		return FileStat{}, err
+	}
 	if st, ok := m.Stats[key]; ok {
 		if st.Path == "" {
 			st.Path = key

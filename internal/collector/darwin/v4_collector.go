@@ -2,7 +2,9 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strconv"
 	"strings"
@@ -169,6 +171,10 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			st, err := c.Host.Stat(it.Path)
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) || os.IsNotExist(err) {
+					emit(obsNA(hostID, it.Key, "path_absent", it.Path, "darwin-hardening-v4", at))
+					continue
+				}
 				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "filesystem path unreadable or absent", err, at))
 				continue
 			}
