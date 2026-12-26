@@ -196,8 +196,8 @@ func readDarwinSecuritySysctls() map[string]int64 {
 	}
 	out := make(map[string]int64, len(keys))
 	for _, k := range keys {
-		if v, err := unix.SysctlUint32(k); err == nil {
-			out[k] = int64(v)
+		if v, ok := darwinSysctlInt64(k); ok {
+			out[k] = v
 		}
 	}
 	return out

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- macOS security sysctl collection reads 64-bit values such as `vm.global_user_wire_limit` instead of dropping them when they exceed a 32-bit integer.
 - Network JSON exports include `scope` and `generated_at`. SecureObs ingestion still uses `--format secureobs`.
 - Authorized UniFi and vSphere collectors now read documented configuration endpoints. Wireless security and guest isolation are recorded only from returned UniFi fields. vSphere SSH, shell and NTP responses stay observations and do not claim firmware support. Collected evidence remains unverified until an independent receipt is checked.
 - Authorized MikroTik, OPNsense, Proxmox and printer collectors now read documented configuration endpoints. Version or update-status responses no longer claim vendor firmware support. Collected evidence remains unverified until an independent receipt is checked.

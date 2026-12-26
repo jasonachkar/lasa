@@ -36,6 +36,11 @@ func TestLiveDarwinHostIntegration(t *testing.T) {
 	if sc.HostID != reader.HostID() {
 		t.Errorf("HostID not stable across calls")
 	}
+	if _, err := unix.SysctlRaw("vm.global_user_wire_limit"); err == nil {
+		if _, ok := sc.IntSysctls["vm.global_user_wire_limit"]; !ok {
+			t.Error("64-bit sysctl vm.global_user_wire_limit was dropped")
+		}
+	}
 
 	// 2. Live Getfsstat Mounts
 	mounts, err := reader.Mounts()

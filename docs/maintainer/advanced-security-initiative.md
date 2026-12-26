@@ -33,9 +33,10 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Native re-scan on this unprivileged macOS host (2026-12-25) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Saved native report rechecked (2026-12-26) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Native re-scan after absent optional file-mode paths became not applicable (2026-12-26) | 762 | 352 | 80 | 182 | 148 | **70.4%** |
+| Native re-scan after 64-bit sysctl collection (2026-12-26) | 762 | 353 | 80 | 181 | 148 | **70.5%** |
 
-The latest native re-scan converted 20 confirmed-absent optional file-mode paths from UNKNOWN to NOT_APPLICABLE. Remaining 182 UNKNOWNs on this unprivileged, non-MDM macOS host are still legitimate gaps:
-- `MISSING_EVIDENCE`: unmanaged browser policy keys, unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys, and sysctls not exposed on this macOS version.
+The latest native re-scan converted `LASA-MACOS-V4-SYS-0071` from UNKNOWN to PASS after `vm.global_user_wire_limit` was read as a 64-bit sysctl (`27144193310`). Remaining 181 UNKNOWNs on this unprivileged, non-MDM macOS host are still legitimate gaps:
+- `MISSING_EVIDENCE`: unmanaged browser policy keys, unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys, FileVault/APFS encryption without an IOKit query, Gatekeeper assessment keys absent from readable plists, and sysctls that this process cannot read. `security.mac.lockdown_mode_state_public` remains UNKNOWN because the scanner received `operation not permitted`; a separate shell read is not used as scan evidence.
 - `PERMISSION_DENIED`: `/etc/sudoers`, `/var/db/dslocal` account/admin DB, privileged host dirs.
 - `PROTECTED_RESOURCE`: TCC-protected databases without Full Disk Access.
 
@@ -57,4 +58,4 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 | Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | PASS for synthetic fixtures in `internal/netsec/lab_fixtures_test.go`. No physical device lab was available. |
 | Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | PASS locally for the native macOS host report, the redacted discovery SecureObs export, and the shared fleet fixture. This is CLI validation, not a live Dashboard upload. |
 | Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) on the previous verification pass |
-| LASA CI (all workflows + CodeQL) | GitHub Actions | PASS on `2cfeac1`. Re-verify after the discovery-redaction push. |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | In progress on `917fdf2`. CodeQL, unit, race, coverage, staticcheck, gosec, govulncheck and Darwin portable jobs had passed; fuzz, native Windows and package-integration were still running. Re-verify after later pushes. |
