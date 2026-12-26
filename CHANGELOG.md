@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: Redis authentication is recorded as configured or absent, and saved reports are sanitized before persistence and re-export. If a v0.11.0 report from a Redis host was shared, rotate that Redis credential and upgrade.
 - `lasa scan` and `lasa report` show compact, prioritized findings. Use `--verbose` for recorded evidence, `--min-severity` to filter the display and `--limit 0` to show every matching finding.
 - Interactive commands adapt to the terminal width and color preferences. Interactive scans report collection and rule evaluation on stderr when they take longer than a moment.
 - HTML reports add light and dark themes, expandable evidence, collector coverage, section navigation and print styles. Reports still open offline.

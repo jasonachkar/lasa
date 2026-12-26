@@ -398,6 +398,7 @@ func scanCommand() *cobra.Command {
 			return failure("SCAN_FAILED", "scan", "local host", e)
 		}
 		application.ApplyPolicy(&s, p, time.Now().UTC())
+		s = domain.SanitizeSnapshot(s)
 		if strings.TrimSpace(scanSigningKeyDir) != "" {
 			if e := attachSignedSnapshotManifest(&s, scanSigningKeyDir); e != nil {
 				return failure("EVIDENCE_SIGN_FAILED", "sign_snapshot", scanSigningKeyDir, e)
@@ -565,6 +566,7 @@ func reportCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
+		s = domain.SanitizeSnapshot(s)
 		if interactiveUI {
 			if e := tui.Run(c.Context(), s, tuiOptions(c), c.InOrStdin(), c.OutOrStdout()); e != nil && !errors.Is(e, context.Canceled) {
 				return failure("RENDER_FAILED", "interactive", "explorer", e)
@@ -592,6 +594,7 @@ func explainCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
+		s = domain.SanitizeSnapshot(s)
 		f, e := findFinding(s, args[0], input)
 		if e != nil {
 			return e

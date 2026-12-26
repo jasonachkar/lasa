@@ -8,7 +8,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 
 - **Affected release:** **LASA `v0.11.0`** (tag `v0.11.0` / commit `d6a6fe9`, merged in PR #74).
 - **Issue:** `LASA-LNX-CFG-0498` (`lnx4.cfg.redis_conf.requirepass`) previously used `LinuxConfigKV` with `EvalNotEq ""`, causing the raw `requirepass` value from `/etc/redis/redis.conf` to be copied into the observation `Value` field and emitted into JSON/HTML/terminal reports.
-- **Advisory required:** **YES.** Publish a GitHub Security Advisory for `v0.11.0` advising users who scanned Linux hosts running Redis with `requirepass` configured and exported/shared those reports to upgrade to the patched release and rotate the Redis `requirepass` credential.
+- **Advisory required:** **YES.** A maintainer-only draft is in `docs/maintainer/redis-requirepass-advisory-draft.md`. Do not publish the advisory or a release from this branch. Affected published range: `v0.11.0` only. The fixed version is the first automated release that contains the presence-only collector and historical sanitization.
 - **Fix:** `LASA-LNX-CFG-0498` now uses `LinuxConfigPresence` (emitting only `"configured"` / `"absent"` / `Unknown`), backed by centralized `internal/domain/sensitive.go` sanitization across observations, findings, diagnostics, JSON, HTML, SARIF, terminal, TUI, and SecureObs exports. Never retains raw values, reversible encodings, or hashes of secrets.
 
 ## Workstream Checklist

@@ -211,21 +211,23 @@ func (e Engine) scan(parent context.Context, c config.Config, onEvent func(ScanE
 		normalizeEvidence(&s)
 		s.Completed = time.Now().UTC()
 		s.ControlResults, _, _ = assessment.Evaluate(&s, assessment.Options{Baseline: plan.baseline, Policy: plan.policy, Selected: plan.targets})
+		s = domain.SanitizeSnapshot(s)
 		s.Sort()
 		return s, ctx.Err()
 	}
 	collected := cloneCollected(s)
 	if err := e.analyzeWithConfig(&s, c, emit); err != nil {
+		s = domain.SanitizeSnapshot(s)
 		return s, err
 	}
 	// s is not referenced after this call, so the full analysis can be
 	// reclaimed while a reduced scope is analyzed.
 	fitted, err := e.fitExport(collected, s, c)
 	if err != nil {
-		return fitted, err
+		return domain.SanitizeSnapshot(fitted), err
 	}
 	fitted.Completed = time.Now().UTC()
-	return fitted, nil
+	return domain.SanitizeSnapshot(fitted), nil
 }
 
 func collectorProgressDetail(name string, b domain.Batch) string {
