@@ -2,7 +2,9 @@ package netsec
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"github.com/jasonachkar/lasa/internal/evidence"
 	"net/http"
 	"strings"
 	"testing"
@@ -11,7 +13,8 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-func buildLabEnvironment(now time.Time) Environment {
+func buildLabEnvironment(t *testing.T, now time.Time) Environment {
+	t.Helper()
 	snaps := []domain.Snapshot{
 		{ScanID: "s-lnx", Completed: now, Host: domain.Host{ID: "lnx-app-01", OS: "linux", Distribution: "ubuntu 24.04"}, Assessment: &domain.BaselineAssessment{Verdict: domain.VerdictPass, TotalControls: 10, Passed: 10}},
 		{ScanID: "s-win", Completed: now, Host: domain.Host{ID: "win-wks-01", OS: "windows", Distribution: "Windows 11"}, Assessment: &domain.BaselineAssessment{Verdict: domain.VerdictFail, TotalControls: 10, Passed: 7, Failed: 3}},
@@ -48,12 +51,52 @@ func buildLabEnvironment(now time.Time) Environment {
 			{ID: "t2", FromAssetID: "nas-1", ToAssetID: "iot-1", Type: "depends_on", Confidence: "low", EvidenceSource: "lab"}, // cycle test
 		},
 	}
-	return CombineOfflineReports(snaps, []TopologyImport{imp}, now)
+	// Only the lab's independently signed policy describes actual blocking
+	// and observed admin transport. Unsigned equivalents cannot prove either.
+	imp.Schema = NetworkReportSchema
+	imp.ExpiresAt = now.Add(time.Hour)
+	for i := range imp.Connections {
+		c := &imp.Connections[i]
+		c.ObservedAt = now
+		c.Evidence = &domain.EvidenceRecord{ID: "e-" + c.ID, Source: domain.SourceSignedImport, CollectorID: imp.Source, AssetID: c.SourceAssetID, ResourceID: c.ID, Key: "boundary.connection", Boolean: new(true), CollectedAt: now, ExpiresAt: imp.ExpiresAt, Verification: domain.Verified, Integrity: domain.Verified, Confidence: domain.ConfidenceHigh, AuthorizationScope: imp.Scope}
+	}
+	kp, err := evidence.GenerateKeyPair("fixture", now.Add(-time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant := TopologyGrant{Scope: imp.Scope, CollectorID: imp.Source, KeyID: kp.Record.KeyID, ValidFrom: now.Add(-time.Hour), ExpiresAt: imp.ExpiresAt}
+	for _, a := range imp.Assets {
+		grant.AssetIDs = append(grant.AssetIDs, a.ID)
+	}
+	for _, s := range snaps {
+		grant.AssetIDs = append(grant.AssetIDs, "host:"+s.Host.ID)
+	}
+	env, err := evidence.SignPayload(kp, TopologyPayload, imp, imp.Scope, now, 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust := evidence.TrustStore{Keys: []evidence.PublicKeyRecord{kp.Record}}
+	signed, err := VerifyTopologyImport(raw, grant, trust, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant.AssetIDs = grant.AssetIDs[1:]
+	if _, err := VerifyTopologyImport(raw, grant, trust, now); err == nil {
+		t.Fatal("unauthorized topology scope accepted")
+	}
+	if _, err := VerifyTopologyImport(raw, grant, trust, imp.ExpiresAt); err == nil {
+		t.Fatal("expired topology evidence accepted")
+	}
+	return CombineOfflineReports(snaps, []TopologyImport{signed}, now)
 }
 
 func TestLabEnvironmentSegmentationImpactCounterfactualAndPrivacy(t *testing.T) {
 	now := time.Now().UTC()
-	env := buildLabEnvironment(now)
+	env := buildLabEnvironment(t, now)
 
 	// Unverified passive neighbor must never claim verified model.
 	for _, a := range env.Assets {

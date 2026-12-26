@@ -1,7 +1,8 @@
 package netsec
 
 import (
-	"encoding/json"
+	jsonv2 "encoding/json/v2"
+
 	"fmt"
 	"os"
 	"sort"
@@ -32,6 +33,7 @@ const (
 // TopologyImport represents an explicitly supplied, offline infrastructure or
 // device-management evidence bundle.
 type TopologyImport struct {
+	ExpiresAt     time.Time           `json:"expires_at,omitzero"`
 	Schema        string              `json:"schema"`
 	Source        string              `json:"source"`
 	CollectedAt   time.Time           `json:"collected_at"`
@@ -51,29 +53,20 @@ func ParseTopologyImport(raw []byte) (TopologyImport, error) {
 	if len(raw) > maxImportBytes {
 		return imp, fmt.Errorf("topology import exceeds %d-byte limit", maxImportBytes)
 	}
-	if err := json.Unmarshal(raw, &imp); err != nil {
-		return imp, fmt.Errorf("invalid topology import JSON: %w", err)
+	if err := jsonv2.Unmarshal(raw, &imp, jsonv2.RejectUnknownMembers(true)); err != nil {
+		return TopologyImport{}, fmt.Errorf("invalid topology JSON or unsupported field")
 	}
-	if imp.Source == "" {
-		return imp, fmt.Errorf("topology import requires non-empty source provenance")
+	if err := validateTopology(imp); err != nil {
+		return TopologyImport{}, err
 	}
-	if len(imp.Assets) > MaxTopologyAssets || len(imp.Connections) > MaxTopologyConnections {
-		return imp, fmt.Errorf("topology import exceeds structural budget (assets=%d, connections=%d)", len(imp.Assets), len(imp.Connections))
+	for i, a := range imp.Assets {
+		imp.Assets[i] = offlineAsset(a)
 	}
-	// Strip any sensitive patterns embedded in imported metadata strings.
-	for i := range imp.Assets {
-		imp.Assets[i].Hostname = domain.ScrubText(imp.Assets[i].Hostname)
-		imp.Assets[i].Vendor = domain.ScrubText(imp.Assets[i].Vendor)
-		imp.Assets[i].Model = domain.ScrubText(imp.Assets[i].Model)
-		if imp.Assets[i].DeviceEvidence != nil {
-			for k, v := range imp.Assets[i].DeviceEvidence {
-				if domain.IsSensitiveKey(k) {
-					imp.Assets[i].DeviceEvidence[k] = domain.PresenceState(strings.TrimSpace(v) != "")
-				} else {
-					imp.Assets[i].DeviceEvidence[k] = domain.ScrubText(v)
-				}
-			}
-		}
+	for i, c := range imp.Connections {
+		imp.Connections[i] = untrustedConnection(c)
+	}
+	for i, r := range imp.Relationships {
+		imp.Relationships[i] = untrustedRelationship(r)
 	}
 	return imp, nil
 }
@@ -111,7 +104,7 @@ func BuildLocalPassiveEnvironment(snap domain.Snapshot, now time.Time) Environme
 		Scope:                   "local_host_passive:" + snap.Host.ID,
 		TopologyRedactedDefault: true,
 	}
-	hostAsset := assetFromSnapshot(snap, EnrollmentEnrolled)
+	hostAsset := assetFromSnapshot(snap, EnrollmentImported)
 	env.Assets = append(env.Assets, hostAsset)
 
 	// Extract passive listening socket hints as local-only exposure posture.
@@ -193,42 +186,48 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 		}
 		env.Assets = append(env.Assets, assetFromSnapshot(s, EnrollmentImported))
 	}
+	count := 0
 	for _, imp := range imports {
+		if len(imp.Assets) > MaxTopologyAssets-len(env.Assets) || len(imp.Connections) > MaxTopologyConnections-len(env.Connections) || len(imp.Relationships) > MaxTopologyRelationships-len(env.Relationships) || len(imp.Segments) > MaxTopologySegments-len(env.Segments) {
+			env.Truncated = true
+			env.TruncationReason = "aggregate topology budget exceeded"
+			break
+		}
 		env.Segments = append(env.Segments, imp.Segments...)
 		for _, a := range imp.Assets {
-			if len(env.Assets) >= MaxTopologyAssets {
+			count += len(a.Evidence) + len(a.DeviceEvidence)
+			if count > MaxTopologyEvidence {
 				env.Truncated = true
-				env.TruncationReason = "asset budget exceeded"
+				env.TruncationReason = "aggregate device evidence budget exceeded"
 				break
 			}
-			if a.EvidenceSource == "" {
-				a.EvidenceSource = imp.Source
-			}
+			a = offlineAsset(a)
 			if a.LastObserved.IsZero() {
 				a.LastObserved = imp.CollectedAt
 			}
 			env.Assets = append(env.Assets, a)
 		}
+		if env.Truncated {
+			break
+		}
 		for _, c := range imp.Connections {
-			if len(env.Connections) >= MaxTopologyConnections {
-				env.Truncated = true
-				env.TruncationReason = "connection budget exceeded"
-				break
-			}
-			if c.EvidenceSource == "" {
-				c.EvidenceSource = imp.Source
+			if !c.verified(now) {
+				c = untrustedConnection(c)
 			}
 			env.Connections = append(env.Connections, c)
 		}
-		env.Relationships = append(env.Relationships, imp.Relationships...)
+		for _, r := range imp.Relationships {
+			if !r.verified(now) {
+				r = untrustedRelationship(r)
+			}
+			env.Relationships = append(env.Relationships, r)
+		}
 	}
-
-	// Evaluate device-specific controls strictly for assets carrying authorized evidence.
+	sort.SliceStable(env.Assets, func(i, j int) bool { return env.Assets[i].ID < env.Assets[j].ID })
+	env.InventorySummary = SummarizeInventory(env.Assets, DefaultEvidenceAge, now)
 	for _, a := range env.Assets {
-		env.DeviceResults = append(env.DeviceResults, AssessDeviceControls(a)...)
+		env.DeviceResults = append(env.DeviceResults, AssessDeviceControlsAt(a, now)...)
 	}
-	sort.Slice(env.Assets, func(i, j int) bool { return env.Assets[i].ID < env.Assets[j].ID })
-	env.InventorySummary = SummarizeInventory(env.Assets, 72*time.Hour, now)
 	env.SegmentationFindings = AnalyzeSegmentation(&env)
 	return env
 }
@@ -262,13 +261,13 @@ func assetFromSnapshot(snap domain.Snapshot, enroll EnrollmentStatus) Asset {
 		StableHostID:        snap.Host.ID,
 		BootID:              snap.Host.BootID,
 		Class:               class,
-		ClassificationState: ClassVerified,
+		ClassificationState: ClassInferred,
 		OSFamily:            snap.Host.OS,
 		SoftwareVersion:     snap.Host.Distribution,
 		Interfaces:          ifaces,
 		ObservedAddresses:   addrs,
 		Enrollment:          enroll,
-		AssessmentCapable:   true,
+		AssessmentCapable:   false,
 		EvidenceSource:      "lasa_host_report:" + snap.ScanID,
 		LastObserved:        snap.Completed,
 		LastAssessed:        snap.Completed,

@@ -5,6 +5,7 @@
 package netsec
 
 import (
+	"github.com/jasonachkar/lasa/internal/domain"
 	"sort"
 	"strings"
 	"time"
@@ -80,6 +81,8 @@ type NetworkInterface struct {
 
 // Asset represents one inventoried machine, device, workload, or unknown neighbor.
 type Asset struct {
+	Evidence            []domain.EvidenceRecord `json:"evidence,omitempty"`
+	receipts            map[string]deviceReceipt
 	ID                  string              `json:"id"`
 	StableHostID        string              `json:"stable_host_id,omitempty"`
 	BootID              string              `json:"boot_id,omitempty"`

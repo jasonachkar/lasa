@@ -2,14 +2,18 @@ package netsec
 
 import (
 	"fmt"
+	"github.com/jasonachkar/lasa/internal/domain"
 	"sort"
 	"strings"
 	"time"
 )
 
 const (
-	MaxTopologyAssets      = 2000
-	MaxTopologyConnections = 20000
+	MaxTopologyAssets        = 10000
+	MaxTopologySegments      = 1024
+	MaxTopologyRelationships = 20000
+	MaxTopologyEvidence      = 50000
+	MaxTopologyConnections   = 20000
 )
 
 // NetworkSegment models a VLAN, subnet, VPN, DMZ, or security zone.
@@ -28,6 +32,8 @@ type NetworkSegment struct {
 // TrustRelationship captures a typed, provenance-backed cross-asset relationship
 // beyond raw network connectivity (e.g., managed_by, hosted_by, authorized_to_access).
 type TrustRelationship struct {
+	Evidence       *domain.EvidenceRecord `json:"evidence,omitempty"`
+	proof          *boundaryProof
 	ID             string    `json:"id"`
 	FromAssetID    string    `json:"from_asset_id"`
 	ToAssetID      string    `json:"to_asset_id"`
@@ -88,7 +94,7 @@ func AnalyzeSegmentation(env *Environment) []SegmentationFinding {
 	hasUpstreamFW := false
 	for _, a := range env.Assets {
 		if a.Class == AssetFirewall || a.Class == AssetRouter {
-			if len(a.DeviceEvidence) > 0 {
+			if a.hasPolicyEvidence(env.GeneratedAt) {
 				hasUpstreamFW = true
 			}
 		}

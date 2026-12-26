@@ -8,6 +8,12 @@ LASA extends single-host assessment with strictly defensive, passive/offline net
 2. **Mode B — Offline environment (`lasa network ... --report host1.json --report host2.json --import topology.json`)**: Correlates separately collected host reports and authorized device/firewall exports without network access. Validates provenance, freshness, schema limits, and identity conflicts (duplicate `host_id`, reused hostnames).
 3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with explicit organizational scope and SHA-256 credential fingerprints. Never auto-enrolls discovered neighbors and never scans arbitrary network ranges.
 
+## Evidence and authorization
+
+A saved host report describes what its source reported. A topology import supplies context for review. Neither operation enrolls a device. A source name, a `verified` field, a claimed mitigation or an encrypted connection cannot establish that a control passed.
+
+LASA checks signed evidence against an independently trusted key and an authorization for the exact asset, resource, collector and permitted measurements. It also checks the collection window, expiry, evidence type and integrity. Conflicting, revoked, incomplete and expired evidence leaves the affected decision unknown. Reimporting a JSON export requires fresh verification of the original signed evidence.
+
 ## Strict Privacy & Non-Exploitation Boundaries
 
 - Detailed topology diagrams and edge lists are **redacted by default**; export them only with `--include-topology`.

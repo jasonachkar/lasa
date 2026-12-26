@@ -1,6 +1,9 @@
 package netsec
 
-import "time"
+import (
+	"github.com/jasonachkar/lasa/internal/domain"
+	"time"
+)
 
 // ConnectionKind categorizes communication relationships without asserting trust.
 type ConnectionKind string
@@ -43,6 +46,8 @@ const (
 // ConnectionRecord represents a typed communication relationship with explicit
 // independent evidence dimensions and provenance.
 type ConnectionRecord struct {
+	Evidence          *domain.EvidenceRecord `json:"evidence,omitempty"`
+	proof             *boundaryProof
 	ID                string          `json:"id"`
 	Kind              ConnectionKind  `json:"kind"`
 	SourceAssetID     string          `json:"source_asset_id"`

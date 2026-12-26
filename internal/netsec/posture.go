@@ -65,7 +65,7 @@ func SummarizePosture(env Environment, filter PostureFilter) EnvironmentPostureS
 		}
 		allowed[a.ID] = true
 		out.TotalAssets++
-		if a.Enrollment == EnrollmentEnrolled || a.Enrollment == EnrollmentImported {
+		if a.Enrollment == EnrollmentEnrolled {
 			out.EnrolledAssets++
 		} else {
 			out.UnverifiedAssets++
