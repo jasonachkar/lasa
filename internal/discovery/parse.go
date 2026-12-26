@@ -222,7 +222,7 @@ func linuxSocketState(proto string, state uint64) string {
 func classifyInterface(name, flags string) (vpn, bridge bool) {
 	low := strings.ToLower(name)
 	vpn = strings.HasPrefix(low, "utun") || strings.HasPrefix(low, "tun") || strings.HasPrefix(low, "wg") || strings.HasPrefix(low, "ppp") || strings.Contains(low, "vpn") || strings.Contains(low, "ipsec")
-	bridge = strings.HasPrefix(low, "br") || strings.HasPrefix(low, "bridge") || strings.Contains(strings.ToLower(flags), "bridge") || strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth")
+	bridge = strings.HasPrefix(low, "br") || strings.HasPrefix(low, "bridge") || strings.Contains(strings.ToLower(flags), "bridge") || strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth") || strings.HasPrefix(low, "vmnet") || strings.HasPrefix(low, "vmenet")
 	return vpn, bridge
 }
 
@@ -237,7 +237,7 @@ func interfaceKindNotes(ifaces []Interface) []string {
 			bridge = true
 		}
 		low := strings.ToLower(iface.Name)
-		if strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth") || strings.Contains(low, "flannel") || strings.HasPrefix(low, "vEthernet") {
+		if strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth") || strings.Contains(low, "flannel") || strings.HasPrefix(low, "vEthernet") || strings.HasPrefix(low, "vmnet") || strings.HasPrefix(low, "vmenet") {
 			container = true
 		}
 	}

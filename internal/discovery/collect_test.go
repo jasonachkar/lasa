@@ -59,6 +59,10 @@ func TestClassifyInterfaceAndKindNotes(t *testing.T) {
 	if vpn || !bridge {
 		t.Fatalf("bridge classification vpn=%t bridge=%t", vpn, bridge)
 	}
+	vpn, bridge = classifyInterface("vmnet1", "up")
+	if vpn || !bridge {
+		t.Fatalf("virtualization interface classification vpn=%t bridge=%t", vpn, bridge)
+	}
 	notes := interfaceKindNotes([]Interface{{Name: "docker0", Bridge: true}, {Name: "wg0", VPN: true}})
 	if len(notes) == 0 {
 		t.Fatal("expected interface kind notes")
