@@ -286,19 +286,6 @@ func assetFromSnapshot(snap domain.Snapshot, enroll EnrollmentStatus) Asset {
 	return a
 }
 
-func peerAddrBucket(remote string) string {
-	// Strip port without failing on bracketed IPv6.
-	if strings.HasPrefix(remote, "[") {
-		if idx := strings.IndexByte(remote, ']'); idx > 1 {
-			return remote[1:idx]
-		}
-	}
-	if idx := strings.LastIndexByte(remote, ':'); idx > 0 {
-		return remote[:idx]
-	}
-	return remote
-}
-
 func hasAsset(assets []Asset, id string) bool {
 	for _, a := range assets {
 		if a.ID == id {

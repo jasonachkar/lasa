@@ -32,30 +32,30 @@ type IntelMetadata struct {
 // ApplicabilityInput describes verified local evidence used to assess whether
 // a vulnerability advisory actually applies to an asset.
 type ApplicabilityInput struct {
-	VersionMatched      bool
-	BuildMatched        bool
-	BackportFixed       bool
-	PatchSuperseded     bool
-	ServiceExposed      bool
-	ControlMitigated    bool
-	AssetCriticality    string // critical, high, medium, low
-	Severity            string // critical, high, medium, low
-	EvidenceConfidence  string // high, medium, low
-	TrustImpactFactor   float64
-	Intel               IntelMetadata
-	EvaluatedAt         time.Time
+	VersionMatched     bool
+	BuildMatched       bool
+	BackportFixed      bool
+	PatchSuperseded    bool
+	ServiceExposed     bool
+	ControlMitigated   bool
+	AssetCriticality   string // critical, high, medium, low
+	Severity           string // critical, high, medium, low
+	EvidenceConfidence string // high, medium, low
+	TrustImpactFactor  float64
+	Intel              IntelMetadata
+	EvaluatedAt        time.Time
 }
 
 // RiskPrioritizationIndex is a transparent, versioned (v1) defensive triage
 // score in [0, 100]. It is explicitly NOT a compromise probability.
 type RiskPrioritizationIndex struct {
-	Version           string              `json:"version"`
-	Score             int                 `json:"score"`
-	Applicability     ApplicabilityStatus `json:"applicability"`
-	CISAKEV           bool                `json:"cisa_kev"`
-	EPSSScore         float64             `json:"epss_score,omitempty"`
-	IsCompromiseProb  bool                `json:"is_compromise_probability"` // Always false
-	Rationale         []string            `json:"rationale,omitempty"`
+	Version          string              `json:"version"`
+	Score            int                 `json:"score"`
+	Applicability    ApplicabilityStatus `json:"applicability"`
+	CISAKEV          bool                `json:"cisa_kev"`
+	EPSSScore        float64             `json:"epss_score,omitempty"`
+	IsCompromiseProb bool                `json:"is_compromise_probability"` // Always false
+	Rationale        []string            `json:"rationale,omitempty"`
 }
 
 // AssessApplicabilityAndRPI computes conservative applicability and a transparent

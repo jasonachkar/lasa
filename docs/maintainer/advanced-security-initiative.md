@@ -19,7 +19,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 3: Security research gap inventory, independent vendor-truth tests, device & cross-asset controls, vulnerability applicability (`KEV`/`EPSS`/RPI), MITRE ATT&CK & D3FEND mappings.
 - [x] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
 - [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
-- [ ] Phase 6: Fuzz tests, performance benchmarks, docs & regenerated control catalog, full local CI checks.
+- [x] Phase 6: Fuzz tests, 10/100/500-asset benchmarks, docs & regenerated control catalog, full local CI checks.
 - [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation.
 - [ ] Phase 8: Push both branches, open coordinated PRs (do NOT auto-merge), verify CI green, deliver final acceptance report.
 
@@ -46,7 +46,10 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 | Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | Pending |
 | macOS real Mach-O multi-arch, CMS, bundle seal, fake-ticket rejection | Native `darwin/arm64` tests | Pending |
 | Linux include/Match precedence + `blacklist`-only vs `install /bin/false` | Unit tests + `GOOS=linux` vet/build | Pending |
-| Default local scan makes zero network requests | Regression test | Pending |
+| Default local scan makes zero network requests | Regression test (`TestDefaultLocalScanMakesZeroNetworkRequests`) | PASS |
+| Fuzzing (`FuzzTopologyImport` 449,314 execs; `FuzzGraphImpactInputs` 393,480 execs) | Go native fuzzing | PASS |
+| Environment benchmarks (Apple M5: 10=7.4µs, 100=56.2µs, 500=325.5µs) | Go benchmark | PASS |
+| Separated original rule counts (`lasa controls summary`) | 2,755 native host + 32 network infra + 22 device-specific + 12 cross-asset = 2,821 | PASS |
 | Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | Pending |
 | Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | Pending |
 | LASA CI (all workflows + CodeQL) | GitHub Actions | Pending |

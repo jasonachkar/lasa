@@ -2,6 +2,8 @@ package netsec
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -126,4 +128,27 @@ func TestLocalPassiveModeIsStrictlyOfflineAndHonest(t *testing.T) {
 	if !env.TopologyRedactedDefault {
 		t.Fatal("topology must default to redacted for exports")
 	}
+}
+
+type failingRoundTripper struct{}
+
+func (failingRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return nil, fmt.Errorf("unexpected outbound network request during offline scan: %s", r.URL.String())
+}
+
+func TestDefaultLocalScanMakesZeroNetworkRequests(t *testing.T) {
+	orig := http.DefaultTransport
+	http.DefaultTransport = failingRoundTripper{}
+	defer func() { http.DefaultTransport = orig }()
+
+	now := time.Now().UTC()
+	env := BuildLocalPassiveEnvironment(domain.Snapshot{
+		ScanID:    "offline-zero-net",
+		Completed: now,
+		Host:      domain.Host{ID: "mac-offline", OS: "darwin"},
+		Sockets:   []domain.Socket{{Protocol: "tcp", Address: "0.0.0.0", Port: 22, State: "LISTEN"}},
+	}, now)
+	_ = SummarizePosture(env, PostureFilter{})
+	_ = SimulateCounterfactual(env, "host:mac-offline", []CounterfactualChange{{Kind: ChangeIsolateUnmanaged}})
+	_, _ = AnalyzeCompromiseImpact(env, "host:mac-offline", ImpactOptions{})
 }

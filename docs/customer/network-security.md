@@ -1,0 +1,28 @@
+# Network Security Posture, Trust Graph & Cross-Machine Risk
+
+LASA extends single-host assessment with strictly defensive, passive/offline network posture, device capability, connection security, topology/segmentation, hypothetical compromise-impact, and counterfactual simulation.
+
+## Three Separated Operating Modes
+
+1. **Mode A — Local host passive (`lasa scan`, `lasa network posture --report host.json`)**: Default behavior. Zero active network probes. Discloses explicitly that a single endpoint cannot observe upstream firewall rules, switch VLANs, or uncontacted LAN neighbors.
+2. **Mode B — Offline environment (`lasa network ... --report host1.json --report host2.json --import topology.json`)**: Correlates separately collected host reports and authorized device/firewall exports without network access. Validates provenance, freshness, schema limits, and identity conflicts (duplicate `host_id`, reused hostnames).
+3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with explicit organizational scope and SHA-256 credential fingerprints. Never auto-enrolls discovered neighbors and never scans arbitrary network ranges.
+
+## Strict Privacy & Non-Exploitation Boundaries
+
+- Detailed topology diagrams and edge lists are **redacted by default**; export them only with `--include-topology`.
+- `lasa network impact` models **hypothetical** defensive blast radius using bounded, cycle-safe graph traversal. It never asserts an asset is compromised and never emits exploit sequences or payloads.
+- `lasa network counterfactual` runs strictly in-memory simulations and never modifies hosts, firewalls, or network devices.
+- Connection security tracks transport security, endpoint authentication, authorization, isolation, and host posture independently instead of collapsing them into one Boolean.
+- `RiskPrioritizationIndex` (0–100) and FIRST EPSS are vulnerability/prioritization signals — **not** host compromise probabilities.
+
+## Original Control Counts (Strictly Separated)
+
+Run `lasa controls summary` to view current counts separated by:
+
+- **Native host controls**: Linux (`935`), Windows (`1,058`), macOS (`762`) — total `2,755`
+- **Network infrastructure controls**: `32` (routers, firewalls, switches, wireless APs)
+- **Device-specific controls**: `22` (printers/MFPs, NAS/storage, hypervisors, IoT)
+- **Cross-asset trust & exposure controls**: `12`
+
+CVE advisory records, repeated resource evaluations, and framework mappings are never counted as additional original rules.
