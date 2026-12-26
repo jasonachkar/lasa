@@ -26,10 +26,10 @@ func TestV4CollectorLinuxFixtureAndEffectiveSemantics(t *testing.T) {
 		}
 	}
 	// adfs: install /bin/false (truly blocked)
-	// cramfs: blacklist only (MUST NOT report true)
-	// freevxfs: install /bin/false BUT currently loaded in /proc/modules (MUST report false)
-	write("etc/modprobe.d/disable.conf", "install adfs /bin/false\nblacklist cramfs\ninstall freevxfs /bin/false\n", 0o644)
-	write("proc/modules", "freevxfs 16384 0 - Live 0x0000000000000000\n", 0o444)
+	// affs: blacklist only (MUST NOT report true)
+	// befs: install /bin/false BUT currently loaded in /proc/modules (MUST report false)
+	write("etc/modprobe.d/disable.conf", "install adfs /bin/false\nblacklist affs\ninstall befs /bin/false\n", 0o644)
+	write("proc/modules", "befs 16384 0 - Live 0x0000000000000000\n", 0o444)
 	// OpenSSH: first-match-wins + Match block isolation
 	write("etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nAllowTcpForwarding yes\nMatch User admin\n\tAllowTcpForwarding no\n", 0o644)
 	write("etc/ssh/sshd_config.d/01-hardening.conf", "AllowTcpForwarding no\n", 0o644)
@@ -53,11 +53,11 @@ func TestV4CollectorLinuxFixtureAndEffectiveSemantics(t *testing.T) {
 	if o := byKey["lnx4.modprobe.adfs_disabled"]; o.State != domain.Observed || o.Value != "true" {
 		t.Errorf("adfs_disabled (install /bin/false, unloaded) got %+v", o)
 	}
-	if o := byKey["lnx4.modprobe.cramfs_disabled"]; o.State != domain.Unknown || o.ReasonCode != domain.ReasonPartialEvidence {
-		t.Errorf("cramfs_disabled (blacklist only) must be Unknown(PARTIAL_EVIDENCE), got %+v", o)
+	if o := byKey["lnx4.modprobe.affs_disabled"]; o.State != domain.Unknown || o.ReasonCode != domain.ReasonPartialEvidence {
+		t.Errorf("affs_disabled (blacklist only) must be Unknown(PARTIAL_EVIDENCE), got %+v", o)
 	}
-	if o := byKey["lnx4.modprobe.freevxfs_disabled"]; o.State != domain.Observed || o.Value != "false" {
-		t.Errorf("freevxfs_disabled (loaded in /proc/modules) must be false, got %+v", o)
+	if o := byKey["lnx4.modprobe.befs_disabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("befs_disabled (loaded in /proc/modules) must be false, got %+v", o)
 	}
 	if o := byKey["lnx4.ssh.allowtcpforwarding"]; o.State != domain.Observed || o.Value != "no" {
 		t.Errorf("ssh Include first-match-wins failed: got %+v", o)

@@ -36,7 +36,7 @@ func TestVendorDocumentedTruthCases(t *testing.T) {
 		{"linux_redis_requirepass_absent_fails", "linux", "LASA-LNX-CFG-0498", "lnx4.cfg.redis_conf.requirepass", "absent", domain.Observed, "", now, domain.ControlFail, ""},
 		{"linux_ssh_permit_empty_passwords_no_passes", "linux", "LASA-LNX-SSH-0327", "lnx4.ssh.permitemptypasswords", "no", domain.Observed, "", now, domain.ControlPass, ""},
 		{"linux_ssh_permit_empty_passwords_yes_fails", "linux", "LASA-LNX-SSH-0327", "lnx4.ssh.permitemptypasswords", "yes", domain.Observed, "", now, domain.ControlFail, ""},
-		{"linux_blacklist_only_stays_unknown", "linux", "LASA-LNX-KRN-0149", "lnx4.modprobe.cramfs_disabled", "", domain.Unknown, domain.ReasonPartialEvidence, now, domain.ControlUnknown, domain.ReasonPartialEvidence},
+		{"linux_blacklist_only_stays_unknown", "linux", "LASA-LNX-MOD-0201", "lnx4.modprobe.affs_disabled", "", domain.Unknown, domain.ReasonPartialEvidence, now, domain.ControlUnknown, domain.ReasonPartialEvidence},
 
 		// Windows (learn.microsoft.com)
 		{"win_uac_signed_elev_enabled_passes", "windows", "LASA-WIN-V4-AUTH-0135", "win4.auth.software_microsoft_windows_currentversion_policies_system_validateadmincodesignatures", "1", domain.Observed, "", now, domain.ControlPass, ""},
