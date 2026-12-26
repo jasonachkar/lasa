@@ -31,7 +31,29 @@ func validWindowsComponent(name string) error {
 	if !filepath.IsLocal(name) || strings.ContainsAny(name, ":*?\"<>|") || strings.TrimRight(name, " .") != name {
 		return fmt.Errorf("unsupported Windows path component")
 	}
+	if reservedWindowsDeviceName(name) {
+		return fmt.Errorf("unsupported Windows path component")
+	}
 	return nil
+}
+
+// reservedWindowsDeviceName reports CON, PRN, AUX, NUL, COM1-COM9 and
+// LPT1-LPT9, including those names with an extension. Windows maps AUX.txt
+// to the AUX device, so private state must refuse the name before open.
+func reservedWindowsDeviceName(name string) bool {
+	base := name
+	if i := strings.IndexByte(name, '.'); i >= 0 {
+		base = name[:i]
+	}
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL":
+		return true
+	}
+	if len(base) != 4 {
+		return false
+	}
+	prefix := strings.ToUpper(base[:3])
+	return (prefix == "COM" || prefix == "LPT") && base[3] >= '1' && base[3] <= '9'
 }
 
 func windowsStatus(err error) error {

@@ -9,6 +9,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsReservedDeviceNamesAreRejected(t *testing.T) {
+	for _, name := range []string{"CON", "prn", "AUX.txt", "nul.tar.gz", "COM1", "lpt9.log", "COM9"} {
+		if err := validWindowsComponent(name); err == nil {
+			t.Errorf("reserved Windows device name accepted %q", name)
+		}
+	}
+	for _, name := range []string{"registry", "console", "COM0", "COM10", "auxiliary", "lpt"} {
+		if err := validWindowsComponent(name); err != nil {
+			t.Errorf("ordinary Windows filename rejected %q: %v", name, err)
+		}
+	}
+}
+
 func TestWindowsPrivateFilesAreHandleBound(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "first", "state")
 	d, err := OpenState(p)
