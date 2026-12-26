@@ -43,6 +43,23 @@ The latest native re-scan converted 11 sysctl controls from UNKNOWN to NOT_APPLI
 
 These are **legitimate unknowns** and are never converted to fabricated `PASS` values. Full 97–99% conclusive coverage requires an MDM-enrolled, authorized/elevated test host with Read-Only Full Disk Access.
 
+## Linux Container Conclusive Coverage Tracking
+
+These figures are from an unprivileged Debian 13 `golang:1.27.5` container scan, not a fully configured reference host. They do not meet the 90% conclusive-coverage target.
+
+| Stage | Total Controls | PASS | FAIL | UNKNOWN | N/A | Conclusive % (excl. N/A) |
+|---|---:|---:|---:|---:|---:|---:|
+| Before proven-absence applicability work | 935 | 83 | 14 | 271 | 567 | 26.4% |
+| After optional software and file-mode absence | 935 | 83 | 14 | 78 | 760 | 55.4% |
+| After Docker/containerd `/run` sockets, journald presence and systemd file-mode absence | 935 | 83 | 14 | 64 | 774 | 60.2% |
+| After unused PAM pwquality/faillock applicability | 935 | 83 | 14 | 42 | 796 | **69.8%** |
+
+The latest container re-scan converted 22 pwquality and faillock controls from UNKNOWN to NOT_APPLICABLE because `/etc/pam.d` was readable and neither `pam_pwquality` nor `pam_faillock` was enabled. Remaining 42 UNKNOWNs are legitimate gaps:
+- Unset `login.defs` keys, including `FAIL_DELAY`.
+- Missing systemd, coredump, logind, resolved and timesyncd configuration files. Compiled defaults are not treated as collected evidence.
+- Missing optional APT drop-in files on an APT host.
+- No local vulnerability database.
+
 ## Verification Matrix
 
 | Check | Evidence Type | Status |
@@ -59,4 +76,4 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 | Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | PASS for synthetic fixtures in `internal/netsec/lab_fixtures_test.go`. No physical device lab was available. |
 | Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | PASS locally for the native macOS host report, the redacted discovery SecureObs export, and the shared fleet fixture. This is CLI validation, not a live Dashboard upload. |
 | Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) on the previous verification pass |
-| LASA CI (all workflows + CodeQL) | GitHub Actions | In progress on `adb21f5`. CodeQL, unit, race, coverage, staticcheck, gosec, govulncheck, Darwin portable and fuzz jobs had passed; native Windows and package-integration were still running. Re-verify after later pushes. |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | On `be82cdb`, CodeQL and most Linux verification jobs passed. Ubuntu 24.04 arm64 installed-package failed twice on daemon restart (`a restart restores the baseline and logs the resolution`). The same arm64 DEB passed that check in five local CI-faithful runs. The smoke test now prints `daemon2.log` on failure. Re-verify after the next push. |

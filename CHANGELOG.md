@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Linux applicability now requires proven presence evidence for optional software and PAM modules. Confirmed absence of SSH, sudo, Redis, Nginx, auditd, journald, SSSD, Kerberos, LDAP, chrony, Docker, containerd, cloud-init, a display manager, `pam_pwquality` or `pam_faillock` is not applicable. Missing presence evidence stays unknown. Docker and containerd sockets are detected through `/run` even when `/var/run` is a symlink.
+- Network JSON exports always include `segmentation_findings`, using an empty array when no findings were produced.
+- The installed-package smoke test prints the restarted daemon log when baseline restoration or finding resolution is missing.
 - macOS sysctl collection treats a confirmed absent kernel OID as not applicable and keeps permission-denied sysctls unknown. `lasa controls summary` now reports declared, implemented, tested and applicable host counts separately.
 - Security: HTTPS or SNMPv3 reachability no longer produces a PASS for encrypted-only management or disabled SNMPv1/v2c. Those controls stay unknown unless a collector inspects the relevant service or community configuration.
 - macOS security sysctl collection reads 64-bit values such as `vm.global_user_wire_limit` instead of dropping them when they exceed a 32-bit integer.
