@@ -335,8 +335,16 @@ func (c WorkstationPolicyStorageCollector) collectExecutionHardening(b *domain.B
 					}
 					continue
 				}
+				failed, incomplete := classifySignatureEvidence(st)
+				if incomplete {
+					vc.Unavailable++
+					if lastErr == nil {
+						lastErr = errIncompleteSignature
+					}
+					continue
+				}
 				vc.Verified++
-				if !st.Signed {
+				if failed {
 					vc.Failed++
 				}
 			}
@@ -776,8 +784,16 @@ func (c WorkstationPolicyStorageCollector) collectPackagesAndRuntimes(b *domain.
 				}
 				continue
 			}
+			failed, incomplete := classifySignatureEvidence(st)
+			if incomplete {
+				vc.Unavailable++
+				if lastErr == nil {
+					lastErr = errIncompleteSignature
+				}
+				continue
+			}
 			vc.Verified++
-			if !st.Signed {
+			if failed {
 				vc.Failed++
 			}
 		}

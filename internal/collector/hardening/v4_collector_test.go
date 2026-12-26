@@ -74,3 +74,48 @@ func TestV4CollectorLinuxFixtureAndEffectiveSemantics(t *testing.T) {
 		t.Errorf("core_pipe_limit got %+v", o)
 	}
 }
+
+func TestLinuxConfigTextAloneDoesNotEstablishEffectiveEnforcement(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(rel, body string, mode os.FileMode) {
+		p := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("etc/ssh/sshd_config", "Include /etc/ssh/sshd_config.d/*.conf\nAllowTcpForwarding no\n", 0o644)
+	write("etc/ssh/sshd_config.d/99-runtime.conf.disabled", "AllowTcpForwarding yes\n", 0o644)
+	c := V4Collector{
+		Root:   linux.FS{Root: tmp, Limit: 1 << 20},
+		HostID: "lnx-v4-config",
+	}
+	b := c.Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if o := byKey["lnx4.ssh.allowtcpforwarding"]; o.State != domain.Observed || o.Value != "no" {
+		t.Fatalf("disabled drop-in must not override effective sshd configuration, got %+v", o)
+	}
+
+	if err := os.RemoveAll(filepath.Join(tmp, "etc/ssh/sshd_config.d")); err != nil {
+		t.Fatal(err)
+	}
+	write("etc/ssh/sshd_config", "Include /etc/ssh/missing_sshd.conf\nAllowTcpForwarding no\n", 0o644)
+	b = c.Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "lnx4.ssh.allowtcpforwarding" {
+			if o.State == domain.Observed {
+				t.Fatalf("unreadable or missing Include must not let configuration text establish effective enforcement, got %+v", o)
+			}
+			if o.State != domain.Unknown {
+				t.Fatalf("missing Include must remain UNKNOWN, got %+v", o)
+			}
+			return
+		}
+	}
+	t.Fatal("missing lnx4.ssh.allowtcpforwarding observation")
+}

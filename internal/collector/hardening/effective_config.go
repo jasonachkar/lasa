@@ -3,6 +3,8 @@
 package hardening
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"path"
 	"sort"
@@ -49,10 +51,11 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 	visited := map[string]bool{}
 	filesRead := 0
 	out := map[string]string{}
+	var includeErr error
 
 	var parseFile func(curRel, text string, depth int)
 	parseFile = func(curRel, text string, depth int) {
-		if depth > maxIncludeDepth || filesRead >= maxIncludeFiles {
+		if includeErr != nil || depth > maxIncludeDepth || filesRead >= maxIncludeFiles {
 			return
 		}
 		curRel = strings.TrimPrefix(path.Clean(curRel), "/")
@@ -88,7 +91,9 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 			if kw == "include" || (isSudo && (kw == "@includedir" || kw == "#includedir" || kw == "@include" || kw == "#include")) {
 				if len(fields) >= 2 {
 					pattern := strings.Trim(strings.Join(fields[1:], " "), `"'`)
-					expandInclude(root, path.Dir(curRel), pattern, depth+1, &filesRead, visited, parseFile)
+					if err := expandInclude(root, path.Dir(curRel), pattern, depth+1, &filesRead, visited, parseFile); err != nil && includeErr == nil {
+						includeErr = err
+					}
 				}
 				continue
 			}
@@ -124,6 +129,9 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 	}
 
 	parseFile(rel, string(raw), 0)
+	if includeErr != nil {
+		return nil, false, includeErr
+	}
 
 	// Also apply standard vendor drop-in directories in lexical order when present.
 	for _, dropDir := range defaultDropInDirs(rel) {
@@ -186,9 +194,9 @@ func defaultDropInDirs(rel string) []string {
 	}
 }
 
-func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesRead *int, visited map[string]bool, parseFile func(string, string, int)) {
+func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesRead *int, visited map[string]bool, parseFile func(string, string, int)) error {
 	if depth > maxIncludeDepth || *filesRead >= maxIncludeFiles || pattern == "" {
-		return
+		return nil
 	}
 	target := strings.TrimPrefix(pattern, "/")
 	if !strings.HasPrefix(pattern, "/") && baseDir != "." && baseDir != "" {
@@ -196,7 +204,7 @@ func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesR
 	}
 	target = path.Clean(target)
 	if strings.HasPrefix(target, "..") {
-		return
+		return fmt.Errorf("include path escapes configuration root")
 	}
 	// Directory wildcard or explicit directory include.
 	if strings.ContainsAny(target, "*?[") {
@@ -204,49 +212,60 @@ func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesR
 		glob := path.Base(target)
 		names, _, err := root.Names(dir, 128)
 		if err != nil {
-			return
+			return err
 		}
 		sort.Strings(names)
 		for _, n := range names {
 			if *filesRead >= maxIncludeFiles {
-				return
+				return nil
 			}
 			if ok, _ := path.Match(glob, n); !ok {
+				continue
+			}
+			if strings.HasSuffix(n, ".disabled") {
 				continue
 			}
 			child := path.Join(dir, n)
 			if visited[child] {
 				continue
 			}
-			if raw, rerr := root.Read(child); rerr == nil {
-				parseFile(child, string(raw), depth)
+			raw, rerr := root.Read(child)
+			if rerr != nil {
+				return rerr
 			}
+			parseFile(child, string(raw), depth)
 		}
-		return
+		return nil
 	}
 	// Try direct file first, then directory.
 	if raw, err := root.Read(target); err == nil {
 		parseFile(target, string(raw), depth)
-		return
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if names, _, err := root.Names(target, 128); err == nil {
 		sort.Strings(names)
 		for _, n := range names {
 			if *filesRead >= maxIncludeFiles {
-				return
+				return nil
 			}
-			if strings.HasPrefix(n, ".") {
+			if strings.HasPrefix(n, ".") || strings.HasSuffix(n, ".disabled") {
 				continue
 			}
 			child := path.Join(target, n)
 			if visited[child] {
 				continue
 			}
-			if raw, rerr := root.Read(child); rerr == nil {
-				parseFile(child, string(raw), depth)
+			raw, rerr := root.Read(child)
+			if rerr != nil {
+				return rerr
 			}
+			parseFile(child, string(raw), depth)
 		}
+		return nil
 	}
+	return os.ErrNotExist
 }
 
 // moduleEffectiveState evaluates kernel module disablement rigorously:

@@ -27,6 +27,24 @@ import (
 	winplat "github.com/jasonachkar/lasa/internal/platform/windows"
 )
 
+var errIncompleteSignature = errors.New("incomplete Authenticode verification")
+
+func classifySignatureEvidence(st winplat.SignatureStatus) (failed bool, incomplete bool) {
+	if st.OfflineTrustEstablished() {
+		return false, false
+	}
+	if st.IncompleteVerification {
+		return false, true
+	}
+	if !st.Signed {
+		return true, false
+	}
+	if st.CryptographicValid && !st.SignerTrusted {
+		return true, false
+	}
+	return false, true
+}
+
 const (
 	// MaxConfigFileBytes bounds single configuration file reads (e.g. sshd_config, hosts, audit.csv).
 	MaxConfigFileBytes int64 = 1 << 20 // 1 MiB

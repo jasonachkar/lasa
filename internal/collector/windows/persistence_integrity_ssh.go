@@ -533,8 +533,16 @@ func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *do
 			}
 			continue
 		}
+		unsigned, incomplete := classifySignatureEvidence(st)
+		if incomplete {
+			vc.Unavailable++
+			if sigErr == nil {
+				sigErr = errIncompleteSignature
+			}
+			continue
+		}
 		vc.Verified++
-		if !st.Signed {
+		if unsigned {
 			vc.Failed++
 		}
 	}

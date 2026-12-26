@@ -59,9 +59,12 @@ func TestWindowsExtendedNativeAPIsObservedAndHonestFallback(t *testing.T) {
 
 	ext := &extMockProvider{
 		MemoryProvider: base,
-		sigStatus:      winplat.SignatureStatus{Signed: true, CatalogSigned: true, VerificationMethod: "winverifytrust_catalog"},
-		secCleared:     1,
-		sysCleared:     2,
+		sigStatus: winplat.SignatureStatus{
+			Signed: true, CatalogSigned: true, CryptographicValid: true, SignerTrusted: true,
+			VerificationMethod: "winverifytrust_catalog",
+		},
+		secCleared: 1,
+		sysCleared: 2,
 		members: []winplat.LocalGroupMember{
 			{SID: "S-1-5-21-1-500", Name: "Administrator", Resolved: true},
 			{SID: "S-1-5-21-1-1099", Resolved: false},
@@ -132,19 +135,49 @@ func TestWindowsExtendedNativeAPIsObservedAndHonestFallback(t *testing.T) {
 
 type partialSigMockProvider struct {
 	*extMockProvider
-	failPaths map[string]error
-	unsigned  map[string]bool
+	failPaths     map[string]error
+	unsigned      map[string]bool
+	completeTrust bool
 }
 
 func (m *partialSigMockProvider) VerifyFileSignature(path string) (winplat.SignatureStatus, error) {
 	if err, ok := m.failPaths[path]; ok {
 		return winplat.SignatureStatus{}, err
 	}
-	return winplat.SignatureStatus{
+	signed := !m.unsigned[path]
+	st := winplat.SignatureStatus{
 		Path:               path,
-		Signed:             !m.unsigned[path],
+		Signed:             signed,
+		EmbeddedSigned:     signed,
 		VerificationMethod: "winverifytrust_embedded",
-	}, nil
+	}
+	if signed && m.completeTrust {
+		st.CryptographicValid = true
+		st.SignerTrusted = true
+	}
+	return st, nil
+}
+
+func TestWindowsPartialAuthenticodeCannotEstablishSignedPass(t *testing.T) {
+	base := winplat.NewMemoryProvider()
+	p := &partialSigMockProvider{
+		extMockProvider: &extMockProvider{MemoryProvider: base},
+		failPaths:       map[string]error{},
+		unsigned:        map[string]bool{},
+	}
+	b := (PersistenceIntegritySSHCollector{Provider: p}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "win.int.unsigned_system32_binaries_count" {
+			if o.State == domain.Observed && o.Value == "0" {
+				t.Fatalf("partial Authenticode information must not produce a fully verified signature PASS: %+v", o)
+			}
+			if o.State != domain.Unknown {
+				t.Fatalf("incomplete Authenticode verification must remain UNKNOWN, got %+v", o)
+			}
+			return
+		}
+	}
+	t.Fatal("missing win.int.unsigned_system32_binaries_count observation")
 }
 
 func TestWindowsPartialSignatureCoverageNeverReportsZeroPass(t *testing.T) {
@@ -154,8 +187,9 @@ func TestWindowsPartialSignatureCoverageNeverReportsZeroPass(t *testing.T) {
 			MemoryProvider: base,
 			wmiSubs:        winplat.WMISubscriptionSummary{BindingCount: 0, Truncated: true},
 		},
-		failPaths: map[string]error{`C:\Windows\System32\lsass.exe`: winplat.ErrAccessDenied},
-		unsigned:  map[string]bool{},
+		failPaths:     map[string]error{`C:\Windows\System32\lsass.exe`: winplat.ErrAccessDenied},
+		unsigned:      map[string]bool{},
+		completeTrust: true,
 	}
 	b := (PersistenceIntegritySSHCollector{Provider: p}).Collect(context.Background())
 	byKey := map[string]domain.Observation{}

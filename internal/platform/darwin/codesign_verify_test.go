@@ -20,8 +20,17 @@ func TestVerifyMachOSignatureRealAndTampered(t *testing.T) {
 	if !v.SignaturePresent || !v.CodeHashesValid || v.CodeHashesChecked == 0 {
 		t.Fatalf("expected valid signature on %s, got %+v", src, v)
 	}
-	if v.OnlineRevocationChecked || v.OnlineNotarizationChecked {
-		t.Fatalf("offline scan must never perform online revocation/notarization checks: %+v", v)
+	if !v.AllSlicesValid {
+		t.Fatalf("all Mach-O architecture slices must be validated on %s, got %+v", src, v)
+	}
+	if v.CMSSigned && !v.CMSSignatureVerified {
+		t.Fatalf("embedded CMS signature on %s must be cryptographically verified, got %+v", src, v)
+	}
+	if v.OnlineRevocationChecked || v.OnlineNotarizationChecked || v.NotarizationVerified || v.RevocationVerified {
+		t.Fatalf("offline scan must never claim current revocation or notarization: %+v", v)
+	}
+	if v.NativeTrustChecked {
+		t.Fatalf("CGO-free portable verifier must not claim native Security.framework trust: %+v", v)
 	}
 
 	// Tamper a single executable byte inside the primary Mach-O slice — CodeHashesValid MUST turn false.

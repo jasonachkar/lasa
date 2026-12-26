@@ -187,9 +187,13 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 			Path:               cleaned,
 			Signed:             true,
 			EmbeddedSigned:     true,
+			CryptographicValid: true,
+			SignerTrusted:      true,
+			TimestampChecked:   false,
 			RevocationChecked:  false,
 			StatusCode:         0,
 			VerificationMethod: "winverifytrust_embedded",
+			Detail:             "WinVerifyTrust succeeded offline; timestamp and revocation were not independently verified",
 		}, nil
 	}
 
@@ -200,9 +204,13 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 			Path:               cleaned,
 			Signed:             true,
 			CatalogSigned:      true,
+			CryptographicValid: true,
+			SignerTrusted:      true,
+			TimestampChecked:   false,
 			RevocationChecked:  false,
 			StatusCode:         0,
 			VerificationMethod: "winverifytrust_catalog",
+			Detail:             "catalog WinVerifyTrust succeeded offline; timestamp and revocation were not independently verified",
 		}, nil
 	}
 	code := win32Code(ret)

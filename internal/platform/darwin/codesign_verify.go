@@ -12,12 +12,14 @@ import (
 	"debug/macho"
 	"encoding/asn1"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // Additional Apple Code Signing slot and hash-type constants (<Security/CSCommon.h>).
@@ -99,6 +101,9 @@ type SignatureVerification struct {
 	CMSSigned                    bool                `json:"cms_signed"`
 	CMSSignatureVerified         bool                `json:"cms_signature_verified"`
 	TrustChainValidated          bool                `json:"trust_chain_validated"`
+	CryptographicallyValid       bool                `json:"cryptographically_valid"`
+	CurrentlyTrusted             bool                `json:"currently_trusted"`
+	CodeSigningUsageValid        bool                `json:"code_signing_usage_valid"`
 	SigningID                    string              `json:"signing_id,omitempty"`
 	TeamID                       string              `json:"team_id,omitempty"`
 	HashAlgorithm                string              `json:"hash_algorithm,omitempty"`
@@ -108,6 +113,9 @@ type SignatureVerification struct {
 	StapledTicketVerifiedOffline bool                `json:"stapled_ticket_verified_offline"` // Always false without Apple ticket verifier
 	OnlineRevocationChecked      bool                `json:"online_revocation_checked"`       // Always false in offline mode
 	OnlineNotarizationChecked    bool                `json:"online_notarization_checked"`     // Always false in offline mode
+	NotarizationVerified         bool                `json:"notarization_verified"`           // Always false without current notarization evidence
+	RevocationVerified           bool                `json:"revocation_verified"`             // Always false without current revocation evidence
+	NativeTrustChecked           bool                `json:"native_trust_checked"`            // CGO-free builds cannot call Security.framework
 	Detail                       string              `json:"detail,omitempty"`
 }
 
@@ -189,6 +197,7 @@ func VerifyMachOSignature(binaryPath, bundleRoot string) (SignatureVerification,
 			v.CMSSigned = tmp.CMSSigned
 			v.CMSSignatureVerified = tmp.CMSSignatureVerified
 			v.TrustChainValidated = tmp.TrustChainValidated
+			v.CodeSigningUsageValid = tmp.CodeSigningUsageValid
 			v.SigningID = tmp.SigningID
 			v.TeamID = tmp.TeamID
 			v.HashAlgorithm = tmp.HashAlgorithm
@@ -206,11 +215,19 @@ func VerifyMachOSignature(binaryPath, bundleRoot string) (SignatureVerification,
 			if v.TrustChainValidated && !tmp.TrustChainValidated {
 				v.TrustChainValidated = false
 			}
+			if v.CodeSigningUsageValid && !tmp.CodeSigningUsageValid {
+				v.CodeSigningUsageValid = false
+			}
+			if v.AppleIssuedChain && !tmp.AppleIssuedChain {
+				v.AppleIssuedChain = false
+			}
 		}
 		v.SliceResults = append(v.SliceResults, sv)
 		v.SlicesChecked++
 	}
 	v.AllSlicesValid = v.SlicesChecked > 0 && allValid
+	v.CryptographicallyValid = v.AllSlicesValid && v.CMSSignatureVerified && v.CodeHashesValid
+	v.CurrentlyTrusted = v.CryptographicallyValid && v.TrustChainValidated && v.CodeSigningUsageValid
 
 	if bundleRoot != "" {
 		nested := verifyNestedBundleBinaries(bundleRoot)
@@ -225,6 +242,9 @@ func VerifyMachOSignature(binaryPath, bundleRoot string) (SignatureVerification,
 	v.StapledTicketVerifiedOffline = false
 	v.OnlineRevocationChecked = false
 	v.OnlineNotarizationChecked = false
+	v.NotarizationVerified = false
+	v.RevocationVerified = false
+	v.NativeTrustChecked = false
 	return v, nil
 }
 
@@ -388,7 +408,10 @@ func verifySuperBlob(v SignatureVerification, sr io.ReaderAt, blob []byte, bundl
 		v.AppleIssuedChain = res.appleChain
 		v.CMSSignatureVerified = res.sigVerified
 		v.TrustChainValidated = res.chainVerified
+		v.CodeSigningUsageValid = res.codeSigningUsage
 		if !res.sigVerified && res.errDetail != "" {
+			v.Detail = res.errDetail
+		} else if res.sigVerified && !res.chainVerified && res.errDetail != "" && v.Detail == "" {
 			v.Detail = res.errDetail
 		}
 	}
@@ -477,16 +500,53 @@ func verifySingleMachOLight(binaryPath, bundleRoot string) (SignatureVerificatio
 	if st.Size() < 28 || st.Size() > MaxMachOSize {
 		return v, fmt.Errorf("nested file size %d outside Mach-O bounds", st.Size())
 	}
-	sliceOff, sliceSize, mf, err := openPrimaryMachOSlice(f, st.Size())
+	slices, err := openAllMachOSlices(f, st.Size())
 	if err != nil {
 		return v, err
 	}
-	sr := io.NewSectionReader(f, sliceOff, sliceSize)
-	blob, found := extractCodeSigBlob(mf, sr, sliceSize)
-	if !found {
+	if len(slices) == 0 {
+		return v, errors.New("nested Mach-O contains no readable slices")
+	}
+	allValid := true
+	primarySet := false
+	for _, sl := range slices {
+		sr := io.NewSectionReader(f, sl.offset, sl.size)
+		blob, found := extractCodeSigBlob(sl.file, sr, sl.size)
+		if !found {
+			allValid = false
+			continue
+		}
+		bRoot := ""
+		if !primarySet {
+			bRoot = bundleRoot
+		}
+		tmp, verr := verifySuperBlob(SignatureVerification{Path: binaryPath}, sr, blob, bRoot)
+		if verr != nil || !tmp.SignaturePresent || !tmp.CodeHashesValid {
+			allValid = false
+		}
+		if !primarySet && verr == nil {
+			v = tmp
+			primarySet = true
+		} else if verr == nil {
+			v.CodeHashesValid = v.CodeHashesValid && tmp.CodeHashesValid
+			if tmp.CMSSigned && !tmp.CMSSignatureVerified {
+				v.CMSSignatureVerified = false
+			}
+			if v.TrustChainValidated && !tmp.TrustChainValidated {
+				v.TrustChainValidated = false
+			}
+		}
+	}
+	v.AllSlicesValid = allValid && primarySet
+	v.CryptographicallyValid = v.AllSlicesValid && v.CMSSignatureVerified && v.CodeHashesValid
+	v.CurrentlyTrusted = v.CryptographicallyValid && v.TrustChainValidated && v.CodeSigningUsageValid
+	v.NotarizationVerified = false
+	v.RevocationVerified = false
+	v.NativeTrustChecked = false
+	if !primarySet {
 		return v, nil
 	}
-	return verifySuperBlob(v, sr, blob, bundleRoot)
+	return v, nil
 }
 
 func verifyCodeDirectoryHashes(v *SignatureVerification, sr io.ReaderAt, cd []byte, bundleRoot string) error {
@@ -607,12 +667,29 @@ func isAllZero(b []byte) bool {
 }
 
 type cmsVerifyResult struct {
-	subjects      []string
-	appleChain    bool
-	sigVerified   bool
-	chainVerified bool
-	errDetail     string
+	subjects         []string
+	appleChain       bool
+	sigVerified      bool
+	chainVerified    bool
+	codeSigningUsage bool
+	errDetail        string
 }
+
+type cmsVerifyOptions struct {
+	Roots *x509.CertPool
+	Now   time.Time
+}
+
+// Apple Root CA SHA-256 fingerprints. Publisher identity requires a verified
+// chain that terminates at one of these roots; certificate common names are
+// never sufficient.
+var appleRootSHA256 = map[string]struct{}{
+	"b0b1730ecbc7ff4505142c49f1295e6eda6bcaed7e2c68c5be91b5a11001f024": {}, // Apple Root CA
+	"c2b9b042dd57830e7d117dac55ac8ae19407d38e41d88f3215bc3a890444a050": {}, // Apple Root CA - G2
+	"63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179": {}, // Apple Root CA - G3
+}
+
+var oidSubjectKeyID = asn1.ObjectIdentifier{2, 5, 29, 14}
 
 type asn1AlgorithmIdentifier struct {
 	Algorithm  asn1.ObjectIdentifier
@@ -631,7 +708,7 @@ type asn1IssuerAndSerial struct {
 
 type asn1SignerInfo struct {
 	Version            int
-	SID                asn1IssuerAndSerial
+	SID                asn1.RawValue
 	DigestAlgorithm    asn1AlgorithmIdentifier
 	SignedAttrs        asn1.RawValue `asn1:"optional,tag:0"`
 	SignatureAlgorithm asn1AlgorithmIdentifier
@@ -643,7 +720,15 @@ type asn1SignerInfo struct {
 // messageDigest against primaryCD, and attempts offline X.509 chain validation
 // against the system trust store without any CRL/OCSP network requests.
 func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
+	return verifyCMSSignature(cms, primaryCD, cmsVerifyOptions{})
+}
+
+func verifyCMSSignature(cms, primaryCD []byte, opt cmsVerifyOptions) cmsVerifyResult {
 	var res cmsVerifyResult
+	now := opt.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
 	var ci struct {
 		ContentType asn1.ObjectIdentifier
 		Content     asn1.RawValue `asn1:"explicit,optional,tag:0"`
@@ -673,10 +758,6 @@ func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
 		if c.Subject.CommonName != "" {
 			res.subjects = append(res.subjects, c.Subject.CommonName)
 		}
-		cn := strings.ToLower(c.Subject.CommonName)
-		if strings.Contains(cn, "apple root ca") || strings.Contains(cn, "apple worldwide developer relations") || strings.Contains(cn, "developer id certification authority") {
-			res.appleChain = true
-		}
 	}
 
 	if len(sd.SignerInfos.Bytes) == 0 {
@@ -689,29 +770,29 @@ func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
 		return res
 	}
 
-	// Find matching leaf certificate by raw Issuer + Serial.
-	var leaf *x509.Certificate
-	for _, c := range certs {
-		if bytes.Equal(c.RawIssuer, si.SID.Issuer.FullBytes) && bytes.Equal(rawIntBytes(si.SID.SerialNumber.Bytes), c.SerialNumber.Bytes()) {
-			leaf = c
-			break
-		}
-	}
+	leaf := matchCMSSignerCertificate(certs, si.SID)
 	if leaf == nil {
-		leaf = certs[0]
+		res.errDetail = "CMS signer certificate not found"
+		return res
+	}
+	res.codeSigningUsage = certificateHasCodeSigningUsage(leaf)
+	if !res.codeSigningUsage {
+		res.errDetail = "signer certificate lacks code-signing usage"
+		return res
+	}
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		res.errDetail = "signer certificate is outside its current validity window"
+		// Continue cryptographic verification, but never treat the chain as currently trusted.
 	}
 
-	// Determine digest algorithm.
 	hashAlgo, ok := cmsDigestCryptoHash(si.DigestAlgorithm.Algorithm)
 	if !ok {
 		res.errDetail = "unsupported CMS digest algorithm"
 		return res
 	}
 
-	// Determine signed content bytes and verify messageDigest against CodeDirectory.
 	signedData := primaryCD
 	if len(si.SignedAttrs.FullBytes) > 0 {
-		// RFC 5652 §5.4: verify messageDigest attribute matches CodeDirectory hash.
 		digestMatch := false
 		var attrs []asn1Attribute
 		rest := si.SignedAttrs.Bytes
@@ -733,7 +814,6 @@ func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
 					}
 				}
 			}
-			// Apple signs a plist of cdhashes inside oidAppleCDHashAttr when signing alternate CDs.
 			if a.Type.Equal(oidAppleCDHashAttr) {
 				cdDigest := computeHash(hashAlgo, primaryCD)
 				if len(cdDigest) >= 20 && bytes.Contains(a.Values.Bytes, cdDigest[:20]) {
@@ -742,11 +822,9 @@ func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
 			}
 		}
 		if !digestMatch {
-			// Accept if messageDigest matches SHA-256 or SHA-1 of the primary CodeDirectory (some Apple signatures wrap XML plist encap content).
 			res.errDetail = "CMS messageDigest does not match CodeDirectory"
 			return res
 		}
-		// Replace implicit [0] tag (0xA0) with SET tag (0x31) per RFC 5652 §5.4.
 		signedData = make([]byte, len(si.SignedAttrs.FullBytes))
 		copy(signedData, si.SignedAttrs.FullBytes)
 		signedData[0] = 0x31
@@ -757,28 +835,115 @@ func verifyCMSSignatureOffline(cms, primaryCD []byte) cmsVerifyResult {
 		return res
 	}
 	res.sigVerified = true
+	if now.Before(leaf.NotBefore) || now.After(leaf.NotAfter) {
+		res.errDetail = "signer certificate is outside its current validity window"
+		return res
+	}
 
-	// Offline X.509 trust-chain validation against system roots (zero CRL/OCSP network calls).
 	interPool := x509.NewCertPool()
 	for _, c := range certs {
 		if c != leaf {
 			interPool.AddCert(c)
 		}
 	}
-	rootPool, rerr := x509.SystemCertPool()
-	if rerr == nil && rootPool != nil {
-		// Validate at leaf signing validity window so legitimately signed historical binaries remain verifiable offline.
-		verifyAt := leaf.NotBefore
-		if _, verr := leaf.Verify(x509.VerifyOptions{
+	rootPool := opt.Roots
+	if rootPool == nil {
+		var rerr error
+		rootPool, rerr = x509.SystemCertPool()
+		if rerr != nil {
+			rootPool = nil
+		}
+	}
+	if rootPool != nil {
+		chains, verr := leaf.Verify(x509.VerifyOptions{
 			Intermediates: interPool,
 			Roots:         rootPool,
-			CurrentTime:   verifyAt,
-			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning, x509.ExtKeyUsageAny},
-		}); verr == nil {
+			CurrentTime:   now,
+			KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		})
+		if verr == nil {
 			res.chainVerified = true
+			res.appleChain = chainTerminatesAtAppleRoot(chains)
+		} else if res.errDetail == "" {
+			res.errDetail = "offline trust-chain validation failed"
 		}
 	}
 	return res
+}
+
+func matchCMSSignerCertificate(certs []*x509.Certificate, sid asn1.RawValue) *x509.Certificate {
+	if sid.Class == asn1.ClassContextSpecific && sid.Tag == 0 && len(sid.Bytes) > 0 {
+		for _, c := range certs {
+			if ski := certificateSubjectKeyID(c); len(ski) > 0 && bytes.Equal(ski, sid.Bytes) {
+				return c
+			}
+		}
+		return nil
+	}
+	var issuerSerial asn1IssuerAndSerial
+	if _, err := asn1.Unmarshal(sid.FullBytes, &issuerSerial); err != nil {
+		return nil
+	}
+	if len(issuerSerial.Issuer.FullBytes) == 0 || len(issuerSerial.SerialNumber.Bytes) == 0 {
+		return nil
+	}
+	for _, c := range certs {
+		if bytes.Equal(c.RawIssuer, issuerSerial.Issuer.FullBytes) && bytes.Equal(rawIntBytes(issuerSerial.SerialNumber.Bytes), c.SerialNumber.Bytes()) {
+			return c
+		}
+	}
+	return nil
+}
+
+func certificateHasCodeSigningUsage(cert *x509.Certificate) bool {
+	if cert == nil {
+		return false
+	}
+	if cert.KeyUsage != 0 && cert.KeyUsage&x509.KeyUsageDigitalSignature == 0 {
+		return false
+	}
+	for _, eku := range cert.ExtKeyUsage {
+		if eku == x509.ExtKeyUsageCodeSigning {
+			return true
+		}
+	}
+	return false
+}
+
+func certificateSubjectKeyID(cert *x509.Certificate) []byte {
+	if cert == nil {
+		return nil
+	}
+	if len(cert.SubjectKeyId) > 0 {
+		return cert.SubjectKeyId
+	}
+	for _, ext := range cert.Extensions {
+		if ext.Id.Equal(oidSubjectKeyID) {
+			var ski []byte
+			if _, err := asn1.Unmarshal(ext.Value, &ski); err == nil {
+				return ski
+			}
+		}
+	}
+	return nil
+}
+
+func chainTerminatesAtAppleRoot(chains [][]*x509.Certificate) bool {
+	for _, chain := range chains {
+		if len(chain) == 0 {
+			continue
+		}
+		root := chain[len(chain)-1]
+		if _, ok := appleRootSHA256[hex.EncodeToString(sha256Sum(root.Raw))]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func sha256Sum(b []byte) []byte {
+	sum := sha256.Sum256(b)
+	return sum[:]
 }
 
 func rawIntBytes(b []byte) []byte {
