@@ -428,7 +428,7 @@ func networkCommand() *cobra.Command {
 			}
 			env := netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
 			if format != "terminal" {
-				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets, Connections: env.Connections, MissingVisibility: env.MissingVisibilityHints})
+				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets, Connections: env.Connections, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
 			}
 			opt := viewOptions()
 			view := netsec.ExportEnvironment(env, opt)

@@ -4,7 +4,7 @@
 
 ## Current integration boundary
 
-LASA writes a local JSON snapshot using `lasa.report/v1`. Network posture can also be exported with `--format secureobs`, which emits the coordinated `lasa.network.report/v1` contract. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports. Network JSON exports now include `scope` and `generated_at`. Use `--format secureobs` when the destination expects the coordinated fleet contract; the JSON inventory export still contains local inventory fields that SecureObs `lasa-fleet` validation does not accept.
+LASA writes a local JSON snapshot using `lasa.report/v1`. Network posture can also be exported with `--format secureobs`, which emits the coordinated `lasa.network.report/v1` contract. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports. Network JSON exports include `scope`, `generated_at` and `segmentation_findings`. `--format secureobs` remains the field-allowlisted fleet contract. Local `secureobs findings validate --format lasa-fleet` can accept a scoped JSON inventory, but that validation is not a live upload.
 
 Default SecureObs network exports omit addresses, MAC addresses, discovery identifiers, raw connections and detailed topology. They include asset class, classification state, enrollment, staleness, segmentation findings and missing-visibility hints. The SecureObs fleet adapter validates that contract, records one fleet asset for the report scope, retains discovered asset identifiers as finding subjects, and lists those identifiers on the fleet asset when they fit the attribute limit. It does not yet create a separate SecureObs asset record for every discovered neighbor.
 
