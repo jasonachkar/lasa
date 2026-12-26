@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -10,6 +9,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/storage"
+	"github.com/jasonachkar/lasa/internal/tui"
 	"github.com/spf13/cobra"
 )
 
@@ -48,7 +48,6 @@ func loadEnvironmentWithin(reportPaths, importPaths []string, remaining int64) (
 				return netsec.Environment{}, fmt.Errorf("report address limit exceeded")
 			}
 		}
-		// Release local process, package, file and evidence graphs after validation.
 		part := domain.Snapshot{Host: s.Host, Profile: s.Profile, ScanID: s.ScanID, Completed: s.Completed, Assessment: s.Assessment, Interfaces: s.Interfaces}
 		if len(reportPaths) == 1 && len(importPaths) == 0 {
 			part.Sockets = s.Sockets
@@ -110,10 +109,12 @@ func networkCommand() *cobra.Command {
 	addCommon := func(cmd *cobra.Command) {
 		cmd.Flags().StringArrayVar(&reportPaths, "report", nil, "LASA host JSON report file(s) to include")
 		cmd.Flags().StringArrayVar(&importPaths, "import", nil, "authorized offline topology/device-export JSON file(s)")
-		cmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, or html")
+		cmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
 		cmd.Flags().StringVar(&output, "output", "", "write output to file path")
 		cmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
 	}
+
+	exportView := func() bool { return output != "" }
 
 	emitOut := func(c *cobra.Command, data []byte) error {
 		if len(data) > report.MaxInput {
@@ -128,28 +129,70 @@ func networkCommand() *cobra.Command {
 		return write(c, data, "")
 	}
 
+	viewOptions := func() netsec.ExportOptions {
+		interactive := !exportView() && format == "terminal"
+		return netsec.ExportOptions{IncludeTopology: includeTopology, Interactive: interactive}
+	}
+
+	requireFormat := func() error {
+		return report.ValidateNetworkFormat(format)
+	}
+
+	emitStructured := func(c *cobra.Command, env netsec.Environment, payload report.NetworkExport) error {
+		switch format {
+		case "json":
+			raw, err := report.RenderNetworkJSON(env, includeTopology, false, payload)
+			if err != nil {
+				return err
+			}
+			return emitOut(c, raw)
+		case "html":
+			raw, err := report.RenderNetworkHTML(env, report.NetworkHTMLOptions{IncludeTopology: includeTopology})
+			if err != nil {
+				return err
+			}
+			return emitOut(c, raw)
+		case "sarif":
+			raw, err := report.RenderNetworkSARIF(env, includeTopology)
+			if err != nil {
+				return err
+			}
+			return emitOut(c, raw)
+		case "secureobs":
+			raw, err := report.RenderSecureObsNetworkJSON(env, includeTopology)
+			if err != nil {
+				return err
+			}
+			return emitOut(c, raw)
+		}
+		return nil
+	}
+
 	inventoryCmd := &cobra.Command{
 		Use:   "inventory",
 		Short: "List inventoried hosts, network devices, classification confidence, and conflicts",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network inventory", "--format", err)
+			}
 			env, err := loadEnvironment(reportPaths, importPaths)
 			if err != nil {
 				return failure("CONFIG_INVALID", "network inventory", "--report/--import", err)
 			}
-			if format == "json" {
-				raw, err := json.MarshalIndent(map[string]any{"schema": netsec.NetworkReportSchema, "mode": env.Mode, "summary": env.InventorySummary, "assets": env.Assets}, "", "  ")
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "Mode: %s | Total assets: %d | Stale: %d | Conflicts: %d\n", env.Mode, env.InventorySummary.Total, env.InventorySummary.StaleCount, env.InventorySummary.ConflictCount)
-			for _, a := range env.Assets {
-				fmt.Fprintf(&sb, "  %-24s class=%-20s state=%-9s enroll=%-10s source=%s\n", report.Safe(a.ID), a.Class, a.ClassificationState, a.Enrollment, report.Safe(a.EvidenceSource))
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			lines := []string{fmt.Sprintf("Mode: %s | Total assets: %d | Stale: %d | Conflicts: %d", view.Mode, view.InventorySummary.Total, view.InventorySummary.StaleCount, view.InventorySummary.ConflictCount)}
+			for _, a := range view.Assets {
+				lines = append(lines, fmt.Sprintf("  %-24s class=%-20s state=%-9s enroll=%-10s source=%s", a.ID, a.Class, a.ClassificationState, a.Enrollment, a.EvidenceSource))
 			}
-			return emitOut(c, []byte(sb.String()))
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(inventoryCmd)
@@ -159,33 +202,31 @@ func networkCommand() *cobra.Command {
 		Short: "Summarize multi-level environment posture, coverage, and risk index",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network posture", "--format", err)
+			}
 			env, err := loadEnvironment(reportPaths, importPaths)
 			if err != nil {
 				return failure("CONFIG_INVALID", "network posture", "--report/--import", err)
 			}
-			if format == "html" {
-				raw, err := report.RenderNetworkHTML(env, report.NetworkHTMLOptions{IncludeTopology: includeTopology})
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
-			}
 			sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
-			if format == "json" {
-				raw, err := json.MarshalIndent(map[string]any{"schema": netsec.NetworkReportSchema, "posture": sum, "segmentation_findings": env.SegmentationFindings, "missing_visibility": env.MissingVisibilityHints}, "", "  ")
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Posture: &sum, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
 			}
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "Mode: %s | Assets: %d (enrolled=%d, unverified=%d, stale=%d)\n", sum.Mode, sum.TotalAssets, sum.EnrolledAssets, sum.UnverifiedAssets, sum.StaleAssets)
-			fmt.Fprintf(&sb, "Device controls: pass=%d fail=%d unknown=%d (conclusive=%.1f%%)\n", sum.DeviceControlsPassed, sum.DeviceControlsFailed, sum.DeviceControlsUnknown, sum.ConclusiveCoveragePct)
-			fmt.Fprintf(&sb, "Segmentation findings: critical=%d high=%d medium=%d | RPI=%d/100 (not compromise probability)\n", sum.SegmentationCritical, sum.SegmentationHigh, sum.SegmentationMedium, sum.RiskPrioritizationIdx)
-			for _, h := range env.MissingVisibilityHints {
-				fmt.Fprintf(&sb, "Visibility limit: %s\n", report.Safe(h))
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			lines := []string{
+				fmt.Sprintf("Mode: %s | Assets: %d (enrolled=%d, unverified=%d, stale=%d)", sum.Mode, sum.TotalAssets, sum.EnrolledAssets, sum.UnverifiedAssets, sum.StaleAssets),
+				fmt.Sprintf("Device controls: pass=%d fail=%d unknown=%d (conclusive=%.1f%%)", sum.DeviceControlsPassed, sum.DeviceControlsFailed, sum.DeviceControlsUnknown, sum.ConclusiveCoveragePct),
+				fmt.Sprintf("Segmentation findings: critical=%d high=%d medium=%d | RPI=%d/100 (not compromise probability)", sum.SegmentationCritical, sum.SegmentationHigh, sum.SegmentationMedium, sum.RiskPrioritizationIdx),
 			}
-			return emitOut(c, []byte(sb.String()))
+			for _, h := range view.MissingVisibilityHints {
+				lines = append(lines, "Visibility limit: "+h)
+			}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(postureCmd)
@@ -195,34 +236,26 @@ func networkCommand() *cobra.Command {
 		Short: "Inspect typed network topology, segments, and segmentation risks",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network topology", "--format", err)
+			}
 			env, err := loadEnvironment(reportPaths, importPaths)
 			if err != nil {
 				return failure("CONFIG_INVALID", "network topology", "--report/--import", err)
 			}
-			if format == "html" {
-				raw, err := report.RenderNetworkHTML(env, report.NetworkHTMLOptions{IncludeTopology: includeTopology})
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Assets: env.Assets, Segments: env.Segments, Connections: env.Connections, Relationships: env.Relationships, SegmentationFindings: env.SegmentationFindings})
 			}
-			if format == "json" {
-				if !includeTopology {
-					env.Connections = nil
-					env.Relationships = nil
-				}
-				raw, err := json.MarshalIndent(env, "", "  ")
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			lines := []string{fmt.Sprintf("Segments: %d | Connections: %d | Trust relationships: %d | Findings: %d", len(view.Segments), len(view.Connections), len(view.Relationships), len(view.SegmentationFindings))}
+			for _, f := range view.SegmentationFindings {
+				lines = append(lines, fmt.Sprintf("  [%s] %s: %s", strings.ToUpper(f.Severity), f.RuleID, f.Title))
 			}
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "Segments: %d | Connections: %d | Trust relationships: %d | Findings: %d\n", len(env.Segments), len(env.Connections), len(env.Relationships), len(env.SegmentationFindings))
-			for _, f := range env.SegmentationFindings {
-				fmt.Fprintf(&sb, "  [%s] %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, report.Safe(f.Title))
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
 			}
-			return emitOut(c, []byte(sb.String()))
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(topologyCmd)
@@ -232,27 +265,34 @@ func networkCommand() *cobra.Command {
 		Short: "List observed/configured/potential connections with independent security dimensions",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network connections", "--format", err)
+			}
 			env, err := loadEnvironment(reportPaths, importPaths)
 			if err != nil {
 				return failure("CONFIG_INVALID", "network connections", "--report/--import", err)
 			}
-			if format == "json" {
-				raw, err := json.MarshalIndent(map[string]any{"schema": netsec.NetworkReportSchema, "connections": env.Connections}, "", "  ")
-				if err != nil {
-					return err
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Connections: env.Connections})
+			}
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			var lines []string
+			for _, conn := range view.Connections {
+				lines = append(lines, fmt.Sprintf("%s -> %s [%s] state=%s transport=%s auth=%s iso=%s",
+					conn.SourceAssetID, conn.DestAssetID, conn.Service, conn.State, conn.TransportSecurity, conn.EndpointAuth, conn.Isolation))
+			}
+			if len(view.Connections) == 0 {
+				if opt.Interactive || opt.IncludeTopology {
+					lines = append(lines, "No connections recorded in supplied offline inputs.")
+				} else {
+					lines = append(lines, "Connection details are omitted from shareable exports. Re-run with --include-topology for authorized local detail.")
 				}
-				return emitOut(c, raw)
 			}
-			var sb strings.Builder
-			for _, conn := range env.Connections {
-				fmt.Fprintf(&sb, "%s -> %s [%s] state=%s transport=%s auth=%s iso=%s\n",
-					report.Safe(conn.SourceAssetID), report.Safe(conn.DestAssetID), report.Safe(conn.Service),
-					conn.State, conn.TransportSecurity, conn.EndpointAuth, conn.Isolation)
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
 			}
-			if len(env.Connections) == 0 {
-				sb.WriteString("No connections recorded in supplied offline inputs.\n")
-			}
-			return emitOut(c, []byte(sb.String()))
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(connectionsCmd)
@@ -262,6 +302,9 @@ func networkCommand() *cobra.Command {
 		Short: "Read-only hypothetical compromise-impact analysis across authorized assets",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network impact", "--format", err)
+			}
 			if sourceAsset == "" {
 				return failure("CONFIG_INVALID", "network impact", "--asset", fmt.Errorf("--asset <asset_id> is required"))
 			}
@@ -273,20 +316,23 @@ func networkCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "network impact", "--asset", err)
 			}
-			if format == "json" {
-				raw, err := json.MarshalIndent(rep, "", "  ")
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Impact: &rep})
 			}
-			var sb strings.Builder
-			fmt.Fprintf(&sb, "HYPOTHETICAL DEFENSIVE IMPACT (source=%s)\n%s\n", report.Safe(rep.SourceAssetID), rep.Disclaimer)
-			fmt.Fprintf(&sb, "Strong=%d Conditional=%d Protected=%d Unknown=%d\n", rep.StrongCount, rep.ConditionalCnt, rep.ProtectedCount, rep.UnknownCount)
-			for _, a := range rep.Affected {
-				fmt.Fprintf(&sb, "  [hop %d] %-20s tier=%-24s action=%s\n", a.HopDepth, report.Safe(a.AssetID), a.Tier, report.Safe(a.DefensiveAction))
+			opt := viewOptions()
+			exported := netsec.ExportImpact(rep, env, opt)
+			lines := []string{
+				fmt.Sprintf("HYPOTHETICAL DEFENSIVE IMPACT (source=%s)", exported.SourceAssetID),
+				exported.Disclaimer,
+				fmt.Sprintf("Strong=%d Conditional=%d Protected=%d Unknown=%d", exported.StrongCount, exported.ConditionalCnt, exported.ProtectedCount, exported.UnknownCount),
 			}
-			return emitOut(c, []byte(sb.String()))
+			for _, a := range exported.Affected {
+				lines = append(lines, fmt.Sprintf("  [hop %d] %-20s tier=%-24s action=%s", a.HopDepth, a.AssetID, a.Tier, a.DefensiveAction))
+			}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(impactCmd)
@@ -298,6 +344,9 @@ func networkCommand() *cobra.Command {
 		Short: "Simulate read-only defensive segmentation/trust improvements",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network counterfactual", "--format", err)
+			}
 			env, err := loadEnvironment(reportPaths, importPaths)
 			if err != nil {
 				return failure("CONFIG_INVALID", "network counterfactual", "--report/--import", err)
@@ -307,14 +356,16 @@ func networkCommand() *cobra.Command {
 				{Kind: netsec.ChangeRestrictAdminTrust, AssetID: sourceAsset},
 			}
 			res := netsec.SimulateCounterfactual(env, sourceAsset, changes)
-			if format == "json" {
-				raw, err := json.MarshalIndent(res, "", "  ")
-				if err != nil {
-					return err
-				}
-				return emitOut(c, raw)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Counterfactual: &res})
 			}
-			return emitOut(c, []byte(res.Summary+"\n"))
+			opt := viewOptions()
+			exported := netsec.ExportCounterfactual(res, env, opt)
+			lines := []string{exported.Summary}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
 	addCommon(counterfactualCmd)

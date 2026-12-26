@@ -122,17 +122,3 @@ func SimulateCounterfactual(env Environment, sourceAssetID string, changes []Cou
 		),
 	}
 }
-
-func cloneEnvironment(env Environment) Environment {
-	cp := env
-	cp.Assets = make([]Asset, len(env.Assets))
-	for i, a := range env.Assets {
-		a.Segments = append([]string(nil), a.Segments...)
-		a.Interfaces = append([]NetworkInterface(nil), a.Interfaces...)
-		cp.Assets[i] = a
-	}
-	cp.Segments = append([]NetworkSegment(nil), env.Segments...)
-	cp.Connections = append([]ConnectionRecord(nil), env.Connections...)
-	cp.Relationships = append([]TrustRelationship(nil), env.Relationships...)
-	return cp
-}

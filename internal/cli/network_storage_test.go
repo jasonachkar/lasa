@@ -76,6 +76,67 @@ func TestAggregateNetworkByteBudget(t *testing.T) {
 	}
 }
 
+func TestNetworkExportsRedactCanariesByDefault(t *testing.T) {
+	secret := "LASA_SYNTH_" + "VAL_" + "cli77aa"
+	fixture := `{
+  "schema": "lasa.network.report/v1",
+  "source": "fixture",
+  "scope": "lab",
+  "assets": [{
+    "id": "10.9.8.7",
+    "hostname": "secret-db.internal",
+    "class": "nas",
+    "classification_state": "unknown",
+    "enrollment": "imported",
+    "observed_addresses": ["10.9.8.7"],
+    "interfaces": [{"name": "eth0", "addresses": ["10.9.8.7"], "mac": "aa:bb:cc:dd:ee:ff"}],
+    "device_evidence": {"api_key": "` + secret + `"}
+  }, {
+    "id": "nas-1",
+    "class": "nas",
+    "classification_state": "unknown",
+    "enrollment": "imported"
+  }],
+  "segments": [{"id": "seg-1", "name": "corp-lan", "cidr": "10.9.8.0/24", "zone": "storage"}],
+  "connections": [{"id": "c1", "source_asset_id": "10.9.8.7", "dest_asset_id": "nas-1", "service": "smb"}]
+}`
+	p := networkFixture(t, fixture)
+	run := func(args ...string) []byte {
+		t.Helper()
+		cmd := networkCommand()
+		var buf bytes.Buffer
+		cmd.SetOut(&buf)
+		cmd.SetErr(&buf)
+		cmd.SetArgs(args)
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		if err := cmd.Execute(); err != nil {
+			t.Fatalf("%v: %v\n%s", args, err, buf.String())
+		}
+		return buf.Bytes()
+	}
+	for _, format := range []string{"json", "html", "sarif", "secureobs"} {
+		out := run("inventory", "--import", p, "--format", format)
+		for _, leak := range []string{secret, "10.9.8.7", "aa:bb:cc:dd:ee:ff", "secret-db.internal", "10.9.8.0/24"} {
+			if bytes.Contains(out, []byte(leak)) {
+				t.Errorf("%s default export leaked %q", format, leak)
+			}
+		}
+	}
+	detailed := run("inventory", "--import", p, "--format", "json", "--include-topology")
+	if bytes.Contains(detailed, []byte(secret)) {
+		t.Fatal("include-topology JSON leaked credential")
+	}
+	if !bytes.Contains(detailed, []byte("10.9.8.7")) {
+		t.Fatal("include-topology JSON omitted authorized address")
+	}
+	cmd := networkCommand()
+	cmd.SetArgs([]string{"inventory", "--import", p, "--format", "yaml"})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("unsupported format silently accepted")
+	}
+}
+
 func TestRejectTooManyNetworkInputs(t *testing.T) {
 	file := networkFixture(t, emptyTopology)
 	paths := make([]string, 257)

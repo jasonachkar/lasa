@@ -16,7 +16,8 @@ LASA checks signed evidence against an independently trusted key and an authoriz
 
 ## Strict Privacy & Non-Exploitation Boundaries
 
-- Detailed topology diagrams and edge lists are **redacted by default**; export them only with `--include-topology`.
+- Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact private addresses, MAC addresses, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.
+- Credentials and authentication material are removed from every output path, including detailed topology exports.
 - `lasa network impact` models **hypothetical** defensive blast radius using bounded, cycle-safe graph traversal. It never asserts an asset is compromised and never emits exploit sequences or payloads.
 - `lasa network counterfactual` runs strictly in-memory simulations and never modifies hosts, firewalls, or network devices.
 - Connection security tracks transport security, endpoint authentication, authorization, isolation, and host posture independently instead of collapsing them into one Boolean.

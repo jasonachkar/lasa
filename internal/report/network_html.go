@@ -37,6 +37,7 @@ type svgEdge struct {
 // environment security report with inline SVG topology visualization, click-to-
 // inspect details, printable executive summary, and strict XSS escaping.
 func RenderNetworkHTML(env netsec.Environment, opts NetworkHTMLOptions) ([]byte, error) {
+	env = netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: opts.IncludeTopology})
 	sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
 
 	var nodes []svgNode
@@ -106,6 +107,9 @@ func RenderNetworkHTML(env netsec.Environment, opts NetworkHTMLOptions) ([]byte,
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
 		return nil, fmt.Errorf("render network HTML: %w", err)
+	}
+	if err := rejectSensitiveExport(buf.Bytes(), "network HTML"); err != nil {
+		return nil, err
 	}
 	return buf.Bytes(), nil
 }
