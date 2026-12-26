@@ -84,49 +84,16 @@ type OPNsense struct{}
 
 func (OPNsense) ID() string { return "opnsense-api" }
 func (OPNsense) Capabilities() Capability {
-	return Capability{ID: "opnsense-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"OPNsense API key/secret over HTTPS"}, PermissionNotes: "Requires a read-only API key. Documented paths: /api/core/firmware/status.", Limitations: []string{"Only firmware inventory is collected unless additional authorized endpoints are configured."}}
+	return Capability{ID: "opnsense-api", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"OPNsense API key/secret over HTTPS"}, PermissionNotes: "Requires a read-only API key. Documented GET paths: /api/core/firmware/info, /api/syslog/settings/get, /api/unbound/settings/get.", Limitations: []string{"Firmware version and update status do not establish vendor support. Untested firmware branches remain unknown."}}
 }
 func (OPNsense) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetFirewall, netsec.AssetRouter}
 }
 func (OPNsense) SupportedEvidence() []string {
-	return []string{"dev.firmware.supported", "dev.mgmt.encrypted_only"}
+	return []string{"dev.mgmt.encrypted_only", "dev.logging.remote_enabled", "dev.dns.open_resolver_disabled"}
 }
 func (p OPNsense) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
-}
-func (p OPNsense) Collect(ctx context.Context, t Target) (Result, error) {
-	if err := p.Authorize(t); err != nil {
-		return Result{}, err
-	}
-	user, err := credentialFromEnv(t.UsernameEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	secret, err := credentialFromEnv(t.CredentialEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	reqHeader := http.Header{}
-	req := basicAuthHeader(user, secret)
-	reqHeader.Set("Authorization", req)
-	raw, err := getJSON(ctx, t, "/api/core/firmware/status", reqHeader)
-	if err != nil {
-		return Result{}, err
-	}
-	var payload map[string]any
-	_ = json.Unmarshal(raw, &payload)
-	now := time.Now().UTC()
-	status, _ := payload["status"].(string)
-	supported := strings.EqualFold(status, "ok") || strings.EqualFold(status, "none")
-	res := Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Observations: map[string]string{"firmware_status": status}}
-	if status == "" {
-		res.Limitations = append(res.Limitations, "OPNsense firmware status field was absent; support remains unknown.")
-	} else {
-		res.Evidence = append(res.Evidence, evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.firmware.supported", supported, now, domain.SourceIntegration))
-	}
-	res.Evidence = append(res.Evidence, evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration))
-	return res, nil
 }
 func (p OPNsense) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p OPNsense) Health(_ context.Context, t Target) Health {
@@ -144,19 +111,16 @@ type MikroTik struct{}
 
 func (MikroTik) ID() string { return "mikrotik-rest" }
 func (MikroTik) Capabilities() Capability {
-	return Capability{ID: "mikrotik-rest", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"RouterOS REST /rest/system/resource"}, PermissionNotes: "Requires a read-only RouterOS user over HTTPS.", Limitations: []string{"REST inventory does not evaluate firewall filter rules unless separately imported."}}
+	return Capability{ID: "mikrotik-rest", ReadOnly: true, RequiresAuthz: true, SupportedVersions: []string{"RouterOS REST /rest/system/resource", "RouterOS REST /rest/ip/service"}, PermissionNotes: "Requires a read-only RouterOS user over HTTPS.", Limitations: []string{"REST inventory does not evaluate firewall filter rules unless separately imported. Version strings do not establish firmware support."}}
 }
 func (MikroTik) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetRouter, netsec.AssetWirelessAP}
 }
 func (MikroTik) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable"}
+	return []string{"dev.mgmt.encrypted_only", "dev.snmp.legacy_disabled", "dev.dns.open_resolver_disabled", "dev.logging.remote_enabled", "dev.inventory.api_reachable"}
 }
 func (p MikroTik) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
-}
-func (p MikroTik) Collect(ctx context.Context, t Target) (Result, error) {
-	return vendorGET(ctx, p.ID(), t, p.SupportedClasses(), "/rest/system/resource")
 }
 func (p MikroTik) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p MikroTik) Health(_ context.Context, t Target) Health {
@@ -229,25 +193,6 @@ func (Proxmox) SupportedEvidence() []string {
 func (p Proxmox) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
 }
-func (p Proxmox) Collect(ctx context.Context, t Target) (Result, error) {
-	if err := p.Authorize(t); err != nil {
-		return Result{}, err
-	}
-	token, err := credentialFromEnv(t.CredentialEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	header := http.Header{}
-	header.Set("Authorization", "PVEAPIToken="+token)
-	if _, err := getJSON(ctx, t, "/api2/json/version", header); err != nil {
-		return Result{}, err
-	}
-	now := time.Now().UTC()
-	return Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Evidence: []domain.EvidenceRecord{
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
-	}}, nil
-}
 func (p Proxmox) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p Proxmox) Health(_ context.Context, t Target) Health {
 	if err := p.Authorize(t); err != nil {
@@ -317,9 +262,6 @@ func (PrinterHTTPS) SupportedEvidence() []string {
 func (p PrinterHTTPS) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
 }
-func (p PrinterHTTPS) Collect(ctx context.Context, t Target) (Result, error) {
-	return vendorGET(ctx, p.ID(), t, p.SupportedClasses(), "/DevMgmt/ProductStatusDyn.xml")
-}
 func (p PrinterHTTPS) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p PrinterHTTPS) Health(_ context.Context, t Target) Health {
 	if err := p.Authorize(t); err != nil {
@@ -329,41 +271,6 @@ func (p PrinterHTTPS) Health(_ context.Context, t Target) Health {
 }
 func (PrinterHTTPS) Unsupported(op string) error {
 	return fmt.Errorf("printer-https does not support %s", op)
-}
-
-func vendorGET(ctx context.Context, id string, t Target, classes []netsec.AssetClass, path string) (Result, error) {
-	if err := authorizeTarget(t, classes, time.Now().UTC()); err != nil {
-		return Result{}, err
-	}
-	user := ""
-	if t.UsernameEnv != "" {
-		var err error
-		user, err = credentialFromEnv(t.UsernameEnv)
-		if err != nil {
-			return Result{}, err
-		}
-	}
-	secret, err := credentialFromEnv(t.CredentialEnv)
-	if err != nil {
-		return Result{}, err
-	}
-	header := http.Header{}
-	if user != "" {
-		header.Set("Authorization", basicAuthHeader(user, secret))
-	} else {
-		header.Set("Authorization", "Bearer "+secret)
-	}
-	raw, err := getJSON(ctx, t, path, header)
-	if err != nil {
-		return Result{}, err
-	}
-	now := time.Now().UTC()
-	res := Result{ProviderID: id, AssetID: t.AssetID, CollectedAt: now, Observations: observeInventory(raw), Evidence: []domain.EvidenceRecord{
-		evidenceRecord(t.AssetID, id, t.Scope, "dev.mgmt.encrypted_only", strings.HasPrefix(t.Origin, "https://"), now, domain.SourceIntegration),
-		evidenceRecord(t.AssetID, id, t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
-	}}
-	res.Limitations = append(res.Limitations, "Reachability and inventory fields do not by themselves establish firmware support or configuration integrity.")
-	return res, nil
 }
 
 func observeInventory(raw []byte) map[string]string {
