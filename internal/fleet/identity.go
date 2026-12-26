@@ -4,7 +4,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/netsec"
@@ -82,16 +84,64 @@ func (dev *EnrolledDevice) trustStore() evidence.TrustStore {
 
 func authenticateHostReport(dev *EnrolledDevice, snap domain.Snapshot) error {
 	if snap.Host.ID != dev.AssetID {
-		return fmt.Errorf("report host identity %q does not match enrolled asset %q", snap.Host.ID, dev.AssetID)
+		return fmt.Errorf("report host identity does not match enrolled asset")
 	}
-	if !hostClass(dev.Class) {
-		return nil
+	if !hostClass(dev.Class) || !matchesPlatform(dev.Class, snap.Host.OS) {
+		return fmt.Errorf("host report incompatible with enrolled device class")
+	}
+	if snap.EvidenceManifest == nil || snap.EvidenceManifest.EvidenceDigestSchema != remediation.FullReportDigestVersion || snap.Reassessed() {
+		return fmt.Errorf("fleet intake requires a new, locally collected full-report signature")
 	}
 	if dev.IdentityPublicKey == "" || dev.IdentityKeyID == "" {
 		return fmt.Errorf("enrolled host %q has no bound signing identity", dev.AssetID)
 	}
 	if err := remediation.VerifyReportManifest(&snap, "", dev.trustStore()); err != nil {
-		return fmt.Errorf("host report authenticity check failed: %w", err)
+		return fmt.Errorf("host report authenticity check failed")
+	}
+	return nil
+}
+
+func matchesPlatform(class netsec.AssetClass, os string) bool {
+	switch class {
+	case netsec.AssetLinuxServer, netsec.AssetLinuxWorkstation:
+		return os == "linux"
+	case netsec.AssetWindowsServer, netsec.AssetWindowsWorkstation:
+		return os == "windows"
+	case netsec.AssetMacOSWorkstation:
+		return os == "darwin"
+	}
+	return false
+}
+
+// validateIntake is called only after authentication. The reported verdict must
+// agree with its signed controls. A custom coverage policy may be stricter.
+func validateIntake(dev *EnrolledDevice, s domain.Snapshot, now time.Time, freshness time.Duration) error {
+	if s.Started.Before(dev.EnrolledAt) || s.Completed.Before(s.Started) || s.Completed.After(now) || s.EvidenceManifest.SignedAt.After(now) || now.Sub(s.Started) >= freshness {
+		return fmt.Errorf("report outside enrollment or freshness window")
+	}
+	if !validFleetID.MatchString(s.ScanID) || s.ScanID == dev.LastScanID || !s.Completed.After(dev.LastReportCompleted) || !s.Completed.After(dev.LastAssessedAt) {
+		return fmt.Errorf("duplicate or non-monotonic assessment metadata rejected")
+	}
+	a := s.Assessment
+	if s.Host.Architecture == "" || s.Profile == "" || s.CollectionFingerprint == "" || a == nil || a.Baseline == "" || a.PolicyFingerprint == "" || len(s.ControlResults) == 0 {
+		return fmt.Errorf("report lacks assessment scope or results")
+	}
+	seen := make(map[string]bool, len(s.ControlResults))
+	for _, r := range s.ControlResults {
+		if seen[r.ID] || r.ID == "" || r.Version == "" {
+			return fmt.Errorf("duplicate or unversioned control result")
+		}
+		seen[r.ID] = true
+	}
+	computed := assessment.ComputeAssessment(a.Baseline, a.AutoDetected, s.ControlResults)
+	if computed.TotalControls != a.TotalControls || computed.Passed != a.Passed || computed.Failed != a.Failed || computed.Errors != a.Errors || computed.Unknown != a.Unknown || computed.NotApplicable != a.NotApplicable || computed.NotAssessed != a.NotAssessed || computed.MandatoryControls != a.MandatoryControls || computed.MandatoryFailed != a.MandatoryFailed || computed.MandatoryUnknown != a.MandatoryUnknown || computed.MandatoryErrors != a.MandatoryErrors {
+		return fmt.Errorf("assessment counts inconsistent with control results")
+	}
+	if computed.Verdict != a.Verdict && !(a.Verdict == domain.VerdictInconclusive && computed.Verdict == domain.VerdictPass) {
+		return fmt.Errorf("assessment verdict inconsistent with mandatory controls")
+	}
+	if a.Verdict == domain.VerdictPass && !s.Complete {
+		return fmt.Errorf("incomplete report cannot establish fresh fleet assurance")
 	}
 	return nil
 }

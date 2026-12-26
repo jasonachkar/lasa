@@ -27,22 +27,40 @@ func unsignedHostReport(hostID, scanID string, completed time.Time) []byte {
 
 func writeSignedHostReport(t *testing.T, path, hostID, scanID, verdict string, completed time.Time, kp *evidence.KeyPair) {
 	t.Helper()
+	writeSignedFixture(t, path, hostID, scanID, verdict, completed, kp, remediation.FullReportDigestVersion)
+}
+func writeSignedFixture(t *testing.T, path, hostID, scanID, verdict string, completed time.Time, kp *evidence.KeyPair, digestVersion string) {
+	t.Helper()
 	snap := domain.Snapshot{
-		Schema:     domain.SchemaVersion,
-		ScanID:     scanID,
-		Completed:  completed,
-		Host:       domain.Host{ID: hostID, OS: "linux", Architecture: "amd64"},
-		Assessment: &domain.BaselineAssessment{Verdict: domain.Verdict(verdict)},
+		Schema:    domain.SchemaVersion,
+		ScanID:    scanID,
+		Completed: completed,
+		Host:      domain.Host{ID: hostID, OS: "linux", Architecture: "amd64"},
+		Started:   completed.Add(-time.Minute), Complete: true, Profile: "standard", CollectionFingerprint: "fixture-scope",
+		ControlResults: []domain.ControlResult{{ID: "fixture-1", Version: "1", Mandatory: true, Status: domain.ControlStatus(verdict)}},
+		Assessment:     &domain.BaselineAssessment{Baseline: "general", PolicyFingerprint: "fixture-policy", Verdict: domain.Verdict(verdict), TotalControls: 1, MandatoryControls: 1},
+	}
+	switch verdict {
+	case "PASS":
+		snap.Assessment.Passed = 1
+	case "FAIL":
+		snap.Assessment.Failed = 1
+		snap.Assessment.MandatoryFailed = 1
+	default:
+		t.Fatalf("unexpected fixture verdict %s", verdict)
 	}
 	domain.EmptyCollections(&snap)
-	digest, err := remediation.ComputeSnapshotEvidenceDigest(&snap)
+	digest, err := remediation.ComputeReportDigest(&snap)
+	if digestVersion == remediation.SnapshotEvidenceDigestVersion {
+		digest, err = remediation.ComputeSnapshotEvidenceDigest(&snap)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	manifest, err := evidence.SignSnapshotManifest(kp, evidence.SnapshotEvidenceManifest{
 		Schema:               evidence.SnapshotManifestSchemaV1,
 		EvidenceDigest:       digest,
-		EvidenceDigestSchema: remediation.SnapshotEvidenceDigestVersion,
+		EvidenceDigestSchema: digestVersion,
 		ScanID:               snap.ScanID,
 		HostID:               snap.Host.ID,
 		CollectionOrigin:     evidence.OriginLocallyCollectedSigned,

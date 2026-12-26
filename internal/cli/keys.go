@@ -227,6 +227,9 @@ func evidenceCommand() *cobra.Command {
 					return failure("EVIDENCE_UNTRUSTED", "verify", inputPath, err)
 				}
 				detail := "Signed remediation evidence subset verified"
+				if snap.EvidenceManifest.EvidenceDigestSchema == remediation.FullReportDigestVersion {
+					detail = "Signature verified for the complete report"
+				}
 				if snap.Reassessed() {
 					detail = "Signed endorsement of mixed-time evidence verified"
 				}

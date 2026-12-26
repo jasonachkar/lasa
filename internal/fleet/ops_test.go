@@ -21,7 +21,7 @@ func TestFleetRejectsReplayExpiredRevokedAndKeepsVerdictWhenUnavailable(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 24*time.Hour, now); err != nil {
+	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 24*time.Hour, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	kp, err := evidence.GenerateKeyPair("fleet-host", now.Add(-time.Hour))
@@ -92,7 +92,7 @@ func TestSubmitReportRejectsCrossHostAndUnsignedReports(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := State{Schema: StateSchema, UpdatedAt: now, Settings: defaultSettings()}
-	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 24*time.Hour, now); err != nil {
+	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 24*time.Hour, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	kp, err := evidence.GenerateKeyPair("fleet-host", now.Add(-time.Hour))
@@ -145,7 +145,7 @@ func TestRunQueuedDoesNotRefreshFreshnessFromStaleReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	st := State{Schema: StateSchema, UpdatedAt: now, Settings: defaultSettings()}
-	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 720*time.Hour, now); err != nil {
+	if err := st.Enroll("host:srv-1", netsec.AssetLinuxServer, "org:prod", token, "24h", 720*time.Hour, now.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	kp, err := evidence.GenerateKeyPair("fleet-host", now.Add(-time.Hour))

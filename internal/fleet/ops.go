@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"strings"
@@ -99,18 +100,18 @@ func (st *State) SubmitReport(assetID, token, nonce, reportPath string, now time
 	if dev == nil {
 		return fmt.Errorf("device %q not enrolled", assetID)
 	}
-	if dev.Status == "revoked" {
+	if dev.Status != "enrolled" {
 		return fmt.Errorf("cannot accept assessment for revoked device %q", assetID)
 	}
-	if !dev.ExpiresAt.IsZero() && now.After(dev.ExpiresAt) {
+	if dev.ExpiresAt.IsZero() || !now.Before(dev.ExpiresAt) {
 		dev.IntegrationOK = false
 		dev.HealthNote = "enrollment credential expired"
 		return fmt.Errorf("enrollment credential expired for %q", assetID)
 	}
-	if FingerprintCredential(token) != dev.AuthFingerprint {
+	if strings.TrimSpace(token) == "" || subtle.ConstantTimeCompare([]byte(FingerprintCredential(token)), []byte(dev.AuthFingerprint)) != 1 {
 		return fmt.Errorf("enrollment credential rejected")
 	}
-	if nonce == "" || st.nonceUsed(nonce) {
+	if !validFleetID.MatchString(nonce) || st.nonceUsed(nonce) {
 		return fmt.Errorf("report nonce rejected")
 	}
 	raw, err := storage.Read(reportPath, report.MaxInput)
@@ -119,19 +120,15 @@ func (st *State) SubmitReport(assetID, token, nonce, reportPath string, now time
 	}
 	snap, err := report.Decode(raw)
 	if err != nil {
-		return err
+		return fmt.Errorf("submitted report failed schema validation")
 	}
 	if err := authenticateHostReport(dev, snap); err != nil {
 		return err
 	}
-	if !dev.LastReportCompleted.IsZero() && !snap.Completed.After(dev.LastReportCompleted) {
-		return fmt.Errorf("non-monotonic assessment metadata rejected")
+	if err := validateIntake(dev, snap, now, parseSetting(st.Settings.StaleAfter, DefaultStaleAfter)); err != nil {
+		return err
 	}
-	verdict := "INCONCLUSIVE"
-	if snap.Assessment != nil {
-		verdict = string(snap.Assessment.Verdict)
-	}
-	if err := st.RecordAssessment(assetID, verdict, now); err != nil {
+	if err := st.RecordAssessment(assetID, string(snap.Assessment.Verdict), snap.Completed); err != nil {
 		return err
 	}
 	dev = st.device(assetID)
@@ -241,7 +238,7 @@ func (st *State) RunQueued(ctx context.Context, now time.Time) {
 				dev.LastHealthAt = now
 				job.Status = "completed"
 				job.Detail = "enrollment health evaluated"
-				if !dev.ExpiresAt.IsZero() && now.After(dev.ExpiresAt) {
+				if dev.ExpiresAt.IsZero() || !now.Before(dev.ExpiresAt) {
 					dev.IntegrationOK = false
 					dev.HealthNote = "enrollment credential expired"
 					job.Detail = "enrollment credential expired"

@@ -46,6 +46,12 @@ func VerifyReportManifest(snap *domain.Snapshot, expectedDigest string, trust ev
 		return err
 	}
 	version := SnapshotEvidenceDigestVersion
+	if dm.EvidenceDigestSchema == FullReportDigestVersion {
+		version = FullReportDigestVersion
+		if dm.CollectionOrigin != evidence.OriginLocallyCollectedSigned || dm.SignedAt.Before(snap.Completed) || !dm.SignedAt.Equal(env.SignedAt) {
+			return fmt.Errorf("invalid local report signature origin or chronology")
+		}
+	}
 	if snap.Reassessed() {
 		version = RefreshedDigestVersion
 		if dm.CollectionOrigin != evidence.OriginImportedEndorsedLater {

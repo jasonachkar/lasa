@@ -457,14 +457,14 @@ func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
 	if err != nil {
 		return err
 	}
-	origin, digestVersion := evidence.OriginLocallyCollectedSigned, remediation.SnapshotEvidenceDigestVersion
+	origin, digestVersion := evidence.OriginLocallyCollectedSigned, remediation.FullReportDigestVersion
 	if s.Reassessed() {
 		origin, digestVersion = evidence.OriginImportedEndorsedLater, remediation.RefreshedDigestVersion
 	}
 	*s = domain.SanitizeSnapshot(*s)
 	s.Sort()
 	domain.EmptyCollections(s)
-	digest, err := remediation.ComputeSnapshotEvidenceDigest(s)
+	digest, err := remediation.ComputeReportDigest(s)
 	if err != nil {
 		return err
 	}

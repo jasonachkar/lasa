@@ -13,6 +13,14 @@ LASA's fleet subsystem (`lasa fleet`) manages explicitly enrolled devices and au
 - **No fabricated freshness**: `lasa fleet run` does not reread an old report to refresh assessment time. Unavailable devices keep their previous verdict until a newly authenticated report or authorized collection arrives.
 - **Read-only integration guard**: `internal/netsec.SafeAPIClient` enforces explicit origin allowlisting, HTTPS-only transport, TLS verification, connection-time destination checks, SSRF blocking (loopback, link-local, cloud metadata `169.254.169.254` / `fd00:ec2::254`, and private IPs outside an authorized CIDR), cross-origin redirect rejection, timeouts, rate limits, and 4 MiB response caps. Private destinations always require that CIDR; a compatibility flag cannot grant unrestricted private-network access.
 
+## Which host reports can I submit?
+
+Enroll the host with its public key and its exact `host.id` before scanning. Use `lasa scan --format json --signing-key-dir <directory> --output host.report.json` on that host. Keep the private signing key on the host.
+
+Fleet intake requires a fresh, signed full scan. The v4 digest covers the complete normalized report, including the verdict, platform, counts and findings. The coordinator checks the host, operating system, collection window, scan ID, signature, control totals and mandatory outcomes. It records the collection time even if the upload arrives later. A rejected submission leaves the last accepted result in place.
+
+You can still use `lasa evidence verify` to verify a v2 signature over remediation evidence or a v3 endorsement of a targeted refresh. For fleet intake, run a new signed full scan. The signature identifies the signing key. It cannot establish that a compromised host reported its own state accurately.
+
 ## Commands
 
 ```bash
