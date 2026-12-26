@@ -226,7 +226,7 @@ The scan flags for profile, timeout and resource scope apply. Additional flags:
 lasa daemon --state-dir ./private-state --interval 15m --retention 96
 ```
 
-The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM; allow the in-progress scan and bounded filesystem operations time to finish. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
+The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM. If a stop signal arrives during a scan, LASA logs that the in-progress snapshot was not retained and keeps the last completed snapshot as the restart baseline. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
 
 ## `lasa network`
 

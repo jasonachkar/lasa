@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The daemon does not retain a snapshot from a scan interrupted by SIGINT or SIGTERM. Restart comparison continues from the last completed snapshot.
 - Linux process collection records a descriptor that closed after listing, leaves that process `fd_complete=false`, and keeps process coverage complete when the process identity is re-verified. `LASA-CTR-001` is no longer forced UNKNOWN by that expected race.
 - Passive discovery classifies local `vmnet` and `vmenet` interfaces as virtualization bridges inferred from interface names only.
 - Security: private management destinations always require an explicit authorized CIDR. `AllowPrivate` no longer opens unrestricted private-network access.

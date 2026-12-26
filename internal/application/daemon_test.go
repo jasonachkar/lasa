@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/report"
 )
 
 func TestDaemonPersistsAndStops(t *testing.T) {
@@ -22,8 +23,11 @@ func TestDaemonPersistsAndStops(t *testing.T) {
 	calls := 0
 	d := Daemon{Directory: dir, Interval: time.Second, Retention: 2, Scan: func(context.Context) (domain.Snapshot, error) {
 		calls++
+		if calls == 1 {
+			return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdef", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
+		}
 		cancel()
-		return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdef", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
+		return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdee", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
 	}}
 	if e := d.Run(ctx); e != nil {
 		t.Fatal(e)
@@ -36,7 +40,7 @@ func TestDaemonPersistsAndStops(t *testing.T) {
 	for _, n := range names {
 		found = found || strings.HasPrefix(n.Name(), "scan-")
 	}
-	if calls != 1 || !found {
+	if calls != 2 || !found {
 		t.Fatalf("calls=%d files=%v", calls, names)
 	}
 }
@@ -48,15 +52,20 @@ func TestDaemonKeepsSnapshotsInTheOpenedStateDirectory(t *testing.T) {
 	d := Daemon{Directory: state, Interval: time.Second, Retention: 2}
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	calls := 0
 	d.Scan = func(context.Context) (domain.Snapshot, error) {
-		if err := os.Rename(state, original); err != nil {
-			return domain.Snapshot{}, err
-		}
-		if err := os.Mkdir(state, 0755); err != nil {
-			return domain.Snapshot{}, err
+		calls++
+		if calls == 1 {
+			if err := os.Rename(state, original); err != nil {
+				return domain.Snapshot{}, err
+			}
+			if err := os.Mkdir(state, 0755); err != nil {
+				return domain.Snapshot{}, err
+			}
+			return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdef", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
 		}
 		stop()
-		return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdef", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
+		return domain.Snapshot{Schema: domain.SchemaVersion, ScanID: "0123456789abcdef0123456789abcdee", Host: domain.Host{ID: "h"}, Started: time.Now()}, nil
 	}
 	if err := d.Run(ctx); err != nil {
 		t.Fatal(err)
@@ -95,11 +104,12 @@ func TestDaemonLogsFindingChangesRetentionAndRestoresBaseline(t *testing.T) {
 		defer stop()
 		i := 0
 		d := Daemon{Directory: dir, Interval: time.Second, Retention: 1, Log: &log, Scan: func(context.Context) (domain.Snapshot, error) {
-			s := scans[i]
-			i++
 			if i == len(scans) {
 				stop()
+				return scans[len(scans)-1], nil
 			}
+			s := scans[i]
+			i++
 			return s, nil
 		}}
 		if e := d.Run(ctx); e != nil {
@@ -124,6 +134,64 @@ func TestDaemonLogsFindingChangesRetentionAndRestoresBaseline(t *testing.T) {
 		if !strings.Contains(second, want) {
 			t.Fatalf("restarted daemon log is missing %q:\n%s", want, second)
 		}
+	}
+}
+
+func TestDaemonDoesNotPersistCancelledScan(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	var log strings.Builder
+	d := Daemon{Directory: dir, Interval: time.Second, Retention: 2, Log: &log, Scan: func(context.Context) (domain.Snapshot, error) {
+		calls++
+		if calls == 1 {
+			return changeSnapshot("0123456789abcdef0123456789abcde1", true), nil
+		}
+		cancel()
+		// A cancelled scan can still return a partial snapshot with fewer
+		// findings. That snapshot must not replace the retained baseline.
+		return changeSnapshot("0123456789abcdef0123456789abcde2", false), nil
+	}}
+	if e := d.Run(ctx); e != nil {
+		t.Fatal(e)
+	}
+	matches, err := filepath.Glob(filepath.Join(dir, "scan-*.json"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("cancelled scan was retained: %v, %v\n%s", matches, err, log.String())
+	}
+	raw, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := report.Decode(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(kept.Findings) != 1 {
+		t.Fatalf("retained snapshot findings=%d, want the completed baseline\n%s", len(kept.Findings), log.String())
+	}
+
+	restarted, stop := context.WithCancel(context.Background())
+	defer stop()
+	restartCalls := 0
+	var restartLog strings.Builder
+	restart := Daemon{Directory: dir, Interval: time.Second, Retention: 2, Log: &restartLog, Scan: func(context.Context) (domain.Snapshot, error) {
+		restartCalls++
+		if restartCalls == 1 {
+			return changeSnapshot("0123456789abcdef0123456789abcde3", false), nil
+		}
+		stop()
+		return changeSnapshot("0123456789abcdef0123456789abcde4", false), nil
+	}}
+	if e := restart.Run(restarted); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(restartLog.String(), "baseline scan-") || !strings.Contains(restartLog.String(), "findings=1") {
+		t.Fatalf("restart did not restore the completed baseline:\n%s", restartLog.String())
+	}
+	if !strings.Contains(restartLog.String(), "finding resolved severity=high rule=LASA-008") {
+		t.Fatalf("restart compared against a cancelled scan instead of the completed baseline:\n%s", restartLog.String())
 	}
 }
 
