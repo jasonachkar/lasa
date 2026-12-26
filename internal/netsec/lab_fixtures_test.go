@@ -145,7 +145,7 @@ func TestLabEnvironmentSegmentationImpactCounterfactualAndPrivacy(t *testing.T) 
 }
 
 func TestSafeAPIClientBlocksSSRFAndUnapprovedHosts(t *testing.T) {
-	c := SafeAPIClient{AllowedHosts: map[string]bool{"169.254.169.254": true}}
+	c := &SafeAPIClient{AllowedHosts: map[string]bool{"169.254.169.254": true}, MinInterval: time.Millisecond}
 	if _, err := c.FetchReadOnly(context.Background(), "http://example.com"); err == nil {
 		t.Fatal("must reject non-HTTPS scheme")
 	}
