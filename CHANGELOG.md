@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: `golang.org/x/net` is updated to v0.65.0 so Darwin routing collection is outside the module advisories reported by dependency review and binary vulnerability scanning.
 - Security: fleet host reports now require a bound Ed25519 identity and a matching signed snapshot manifest. A stored enrollment-token fingerprint alone no longer authenticates a report, and a report from another host ID is rejected.
 - Security: SNMPv3 collection validates destination addresses before connecting, using the same loopback, link-local, metadata and authorized-CIDR rules as HTTPS management APIs.
 - Security: Redis authentication is recorded as configured or absent, and saved reports are sanitized before persistence and re-export. If a v0.11.0 report from a Redis host was shared, rotate that Redis credential and upgrade.

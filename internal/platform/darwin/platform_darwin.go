@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unsafe"
 
@@ -210,7 +209,7 @@ func hostUUID() ([16]byte, error) {
 	var uuid [16]byte
 	timeout := unix.Timespec{Nsec: 250_000_000}
 	//lint:ignore SA1019 CGO-free portable builds cannot call the libSystem gethostuuid wrapper
-	_, _, errno := syscall.Syscall(unix.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&uuid[0])), uintptr(unsafe.Pointer(&timeout)), 0)
+	_, _, errno := unix.Syscall(unix.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&uuid[0])), uintptr(unsafe.Pointer(&timeout)), 0)
 	if errno != 0 {
 		return [16]byte{}, errno
 	}

@@ -316,6 +316,15 @@
       "expires": "2027-06-30"
     },
     {
+      "path": "internal/platform/darwin/platform_darwin.go",
+      "tool": "staticcheck",
+      "rule": "SA1019",
+      "count": 1,
+      "reason": "CGO-free portable builds cannot call the libSystem gethostuuid wrapper; host identity uses the bounded gethostuuid syscall",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
       "path": "internal/storage/storage_darwin.go",
       "tool": "staticcheck",
       "rule": "SA1019",
