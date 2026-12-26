@@ -30,11 +30,17 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 	}
 	checks = append(checks, DoctorCheck{Name: "tcc_boundary", Required: false, State: domain.Observed, Detail: tccDetail})
 	if f, err := os.Open("/etc/sudoers"); err != nil {
-		checks = append(checks, DoctorCheck{Name: "sudoers_visibility", Required: false, State: domain.Unknown, Detail: "cannot read /etc/sudoers without elevated privileges (affects sudo hardening controls)"})
+		checks = append(checks, DoctorCheck{Name: "sudoers_visibility", Required: false, State: domain.Unknown, Detail: "cannot read /etc/sudoers without elevated read permission (affects 6 macOS sudo controls: ACCT-016..018, ACCT-028..030)"})
 	} else {
 		_ = f.Close()
 		checks = append(checks, DoctorCheck{Name: "sudoers_visibility", Required: false, State: domain.Observed, Detail: "/etc/sudoers readable"})
 	}
-	checks = append(checks, DoctorCheck{Name: "codesign_offline_verifier", Required: false, State: domain.Observed, Detail: "pure-Go Mach-O CodeDirectory hash, CodeResources seal, and local stapled ticket inspection available (no online revocation check)"})
+	if _, err := os.Stat("/Library/Managed Preferences/com.apple.applicationaccess.plist"); err != nil {
+		checks = append(checks, DoctorCheck{Name: "mdm_enrollment_profiles", Required: false, State: domain.Unknown, Detail: "no machine-level MDM profiles present in /Library/Managed Preferences (MDM-only controls report NOT_APPLICABLE instead of fabricating compliance)"})
+	} else {
+		checks = append(checks, DoctorCheck{Name: "mdm_enrollment_profiles", Required: false, State: domain.Observed, Detail: "machine-level MDM managed preferences detected"})
+	}
+	checks = append(checks, DoctorCheck{Name: "codesign_offline_verifier", Required: false, State: domain.Observed, Detail: "pure-Go multi-arch Mach-O CodeDirectory hash, CMS signature, CodeResources seal, and nested bundle verification available (no online revocation/notarization checks)"})
+	checks = append(checks, DoctorCheck{Name: "fda_boundary_impact", Required: false, State: domain.Unknown, Detail: "TCC/Full Disk Access protects TCC.db and local user databases (minimum requirement: grant read-only Full Disk Access to terminal if assessing those ~6 macOS privacy controls)"})
 	return checks, "LASA never disables SIP, Gatekeeper, or TCC and never reads Keychain secrets or personal user data."
 }

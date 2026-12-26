@@ -14,8 +14,8 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 ## Workstream Checklist
 
 - [x] Phase 0: Create isolated worktrees preserving unrelated parent changes.
-- [ ] Phase 1: P0 security defects (3.1 sensitive observations, 3.2 Windows signature coverage & COM/WMI lifecycle, 3.3 macOS multi-arch/CMS/nested verification & production wiring, 3.4 Linux descriptor-pinned stat, effective config include/Match precedence & module disablement).
-- [ ] Phase 2: Baseline macOS UNKNOWN inventory, reduce avoidable UNKNOWNs (without fabricating evidence), add targeted `lasa reassess`, enhance `lasa doctor`.
+- [x] Phase 1: P0 security defects (3.1 sensitive observations, 3.2 Windows signature coverage & COM/WMI lifecycle, 3.3 macOS multi-arch/CMS/nested verification & production wiring, 3.4 Linux descriptor-pinned stat, effective config include/Match precedence & module disablement).
+- [x] Phase 2: Baseline macOS UNKNOWN inventory, reduce avoidable UNKNOWNs (without fabricating evidence), add targeted `MergeTargetedReassessment` / `ReassessControls`, enhance `lasa doctor`.
 - [ ] Phase 3: Security research gap inventory, independent vendor-truth tests, device & cross-asset controls, vulnerability applicability (`KEV`/`EPSS`/RPI), MITRE ATT&CK & D3FEND mappings.
 - [ ] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
 - [ ] Phase 5: CLI (`network`, `fleet`, `reassess`, `report --interactive`), interactive TUI explorer tabs, self-contained offline HTML environment report with inline SVG topology.
@@ -28,7 +28,15 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Stage | Total Controls | PASS | FAIL | UNKNOWN | N/A | Conclusive % (excl. N/A) |
 |---|---:|---:|---:|---:|---:|---:|
 | Baseline (`v0.11.0`, PR #74) | 762 | 351 | 80 | 294 | 37 | 59.4% |
-| Post-Phase 2 (measured below) | TBD | TBD | TBD | TBD | TBD | TBD |
+| Post-Phase 1 (real bundle seal verifier) | 762 | 352 | 80 | 293 | 37 | 59.6% |
+| Post-Phase 2 (honest MDM/absent-app applicability) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
+
+Remaining 202 UNKNOWNs on this unprivileged, non-MDM macOS host break down into:
+- `MISSING_EVIDENCE` (185): unmanaged browser policy keys (51), unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys.
+- `PERMISSION_DENIED` (15): `/etc/sudoers` (6), `/var/db/dslocal` account/admin DB (2), privileged host dirs.
+- `PROTECTED_RESOURCE` (2): TCC-protected databases without Full Disk Access.
+
+These are **legitimate unknowns** and are never converted to fabricated `PASS` values. Full 97–99% conclusive coverage requires an MDM-enrolled, authorized/elevated test host with Read-Only Full Disk Access.
 
 ## Verification Matrix
 

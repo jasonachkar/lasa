@@ -3,6 +3,7 @@ package darwin
 import (
 	"context"
 	"fmt"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -24,8 +25,8 @@ type V4Collector struct {
 func (c V4Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{
 		ID:       "darwin-hardening-v4",
-		Version:  "1",
-		Features: []string{"xnu-sysctl-v4", "plist-policy-v4", "mdm-v4", "browser-v4", "file-mode-v4"},
+		Version:  "2",
+		Features: []string{"xnu-sysctl-v4", "plist-policy-v4", "mdm-v4", "browser-v4", "file-mode-v4", "applicability-v4"},
 	}
 }
 
@@ -48,6 +49,7 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		err  error
 	}
 	plistCache := make(map[string]plistCacheEntry)
+	statCache := make(map[string]bool)
 	readPlistCached := func(p string) plistCacheEntry {
 		if ce, ok := plistCache[p]; ok {
 			return ce
@@ -62,8 +64,18 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		plistCache[p] = ce
 		return ce
 	}
+	pathExists := func(p string) bool {
+		if ok, cached := statCache[p]; cached {
+			return ok
+		}
+		_, err := c.Host.Stat(p)
+		ok := err == nil
+		statCache[p] = ok
+		return ok
+	}
 
 	emit := func(o domain.Observation) {
+		domain.SanitizeObservation(&o)
 		b.Coverage.Attempted++
 		if o.State == domain.Observed || o.State == domain.NotApplicable {
 			b.Coverage.Successful++
@@ -91,22 +103,64 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			emit(obsObserved(hostID, it.Key, strconv.FormatInt(v, 10), "sysctl:"+it.Target, "darwin-hardening-v4", at))
 
 		case controlspec.MacPlist:
+			// 1. Check verified optional application/service absence before emitting Unknown.
+			if reqApp, reason := requiredAppForPlist(it.Path); reqApp != "" && !pathExists(reqApp) {
+				emit(obsNA(hostID, it.Key, reason, it.Path, "darwin-hardening-v4", at))
+				continue
+			}
+
+			// 2. Proper CFPreferences lookup order: Managed Preferences override local /Library/Preferences.
+			isManagedPath := strings.HasPrefix(it.Path, "/Library/Managed Preferences/")
+			baseName := path.Base(it.Path)
 			ce := readPlistCached(it.Path)
+			usedPath := it.Path
+
+			if !isManagedPath {
+				managedPath := "/Library/Managed Preferences/" + baseName
+				if mce := readPlistCached(managedPath); mce.err == nil {
+					if _, exists := mce.dict[it.Target]; exists {
+						ce = mce
+						usedPath = managedPath
+					}
+				}
+			} else if ce.err != nil {
+				// MDM-only controls are NotApplicable when no machine-level managed profile exists.
+				if strings.HasPrefix(it.ID, "LASA-MACOS-V4-MDM-") {
+					emit(obsNA(hostID, it.Key, "mdm_profile_not_installed", it.Path, "darwin-hardening-v4", at))
+					continue
+				}
+				// For installed browsers, check unmanaged system preferences before returning Unknown.
+				fallback := "/Library/Preferences/" + baseName
+				if fce := readPlistCached(fallback); fce.err == nil {
+					ce = fce
+					usedPath = fallback
+				}
+			}
+
 			if ce.err != nil {
+				// Legacy AFP server removed on modern macOS releases when plist is absent.
+				if baseName == "com.apple.AppleFileServer.plist" {
+					emit(obsNA(hostID, it.Key, "afp_service_not_configured", it.Path, "darwin-hardening-v4", at))
+					continue
+				}
 				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "plist unavailable or protected", ce.err, at))
 				continue
 			}
 			raw, exists := ce.dict[it.Target]
 			if !exists {
-				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "preference key not explicitly configured", nil, at))
+				// If a browser policy plist exists without this key, still keep honest Unknown.
+				emit(obsUnknown(hostID, it.Key, usedPath, "darwin-hardening-v4", "preference key not explicitly configured", nil, at))
 				continue
 			}
 			val := formatPlistScalar(raw)
 			if val == "" {
-				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "preference value empty or non-scalar", nil, at))
+				emit(obsUnknown(hostID, it.Key, usedPath, "darwin-hardening-v4", "preference value empty or non-scalar", nil, at))
 				continue
 			}
-			emit(obsObserved(hostID, it.Key, val, it.Path, "darwin-hardening-v4", at))
+			if domain.IsSensitiveKey(it.Key) || domain.IsSensitiveKey(it.Target) {
+				val = domain.PresenceState(val != "")
+			}
+			emit(obsObserved(hostID, it.Key, val, usedPath, "darwin-hardening-v4", at))
 
 		case controlspec.MacFileMode:
 			if darwinplat.IsPrivacyBlockedPath(it.Path) {
@@ -123,7 +177,6 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "invalid mode spec", err, at))
 				continue
 			}
-			// Check no unauthorized write bits beyond allowed maxMode; allow sticky bit dirs (01777).
 			ok := true
 			if maxMode == 0o1777 {
 				if st.Mode&0o1000 == 0 {
@@ -131,7 +184,6 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				}
 			} else {
 				if strings.HasPrefix(it.Path, "/opt/homebrew") || strings.HasPrefix(it.Path, "/usr/local") || it.Path == "/Applications" {
-					// On Homebrew/dev Macs, non-root ownership is standard; verify no world-write (o+w).
 					if st.Mode&0o002 != 0 {
 						ok = false
 					}
@@ -145,6 +197,24 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 	return b
+}
+
+// requiredAppForPlist maps optional third-party app/browser preference domains
+// to their canonical installation bundle so absent software emits honest N/A.
+func requiredAppForPlist(plistPath string) (string, string) {
+	base := strings.ToLower(path.Base(plistPath))
+	switch base {
+	case "com.microsoft.edge.plist":
+		return "/Applications/Microsoft Edge.app", "microsoft_edge_not_installed"
+	case "com.google.chrome.plist":
+		return "/Applications/Google Chrome.app", "google_chrome_not_installed"
+	case "org.mozilla.firefox.plist":
+		return "/Applications/Firefox.app", "firefox_not_installed"
+	case "com.microsoft.autoupdate2.plist":
+		return "/Library/Application Support/Microsoft/MAU2.0/Microsoft AutoUpdate.app", "microsoft_autoupdate_not_installed"
+	default:
+		return "", ""
+	}
 }
 
 func formatPlistScalar(v any) string {
