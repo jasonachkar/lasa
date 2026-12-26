@@ -40,6 +40,23 @@ const (
 	MaxSockets = 4096
 )
 
+var errSysctlPermission = errors.New("sysctl permission denied")
+
+func emitDarwinSysctl(subject, key, sysKey, collectorID string, sys darwinplat.SysctlInfo, sysErr error, at time.Time) domain.Observation {
+	if sysErr == nil {
+		if v, ok := sys.IntSysctls[sysKey]; ok {
+			return obsObserved(subject, key, strconv.FormatInt(v, 10), "sysctl:"+sysKey, collectorID, at)
+		}
+		switch sys.IntSysctlErrors[sysKey] {
+		case "enoent":
+			return obsNA(subject, key, "sysctl_oid_absent", "sysctl:"+sysKey, collectorID, at)
+		case "eperm":
+			return obsUnknown(subject, key, "sysctl:"+sysKey, collectorID, "sysctl permission denied", errSysctlPermission, at)
+		}
+	}
+	return obsUnknown(subject, key, "sysctl:"+sysKey, collectorID, "sysctl unavailable", sysErr, at)
+}
+
 // obsObserved emits an observed canonical macOS observation.
 func obsObserved(subject, key, value, source, collectorID string, at time.Time) domain.Observation {
 	o := domain.Fact(subject, key, value, source, collectorID, domain.Observed, at)
@@ -93,7 +110,7 @@ func obsUnknown(subject, key, source, collectorID, reason string, err error, at 
 		case errors.Is(err, darwinplat.ErrPrivacyBlocked):
 			o.ErrorCode = "PRIVACY_BLOCKED"
 			o.ReasonCode = domain.ReasonPermissionDenied
-		case errors.Is(err, os.ErrPermission):
+		case errors.Is(err, os.ErrPermission) || errors.Is(err, errSysctlPermission):
 			o.ErrorCode = "EACCES"
 			o.ReasonCode = domain.ReasonPermissionDenied
 		case errors.Is(err, os.ErrNotExist):

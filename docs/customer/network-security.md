@@ -34,6 +34,6 @@ Run `lasa controls summary` to view current counts separated by:
 - **Device-specific controls**: `22` (printers/MFPs, NAS/storage, hypervisors, IoT)
 - **Cross-asset trust & exposure controls**: `12`
 
-CVE advisory records, repeated resource evaluations, and framework mappings are never counted as additional original rules.
+CVE advisory records, repeated resource evaluations, and framework mappings are never counted as additional original rules. `lasa controls summary` also reports declared, implemented, tested and applicable host counts. The tested count includes automated PASS and FAIL evaluation coverage for the v4 catalogs plus registered device and cross-asset evaluation paths; it is not a claim that every older host control has a dedicated pairwise fixture.
 
 Authorized device integrations are listed in [Device integration support matrix](device-integrations.md). A reachable API or imported configuration is not a verified PASS until independent evidence receipts are checked.

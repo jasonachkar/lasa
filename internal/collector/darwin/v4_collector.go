@@ -93,16 +93,7 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 		switch it.SourceKind {
 		case controlspec.MacSysctl:
-			if sysErr != nil {
-				emit(obsUnknown(hostID, it.Key, "sysctl:"+it.Target, "darwin-hardening-v4", "sysctl unavailable", sysErr, at))
-				continue
-			}
-			v, ok := sysInfo.IntSysctls[it.Target]
-			if !ok {
-				emit(obsUnknown(hostID, it.Key, "sysctl:"+it.Target, "darwin-hardening-v4", "sysctl key not exposed on this macOS version", nil, at))
-				continue
-			}
-			emit(obsObserved(hostID, it.Key, strconv.FormatInt(v, 10), "sysctl:"+it.Target, "darwin-hardening-v4", at))
+			emit(emitDarwinSysctl(hostID, it.Key, it.Target, "darwin-hardening-v4", sysInfo, sysErr, at))
 
 		case controlspec.MacPlist:
 			// 1. Check verified optional application/service absence before emitting Unknown.

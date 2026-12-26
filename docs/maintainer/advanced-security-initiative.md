@@ -34,10 +34,11 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Saved native report rechecked (2026-12-26) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Native re-scan after absent optional file-mode paths became not applicable (2026-12-26) | 762 | 352 | 80 | 182 | 148 | **70.4%** |
 | Native re-scan after 64-bit sysctl collection (2026-12-26) | 762 | 353 | 80 | 181 | 148 | **70.5%** |
+| Native re-scan after absent sysctl OIDs became not applicable (2026-12-26) | 762 | 353 | 80 | 170 | 159 | **71.8%** |
 
-The latest native re-scan converted `LASA-MACOS-V4-SYS-0071` from UNKNOWN to PASS after `vm.global_user_wire_limit` was read as a 64-bit sysctl (`27144193310`). Remaining 181 UNKNOWNs on this unprivileged, non-MDM macOS host are still legitimate gaps:
-- `MISSING_EVIDENCE`: unmanaged browser policy keys, unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys, FileVault/APFS encryption without an IOKit query, Gatekeeper assessment keys absent from readable plists, and sysctls that this process cannot read. `security.mac.lockdown_mode_state_public` remains UNKNOWN because the scanner received `operation not permitted`; a separate shell read is not used as scan evidence.
-- `PERMISSION_DENIED`: `/etc/sudoers`, `/var/db/dslocal` account/admin DB, privileged host dirs.
+The latest native re-scan converted 11 sysctl controls from UNKNOWN to NOT_APPLICABLE after the kernel returned `ENOENT` for OIDs that this macOS version does not expose, including `net.inet.tcp.rfc1323` and `net.inet.ip.process_options`. `LASA-MACOS-BOOT-024` remains UNKNOWN because `security.mac.lockdown_mode_state_public` returned `EPERM`. Remaining 170 UNKNOWNs on this unprivileged, non-MDM macOS host are still legitimate gaps:
+- `MISSING_EVIDENCE`: unmanaged browser policy keys, unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys, FileVault/APFS encryption without a dedicated FileVault query, and Gatekeeper assessment keys absent from readable plists. The APFS `protect` mount flag is not treated as FileVault evidence. The bundled `/usr/libexec/ApplicationFirewall/com.apple.alf.plist` disagrees with runtime firewall state and is not used.
+- `PERMISSION_DENIED`: `/etc/sudoers`, `/var/db/dslocal` account/admin DB, privileged host dirs, Time Machine preferences, and `security.mac.lockdown_mode_state_public`. A separate shell read is not used as scan evidence.
 - `PROTECTED_RESOURCE`: TCC-protected databases without Full Disk Access.
 
 These are **legitimate unknowns** and are never converted to fabricated `PASS` values. Full 97–99% conclusive coverage requires an MDM-enrolled, authorized/elevated test host with Read-Only Full Disk Access.
@@ -54,8 +55,8 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 | Shareable discovery export redaction | Unit tests plus native macOS `lasa network discover` | PASS. Default JSON and SecureObs exports omitted addresses, MAC-derived IDs and interface prefixes. `--include-topology` retained local identifiers. |
 | Fuzzing (`FuzzTopologyImport` 449,314 execs; `FuzzGraphImpactInputs` 393,480 execs) | Go native fuzzing | PASS |
 | Environment benchmarks (Apple M5, 2026-12-26) | Go benchmark | PASS. 10=11.6µs / 39 KB / 238 allocs; 100=91.2µs / 351 KB / 1,587 allocs; 1,000=883µs / 3.6 MB / 14,943 allocs; 10,000=8.61ms / 34.5 MB / 148,323 allocs. |
-| Separated original rule counts (`lasa controls summary`) | 2,755 native host + 32 network infra + 22 device-specific + 12 cross-asset = 2,821 | PASS |
+| Separated original rule counts (`lasa controls summary`) | Declared/implemented 2,821; tested 1,690; applicable host linux=935 windows=1,058 macos=762 | PASS |
 | Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | PASS for synthetic fixtures in `internal/netsec/lab_fixtures_test.go`. No physical device lab was available. |
 | Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | PASS locally for the native macOS host report, the redacted discovery SecureObs export, and the shared fleet fixture. This is CLI validation, not a live Dashboard upload. |
 | Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) on the previous verification pass |
-| LASA CI (all workflows + CodeQL) | GitHub Actions | In progress on `917fdf2`. CodeQL, unit, race, coverage, staticcheck, gosec, govulncheck and Darwin portable jobs had passed; fuzz, native Windows and package-integration were still running. Re-verify after later pushes. |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | In progress on `adb21f5`. CodeQL, unit, race, coverage, staticcheck, gosec, govulncheck, Darwin portable and fuzz jobs had passed; native Windows and package-integration were still running. Re-verify after later pushes. |

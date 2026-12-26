@@ -4,19 +4,38 @@ package darwin
 
 import (
 	"encoding/binary"
+	"errors"
 
 	"golang.org/x/sys/unix"
 )
 
-func darwinSysctlInt64(name string) (int64, bool) {
+func darwinSysctlInt64(name string) (int64, error) {
 	if v, err := unix.SysctlUint32(name); err == nil {
-		return int64(v), true
+		return int64(v), nil
 	}
 	raw, err := unix.SysctlRaw(name)
 	if err != nil {
-		return 0, false
+		return 0, err
 	}
-	return parseDarwinSysctlRaw(raw)
+	v, ok := parseDarwinSysctlRaw(raw)
+	if !ok {
+		return 0, unix.EINVAL
+	}
+	return v, nil
+}
+
+func classifyDarwinSysctlError(err error) string {
+	if err == nil {
+		return ""
+	}
+	switch {
+	case errors.Is(err, unix.ENOENT):
+		return "enoent"
+	case errors.Is(err, unix.EPERM), errors.Is(err, unix.EACCES):
+		return "eperm"
+	default:
+		return "unavailable"
+	}
 }
 
 func parseDarwinSysctlRaw(raw []byte) (int64, bool) {

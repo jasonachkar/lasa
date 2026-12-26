@@ -162,6 +162,15 @@ lasa controls list --baseline server --format json
 
 Lists LASA's implemented security controls with their domain, severity, mandatory baselines, expected secure state, remediation, and verification commands.
 
+## `lasa controls summary`
+
+```sh
+lasa controls summary
+lasa controls summary --format json
+```
+
+Shows declared, implemented, tested and applicable host control counts. Declared counts stay separated by Linux, Windows, macOS, network infrastructure, device-specific and cross-asset catalogs. Implemented counts controls with a registered evaluator. Tested counts controls covered by automated PASS and FAIL evaluation tests or registered device and cross-asset evaluation paths. Applicable host counts are catalog sizes for each operating system, not live scan results.
+
 ## `lasa db`
 
 ```sh

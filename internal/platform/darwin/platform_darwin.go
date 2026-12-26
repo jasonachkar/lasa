@@ -84,14 +84,14 @@ func (h *LiveHost) Sysctl() (SysctlInfo, error) {
 		info.SwapEncrypted = enc
 		info.SwapKnown = true
 	}
-	info.IntSysctls = readDarwinSecuritySysctls()
+	info.IntSysctls, info.IntSysctlErrors = readDarwinSecuritySysctls()
 	info.HostID = h.HostID()
 	return info, nil
 }
 
 // readDarwinSecuritySysctls collects read-only XNU kernel, network-stack, MACF,
 // AMFI, and Lockdown Mode integer sysctls without root privileges or subprocesses.
-func readDarwinSecuritySysctls() map[string]int64 {
+func readDarwinSecuritySysctls() (map[string]int64, map[string]string) {
 	keys := []string{
 		"kern.coredump",
 		"kern.safeboot",
@@ -195,12 +195,19 @@ func readDarwinSecuritySysctls() map[string]int64 {
 		"vm.global_user_wire_limit",
 	}
 	out := make(map[string]int64, len(keys))
+	errs := make(map[string]string)
 	for _, k := range keys {
-		if v, ok := darwinSysctlInt64(k); ok {
-			out[k] = v
+		v, err := darwinSysctlInt64(k)
+		if err != nil {
+			errs[k] = classifyDarwinSysctlError(err)
+			continue
 		}
+		out[k] = v
 	}
-	return out
+	if len(errs) == 0 {
+		return out, nil
+	}
+	return out, errs
 }
 
 // hostUUID uses the bounded gethostuuid(2) interface. kern.uuid identifies

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- macOS sysctl collection treats a confirmed absent kernel OID as not applicable and keeps permission-denied sysctls unknown. `lasa controls summary` now reports declared, implemented, tested and applicable host counts separately.
 - Security: HTTPS or SNMPv3 reachability no longer produces a PASS for encrypted-only management or disabled SNMPv1/v2c. Those controls stay unknown unless a collector inspects the relevant service or community configuration.
 - macOS security sysctl collection reads 64-bit values such as `vm.global_user_wire_limit` instead of dropping them when they exceed a 32-bit integer.
 - Network JSON exports include `scope`, `generated_at` and `segmentation_findings`. `--format secureobs` remains the field-allowlisted SecureObs contract.
