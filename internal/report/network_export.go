@@ -9,7 +9,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/netsec"
 )
 
-const SecureObsNetworkSchema = "lasa.secureobs-network/v1"
+const SecureObsNetworkSchema = netsec.NetworkReportSchema
 
 // NetworkExport is the shareable JSON envelope used by network commands.
 type NetworkExport struct {
@@ -160,18 +160,33 @@ func redactTerminalIdentifiers(s string) string {
 func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([]byte, error) {
 	exported := netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: includeTopology})
 	sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
+	scope := strings.TrimSpace(exported.Scope)
+	if scope == "" {
+		scope = "local"
+	}
+	assets := make([]map[string]any, 0, len(exported.Assets))
+	for _, a := range exported.Assets {
+		assets = append(assets, map[string]any{
+			"id":                   a.ID,
+			"class":                a.Class,
+			"classification_state": a.ClassificationState,
+			"enrollment":           a.Enrollment,
+			"stale":                a.Stale,
+			"evidence_source":      a.EvidenceSource,
+		})
+	}
 	doc := map[string]any{
-		"schema":             SecureObsNetworkSchema,
-		"mode":               exported.Mode,
-		"generated_at":       exported.GeneratedAt,
-		"scope":              exported.Scope,
-		"topology_redacted":  exported.TopologyRedactedDefault,
-		"inventory":          exported.InventorySummary,
-		"posture":            sum,
-		"assets":             exported.Assets,
-		"segments":           exported.Segments,
-		"findings":           exported.SegmentationFindings,
-		"missing_visibility": exported.MissingVisibilityHints,
+		"schema":                    SecureObsNetworkSchema,
+		"mode":                      exported.Mode,
+		"generated_at":              exported.GeneratedAt,
+		"scope":                     scope,
+		"topology_redacted_default": exported.TopologyRedactedDefault,
+		"inventory":                 exported.InventorySummary,
+		"posture":                   sum,
+		"assets":                    assets,
+		"segments":                  exported.Segments,
+		"segmentation_findings":     exported.SegmentationFindings,
+		"missing_visibility_hints":  exported.MissingVisibilityHints,
 	}
 	if includeTopology {
 		doc["connections"] = exported.Connections

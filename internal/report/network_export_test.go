@@ -2,7 +2,9 @@ package report
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -64,6 +66,60 @@ func TestNetworkExportCanariesAcrossFormats(t *testing.T) {
 	}
 	if !bytes.Contains(detailed, []byte("10.1.2.3")) {
 		t.Fatal("include-topology JSON omitted authorized address")
+	}
+}
+
+func TestSharedFleetContractFixtureHasRequiredFields(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/contracts/lasa-network-report-v1.min.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"schema", "mode", "scope", "generated_at", "assets", "segmentation_findings", "topology_redacted_default"} {
+		if _, ok := doc[key]; !ok {
+			t.Fatalf("shared contract fixture missing %s", key)
+		}
+	}
+}
+
+func TestSecureObsNetworkExportMatchesFleetContract(t *testing.T) {
+	env := netsec.Environment{
+		Schema: netsec.NetworkReportSchema, Mode: netsec.ModeOfflineCombined, Scope: "lab-env", GeneratedAt: time.Date(2026, 12, 25, 20, 0, 0, 0, time.UTC),
+		Assets: []netsec.Asset{
+			{ID: "host:lnx-1", Class: netsec.AssetLinuxServer, ClassificationState: netsec.ClassVerified, Enrollment: netsec.EnrollmentImported},
+			{ID: "iot-1", Class: netsec.AssetIoTDevice, ClassificationState: netsec.ClassHighConfidence, Enrollment: netsec.EnrollmentUnverified, Stale: true},
+		},
+		SegmentationFindings: []netsec.SegmentationFinding{{
+			RuleID: "LASA-XNET-SEG-0001", Severity: "high", Title: "Unverified IoT in server segment",
+			Detail: "iot-1 shares seg-server", AssetIDs: []string{"iot-1"}, Remediation: "Isolate VLAN",
+		}},
+		MissingVisibilityHints: []string{"guest isolation evidence is incomplete"},
+	}
+	raw, err := RenderSecureObsNetworkJSON(env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if doc["schema"] != netsec.NetworkReportSchema {
+		t.Fatalf("SecureObs export schema %v is not the coordinated fleet contract", doc["schema"])
+	}
+	if _, ok := doc["segmentation_findings"]; !ok {
+		t.Fatal("SecureObs export omitted segmentation_findings required by the fleet contract")
+	}
+	if _, ok := doc["missing_visibility_hints"]; !ok {
+		t.Fatal("SecureObs export omitted missing_visibility_hints")
+	}
+	if _, ok := doc["topology_redacted_default"]; !ok {
+		t.Fatal("SecureObs export omitted topology_redacted_default")
+	}
+	if _, ok := doc["connections"]; ok {
+		t.Fatal("default SecureObs export included detailed connections")
 	}
 }
 

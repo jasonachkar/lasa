@@ -107,7 +107,7 @@ func networkCommand() *cobra.Command {
 	var includeTopology bool
 	var maxDepth int
 	var filterClass, filterEnrollment, filterSegment, filterSeverity, filterOutcome, filterEvidence string
-	var filterStale bool
+	var filterStale, interactiveUI bool
 
 	addCommon := func(cmd *cobra.Command) {
 		cmd.Flags().StringArrayVar(&reportPaths, "report", nil, "LASA host JSON report file(s) to include")
@@ -122,6 +122,7 @@ func networkCommand() *cobra.Command {
 		cmd.Flags().StringVar(&filterOutcome, "outcome", "", "filter device controls by PASS, FAIL, UNKNOWN or NOT_APPLICABLE")
 		cmd.Flags().StringVar(&filterEvidence, "evidence-status", "", "filter device controls by evidence verification status")
 		cmd.Flags().BoolVar(&filterStale, "stale", false, "show only stale assets")
+		cmd.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the interactive network explorer")
 	}
 
 	applyFilter := func(env netsec.Environment) netsec.Environment {
@@ -203,6 +204,12 @@ func networkCommand() *cobra.Command {
 				return failure("CONFIG_INVALID", "network inventory", "--report/--import", err)
 			}
 			env = applyFilter(env)
+			if interactiveUI {
+				if format != "terminal" || output != "" {
+					return failure("CONFIG_INVALID", "network inventory", "--interactive", fmt.Errorf("interactive view requires terminal output"))
+				}
+				return tui.RunNetwork(c.Context(), env, tuiOptions(c), c.InOrStdin(), c.OutOrStdout())
+			}
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
 			}
@@ -233,6 +240,12 @@ func networkCommand() *cobra.Command {
 				return failure("CONFIG_INVALID", "network posture", "--report/--import", err)
 			}
 			env = applyFilter(env)
+			if interactiveUI {
+				if format != "terminal" || output != "" {
+					return failure("CONFIG_INVALID", "network posture", "--interactive", fmt.Errorf("interactive view requires terminal output"))
+				}
+				return tui.RunNetwork(c.Context(), env, tuiOptions(c), c.InOrStdin(), c.OutOrStdout())
+			}
 			sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Posture: &sum, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
@@ -500,9 +513,7 @@ func networkCommand() *cobra.Command {
 				"Passive discovery is enabled. Active probes and packet capture remain disabled.",
 				fmt.Sprintf("Local interfaces: %d | Cached neighbors: %d | Routes: %d | Sockets: %d", len(snap.Interfaces), len(snap.Neighbors), len(snap.Routes), len(snap.Sockets)),
 			}
-			for _, h := range env.MissingVisibilityHints {
-				lines = append(lines, h)
-			}
+			lines = append(lines, env.MissingVisibilityHints...)
 			if opt.Interactive {
 				return emitOut(c, tui.RenderNetworkView(lines, opt))
 			}
