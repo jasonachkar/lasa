@@ -1,6 +1,70 @@
 package discovery
 
-import "testing"
+import (
+	"encoding/binary"
+	"testing"
+)
+
+func windowsIPNetTableFixture(t *testing.T) []byte {
+	t.Helper()
+	buf := make([]byte, windowsIPNetTableHeader+2*windowsIPNetRowSize)
+	binary.LittleEndian.PutUint32(buf[0:4], 2)
+	writeWindowsNeighborRow(buf[windowsIPNetTableHeader:], 2, []byte{192, 168, 10, 1}, []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x01}, 12)
+	writeWindowsNeighborRow(buf[windowsIPNetTableHeader+windowsIPNetRowSize:], 23, netipIPv6("fe80::1"), []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0x02}, 12)
+	return buf
+}
+
+func windowsIPForwardTableFixture(t *testing.T) []byte {
+	t.Helper()
+	buf := make([]byte, windowsIPForwardTableHeader+2*windowsIPForwardRowSize)
+	binary.LittleEndian.PutUint32(buf[0:4], 2)
+	writeWindowsRouteRow(buf[windowsIPForwardTableHeader:], 2, []byte{0, 0, 0, 0}, 0, []byte{192, 168, 10, 1}, 12)
+	writeWindowsRouteRow(buf[windowsIPForwardTableHeader+windowsIPForwardRowSize:], 23, netipIPv6("::"), 0, netipIPv6("fe80::1"), 12)
+	return buf
+}
+
+func writeWindowsNeighborRow(row []byte, family uint16, addr, mac []byte, ifIndex uint32) {
+	binary.LittleEndian.PutUint16(row[0:2], family)
+	if family == 23 {
+		copy(row[8:], addr)
+	} else {
+		copy(row[4:], addr)
+	}
+	binary.LittleEndian.PutUint32(row[28:32], ifIndex)
+	copy(row[40:], mac)
+	binary.LittleEndian.PutUint32(row[72:76], uint32(len(mac)))
+}
+
+func writeWindowsRouteRow(row []byte, family uint16, dest []byte, prefix uint8, gw []byte, ifIndex uint32) {
+	binary.LittleEndian.PutUint64(row[0:8], 1)
+	binary.LittleEndian.PutUint32(row[8:12], ifIndex)
+	binary.LittleEndian.PutUint16(row[12:14], family)
+	binary.LittleEndian.PutUint16(row[44:46], family)
+	if family == 23 {
+		copy(row[20:], dest)
+		copy(row[52:], gw)
+	} else {
+		copy(row[16:], dest)
+		copy(row[48:], gw)
+	}
+	row[40] = prefix
+}
+
+func netipIPv6(addr string) []byte {
+	ip := parseIPv6ForTest(addr)
+	return ip
+}
+
+func parseIPv6ForTest(addr string) []byte {
+	switch addr {
+	case "fe80::1":
+		return []byte{0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1}
+	case "::":
+		return make([]byte, 16)
+	default:
+		return nil
+	}
+}
 
 func TestParseLinuxARPIgnoresIncompleteAndKeepsCachedNeighbors(t *testing.T) {
 	raw := []byte("IP address       HW type     Flags       HW address            Mask     Device\n" +
@@ -35,6 +99,49 @@ func TestParseLinuxIPv6RouteReadsGateway(t *testing.T) {
 	}
 	if len(got) != 1 || got[0].Gateway != "fe80::1" || got[0].Interface != "eth0" {
 		t.Fatalf("unexpected IPv6 route parse: %+v", got)
+	}
+}
+
+func TestParseWindowsIPNetTable2ReadsIPv4AndIPv6Neighbors(t *testing.T) {
+	raw := windowsIPNetTableFixture(t)
+	got, err := ParseWindowsIPNetTable2(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("neighbor count = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].Address != "192.168.10.1" || got[0].MAC != "aa:bb:cc:dd:ee:01" || got[0].Family != "ipv4" || got[0].Interface != "12" {
+		t.Fatalf("ipv4 neighbor = %+v", got[0])
+	}
+	if got[1].Address != "fe80::1" || got[1].MAC != "aa:bb:cc:dd:ee:02" || got[1].Family != "ipv6" || got[1].Interface != "12" {
+		t.Fatalf("ipv6 neighbor = %+v", got[1])
+	}
+}
+
+func TestParseWindowsIPForwardTable2ReadsIPv4AndIPv6Routes(t *testing.T) {
+	raw := windowsIPForwardTableFixture(t)
+	got, err := ParseWindowsIPForwardTable2(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("route count = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].Destination != "0.0.0.0/0" || got[0].Gateway != "192.168.10.1" || got[0].Family != "ipv4" || got[0].Interface != "12" {
+		t.Fatalf("ipv4 route = %+v", got[0])
+	}
+	if got[1].Destination != "::/0" || got[1].Gateway != "fe80::1" || got[1].Family != "ipv6" || got[1].Interface != "12" {
+		t.Fatalf("ipv6 route = %+v", got[1])
+	}
+}
+
+func TestParseWindowsMIBTablesRejectTruncatedBuffers(t *testing.T) {
+	if _, err := ParseWindowsIPNetTable2([]byte{1, 0, 0}); err == nil {
+		t.Fatal("truncated neighbor table accepted")
+	}
+	if _, err := ParseWindowsIPForwardTable2([]byte{1, 0, 0, 0}); err == nil {
+		t.Fatal("truncated routing table accepted")
 	}
 }
 

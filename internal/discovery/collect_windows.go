@@ -14,6 +14,35 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const windowsErrorNotFound = 1168
+
+type mibIPNetRow2 struct {
+	Address               windows.RawSockaddrInet
+	InterfaceIndex        uint32
+	InterfaceLuid         uint64
+	PhysicalAddress       [32]byte
+	PhysicalAddressLength uint32
+	State                 int32
+	Flags                 uint8
+	ReachabilityTime      uint32
+}
+
+type mibIPNetTable2 struct {
+	NumEntries uint32
+	Table      [1]mibIPNetRow2
+}
+
+const (
+	_ = uint(unsafe.Sizeof(mibIPNetRow2{})) - windowsIPNetRowSize
+	_ = windowsIPNetRowSize - uint(unsafe.Sizeof(mibIPNetRow2{}))
+	_ = uint(unsafe.Offsetof(mibIPNetTable2{}.Table)) - windowsIPNetTableHeader
+	_ = windowsIPNetTableHeader - uint(unsafe.Offsetof(mibIPNetTable2{}.Table))
+	_ = uint(unsafe.Sizeof(windows.MibIpForwardRow2{})) - windowsIPForwardRowSize
+	_ = windowsIPForwardRowSize - uint(unsafe.Sizeof(windows.MibIpForwardRow2{}))
+	_ = uint(unsafe.Offsetof(windows.MibIpForwardTable2{}.Table)) - windowsIPForwardTableHeader
+	_ = windowsIPForwardTableHeader - uint(unsafe.Offsetof(windows.MibIpForwardTable2{}.Table))
+)
+
 func platformCollect(_ context.Context, snap *Snapshot) {
 	if neigh, err := dumpWindowsNeighbors(); err == nil {
 		snap.Neighbors = neigh
@@ -43,14 +72,79 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 		snap.Limitations = append(snap.Limitations, "Windows socket metadata unavailable")
 	}
 	snap.Limitations = append(snap.Limitations, "Windows discovery uses local adapter, neighbor, route and socket tables only; no probes are sent")
-	snap.Limitations = append(snap.Limitations, "Windows network profile and VPN configuration metadata are recorded only when locally enumerable without contacting other devices")
+	snap.Limitations = append(snap.Limitations, "Windows network profile and VPN configuration metadata are not collected unless they appear as local interface or routing state")
 }
 
 func dumpWindowsNeighbors() ([]Neighbor, error) {
-	buf, err := queryIPHelper("GetIpNetTable")
-	if err != nil {
+	raw, err := queryWindowsMIBTable("GetIpNetTable2")
+	if err == nil {
+		return ParseWindowsIPNetTable2(raw)
+	}
+	buf, v4err := queryIPHelper("GetIpNetTable")
+	if v4err != nil {
 		return nil, err
 	}
+	return parseWindowsIPNetTable(buf)
+}
+
+func dumpWindowsRoutes() ([]Route, error) {
+	var table *windows.MibIpForwardTable2
+	if err := windows.GetIpForwardTable2(windows.AF_UNSPEC, &table); err != nil {
+		buf, v4err := queryIPHelper("GetIpForwardTable")
+		if v4err != nil {
+			return nil, err
+		}
+		return parseWindowsIPForwardTable(buf)
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	if table == nil {
+		return nil, fmt.Errorf("empty windows routing table")
+	}
+	n := int(table.NumEntries)
+	if n < 0 || n > maxWindowsMIBEntries {
+		return nil, fmt.Errorf("windows routing table exceeds entry bound")
+	}
+	size := windowsIPForwardTableHeader + n*windowsIPForwardRowSize
+	raw := unsafe.Slice((*byte)(unsafe.Pointer(table)), size)
+	return ParseWindowsIPForwardTable2(raw)
+}
+
+func queryWindowsMIBTable(procName string) ([]byte, error) {
+	mod := windows.NewLazySystemDLL("iphlpapi.dll")
+	proc := mod.NewProc(procName)
+	var table *mibIPNetTable2
+	r, _, err := proc.Call(uintptr(windows.AF_UNSPEC), uintptr(unsafe.Pointer(&table)))
+	if r == uintptr(windowsErrorNotFound) {
+		if table != nil {
+			windows.FreeMibTable(unsafe.Pointer(table))
+		}
+		return make([]byte, windowsIPNetTableHeader), nil
+	}
+	if r != 0 {
+		if table != nil {
+			windows.FreeMibTable(unsafe.Pointer(table))
+		}
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s failed", procName)
+	}
+	if table == nil {
+		return nil, fmt.Errorf("%s returned no table", procName)
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	count := table.NumEntries
+	if count > maxWindowsMIBEntries {
+		return nil, fmt.Errorf("%s exceeds entry bound", procName)
+	}
+	size := windowsIPNetTableHeader + int(count)*windowsIPNetRowSize
+	src := unsafe.Slice((*byte)(unsafe.Pointer(table)), size)
+	out := make([]byte, size)
+	copy(out, src)
+	return out, nil
+}
+
+func parseWindowsIPNetTable(buf []byte) ([]Neighbor, error) {
 	if len(buf) < 4 {
 		return nil, fmt.Errorf("short neighbor table")
 	}
@@ -80,11 +174,7 @@ func dumpWindowsNeighbors() ([]Neighbor, error) {
 	return out, nil
 }
 
-func dumpWindowsRoutes() ([]Route, error) {
-	buf, err := queryIPHelper("GetIpForwardTable")
-	if err != nil {
-		return nil, err
-	}
+func parseWindowsIPForwardTable(buf []byte) ([]Route, error) {
 	if len(buf) < 4 {
 		return nil, fmt.Errorf("short routing table")
 	}

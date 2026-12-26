@@ -26,6 +26,12 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 		if _, err := os.Stat("/sys/class/net/" + name + "/tun_flags"); err == nil {
 			snap.Interfaces[i].VPN = true
 		}
+		if members, err := os.ReadDir("/sys/class/net/" + name + "/brif"); err == nil {
+			snap.Interfaces[i].Bridge = true
+			if len(members) > 0 {
+				snap.Limitations = append(snap.Limitations, "Bridge member interfaces were observed locally; those members are not automatically authorized.")
+			}
+		}
 	}
 	if raw, err := readBounded("/proc/net/arp", 1<<20); err == nil {
 		if neigh, perr := ParseLinuxARP(raw); perr == nil {
@@ -80,6 +86,11 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 		snap.Sockets = append(snap.Sockets, socks...)
 	}
 	snap.Limitations = append(snap.Limitations, "local DNS cache is not read because no supported structured resolver interface is available without extra privileges")
+	if _, err := os.Stat("/var/lib/docker/network"); err == nil {
+		snap.Limitations = append(snap.Limitations, "Docker network metadata is present locally; container peers are inventoried only from local interface and neighbor state.")
+	} else if _, err := os.Stat("/run/cni"); err == nil {
+		snap.Limitations = append(snap.Limitations, "CNI network metadata is present locally; container peers are inventoried only from local interface and neighbor state.")
+	}
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {

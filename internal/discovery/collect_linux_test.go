@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,6 +57,9 @@ func TestLinuxCollectReadsLocalProcTablesWithoutProbes(t *testing.T) {
 	})
 	if len(merged) != 2 {
 		t.Fatalf("neighbor merge: %+v", merged)
+	}
+	if !strings.Contains(strings.Join(snap.Limitations, "\n"), "local DNS cache is not read") {
+		t.Fatalf("missing DNS limitation: %v", snap.Limitations)
 	}
 }
 
