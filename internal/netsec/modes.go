@@ -162,6 +162,7 @@ func BuildLocalPassiveEnvironment(snap domain.Snapshot, now time.Time) Environme
 
 	env.InventorySummary = SummarizeInventory(env.Assets, 72*time.Hour, now)
 	env.SegmentationFindings = AnalyzeSegmentation(&env)
+	attachCrossAssetResults(&env)
 	return env
 }
 
@@ -229,6 +230,7 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 		env.DeviceResults = append(env.DeviceResults, AssessDeviceControlsAt(a, now)...)
 	}
 	env.SegmentationFindings = AnalyzeSegmentation(&env)
+	attachCrossAssetResults(&env)
 	return env
 }
 

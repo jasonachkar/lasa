@@ -70,6 +70,7 @@ type Environment struct {
 	Relationships           []TrustRelationship   `json:"relationships"`
 	DeviceResults           []DeviceControlResult `json:"device_results,omitempty"`
 	SegmentationFindings    []SegmentationFinding `json:"segmentation_findings,omitempty"`
+	CrossAssetResults       []CrossAssetResult    `json:"cross_asset_results,omitempty"`
 	MissingVisibilityHints  []string              `json:"missing_visibility_hints,omitempty"`
 	Truncated               bool                  `json:"truncated,omitempty"`
 	TruncationReason        string                `json:"truncation_reason,omitempty"`

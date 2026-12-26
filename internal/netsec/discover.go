@@ -121,6 +121,8 @@ func EnvironmentFromDiscovery(snap discovery.Snapshot, now time.Time) Environmen
 	sort.Slice(env.Assets, func(i, j int) bool { return env.Assets[i].ID < env.Assets[j].ID })
 	sort.Slice(env.Connections, func(i, j int) bool { return env.Connections[i].ID < env.Connections[j].ID })
 	env.InventorySummary = SummarizeInventory(env.Assets, DefaultEvidenceAge, now)
+	env.SegmentationFindings = AnalyzeSegmentation(&env)
+	attachCrossAssetResults(&env)
 	return env
 }
 

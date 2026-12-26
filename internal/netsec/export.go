@@ -128,6 +128,7 @@ func cloneEnvironment(env Environment) Environment {
 	out.Relationships = cloneRelationships(env.Relationships)
 	out.DeviceResults = cloneDeviceResults(env.DeviceResults)
 	out.SegmentationFindings = cloneFindings(env.SegmentationFindings)
+	out.CrossAssetResults = append([]CrossAssetResult(nil), env.CrossAssetResults...)
 	out.MissingVisibilityHints = append([]string(nil), env.MissingVisibilityHints...)
 	out.InventorySummary = cloneInventory(env.InventorySummary)
 	return out
