@@ -150,6 +150,18 @@ func ScrubText(s string) string {
 	return s
 }
 
+// GitHelperKey contains one category, never a command or its arguments.
+const GitHelperKey = "macos.workloads.git.credential_helper"
+
+// IsGitHelperClass validates the serialized categories used by the collector.
+func IsGitHelperClass(v string) bool {
+	switch v {
+	case "none", "store", "osxkeychain", "cache", "manager", "manager-core", "multiple":
+		return true
+	}
+	return false
+}
+
 // SanitizeObservation never promotes an imported credential value into usable
 // evidence. Presence remains visible for historical reports only.
 func SanitizeObservation(o *Observation) {
@@ -157,7 +169,7 @@ func SanitizeObservation(o *Observation) {
 		return
 	}
 	original := o.Value
-	if IsSensitiveKey(o.Key) {
+	if IsSensitiveKey(o.Key) && !(o.Key == GitHelperKey && IsGitHelperClass(o.Value)) {
 		switch o.Value {
 		case "", PresenceConfigured, PresenceAbsent, "true", "false", "0", "1", RedactedValue:
 		default:

@@ -592,7 +592,7 @@ func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 		seenIDs[c.ID] = true
 
 		wantVersion := "1"
-		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" {
+		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" || c.ID == "LASA-MACOS-WKL-009" {
 			wantVersion = "2"
 		}
 		if c.Version != wantVersion {

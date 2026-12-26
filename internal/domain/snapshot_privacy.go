@@ -18,7 +18,8 @@ func (m evidenceReplacements) observations(in []Observation, scan, scope string)
 	for i := range out {
 		o := &out[i]
 		SanitizeObservation(o)
-		if o.Value != in[i].Value && o.ID != "" {
+		_, linked := m[o.ID]
+		if (o.Value != in[i].Value || linked) && o.ID != "" {
 			id := Hash("lasa.redacted-observation/v1", scan, scope, strconv.Itoa(i), o.Subject, o.Key, o.Source)
 			m[o.ID] = id
 			o.ID = id
@@ -41,7 +42,7 @@ func (m evidenceReplacements) refs(ids []string) []string {
 		}
 	}
 	if out != nil {
-		return out
+		return slices.DeleteFunc(out, func(id string) bool { return id == "" })
 	}
 	return ids
 }
@@ -69,11 +70,23 @@ func (m evidenceReplacements) edges(in []Edge) []Edge {
 	return out
 }
 
+// Results exported without the original observation can still contain raw
+// helper commands, passwords and their original observation digests.
+func legacyCredential(c *ControlResult) bool {
+	if c.Actual == "" || c.Actual == RedactedValue || (c.Status != ControlPass && c.Status != ControlFail) {
+		return false
+	}
+	switch c.ID {
+	case redisAuthenticationControl:
+		return c.Actual != PresenceConfigured && c.Actual != PresenceAbsent
+	case "LASA-MACOS-WKL-009":
+		return !IsGitHelperClass(c.Actual)
+	}
+	return false
+}
+
 func (m evidenceReplacements) result(c *ControlResult) {
-	// Even legacy exports that omitted observations carry the same unlabelled
-	// actual in this result. Preserve the recorded verdict as historical data.
-	legacy := c.ID == redisAuthenticationControl && c.Actual != "" && c.Actual != PresenceConfigured && c.Actual != PresenceAbsent && c.Actual != RedactedValue && (c.Status == ControlPass || c.Status == ControlFail)
-	sensitive := legacy || m.affected(c.Evidence)
+	sensitive := legacyCredential(c) || m.affected(c.Evidence)
 	if sensitive {
 		c.Actual = RedactedValue
 		c.Reason = "Sensitive evidence was removed. Run a fresh assessment to verify this historical result."
@@ -122,6 +135,21 @@ func (m evidenceReplacements) finding(f *Finding) {
 func SanitizeSnapshot(in Snapshot) Snapshot {
 	s := in
 	ids := make(evidenceReplacements)
+	// Remap all linked evidence, even if an earlier re-export already scrubbed
+	// the observation value. Drop orphaned IDs instead of inventing evidence.
+	for i := range in.ControlResults {
+		c := &in.ControlResults[i]
+		if legacyCredential(c) {
+			for _, id := range c.Evidence {
+				ids[id] = ""
+			}
+			for _, r := range c.ResourceOutcomes {
+				for _, id := range r.Evidence {
+					ids[id] = ""
+				}
+			}
+		}
+	}
 	s.Observations = ids.observations(in.Observations, s.ScanID, "current")
 	s.HistoricalObservations = ids.observations(in.HistoricalObservations, s.ScanID, "historical")
 	if len(ids) > 0 {

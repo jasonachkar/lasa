@@ -1032,14 +1032,11 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 				}
 			}
 
-			// ~/.gitconfig (only extract [credential] helper = <name>, never secrets!)
 			if raw, err := c.Host.ReadFile(path.Join(h, ".gitconfig"), MaxConfigBytes); err == nil {
+				gitHelper = combineGitHelpers(gitHelper, parseGitCredentialHelper(string(raw)))
 				gitChecked = true
-				if helper := parseGitCredentialHelper(string(raw)); helper != "" {
-					if gitHelper == "" || helper == "store" {
-						gitHelper = helper
-					}
-				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				gitHelper = combineGitHelpers(gitHelper, opaqueHelper)
 			}
 
 			// Dev secret files in home root (stat only, NEVER read contents!).
@@ -1072,12 +1069,13 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 			emit(obsNA(hostID, "macos.workloads.kubeconfig.perm_issues", "no_kubeconfig", "~/.kube/config", cid, now))
 		}
 
-		if gitHelper != "" {
-			emit(obsObserved(hostID, "macos.workloads.git.credential_helper", gitHelper, "~/.gitconfig", cid, now))
-		} else if gitChecked {
-			emit(obsObserved(hostID, "macos.workloads.git.credential_helper", "none", "~/.gitconfig", cid, now))
+		if gitChecked && gitHelper != opaqueHelper {
+			if gitHelper == "" {
+				gitHelper = "none"
+			}
+			emit(obsObserved(hostID, domain.GitHelperKey, gitHelper, "~/.gitconfig", cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.git.credential_helper", "~/.gitconfig", cid, "no ~/.gitconfig credential helper observed", nil, now))
+			emit(obsUnknown(hostID, domain.GitHelperKey, "~/.gitconfig", cid, "Git helper configuration was unavailable or could not be classified safely.", nil, now))
 		}
 
 		if devSecretChecked {
@@ -1313,27 +1311,6 @@ func isEOLHomebrewFormula(name string) bool {
 func pathExists(host darwinplat.HostReader, p string) bool {
 	_, err := host.Stat(p)
 	return err == nil
-}
-
-func parseGitCredentialHelper(content string) string {
-	inCred := false
-	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			inCred = section == "credential" || strings.HasPrefix(section, "credential ")
-			continue
-		}
-		if inCred {
-			if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "helper") {
-				return strings.TrimSpace(v)
-			}
-		}
-	}
-	return ""
 }
 
 func countUnexpectedHostsEntries(content string) int {

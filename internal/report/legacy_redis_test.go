@@ -64,3 +64,15 @@ func TestLegacyRedisProjectionRemovesAllCopiesAndRebindsReferences(t *testing.T)
 		t.Error("redaction changed caller-owned data")
 	}
 }
+
+func TestLegacyGitHelperIsRemovedFromLinkedResults(t *testing.T) {
+	const v = "!operator FixtureHelperCredential99192"
+	o := domain.Fact("m", domain.GitHelperKey, v, "~/.gitconfig", "darwin", domain.Observed, time.Unix(23, 0).UTC())
+	c := domain.ControlResult{ID: "LASA-MACOS-WKL-009", Status: domain.ControlPass, Actual: v, Reason: "observed " + v, Evidence: []string{o.ID}}
+	for _, obs := range [][]domain.Observation{{o}, nil} {
+		b, err := Marshal(domain.Snapshot{ScanID: "fixture", Observations: obs, ControlResults: []domain.ControlResult{c}})
+		if err != nil || bytes.Contains(b, []byte("FixtureHelperCredential99192")) || bytes.Contains(b, []byte(o.ID)) {
+			t.Fatalf("sensitive helper survived a historical report migration, observations=%d value=%t digest=%t", len(obs), bytes.Contains(b, []byte("FixtureHelperCredential99192")), bytes.Contains(b, []byte(o.ID)))
+		}
+	}
+}
