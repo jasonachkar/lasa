@@ -229,6 +229,18 @@ lasa network posture --report host.report.json --import topology.json
 
 `lasa network discover` reads local interface, neighbor, routing and existing socket metadata. It never sends discovery probes, never captures packets, and never enrolls a discovered device. Shareable exports redact private addresses and topology details unless `--include-topology` is supplied. Unsupported `--format` values return an error instead of falling back to terminal output.
 
+## `lasa fleet`
+
+```sh
+lasa fleet init --scope org:prod
+lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod
+lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-nonce
+lasa fleet run
+lasa fleet doctor
+```
+
+Enrollment tokens are read from an environment variable, never from the command line. Discovered neighbors are not enrolled automatically.
+
 ## `lasa update`
 
 ```sh

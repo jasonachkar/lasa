@@ -27,7 +27,7 @@ var (
 )
 
 func validateState(st State) error {
-	if st.Schema != StateSchema || st.UpdatedAt.IsZero() || len(st.Devices) > MaxEnrolledAssets || len(st.Drift) > MaxQueueEntries || len(st.OrganizationScope) > 256 {
+	if st.Schema != StateSchema || st.UpdatedAt.IsZero() || len(st.Devices) > MaxEnrolledAssets || len(st.Drift) > MaxQueueEntries || len(st.Jobs) > MaxQueueEntries || len(st.UsedNonces) > MaxNonceHistory || len(st.OrganizationScope) > 256 {
 		return errors.New("invalid fleet schema, timestamp or record budget")
 	}
 	seen := make(map[string]bool, len(st.Devices))
@@ -36,7 +36,7 @@ func validateState(st State) error {
 			return errors.New("invalid or duplicate fleet enrollment")
 		}
 		seen[d.AssetID] = true
-		if d.Status != "enrolled" && d.Status != "revoked" || (d.Status == "revoked") != !d.RevokedAt.IsZero() || d.EnrolledAt.IsZero() || !d.ExpiresAt.IsZero() && !d.ExpiresAt.After(d.EnrolledAt) || !d.RevokedAt.IsZero() && d.RevokedAt.Before(d.EnrolledAt) || len(d.HealthNote) > 512 {
+		if d.Status != "enrolled" && d.Status != "revoked" || (d.Status == "revoked") != !d.RevokedAt.IsZero() || d.EnrolledAt.IsZero() || !d.ExpiresAt.IsZero() && !d.ExpiresAt.After(d.EnrolledAt) || !d.RevokedAt.IsZero() && d.RevokedAt.Before(d.EnrolledAt) || len(d.HealthNote) > 512 || len(d.ReportPath) > 4096 || len(d.LastScanID) > 128 {
 			return errors.New("inconsistent enrollment state")
 		}
 		switch d.LastVerdict {
@@ -54,6 +54,16 @@ func validateState(st State) error {
 	for _, e := range st.Drift {
 		if e.At.IsZero() || !validFleetID.MatchString(e.AssetID) || !validFleetID.MatchString(e.Kind) || len(e.Detail) > 512 {
 			return errors.New("invalid fleet audit event")
+		}
+	}
+	for _, j := range st.Jobs {
+		if j.ID == "" || !validFleetID.MatchString(j.AssetID) || j.Kind == "" || j.Status == "" || j.DueAt.IsZero() || j.UpdatedAt.IsZero() || len(j.Detail) > 512 {
+			return errors.New("invalid fleet job")
+		}
+	}
+	for _, n := range st.UsedNonces {
+		if n == "" || len(n) > 128 {
+			return errors.New("invalid fleet nonce")
 		}
 	}
 	return nil

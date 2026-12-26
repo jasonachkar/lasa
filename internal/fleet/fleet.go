@@ -22,19 +22,24 @@ const (
 // EnrolledDevice records one explicitly authorized device or read-only API source.
 // Plaintext auth tokens/credentials are NEVER stored — only a SHA-256 fingerprint.
 type EnrolledDevice struct {
-	AssetID         string            `json:"asset_id"`
-	Class           netsec.AssetClass `json:"class"`
-	Scope           string            `json:"scope"`
-	AuthFingerprint string            `json:"auth_fingerprint"`
-	Status          string            `json:"status"` // enrolled, revoked
-	EnrolledAt      time.Time         `json:"enrolled_at"`
-	ExpiresAt       time.Time         `json:"expires_at,omitempty"`
-	RevokedAt       time.Time         `json:"revoked_at,omitempty"`
-	ScheduleEvery   string            `json:"schedule_every,omitempty"` // e.g. 24h
-	LastAssessedAt  time.Time         `json:"last_assessed_at,omitempty"`
-	LastVerdict     string            `json:"last_verdict,omitempty"`
-	IntegrationOK   bool              `json:"integration_ok"`
-	HealthNote      string            `json:"health_note,omitempty"`
+	AssetID              string            `json:"asset_id"`
+	Class                netsec.AssetClass `json:"class"`
+	Scope                string            `json:"scope"`
+	AuthFingerprint      string            `json:"auth_fingerprint"`
+	Status               string            `json:"status"` // enrolled, revoked
+	EnrolledAt           time.Time         `json:"enrolled_at"`
+	ExpiresAt            time.Time         `json:"expires_at,omitempty"`
+	RevokedAt            time.Time         `json:"revoked_at,omitempty"`
+	ScheduleEvery        string            `json:"schedule_every,omitempty"` // e.g. 24h
+	LastAssessedAt       time.Time         `json:"last_assessed_at,omitempty"`
+	LastVerdict          string            `json:"last_verdict,omitempty"`
+	LastScanID           string            `json:"last_scan_id,omitempty"`
+	LastReportCompleted  time.Time         `json:"last_report_completed,omitempty"`
+	CredentialGeneration int               `json:"credential_generation,omitempty"`
+	ReportPath           string            `json:"report_path,omitempty"`
+	Unavailable          bool              `json:"unavailable,omitempty"`
+	IntegrationOK        bool              `json:"integration_ok"`
+	HealthNote           string            `json:"health_note,omitempty"`
 }
 
 // DriftEvent captures a posture or enrollment transition across scheduled assessments.
@@ -53,7 +58,33 @@ type State struct {
 	SyncEnabled       bool             `json:"sync_enabled"`
 	Devices           []EnrolledDevice `json:"devices"`
 	Drift             []DriftEvent     `json:"drift,omitempty"`
+	Jobs              []Job            `json:"jobs,omitempty"`
+	UsedNonces        []string         `json:"used_nonces,omitempty"`
+	Settings          Settings         `json:"settings,omitempty"`
 	UpdatedAt         time.Time        `json:"updated_at"`
+}
+
+// Settings are bounded fleet scheduler defaults.
+type Settings struct {
+	HostInterval         string `json:"host_interval,omitempty"`
+	DeviceInterval       string `json:"device_interval,omitempty"`
+	CriticalReassess     string `json:"critical_reassess,omitempty"`
+	HealthInterval       string `json:"health_interval,omitempty"`
+	StaleAfter           string `json:"stale_after,omitempty"`
+	MaxHostConcurrency   int    `json:"max_host_concurrency,omitempty"`
+	MaxDeviceConcurrency int    `json:"max_device_concurrency,omitempty"`
+}
+
+// Job is one persisted assessment or health task.
+type Job struct {
+	ID        string    `json:"id"`
+	AssetID   string    `json:"asset_id"`
+	Kind      string    `json:"kind"`
+	Status    string    `json:"status"`
+	Attempts  int       `json:"attempts"`
+	DueAt     time.Time `json:"due_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+	Detail    string    `json:"detail,omitempty"`
 }
 
 // FingerprintCredential hashes a caller-supplied enrollment token solely for
@@ -147,6 +178,7 @@ func (st *State) RecordAssessment(assetID, verdict string, at time.Time) error {
 		}
 		d.LastVerdict = verdict
 		d.LastAssessedAt = at
+		d.Unavailable = false
 		d.IntegrationOK = true
 		return nil
 	}

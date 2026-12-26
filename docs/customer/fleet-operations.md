@@ -13,7 +13,18 @@ LASA's fleet subsystem (`lasa fleet`) manages explicitly enrolled devices and au
 ## Commands
 
 ```bash
+lasa fleet init --scope org:prod
 lasa fleet status
 LASA_ENROLL_TOKEN="..." lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod --ttl-hours 720
+LASA_ENROLL_TOKEN="..." lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-nonce
+lasa fleet schedule
+lasa fleet run
+lasa fleet history
+lasa fleet drift
+lasa fleet doctor
+lasa fleet list
+lasa fleet sync
 lasa fleet revoke --asset host:srv-01
 ```
+
+Scheduled assessment uses local authenticated reports. A device that becomes unavailable keeps its previous verdict. Findings resolve only after a fresh authenticated reassessment.

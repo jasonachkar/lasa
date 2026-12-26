@@ -101,6 +101,135 @@ func fleetCommand() *cobra.Command {
 	}
 	revokeCmd.Flags().StringVar(&assetID, "asset", "", "stable asset ID to revoke")
 
-	root.AddCommand(statusCmd, enrollCmd, revokeCmd)
+	var initScope string
+	initCmd := &cobra.Command{
+		Use:   "init",
+		Short: "Create a private local fleet registry",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := fleet.Init(c.Context(), statePath, initScope, time.Now().UTC()); err != nil {
+				return failure("CONFIG_INVALID", "fleet init", "--state", err)
+			}
+			return write(c, []byte("Initialized local fleet registry.\n"), "")
+		},
+	}
+	initCmd.Flags().StringVar(&initScope, "scope", "", "organization scope")
+
+	listCmd := &cobra.Command{
+		Use:   "list",
+		Short: "List enrolled and revoked fleet devices",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			return statusCmd.RunE(c, nil)
+		},
+	}
+
+	var reportPath, nonce, submitTokenEnv string
+	assessCmd := &cobra.Command{
+		Use:   "assess",
+		Short: "Accept an authenticated enrolled host report",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			tok := os.Getenv(submitTokenEnv)
+			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+				return st.SubmitReport(assetID, tok, nonce, reportPath, time.Now().UTC())
+			}); err != nil {
+				return failure("CONFIG_INVALID", "fleet assess", "--report", err)
+			}
+			return write(c, []byte(fmt.Sprintf("Accepted authenticated report for %s.\n", report.Safe(assetID))), "")
+		},
+	}
+	assessCmd.Flags().StringVar(&assetID, "asset", "", "enrolled asset ID")
+	assessCmd.Flags().StringVar(&reportPath, "report", "", "local LASA report path")
+	assessCmd.Flags().StringVar(&nonce, "nonce", "", "one-time report nonce")
+	assessCmd.Flags().StringVar(&submitTokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing enrollment token")
+
+	scheduleCmd := simpleFleetCmd("schedule", "Queue due fleet assessments", &statePath, func(c *cobra.Command, st *fleet.State) error {
+		st.ScheduleDue(time.Now().UTC())
+		return nil
+	})
+	runCmd := simpleFleetCmd("run", "Run queued fleet assessments without resolving offline findings", &statePath, func(c *cobra.Command, st *fleet.State) error {
+		now := time.Now().UTC()
+		st.ScheduleDue(now)
+		st.RunQueued(c.Context(), now)
+		return nil
+	})
+	historyCmd := &cobra.Command{
+		Use:   "history",
+		Short: "Show fleet assessment jobs and accepted reports",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			st, err := fleet.Load(statePath)
+			if err != nil {
+				return failure("CONFIG_INVALID", "fleet history", statePath, err)
+			}
+			var sb strings.Builder
+			for _, j := range st.Jobs {
+				fmt.Fprintf(&sb, "%s %s %s %s\n", j.UpdatedAt.Format(time.RFC3339), report.Safe(j.AssetID), j.Kind, j.Status)
+			}
+			return write(c, []byte(sb.String()), "")
+		},
+	}
+	driftCmd := &cobra.Command{
+		Use:   "drift",
+		Short: "Show fleet posture and enrollment drift events",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			st, err := fleet.Load(statePath)
+			if err != nil {
+				return failure("CONFIG_INVALID", "fleet drift", statePath, err)
+			}
+			var sb strings.Builder
+			for _, e := range st.Drift {
+				fmt.Fprintf(&sb, "%s %s %s %s\n", e.At.Format(time.RFC3339), report.Safe(e.AssetID), e.Kind, e.Detail)
+			}
+			return write(c, []byte(sb.String()), "")
+		},
+	}
+	doctorCmd := &cobra.Command{
+		Use:   "doctor",
+		Short: "Report fleet credential, freshness, and availability diagnostics",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			st, err := fleet.Load(statePath)
+			if err != nil {
+				return failure("CONFIG_INVALID", "fleet doctor", statePath, err)
+			}
+			return write(c, []byte(strings.Join(st.Doctor(time.Now().UTC()), "\n")+"\n"), "")
+		},
+	}
+	syncCmd := &cobra.Command{
+		Use:   "sync",
+		Short: "Synchronize fleet results with SecureObs when configured",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			st, err := fleet.Load(statePath)
+			if err != nil {
+				return failure("CONFIG_INVALID", "fleet sync", statePath, err)
+			}
+			if !st.SyncEnabled {
+				return write(c, []byte("SecureObs synchronization is disabled. LASA fleet assessment remains fully local.\n"), "")
+			}
+			return write(c, []byte("SecureObs synchronization is configured locally, but no live SecureObs credential is available in this environment.\n"), "")
+		},
+	}
+
+	root.AddCommand(statusCmd, enrollCmd, revokeCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
 	return root
+}
+
+func simpleFleetCmd(use, short string, statePath *string, mutate func(*cobra.Command, *fleet.State) error) *cobra.Command {
+	return &cobra.Command{
+		Use:   use,
+		Short: short,
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := fleet.Update(c.Context(), *statePath, func(st *fleet.State) error {
+				return mutate(c, st)
+			}); err != nil {
+				return failure("CONFIG_INVALID", "fleet "+use, "--state", err)
+			}
+			return write(c, []byte("Fleet "+use+" completed.\n"), "")
+		},
+	}
 }
