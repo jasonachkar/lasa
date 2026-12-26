@@ -94,17 +94,8 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 // from saved evidence, plus its conditional attack-path diagram and collector coverage.
 func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domain.Observation, evaluations []domain.Evaluation, options TerminalOptions) []byte {
 	s = domain.SanitizeSnapshot(s)
-	if len(observations) > 0 {
-		clean := make([]domain.Observation, len(observations))
-		copy(clean, observations)
-		for i := range clean {
-			domain.SanitizeObservation(&clean[i])
-		}
-		observations = clean
-	}
-	f.Title = domain.ScrubText(f.Title)
-	f.Description = domain.ScrubText(f.Description)
-	f.Remediation = domain.ScrubText(f.Remediation)
+	detail := domain.SanitizeSnapshot(domain.Snapshot{ScanID: s.ScanID, Findings: []domain.Finding{f}, Observations: observations, Evaluations: evaluations})
+	f, observations, evaluations = detail.Findings[0], detail.Observations, detail.Evaluations
 	t := newTheme(options)
 	v := newView(s)
 

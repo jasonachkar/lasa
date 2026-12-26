@@ -192,7 +192,7 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 			}
 		}
 	}
-	return s, nil
+	return domain.SanitizeSnapshot(s), nil
 }
 
 func sarif(s domain.Snapshot) ([]byte, error) {
