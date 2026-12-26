@@ -2,7 +2,7 @@ package cli
 
 import (
 	"fmt"
-	"os"
+
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/application"
@@ -12,7 +12,8 @@ import (
 )
 
 func reassessCommand() *cobra.Command {
-	var fromPath, outPath, controlsCSV, profile string
+	var fromPath, outPath, controlsCSV, custom, keyDir string
+	cfg := config.Default()
 	var onlyUnknown bool
 	cmd := &cobra.Command{
 		Use:   "reassess",
@@ -22,59 +23,81 @@ func reassessCommand() *cobra.Command {
 			if fromPath == "" {
 				return failure("CONFIG_INVALID", "reassess", "--from", fmt.Errorf("--from <report.json> is required"))
 			}
-			fi, err := os.Lstat(fromPath)
-			if err != nil || !fi.Mode().IsRegular() || fi.Size() > report.MaxInput {
-				return failure("CONFIG_INVALID", "reassess", fromPath, fmt.Errorf("invalid report file"))
-			}
-			raw, err := os.ReadFile(fromPath) // #nosec G304 -- explicitly supplied by user via --from
+			prev, err := readReport(c, fromPath)
 			if err != nil {
 				return err
 			}
-			prev, err := report.Decode(raw)
-			if err != nil {
-				return err
+			if c.Flags().Changed("profile") && cfg.Profile != prev.Profile {
+				return failure("CONFIG_INVALID", "reassess", "--profile", fmt.Errorf("profile must match the original assessment"))
 			}
 			var ids []string
-			if strings.TrimSpace(controlsCSV) != "" {
+			if c.Flags().Changed("controls") {
 				for _, part := range strings.Split(controlsCSV, ",") {
-					if p := strings.TrimSpace(part); p != "" {
-						ids = append(ids, p)
+					if strings.TrimSpace(part) == "" {
+						return failure("CONFIG_INVALID", "reassess", "--controls", fmt.Errorf("empty control ID"))
 					}
+					ids = append(ids, strings.TrimSpace(part))
+				}
+				if !c.Flags().Changed("only-unknown") {
+					onlyUnknown = false
 				}
 			}
-			cfg := config.Default()
-			if profile != "" {
-				cfg.Profile = profile
+			if len(ids) == 0 && !onlyUnknown {
+				return failure("CONFIG_INVALID", "reassess", "--controls", fmt.Errorf("select control IDs or use --only-unknown"))
 			}
-			eng, err := prepare(&cfg, "")
+			cfg.Profile = prev.Profile
+			resolveProfileConfig(c, &cfg)
+			if cfg.OfflineRoot != "" {
+				return failure("CONFIG_INVALID", "reassess", "--offline-root", fmt.Errorf("reassessment requires a live host"))
+			}
+			eng, err := prepare(&cfg, custom)
 			if err != nil {
 				return err
 			}
 			res, err := application.ReassessControls(c.Context(), prev, eng, cfg, application.ReassessOptions{
 				OnlyUnknown: onlyUnknown,
 				ControlIDs:  ids,
-				Profile:     profile,
+				Profile:     cfg.Profile,
 			})
 			if err != nil {
 				return err
+			}
+			integrity := "unsigned"
+			if res.TargetedCount == 0 {
+				integrity = "unchanged"
+			} else if keyDir != "" {
+				dir, err := absKeyDir(keyDir)
+				if err != nil {
+					return err
+				}
+				if err := attachSignedSnapshotManifest(&res.Snapshot, dir); err != nil {
+					return failure("EVIDENCE_SIGN_FAILED", "sign_reassessment", dir, err)
+				}
+				integrity = "signed endorsement"
 			}
 			encoded, err := report.Render(res.Snapshot, "json")
 			if err != nil {
 				return err
 			}
 			if outPath != "" {
-				if err := os.WriteFile(outPath, encoded, 0o600); err != nil {
+				if _, err := report.Decode(encoded); err != nil {
+					return failure("REPORT_INVALID", "reassess", outPath, err)
+				}
+				if err := write(c, encoded, outPath); err != nil {
 					return err
 				}
 			}
-			msg := fmt.Sprintf("Targeted reassessment complete: targeted=%d resolved=%d changed=%d\n", res.TargetedCount, res.ResolvedCount, len(res.ChangedIDs))
+			msg := fmt.Sprintf("Targeted reassessment complete   targeted=%d resolved=%d changed=%d integrity=%s\n", res.TargetedCount, res.ResolvedCount, len(res.ChangedIDs), integrity)
 			return write(c, []byte(msg), "")
 		},
 	}
 	cmd.Flags().StringVar(&fromPath, "from", "", "existing LASA JSON report path")
 	cmd.Flags().StringVar(&outPath, "output", "", "destination path for merged JSON report")
-	cmd.Flags().BoolVar(&onlyUnknown, "only-unknown", true, "reassess all UNKNOWN controls")
+	cmd.Flags().BoolVar(&onlyUnknown, "only-unknown", true, "include all UNKNOWN controls (implicit only when --controls is omitted)")
 	cmd.Flags().StringVar(&controlsCSV, "controls", "", "comma-separated specific control IDs to reassess")
-	cmd.Flags().StringVar(&profile, "profile", "", "optional scan profile override")
+	configFlags(cmd, &cfg)
+	cmd.Flags().StringVar(&custom, "rules", "", "original custom rule pack, if used")
+	cmd.Flags().StringVar(&keyDir, "signing-key-dir", "", "sign a mixed-time endorsement of the refreshed report")
+
 	return cmd
 }

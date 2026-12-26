@@ -1,6 +1,9 @@
 package remediation
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +14,9 @@ import (
 )
 
 const (
+	// Refreshed reports authenticate the complete normalized report, including
+	// per-control times and collector receipts outside the v2 remediation subset.
+	RefreshedDigestVersion          = "lasa.snapshot-evidence-digest/v3"
 	SnapshotEvidenceDigestVersion   = "lasa.snapshot-evidence-digest/v2"
 	SnapshotEvidenceDigestVersionV1 = "lasa.snapshot-evidence-digest/v1"
 )
@@ -103,6 +109,16 @@ type snapshotResourceOutCanon struct {
 // metadata is excluded. The digest establishes content binding, not independent
 // authenticity.
 func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
+	if snap != nil && snap.Reassessed() {
+		cp := *snap
+		cp.EvidenceManifest = nil
+		h := sha256.New()
+		h.Write([]byte(RefreshedDigestVersion + "\x00"))
+		if err := json.NewEncoder(h).Encode(cp); err != nil {
+			return "", err
+		}
+		return hex.EncodeToString(h.Sum(nil)), nil
+	}
 	return computeSnapshotEvidenceDigestVersion(snap, SnapshotEvidenceDigestVersion)
 }
 

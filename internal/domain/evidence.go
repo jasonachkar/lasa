@@ -47,6 +47,7 @@ const (
 	ReasonConflictingEvidence ReasonCode = "CONFLICTING_EVIDENCE"
 	ReasonExcludedPolicy      ReasonCode = "EXCLUDED_POLICY"
 	ReasonMissingEvidence     ReasonCode = "MISSING_EVIDENCE"
+	ReasonResourceDisappeared ReasonCode = "RESOURCE_DISAPPEARED"
 	ReasonNotApplicable       ReasonCode = "NOT_APPLICABLE"
 	ReasonParseError          ReasonCode = "PARSE_ERROR"
 	ReasonIncomplete          ReasonCode = "INCOMPLETE"

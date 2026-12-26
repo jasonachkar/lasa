@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/evidence"
 )
 
 var definitions = map[string]any{}
@@ -39,9 +40,11 @@ func schema(t reflect.Type) map[string]any {
 		return map[string]any{"type": "string"}
 	case reflect.Bool:
 		return map[string]any{"type": "boolean"}
-	case reflect.Int, reflect.Int32, reflect.Int64:
+	case reflect.Float32, reflect.Float64:
+		return map[string]any{"type": "number"}
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 		return map[string]any{"type": "integer"}
-	case reflect.Uint16, reflect.Uint32, reflect.Uint64:
+	case reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
 		return map[string]any{"type": "integer", "minimum": 0}
 	case reflect.Slice:
 		return map[string]any{"type": []string{"array", "null"}, "items": schema(t.Elem())}
@@ -60,7 +63,16 @@ func schema(t reflect.Type) map[string]any {
 				if tag[0] == "" || tag[0] == "-" {
 					continue
 				}
-				s := schema(f.Type)
+				var s map[string]any
+				switch {
+				case t == reflect.TypeFor[domain.EvidenceManifest]() && tag[0] == "evidence_envelope":
+					s = schema(reflect.TypeFor[evidence.Envelope]())
+				case t == reflect.TypeFor[evidence.Envelope]() && tag[0] == "payload":
+					// The signed payload is the manifest without its enclosing envelope.
+					s = map[string]any{"$ref": "#/$defs/SignedManifest"}
+				default:
+					s = schema(f.Type)
+				}
 				if tag[0] == "schema" && t.Name() == "Snapshot" {
 					s = map[string]any{"const": domain.SchemaVersion}
 				}
@@ -73,6 +85,15 @@ func schema(t reflect.Type) map[string]any {
 				}
 			}
 			definitions[t.Name()] = map[string]any{"type": "object", "additionalProperties": false, "properties": props, "required": required}
+			if t == reflect.TypeFor[domain.EvidenceManifest]() {
+				signed := map[string]any{}
+				for k, v := range props {
+					if k != "evidence_envelope" {
+						signed[k] = v
+					}
+				}
+				definitions["SignedManifest"] = map[string]any{"type": "object", "additionalProperties": false, "properties": signed, "required": required}
+			}
 		}
 		return map[string]any{"$ref": "#/$defs/" + t.Name()}
 	}

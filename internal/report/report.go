@@ -85,7 +85,7 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 	if s.Schema != domain.SchemaVersion || s.ScanID == "" || s.Host.ID == "" {
 		return s, fmt.Errorf("report requires supported schema %s, scan_id and host.id", domain.SchemaVersion)
 	}
-	if len(s.Observations) > 200000 || len(s.Graph.Edges) > 200000 || len(s.Findings) > 65536 {
+	if len(s.Observations)+len(s.HistoricalObservations) > 200000 || len(s.Graph.Edges) > 200000 || len(s.Findings) > 65536 {
 		return s, fmt.Errorf("report structural budget exceeded")
 	}
 	nodes := map[string]bool{}
@@ -135,6 +135,9 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 				return s, fmt.Errorf("observation %s references missing evidence %s", o.ID, id)
 			}
 		}
+	}
+	if err := validateReceipts(s, ids); err != nil {
+		return s, err
 	}
 	findingIDs := map[string]bool{}
 	for _, f := range s.Findings {

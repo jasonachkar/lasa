@@ -279,21 +279,24 @@ func SanitizeObservation(o *Observation) {
 	}
 }
 
+func sanitizeObservations(in []Observation) []Observation {
+	if len(in) == 0 {
+		return in
+	}
+	obs := append([]Observation(nil), in...)
+	for i := range obs {
+		obs[i].Limitations = append([]string(nil), obs[i].Limitations...)
+		SanitizeObservation(&obs[i])
+	}
+	return obs
+}
+
 // SanitizeSnapshot returns a sanitized shallow-cloned Snapshot suitable for
 // persistence, rendering, or external export without mutating caller slices
 // containing sensitive values.
 func SanitizeSnapshot(s Snapshot) Snapshot {
-	if len(s.Observations) > 0 {
-		obs := make([]Observation, len(s.Observations))
-		copy(obs, s.Observations)
-		for i := range obs {
-			if len(obs[i].Limitations) > 0 {
-				obs[i].Limitations = append([]string(nil), obs[i].Limitations...)
-			}
-			SanitizeObservation(&obs[i])
-		}
-		s.Observations = obs
-	}
+	s.Observations = sanitizeObservations(s.Observations)
+	s.HistoricalObservations = sanitizeObservations(s.HistoricalObservations)
 	if len(s.Findings) > 0 {
 		fs := make([]Finding, len(s.Findings))
 		copy(fs, s.Findings)

@@ -4,6 +4,7 @@ package darwin
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +12,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,6 +30,7 @@ const (
 type LiveHost struct {
 	once   sync.Once
 	hostID string
+	stable bool
 }
 
 // NewLiveHost returns a read-only HostReader backed by the live macOS host.
@@ -200,28 +204,37 @@ func readDarwinSecuritySysctls() map[string]int64 {
 	return out
 }
 
-// HostID returns a stable SHA-256 derived host identifier without exposing raw
-// hardware serial numbers or raw platform UUIDs.
+// hostUUID uses the bounded gethostuuid(2) interface. kern.uuid identifies
+// the kernel build, and a root filesystem device number is not host identity.
+func hostUUID() ([16]byte, error) {
+	var uuid [16]byte
+	timeout := unix.Timespec{Nsec: 250_000_000}
+	_, _, errno := syscall.Syscall(unix.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&uuid[0])), uintptr(unsafe.Pointer(&timeout)), 0)
+	if errno != 0 {
+		return [16]byte{}, errno
+	}
+	if uuid == ([16]byte{}) {
+		return uuid, errors.New("empty platform UUID")
+	}
+	return uuid, nil
+}
+
+// HostID hashes the local platform UUID. If unavailable, use a scan-scoped
+// ID so separate machines cannot collapse onto one common fallback.
 func (h *LiveHost) HostID() string {
 	h.once.Do(func() {
-		var parts []string
-		if uuid, err := unix.Sysctl("kern.uuid"); err == nil && uuid != "" {
-			parts = append(parts, "kern.uuid="+strings.TrimSpace(uuid))
+		uuid, err := hostUUID()
+		if err != nil {
+			h.hostID = HashHostID("scan-only", rand.Text())
+			return
 		}
-		if model, err := unix.Sysctl("hw.model"); err == nil && model != "" {
-			parts = append(parts, "hw.model="+strings.TrimSpace(model))
-		}
-		var rootFS unix.Statfs_t
-		if err := unix.Statfs("/", &rootFS); err == nil {
-			parts = append(parts, fmt.Sprintf("root.fsid=%d:%d", rootFS.Fsid.Val[0], rootFS.Fsid.Val[1]))
-		}
-		if len(parts) == 0 {
-			parts = append(parts, "darwin-fallback")
-		}
-		h.hostID = HashHostID(parts...)
+		h.hostID = HashHostID("hostuuid/v2", string(uuid[:]))
+		h.stable = true
 	})
 	return h.hostID
 }
+
+func (h *LiveHost) StableIdentity() bool { h.HostID(); return h.stable }
 
 // Mounts enumerates active macOS filesystems via Getfsstat(MNT_NOWAIT).
 func (h *LiveHost) Mounts() ([]MountInfo, error) {

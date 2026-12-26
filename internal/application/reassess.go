@@ -2,17 +2,18 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/config"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
-// ReassessOptions selects which controls to re-evaluate without unnecessarily
-// discarding unaffected verified evidence from an existing snapshot.
 type ReassessOptions struct {
 	OnlyUnknown bool
 	ControlIDs  []string
@@ -20,7 +21,6 @@ type ReassessOptions struct {
 	Profile     string
 }
 
-// ReassessResult reports the merged snapshot and exact reassessment delta.
 type ReassessResult struct {
 	Snapshot      domain.Snapshot `json:"snapshot"`
 	TargetedCount int             `json:"targeted_count"`
@@ -29,144 +29,166 @@ type ReassessResult struct {
 	CompletedAt   time.Time       `json:"completed_at"`
 }
 
-// ReassessControls runs a targeted fresh scan for the specified control IDs
-// (or all UNKNOWN controls in prev when OnlyUnknown is true) and merges fresh
-// observations and control results into a copy of prev with explicit timestamps
-// and provenance. It never fabricates PASS or overwrites verified evidence with
-// stale data.
-func ReassessControls(ctx context.Context, prev domain.Snapshot, engine Engine, cfg config.Config, opts ReassessOptions) (ReassessResult, error) {
-	if ctx.Err() != nil {
-		return ReassessResult{}, ctx.Err()
-	}
-	targets := make(map[string]bool)
-	for _, id := range opts.ControlIDs {
-		id = strings.TrimSpace(id)
-		if id != "" {
-			targets[id] = true
-		}
-	}
-	if opts.OnlyUnknown {
-		for _, cr := range prev.ControlResults {
-			if cr.Status == domain.ControlUnknown {
-				targets[cr.ID] = true
-			}
-		}
-	}
-	if len(targets) == 0 {
-		return ReassessResult{
-			Snapshot:    prev,
-			CompletedAt: time.Now().UTC(),
-		}, nil
-	}
-	if opts.Profile != "" {
-		cfg.Profile = opts.Profile
-	}
-	fresh, err := engine.Scan(ctx, cfg)
-	if err != nil {
-		return ReassessResult{}, fmt.Errorf("targeted reassessment scan failed: %w", err)
-	}
-
-	merged := MergeTargetedReassessment(prev, fresh, targets, opts.Baseline)
-	return merged, nil
+type refreshPlan struct {
+	targets    map[string]bool
+	collectors map[string]bool
+	specs      map[string]assessment.ControlSpec
+	baseline   string
+	policy     *assessment.PolicyFile
 }
 
-// MergeTargetedReassessment merges fresh results strictly for target control IDs
-// into prev while recording before->after status transitions.
-func MergeTargetedReassessment(prev, fresh domain.Snapshot, targets map[string]bool, baseline string) ReassessResult {
-	now := time.Now().UTC()
-	out := prev
-	freshByControl := make(map[string]domain.ControlResult, len(fresh.ControlResults))
-	for _, cr := range fresh.ControlResults {
-		freshByControl[cr.ID] = cr
+// ReassessControls refreshes selected evidence only. Local identity and policy
+// checks run before any collector. No caller can merge arbitrary snapshots.
+func ReassessControls(ctx context.Context, prev domain.Snapshot, engine Engine, cfg config.Config, opts ReassessOptions) (ReassessResult, error) {
+	if err := ctx.Err(); err != nil {
+		return ReassessResult{}, err
 	}
+	plan, err := planRefresh(prev, engine, cfg, opts, time.Now().UTC())
+	if err != nil {
+		return ReassessResult{}, err
+	}
+	if len(plan.targets) == 0 {
+		return ReassessResult{Snapshot: prev, CompletedAt: time.Now().UTC()}, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	defer cancel()
+	fresh, err := engine.scan(ctx, cfg, nil, &plan)
+	if err != nil {
+		return ReassessResult{}, fmt.Errorf("targeted collection: %w", err)
+	}
+	if err := compatibleScope(prev, fresh); err != nil {
+		return ReassessResult{}, err
+	}
+	return plan.merge(ctx, prev, fresh, engine)
+}
 
-	obsByID := make(map[string]domain.Observation, len(out.Observations)+len(fresh.Observations))
-	for _, o := range out.Observations {
-		obsByID[o.ID] = o
+func checkHost(prev, live domain.Host) error {
+	if strings.TrimSpace(prev.ID) == "" || prev.ID != live.ID {
+		return errors.New("reassessment requires the same stable host identity")
 	}
-	for _, o := range fresh.Observations {
-		domain.SanitizeObservation(&o)
-		obsByID[o.ID] = o
+	if prev.OS == "" || prev.OS != live.OS || prev.Architecture == "" || prev.Architecture != live.Architecture {
+		return errors.New("reassessment requires the same operating system and architecture")
 	}
-	mergedObs := make([]domain.Observation, 0, len(obsByID))
-	for _, o := range obsByID {
-		mergedObs = append(mergedObs, o)
+	if prev.Scope != live.Scope || strings.HasPrefix(live.Scope, "Offline rootfs") {
+		return errors.New("incompatible host collection scope")
 	}
-	out.Observations = mergedObs
+	// A new boot does not invalidate machine identity. Within a boot the
+	// namespace view must match. A container namespace cannot be carried
+	// across a reboot using its parent's machine ID.
+	if prev.BootID == live.BootID && (prev.PIDNamespace != live.PIDNamespace || prev.MountNamespace != live.MountNamespace || prev.NetworkNamespace != live.NetworkNamespace || prev.UserNamespace != live.UserNamespace) {
+		return errors.New("host namespace changed, collect a new full report")
+	}
+	return nil
+}
 
-	results := make([]domain.ControlResult, len(out.ControlResults))
-	copy(results, out.ControlResults)
-	var changed []string
-	resolved := 0
-	for i := range results {
-		id := results[i].ID
-		if !targets[id] {
-			continue
+func planRefresh(prev domain.Snapshot, e Engine, cfg config.Config, opts ReassessOptions, now time.Time) (refreshPlan, error) {
+	var p refreshPlan
+	if err := checkHost(prev.Host, e.Host); err != nil {
+		return p, err
+	}
+	if !e.AssessControls || cfg.OfflineRoot != "" {
+		return p, errors.New("reassessment needs a live control assessment engine")
+	}
+	for _, d := range e.Diagnostics {
+		if d.Operation == "read_identity" || d.Operation == "read_namespace" {
+			return p, errors.New("stable local identity or namespace unavailable, run a new full scan")
 		}
-		fr, ok := freshByControl[id]
-		if !ok {
-			continue
+	}
+	if prev.Schema != domain.SchemaVersion || prev.ScanID == "" || prev.Started.IsZero() || prev.Completed.Before(prev.Started) || prev.Completed.After(now) {
+		return p, errors.New("incompatible report schema or collection timestamps")
+	}
+	if prev.Profile == "" || prev.Profile != cfg.Profile || opts.Profile != "" && opts.Profile != prev.Profile {
+		return p, errors.New("reassessment profile must match the original scan")
+	}
+	fp, err := e.collectionFingerprint(cfg)
+	if err != nil {
+		return p, err
+	}
+	if prev.CollectionFingerprint == "" || fp != prev.CollectionFingerprint {
+		return p, errors.New("missing or changed collection scope or rule pack, run a full scan")
+	}
+	a := prev.Assessment
+	if a == nil || a.Baseline == "" || opts.Baseline != "" && opts.Baseline != a.Baseline {
+		return p, errors.New("missing or incompatible baseline")
+	}
+	p.baseline = a.Baseline
+	if cfg.BaselineFile != "" {
+		policy, err := assessment.LoadPolicyFile(cfg.BaselineFile)
+		if err != nil {
+			return p, err
 		}
-		prevStatus := results[i].Status
-		results[i] = fr
-		if prevStatus != fr.Status {
-			changed = append(changed, id)
-			if prevStatus == domain.ControlUnknown && (fr.Status == domain.ControlPass || fr.Status == domain.ControlFail || fr.Status == domain.ControlNotApplicable) {
-				resolved++
+		p.policy = policy
+		p.baseline = policy.Extends
+		if p.baseline == "" || p.baseline == "auto" {
+			p.baseline, _ = assessment.ResolveBaseline("auto", prev.Platform)
+		}
+	}
+	if cfg.Baseline != "" && cfg.Baseline != "auto" && cfg.Baseline != p.baseline {
+		return p, errors.New("scan configuration changes the baseline")
+	}
+	if !assessment.IsValidBaseline(p.baseline) || p.baseline == "auto" {
+		return p, errors.New("provide the matching baseline file for a custom policy")
+	}
+	specs := assessment.CatalogForOS(prev.Host.OS)
+	if len(specs) == 0 || len(specs) != len(prev.ControlResults) || a.TotalControls != len(specs) {
+		return p, errors.New("report does not contain the complete compatible control catalog")
+	}
+	if a.PolicyFingerprintVersion != assessment.PolicyFingerprintVersion || a.PolicyFingerprint != assessment.ComputePolicyFingerprint(p.baseline, a.Baseline, p.policy, specs, now) {
+		return p, errors.New("policy or catalog changed, supply the original policy or run a full scan")
+	}
+	p.specs = make(map[string]assessment.ControlSpec, len(specs))
+	for _, s := range specs {
+		p.specs[s.ID] = s
+	}
+	seen := make(map[string]bool, len(specs))
+	p.targets = make(map[string]bool)
+	for _, c := range prev.ControlResults {
+		sp, ok := p.specs[c.ID]
+		if !ok || seen[c.ID] || c.Version != sp.Version || c.Domain != sp.Domain || c.Expected != sp.Expected || c.Severity != sp.Severity {
+			return p, fmt.Errorf("duplicate or incompatible control %.96q", c.ID)
+		}
+		seen[c.ID] = true
+		if r := c.Reassessment; r != nil && (r.LatestAt.Before(prev.Completed) || r.LatestAt.After(now) || r.Profile != prev.Profile || r.UpdatedStatus != c.Status || !r.OriginalAt.Equal(prev.Completed)) {
+			return p, fmt.Errorf("inconsistent prior receipt for %s", c.ID)
+		}
+		if opts.OnlyUnknown && c.Status == domain.ControlUnknown {
+			p.targets[c.ID] = true
+		}
+	}
+	for _, raw := range opts.ControlIDs {
+		for _, id := range assessment.Successors(raw) {
+			if !seen[id] {
+				return p, fmt.Errorf("unknown control ID %.96q for %s", id, prev.Host.OS)
 			}
+			p.targets[id] = true
 		}
 	}
-	slices.Sort(changed)
-	out.ControlResults = results
-	out.Completed = now
+	p.collectors = make(map[string]bool)
+	for _, id := range slices.Sorted(maps.Keys(p.targets)) {
+		sources := p.specs[id].Collectors()
+		if len(sources) == 0 {
+			return p, fmt.Errorf("no registered collector for %s", id)
+		}
+		for _, name := range sources {
+			p.collectors[name] = true
+		}
+	}
+	return p, nil
+}
 
-	if baseline == "" && prev.Assessment != nil {
-		baseline = prev.Assessment.Baseline
+func compatibleScope(prev, fresh domain.Snapshot) error {
+	if err := checkHost(prev.Host, fresh.Host); err != nil {
+		return err
 	}
-	if baseline == "" {
-		switch out.Host.OS {
-		case "darwin", "macos":
-			baseline = "macos-developer"
-		case "windows":
-			baseline = "windows-workstation"
-		default:
-			baseline = "server"
-		}
+	if fresh.Profile != prev.Profile || fresh.Started.Before(prev.Completed) || fresh.Completed.Before(fresh.Started) || fresh.ScanID == prev.ScanID {
+		return errors.New("incompatible refresh source or timestamp")
 	}
-	// Recompute assessment summary deterministically from merged results.
-	summary := domain.BaselineAssessment{
-		Baseline:      baseline,
-		TotalControls: len(results),
+	a, b := prev.Platform, fresh.Platform
+	if a == nil || b == nil || a.Environment == "" || a.Environment != b.Environment || a.DistroID != b.DistroID || a.Arch != b.Arch || a.IsHostRoot != b.IsHostRoot || a.UserNamespaceRoot != b.UserNamespaceRoot || a.WSLVersion != b.WSLVersion {
+		return errors.New("cannot establish matching platform, visibility and privilege scope")
 	}
-	for _, r := range results {
-		switch r.Status {
-		case domain.ControlPass:
-			summary.Passed++
-		case domain.ControlFail:
-			summary.Failed++
-		case domain.ControlUnknown:
-			summary.Unknown++
-		case domain.ControlNotApplicable:
-			summary.NotApplicable++
-		case domain.ControlError:
-			summary.Errors++
-		}
+	if strings.Contains(a.Environment, "container") && prev.Host.BootID != fresh.Host.BootID {
+		return errors.New("cannot establish container continuity across reboots")
 	}
-	if summary.Failed > 0 {
-		summary.Verdict = domain.VerdictFail
-	} else if summary.Unknown > 0 || summary.Errors > 0 {
-		summary.Verdict = domain.VerdictInconclusive
-	} else {
-		summary.Verdict = domain.VerdictPass
-	}
-	out.Assessment = &summary
-	out = domain.SanitizeSnapshot(out)
-
-	return ReassessResult{
-		Snapshot:      out,
-		TargetedCount: len(targets),
-		ResolvedCount: resolved,
-		ChangedIDs:    changed,
-		CompletedAt:   now,
-	}
+	return nil
 }

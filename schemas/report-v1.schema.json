@@ -1,5 +1,89 @@
 {
   "$defs": {
+    "ACLEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "boolean"
+        },
+        "id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "perms": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tag": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tag",
+        "perms"
+      ],
+      "type": "object"
+    },
+    "AssuranceMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "assessed_controls": {
+          "type": "integer"
+        },
+        "assurance_breakdown": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "collectors_complete": {
+          "type": "integer"
+        },
+        "collectors_total": {
+          "type": "integer"
+        },
+        "completeness_percent": {
+          "type": "number"
+        },
+        "offline_mode": {
+          "type": "boolean"
+        },
+        "privilege_scope": {
+          "type": "string"
+        },
+        "reason_code_breakdown": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "total_controls": {
+          "type": "integer"
+        },
+        "unassessed_namespaces": {
+          "type": "integer"
+        },
+        "vulndb_fresh": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "total_controls",
+        "assessed_controls",
+        "completeness_percent",
+        "collectors_total",
+        "collectors_complete",
+        "offline_mode",
+        "vulndb_fresh"
+      ],
+      "type": "object"
+    },
     "AttackPath": {
       "additionalProperties": false,
       "properties": {
@@ -83,6 +167,16 @@
     "BaselineAssessment": {
       "additionalProperties": false,
       "properties": {
+        "assurance_metrics": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AssuranceMetrics"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "auto_detected": {
           "type": "boolean"
         },
@@ -125,6 +219,12 @@
         "passed": {
           "type": "integer"
         },
+        "policy_fingerprint": {
+          "type": "string"
+        },
+        "policy_fingerprint_version": {
+          "type": "string"
+        },
         "total_controls": {
           "type": "integer"
         },
@@ -159,6 +259,31 @@
         "mandatory_failed",
         "mandatory_unknown",
         "mandatory_errors"
+      ],
+      "type": "object"
+    },
+    "CollectorReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "complete": {
+          "type": "boolean"
+        },
+        "completed": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "version",
+        "completed",
+        "complete"
       ],
       "type": "object"
     },
@@ -200,6 +325,9 @@
             "array",
             "null"
           ]
+        },
+        "assurance": {
+          "type": "integer"
         },
         "confidence": {
           "type": "string"
@@ -243,6 +371,19 @@
         "reason": {
           "type": "string"
         },
+        "reason_code": {
+          "type": "string"
+        },
+        "reassessment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Reassessment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "references": {
           "items": {
             "type": "string"
@@ -254,6 +395,28 @@
         },
         "remediation": {
           "type": "string"
+        },
+        "required_assurance": {
+          "type": "integer"
+        },
+        "resource_coverage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResourceCoverage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resource_outcomes": {
+          "items": {
+            "$ref": "#/$defs/ResourceOutcome"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "severity": {
           "type": "string"
@@ -486,6 +649,9 @@
     "Edge": {
       "additionalProperties": false,
       "properties": {
+        "derivation": {
+          "type": "string"
+        },
         "evidence": {
           "items": {
             "type": "string"
@@ -510,6 +676,60 @@
         "to",
         "type",
         "evidence"
+      ],
+      "type": "object"
+    },
+    "Envelope": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "key_id": {
+          "type": "string"
+        },
+        "payload": {
+          "$ref": "#/$defs/SignedManifest"
+        },
+        "payload_digest": {
+          "type": "string"
+        },
+        "payload_type": {
+          "type": "string"
+        },
+        "previous_digest": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "sequence": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "signature": {
+          "type": "string"
+        },
+        "signed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "signing_context": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "payload_type",
+        "algorithm",
+        "key_id",
+        "payload_digest",
+        "signed_at",
+        "signature",
+        "payload"
       ],
       "type": "object"
     },
@@ -552,6 +772,55 @@
       ],
       "type": "object"
     },
+    "EvidenceManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": {
+          "type": "string"
+        },
+        "collection_origin": {
+          "type": "string"
+        },
+        "evidence_digest": {
+          "type": "string"
+        },
+        "evidence_digest_schema": {
+          "type": "string"
+        },
+        "evidence_envelope": {
+          "$ref": "#/$defs/Envelope"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "policy_fingerprint": {
+          "type": "string"
+        },
+        "policy_fingerprint_version": {
+          "type": "string"
+        },
+        "scan_id": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "signed_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "evidence_digest",
+        "evidence_digest_schema",
+        "scan_id",
+        "host_id",
+        "collection_origin",
+        "signed_at"
+      ],
+      "type": "object"
+    },
     "Factor": {
       "additionalProperties": false,
       "properties": {
@@ -584,11 +853,26 @@
           ],
           "type": "string"
         },
+        "acl_entries": {
+          "items": {
+            "$ref": "#/$defs/ACLEntry"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "append_only": {
+          "type": "boolean"
+        },
         "capabilities": {
           "type": "string"
         },
         "device": {
           "minimum": 0,
+          "type": "integer"
+        },
+        "fs_type": {
           "type": "integer"
         },
         "gid": {
@@ -597,6 +881,9 @@
         },
         "id": {
           "type": "string"
+        },
+        "immutable": {
+          "type": "boolean"
         },
         "inode": {
           "minimum": 0,
@@ -608,6 +895,23 @@
         "mode": {
           "minimum": 0,
           "type": "integer"
+        },
+        "mount_id": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mount_namespace": {
+          "type": "string"
+        },
+        "owner_principal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Principal"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "path": {
           "type": "string"
@@ -797,11 +1101,46 @@
             "array",
             "null"
           ]
+        },
+        "stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GraphStats"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
         "nodes",
         "edges"
+      ],
+      "type": "object"
+    },
+    "GraphStats": {
+      "additionalProperties": false,
+      "properties": {
+        "authz_candidates": {
+          "type": "integer"
+        },
+        "authz_edges_truncated": {
+          "type": "boolean"
+        },
+        "authz_evaluated": {
+          "type": "integer"
+        },
+        "authz_omitted": {
+          "type": "integer"
+        },
+        "cancelled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "authz_candidates",
+        "authz_evaluated"
       ],
       "type": "object"
     },
@@ -821,6 +1160,9 @@
           "type": "string"
         },
         "kernel": {
+          "type": "string"
+        },
+        "mount_namespace": {
           "type": "string"
         },
         "network_namespace": {
@@ -1012,11 +1354,20 @@
     "Observation": {
       "additionalProperties": false,
       "properties": {
+        "assurance": {
+          "type": "integer"
+        },
         "at": {
           "format": "date-time",
           "type": "string"
         },
         "collector": {
+          "type": "string"
+        },
+        "completeness": {
+          "type": "string"
+        },
+        "confidence": {
           "type": "string"
         },
         "derived": {
@@ -1034,14 +1385,44 @@
             "null"
           ]
         },
+        "freshness": {
+          "type": "string"
+        },
         "id": {
+          "type": "string"
+        },
+        "integrity": {
           "type": "string"
         },
         "key": {
           "type": "string"
         },
+        "limitations": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "os_scope": {
+          "type": "string"
+        },
+        "privilege": {
+          "type": "string"
+        },
+        "reason_code": {
+          "type": "string"
+        },
         "redacted": {
           "type": "boolean"
+        },
+        "resource_id": {
+          "type": "string"
         },
         "source": {
           "type": "string"
@@ -1225,6 +1606,64 @@
       ],
       "type": "object"
     },
+    "PolicySummary": {
+      "additionalProperties": false,
+      "properties": {
+        "failed_count": {
+          "type": "integer"
+        },
+        "inconclusive_count": {
+          "type": "integer"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "policy_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy_name",
+        "passed",
+        "failed_count",
+        "inconclusive_count"
+      ],
+      "type": "object"
+    },
+    "Principal": {
+      "additionalProperties": false,
+      "properties": {
+        "domain": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "integrity_level": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "privileges": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "scheme": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheme",
+        "id"
+      ],
+      "type": "object"
+    },
     "Process": {
       "additionalProperties": false,
       "properties": {
@@ -1291,6 +1730,16 @@
         "ppid": {
           "type": "integer"
         },
+        "principal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Principal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "seccomp": {
           "type": "integer"
         },
@@ -1338,6 +1787,184 @@
         "socket_inodes",
         "fd_complete",
         "container_hint"
+      ],
+      "type": "object"
+    },
+    "Reassessment": {
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": {
+          "type": "string"
+        },
+        "collectors": {
+          "items": {
+            "$ref": "#/$defs/CollectorReceipt"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "evidence_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "latest_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "original_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "original_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE",
+            "ERROR",
+            "NOT_ASSESSED"
+          ],
+          "type": "string"
+        },
+        "previous_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE",
+            "ERROR",
+            "NOT_ASSESSED"
+          ],
+          "type": "string"
+        },
+        "profile": {
+          "type": "string"
+        },
+        "resource_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "scan_id": {
+          "type": "string"
+        },
+        "scanner_version": {
+          "type": "string"
+        },
+        "updated_status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE",
+            "ERROR",
+            "NOT_ASSESSED"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "original_at",
+        "latest_at",
+        "scan_id",
+        "scanner_version",
+        "profile",
+        "original_status",
+        "previous_status",
+        "updated_status",
+        "collectors",
+        "evidence_ids",
+        "resource_ids"
+      ],
+      "type": "object"
+    },
+    "ResourceCoverage": {
+      "additionalProperties": false,
+      "properties": {
+        "applicable": {
+          "type": "integer"
+        },
+        "discovered": {
+          "type": "integer"
+        },
+        "evaluated": {
+          "type": "integer"
+        },
+        "omitted": {
+          "type": "integer"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "truncation_reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "discovered",
+        "applicable",
+        "evaluated"
+      ],
+      "type": "object"
+    },
+    "ResourceOutcome": {
+      "additionalProperties": false,
+      "properties": {
+        "actual": {
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "resource_name": {
+          "type": "string"
+        },
+        "resource_type": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "FAIL",
+            "UNKNOWN",
+            "NOT_APPLICABLE",
+            "ERROR",
+            "NOT_ASSESSED"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "resource_id",
+        "resource_type",
+        "resource_name",
+        "status"
       ],
       "type": "object"
     },
@@ -1444,6 +2071,52 @@
       ],
       "type": "object"
     },
+    "SignedManifest": {
+      "additionalProperties": false,
+      "properties": {
+        "boot_id": {
+          "type": "string"
+        },
+        "collection_origin": {
+          "type": "string"
+        },
+        "evidence_digest": {
+          "type": "string"
+        },
+        "evidence_digest_schema": {
+          "type": "string"
+        },
+        "host_id": {
+          "type": "string"
+        },
+        "policy_fingerprint": {
+          "type": "string"
+        },
+        "policy_fingerprint_version": {
+          "type": "string"
+        },
+        "scan_id": {
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "signed_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "schema",
+        "evidence_digest",
+        "evidence_digest_schema",
+        "scan_id",
+        "host_id",
+        "collection_origin",
+        "signed_at"
+      ],
+      "type": "object"
+    },
     "Snapshot": {
       "additionalProperties": false,
       "properties": {
@@ -1456,6 +2129,9 @@
               "type": "null"
             }
           ]
+        },
+        "collection_fingerprint": {
+          "type": "string"
         },
         "complete": {
           "type": "boolean"
@@ -1518,6 +2194,16 @@
             "null"
           ]
         },
+        "evidence_manifest": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/EvidenceManifest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "files": {
           "items": {
             "$ref": "#/$defs/File"
@@ -1538,6 +2224,15 @@
         },
         "graph": {
           "$ref": "#/$defs/Graph"
+        },
+        "historical_observations": {
+          "items": {
+            "$ref": "#/$defs/Observation"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "host": {
           "$ref": "#/$defs/Host"
@@ -1586,6 +2281,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/PlatformInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicySummary"
             },
             {
               "type": "null"
@@ -1769,6 +2474,24 @@
         "distro_covered": {
           "type": "boolean"
         },
+        "feed_errors": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "future_timestamp": {
+          "type": "boolean"
+        },
+        "invalid_records": {
+          "type": "integer"
+        },
+        "partial": {
+          "type": "boolean"
+        },
         "reason": {
           "type": "string"
         },
@@ -1778,9 +2501,18 @@
         "stale": {
           "type": "boolean"
         },
+        "trust_model": {
+          "type": "string"
+        },
+        "unsupported_ranges": {
+          "type": "integer"
+        },
         "updated_at": {
           "format": "date-time",
           "type": "string"
+        },
+        "withdrawn_count": {
+          "type": "integer"
         }
       },
       "required": [
@@ -1796,11 +2528,41 @@
         "advisory_source": {
           "type": "string"
         },
+        "confinement": {
+          "type": "string"
+        },
+        "context_priority": {
+          "type": "integer"
+        },
+        "context_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "cvss_version": {
+          "type": "string"
+        },
         "distro": {
           "type": "string"
         },
         "ecosystem": {
           "type": "string"
+        },
+        "epss_score": {
+          "type": "number"
+        },
+        "exposed_listeners": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "fixed_version": {
           "type": "string"
@@ -1810,6 +2572,9 @@
         },
         "installed_version": {
           "type": "string"
+        },
+        "known_exploited": {
+          "type": "boolean"
         },
         "package": {
           "type": "string"
@@ -1824,6 +2589,21 @@
           ]
         },
         "remediation": {
+          "type": "string"
+        },
+        "restart_required": {
+          "type": "boolean"
+        },
+        "running_processes": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "runtime_state": {
           "type": "string"
         },
         "severity": {

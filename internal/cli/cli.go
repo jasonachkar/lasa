@@ -456,6 +456,13 @@ func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
 	if err != nil {
 		return err
 	}
+	origin, digestVersion := evidence.OriginLocallyCollectedSigned, remediation.SnapshotEvidenceDigestVersion
+	if s.Reassessed() {
+		origin, digestVersion = evidence.OriginImportedEndorsedLater, remediation.RefreshedDigestVersion
+	}
+	*s = domain.SanitizeSnapshot(*s)
+	s.Sort()
+	domain.EmptyCollections(s)
 	digest, err := remediation.ComputeSnapshotEvidenceDigest(s)
 	if err != nil {
 		return err
@@ -468,13 +475,13 @@ func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
 	manifest, err := evidence.SignSnapshotManifest(kp, evidence.SnapshotEvidenceManifest{
 		Schema:                evidence.SnapshotManifestSchemaV1,
 		EvidenceDigest:        digest,
-		EvidenceDigestSchema:  remediation.SnapshotEvidenceDigestVersion,
+		EvidenceDigestSchema:  digestVersion,
 		ScanID:                s.ScanID,
 		HostID:                s.Host.ID,
 		BootID:                s.Host.BootID,
 		PolicyFingerprint:     policyFP,
 		PolicyFingerprintVers: policyVer,
-		CollectionOrigin:      evidence.OriginLocallyCollectedSigned,
+		CollectionOrigin:      origin,
 	}, time.Now().UTC())
 	if err != nil {
 		return err

@@ -8,8 +8,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/remediation"
+	"github.com/jasonachkar/lasa/internal/report"
+	"github.com/jasonachkar/lasa/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -180,7 +183,7 @@ func evidenceCommand() *cobra.Command {
 		Short: "Verify a signed evidence envelope JSON file",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			raw, err := remediation.ReadBoundedFile(inputPath, remediation.MaxPlanBytes)
+			raw, err := storage.Read(inputPath, report.MaxInput)
 			if err != nil {
 				return failure("EVIDENCE_VERIFY_FAILED", "read", inputPath, err)
 			}
@@ -212,7 +215,26 @@ func evidenceCommand() *cobra.Command {
 			}
 			var res evidence.VerifyResult
 			switch schema {
+			case domain.SchemaVersion:
+				if cmd.Flags().Changed("payload-type") && expectedType != evidence.PayloadSnapshotManifest {
+					return failure("CONFIG_INVALID", "validate", "--payload-type", fmt.Errorf("report requires %s", evidence.PayloadSnapshotManifest))
+				}
+				snap, err := report.Decode(raw)
+				if err != nil {
+					return failure("EVIDENCE_VERIFY_FAILED", "decode", inputPath, err)
+				}
+				if err := remediation.VerifyReportManifest(&snap, "", ts); err != nil {
+					return failure("EVIDENCE_UNTRUSTED", "verify", inputPath, err)
+				}
+				detail := "Signed remediation evidence subset verified"
+				if snap.Reassessed() {
+					detail = "Signed endorsement of mixed-time evidence verified"
+				}
+				res = evidence.VerifyResult{Status: evidence.SigTrusted, Trusted: true, PayloadType: evidence.PayloadSnapshotManifest, Detail: detail}
 			case evidence.EnvelopeSchemaV1:
+				if len(raw) > remediation.MaxPlanBytes {
+					return fmt.Errorf("oversized envelope")
+				}
 				var env evidence.Envelope
 				if err := remediation.StrictDecodeJSON(raw, &env); err != nil {
 					return failure("EVIDENCE_VERIFY_FAILED", "decode_envelope", inputPath, err)
@@ -223,6 +245,9 @@ func evidenceCommand() *cobra.Command {
 				}
 				res = evidence.VerifyEnvelope(env, wantType, ts)
 			case "lasa.remediation-journal/v1":
+				if len(raw) > remediation.MaxPlanBytes {
+					return fmt.Errorf("oversized journal")
+				}
 				var journal remediation.ExecutionJournal
 				if err := remediation.StrictDecodeJSON(raw, &journal); err != nil {
 					return failure("EVIDENCE_VERIFY_FAILED", "decode_journal", inputPath, err)
@@ -248,7 +273,7 @@ func evidenceCommand() *cobra.Command {
 			return nil
 		},
 	}
-	verifyCmd.Flags().StringVar(&inputPath, "input", "", "signed envelope JSON or journal containing evidence_envelope")
+	verifyCmd.Flags().StringVar(&inputPath, "input", "", "signed LASA report, envelope or journal")
 	verifyCmd.Flags().StringVar(&trustedKey, "trusted-key", "", "path to lasa.evidence-pubkey/v1 JSON")
 	verifyCmd.Flags().StringVar(&trustStore, "trust-store-dir", "", "absolute (or ~-expanded) trust-store directory")
 	verifyCmd.Flags().StringVar(&expectedType, "payload-type", evidence.PayloadJournal, "expected payload_type for domain separation")

@@ -57,6 +57,24 @@ Display filters leave collection, suppression, exports and exit codes intact. In
 
 Timeouts are checked between bounded operations. A blocked kernel or remote-filesystem syscall can outlast the deadline. Use at most 128 normalized roots. LASA rejects `/` and traversal paths. Limits on namespaces, tables, graph edges, rule size and report input produce diagnostics when reached.
 
+## `lasa reassess`
+
+Use a recent full JSON report from the same machine. Keep the original file for comparison.
+
+```sh
+lasa scan --format json --output initial.json
+lasa reassess --from initial.json --only-unknown --output refreshed.json
+lasa report --input refreshed.json --format terminal
+```
+
+Select specific controls with `--controls` and comma-separated IDs. For example, use `--controls LASA-KRN-001` on Linux. Include `--only-unknown` explicitly to refresh both selections. Without either flag, LASA selects UNKNOWN results. Without `--output`, it prints the delta and saves nothing.
+
+LASA collects platform context and the required collectors for those controls. It uses the original profile. Supply the same custom roots, limits, rule pack, advisory database and baseline policy if you changed the defaults. A new full scan is required for older reports without a collection fingerprint, offline images, changed policies, incompatible collector versions or unverified machine identity. The Windows and macOS identity bindings have changed. Start with a new full scan after upgrading.
+
+The original report completion time stays fixed. Each refreshed control has a `reassessment` receipt with its own time, status transition, evidence, resource IDs and collector versions. Refreshing part of a report does not establish current whole-host posture. A changed resource set requires a new full scan. Recheck suppressions against current policy.
+
+Modified reports are unsigned by default. Supply `--signing-key-dir` to endorse the combined report. Verify the saved file with `lasa evidence verify --input refreshed.json --trusted-key public.json` using an independently trusted public key. A signed refresh authenticates the combined document. It does not establish the origin of previously imported evidence or authorize remediation. Ordinary signed full scans authenticate the remediation evidence subset.
+
 ## Exit codes
 
 | Code | Meaning |

@@ -20,6 +20,8 @@ type Options struct {
 	Baseline     string
 	Policy       *PolicyFile
 	EmitFindings bool
+	// Selected limits evaluation without changing the catalog used by the policy fingerprint.
+	Selected map[string]bool
 }
 
 // Evaluate runs the full security control catalog against a Snapshot, applies
@@ -140,6 +142,9 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	var findings []domain.Finding
 
 	for _, spec := range specs {
+		if opts.Selected != nil && !opts.Selected[spec.ID] {
+			continue
+		}
 		mandatory := spec.IsMandatory(baseline)
 		if reqOverride[spec.ID] || requiredBySeverity(opts.Policy, spec.Severity) {
 			mandatory = true
@@ -265,21 +270,9 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		res.ReasonCode = deriveControlReasonCode(res)
 		results = append(results, res)
 
-		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
-			findings = append(findings, controlToFinding(snap.Host.ID, res, obsIDs))
-		}
 	}
-
 	if opts.EmitFindings {
-		var pkgEv []string
-		if o, ok := obs["pkg.count"]; ok && o.ID != "" {
-			pkgEv = []string{o.ID}
-		}
-		for _, v := range snap.Vulnerabilities {
-			if v.Severity == "critical" || v.Severity == "high" || v.Severity == "medium" {
-				findings = append(findings, vulnToFinding(snap.Host.ID, v, pkgEv))
-			}
-		}
+		findings = resultsFindings(snap, results, obsIDs, obs)
 	}
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
@@ -698,4 +691,49 @@ func severityScore(sev string) int {
 	default:
 		return 20
 	}
+}
+
+// RebuildAssessment applies the original policy to the combination of retained
+// results and refreshed results. It never re-evaluates an unselected control.
+func RebuildAssessment(s *domain.Snapshot, original domain.BaselineAssessment, policy *PolicyFile) (domain.BaselineAssessment, []domain.Finding) {
+	a := ComputeAssessment(original.Baseline, original.AutoDetected, s.ControlResults)
+	applyCoveragePolicy(&a, policy)
+	a.PolicyFingerprintVersion = original.PolicyFingerprintVersion
+	a.PolicyFingerprint = original.PolicyFingerprint
+	obs := make(map[string]domain.Observation)
+	ids := make(map[string]bool, len(s.Observations))
+	for _, o := range s.Observations {
+		ids[o.ID] = true
+		if o.Subject == s.Host.ID || o.Subject == "" {
+			obs[o.Key] = o
+		}
+	}
+	for _, o := range s.HistoricalObservations {
+		ids[o.ID] = true
+	}
+	a.AssuranceMetrics = computeAssuranceMetrics(s, s.ControlResults, obs)
+	return a, resultsFindings(s, s.ControlResults, ids, obs)
+}
+
+func resultsFindings(snap *domain.Snapshot, results []domain.ControlResult, obsIDs map[string]bool, obs map[string]domain.Observation) []domain.Finding {
+	var findings []domain.Finding
+	for _, res := range results {
+		if res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
+			findings = append(findings, controlToFinding(snap.Host.ID, res, obsIDs))
+		}
+	}
+
+	{
+		var pkgEv []string
+		if o, ok := obs["pkg.count"]; ok && o.ID != "" {
+			pkgEv = []string{o.ID}
+		}
+		for _, v := range snap.Vulnerabilities {
+			if v.Severity == "critical" || v.Severity == "high" || v.Severity == "medium" {
+				findings = append(findings, vulnToFinding(snap.Host.ID, v, pkgEv))
+			}
+		}
+	}
+
+	return findings
 }

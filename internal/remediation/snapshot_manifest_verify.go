@@ -9,6 +9,15 @@ import (
 )
 
 func verifySnapshotEvidenceManifest(snap *domain.Snapshot, expectedDigest string, trust evidence.TrustStore) error {
+	if snap != nil && snap.Reassessed() {
+		return fmt.Errorf("authenticated remediation requires a complete single-scan report")
+	}
+	return VerifyReportManifest(snap, expectedDigest, trust)
+}
+
+// VerifyReportManifest authenticates a report using an independently provisioned
+// trust store. A refreshed report is an endorsement of mixed-time evidence.
+func VerifyReportManifest(snap *domain.Snapshot, expectedDigest string, trust evidence.TrustStore) error {
 	if snap == nil || snap.EvidenceManifest == nil {
 		return fmt.Errorf("snapshot evidence manifest unavailable")
 	}
@@ -36,8 +45,15 @@ func verifySnapshotEvidenceManifest(snap *domain.Snapshot, expectedDigest string
 	if _, err := evidence.VerifySnapshotManifest(manifest, trust); err != nil {
 		return err
 	}
-	if dm.EvidenceDigestSchema != SnapshotEvidenceDigestVersion {
-		return fmt.Errorf("snapshot manifest evidence_digest_schema %q unsupported (expected %s)", dm.EvidenceDigestSchema, SnapshotEvidenceDigestVersion)
+	version := SnapshotEvidenceDigestVersion
+	if snap.Reassessed() {
+		version = RefreshedDigestVersion
+		if dm.CollectionOrigin != evidence.OriginImportedEndorsedLater {
+			return fmt.Errorf("incorrect collection origin for refreshed report")
+		}
+	}
+	if dm.EvidenceDigestSchema != version {
+		return fmt.Errorf("snapshot manifest evidence_digest_schema %q unsupported (expected %s)", dm.EvidenceDigestSchema, version)
 	}
 	if expectedDigest != "" && !strings.EqualFold(dm.EvidenceDigest, expectedDigest) {
 		return fmt.Errorf("snapshot manifest evidence_digest does not match plan binding")
