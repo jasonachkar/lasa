@@ -203,6 +203,74 @@ func TestPrinterHTTPSCollectsLegacyProtocolEvidenceFromStatusXML(t *testing.T) {
 	}
 }
 
+func TestHTTPSReachabilityDoesNotClaimEncryptedOnlyManagement(t *testing.T) {
+	check := func(t *testing.T, name string, res Result, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s collect: %v", name, err)
+		}
+		if _, claimed := evidenceMap(res)["dev.mgmt.encrypted_only"]; claimed {
+			t.Fatalf("%s claimed encrypted-only management from HTTPS reachability alone", name)
+		}
+	}
+
+	httpsSrv, httpsPool, httpsOrigin := vendorServer(t, "", `{"ok":true}`)
+	defer httpsSrv.Close()
+	t.Setenv("HTTPS_TOKEN", "fixture-https")
+	res, err := HTTPSInventory{id: "https-readonly", classes: []netsec.AssetClass{netsec.AssetFirewall}}.Collect(context.Background(), Target{
+		AssetID: "fw-1", Class: netsec.AssetFirewall, Scope: "lab", Origin: httpsOrigin,
+		CredentialEnv: "HTTPS_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: httpsPool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "https-readonly", res, err)
+
+	unifiSrv, unifiPool, unifiOrigin := vendorServer(t, "/proxy/network/integration/v1/sites", `{"data":[]}`)
+	defer unifiSrv.Close()
+	t.Setenv("UNIFI_KEY", "fixture-unifi")
+	res, err = (UniFi{}).Collect(context.Background(), Target{
+		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: unifiOrigin,
+		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: unifiPool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "unifi-api", res, err)
+
+	pveSrv, pvePool, pveOrigin := vendorServer(t, "", `{"data":{"version":"8.2.4"}}`)
+	defer pveSrv.Close()
+	t.Setenv("PVE_TOKEN", "user@pam!ro=uuid")
+	res, err = (Proxmox{}).Collect(context.Background(), Target{
+		AssetID: "hv-1", Class: netsec.AssetHypervisor, Scope: "lab", Origin: pveOrigin,
+		CredentialEnv: "PVE_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: pvePool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "proxmox-api", res, err)
+
+	vsSrv, vsPool, vsOrigin := vendorServer(t, "/api/appliance/system/version", `{"version":"8.0"}`)
+	defer vsSrv.Close()
+	t.Setenv("VS_TOKEN", "fixture-vsphere")
+	res, err = (VSphere{}).Collect(context.Background(), Target{
+		AssetID: "hv-1", Class: netsec.AssetHypervisor, Scope: "lab", Origin: vsOrigin,
+		CredentialEnv: "VS_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: vsPool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "vsphere-api", res, err)
+
+	opnSrv, opnPool, opnOrigin := vendorServer(t, "", `{"product":{"product_version":"24.7.11"}}`)
+	defer opnSrv.Close()
+	t.Setenv("OPN_USER", "ro")
+	t.Setenv("OPN_KEY", "fixture-secret")
+	res, err = OPNsense{}.Collect(context.Background(), Target{
+		AssetID: "fw-1", Class: netsec.AssetFirewall, Scope: "lab", Origin: opnOrigin,
+		UsernameEnv: "OPN_USER", CredentialEnv: "OPN_KEY", Authorized: true,
+		AllowLoopback: true, TLSRootCAs: opnPool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "opnsense-api", res, err)
+
+	prnSrv, prnPool, prnOrigin := vendorServer(t, "", `<ProductStatusDyn></ProductStatusDyn>`)
+	defer prnSrv.Close()
+	t.Setenv("PRN_TOKEN", "printer-ro")
+	res, err = (PrinterHTTPS{}).Collect(context.Background(), Target{
+		AssetID: "prn-1", Class: netsec.AssetPrinter, Scope: "lab", Origin: prnOrigin,
+		CredentialEnv: "PRN_TOKEN", Authorized: true, AllowLoopback: true, TLSRootCAs: prnPool, AllowedCIDRs: []string{"127.0.0.1/32"},
+	})
+	check(t, "printer-https", res, err)
+}
+
 func TestUniFiCollectsWirelessAndGuestEvidenceWithoutRetainingSecrets(t *testing.T) {
 	const siteID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
 	const corpID = "11111111-2222-3333-4444-555555555555"

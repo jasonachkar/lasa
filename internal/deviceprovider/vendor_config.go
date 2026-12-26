@@ -103,7 +103,7 @@ func (p OPNsense) Collect(ctx context.Context, t Target) (Result, error) {
 		res.Observations = observeOPNsenseFirmware(info)
 	}
 	res.Limitations = append(res.Limitations, "Firmware version and update status do not establish vendor support without lifecycle evidence.")
-	res.Evidence = append(res.Evidence, evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", strings.HasPrefix(t.Origin, "https://"), now, domain.SourceIntegration))
+	res.Limitations = append(res.Limitations, "HTTPS API reachability does not prove that plaintext management protocols are disabled.")
 
 	if syslogRaw, err := getJSON(ctx, t, "/api/syslog/settings/get", header); err != nil {
 		res.Limitations = append(res.Limitations, "OPNsense syslog settings were unavailable; remote logging remains unknown.")
@@ -137,10 +137,9 @@ func (p Proxmox) Collect(ctx context.Context, t Target) (Result, error) {
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: observeInventory(raw),
 		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
 			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
 		},
-		Limitations: []string{"Proxmox version inventory does not establish vendor support or guest isolation."},
+		Limitations: []string{"Proxmox version inventory does not establish vendor support or guest isolation.", "HTTPS API reachability does not prove that plaintext management protocols are disabled."},
 	}
 	if fwRaw, err := getJSON(ctx, t, "/api2/json/cluster/firewall/options", header); err != nil {
 		res.Limitations = append(res.Limitations, "Proxmox cluster firewall options were unavailable.")
@@ -174,10 +173,8 @@ func (p PrinterHTTPS) Collect(ctx context.Context, t Target) (Result, error) {
 	res := Result{
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: map[string]string{"response_bytes": fmt.Sprintf("%d", len(raw))},
-		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", strings.HasPrefix(t.Origin, "https://"), now, domain.SourceIntegration),
-		},
-		Limitations: []string{"Printer management reachability does not establish firmware support or storage encryption."},
+		Evidence:     []domain.EvidenceRecord{},
+		Limitations:  []string{"Printer management reachability does not establish firmware support or storage encryption.", "HTTPS API reachability does not prove that plaintext management protocols are disabled."},
 	}
 	if disabled, ok := printerLegacyDisabled(raw); ok {
 		res.Evidence = append(res.Evidence, evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.printer.legacy_protocols_disabled", disabled, now, domain.SourceIntegration))
@@ -207,10 +204,9 @@ func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: map[string]string{},
 		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
 			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
 		},
-		Limitations: []string{"UniFi inventory remains unverified until an independent receipt is checked. Firmware version strings do not establish vendor support."},
+		Limitations: []string{"UniFi inventory remains unverified until an independent receipt is checked. Firmware version strings do not establish vendor support.", "HTTPS API reachability does not prove that plaintext management protocols are disabled."},
 	}
 
 	sites := unifiDataObjects(sitesRaw)
@@ -324,10 +320,9 @@ func (p VSphere) Collect(ctx context.Context, t Target) (Result, error) {
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: observeInventory(raw),
 		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", true, now, domain.SourceIntegration),
 			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
 		},
-		Limitations: []string{"vSphere appliance inventory does not establish vendor support, MFA, or management-plane isolation."},
+		Limitations: []string{"vSphere appliance inventory does not establish vendor support, MFA, or management-plane isolation.", "HTTPS API reachability does not prove that plaintext management protocols are disabled."},
 	}
 	if sshRaw, err := getJSON(ctx, t, "/api/appliance/access/ssh", header); err != nil {
 		res.Limitations = append(res.Limitations, "vSphere SSH access state was unavailable.")

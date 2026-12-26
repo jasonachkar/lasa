@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -30,7 +29,7 @@ func (p HTTPSInventory) Capabilities() Capability {
 }
 func (p HTTPSInventory) SupportedClasses() []netsec.AssetClass { return p.classes }
 func (p HTTPSInventory) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable"}
+	return []string{"dev.inventory.api_reachable"}
 }
 func (p HTTPSInventory) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -61,9 +60,9 @@ func (p HTTPSInventory) Collect(ctx context.Context, t Target) (Result, error) {
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: map[string]string{"bytes": fmt.Sprintf("%d", len(raw))},
 		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.mgmt.encrypted_only", strings.HasPrefix(t.Origin, "https://"), now, domain.SourceIntegration),
 			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.api_reachable", true, now, domain.SourceIntegration),
 		},
+		Limitations: []string{"HTTPS reachability does not prove that plaintext management protocols are disabled."},
 	}
 	_ = json.Unmarshal(raw, &map[string]any{})
 	return res, nil
@@ -90,7 +89,7 @@ func (OPNsense) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetFirewall, netsec.AssetRouter}
 }
 func (OPNsense) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.logging.remote_enabled", "dev.dns.open_resolver_disabled"}
+	return []string{"dev.logging.remote_enabled", "dev.dns.open_resolver_disabled"}
 }
 func (p OPNsense) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -144,7 +143,7 @@ func (UniFi) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetWirelessAP, netsec.AssetNetworkSwitch, netsec.AssetRouter}
 }
 func (UniFi) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable", "dev.wifi.strong_security", "dev.guest.isolated"}
+	return []string{"dev.inventory.api_reachable", "dev.wifi.strong_security", "dev.guest.isolated"}
 }
 func (p UniFi) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -169,7 +168,7 @@ func (Proxmox) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetHypervisor}
 }
 func (Proxmox) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable"}
+	return []string{"dev.inventory.api_reachable"}
 }
 func (p Proxmox) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -194,7 +193,7 @@ func (VSphere) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetHypervisor}
 }
 func (VSphere) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.inventory.api_reachable"}
+	return []string{"dev.inventory.api_reachable"}
 }
 func (p VSphere) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -219,7 +218,7 @@ func (PrinterHTTPS) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetPrinter}
 }
 func (PrinterHTTPS) SupportedEvidence() []string {
-	return []string{"dev.mgmt.encrypted_only", "dev.printer.legacy_protocols_disabled"}
+	return []string{"dev.printer.legacy_protocols_disabled"}
 }
 func (p PrinterHTTPS) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())

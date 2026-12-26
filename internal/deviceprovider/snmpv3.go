@@ -33,7 +33,7 @@ func (SNMPv3) SupportedClasses() []netsec.AssetClass {
 	return []netsec.AssetClass{netsec.AssetRouter, netsec.AssetFirewall, netsec.AssetNetworkSwitch, netsec.AssetWirelessAP, netsec.AssetPrinter, netsec.AssetNAS}
 }
 func (SNMPv3) SupportedEvidence() []string {
-	return []string{"dev.snmp.legacy_disabled", "dev.inventory.sysdescr_present"}
+	return []string{"dev.inventory.sysdescr_present"}
 }
 func (p SNMPv3) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
@@ -66,10 +66,9 @@ func (p SNMPv3) Collect(ctx context.Context, t Target) (Result, error) {
 		ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now,
 		Observations: map[string]string{"sysDescr_present": fmt.Sprintf("%t", sysDescr != "")},
 		Evidence: []domain.EvidenceRecord{
-			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.snmp.legacy_disabled", true, now, domain.SourceIntegration),
 			evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.inventory.sysdescr_present", sysDescr != "", now, domain.SourceIntegration),
 		},
-		Limitations: []string{"SNMPv3 authPriv inventory was collected; firmware support remains unknown without vendor lifecycle evidence."},
+		Limitations: []string{"SNMPv3 authPriv inventory was collected; firmware support remains unknown without vendor lifecycle evidence.", "Successful SNMPv3 collection does not prove that SNMPv1/v2c is disabled."},
 	}
 	return res, nil
 }

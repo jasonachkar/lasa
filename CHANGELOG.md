@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Security: HTTPS or SNMPv3 reachability no longer produces a PASS for encrypted-only management or disabled SNMPv1/v2c. Those controls stay unknown unless a collector inspects the relevant service or community configuration.
 - macOS security sysctl collection reads 64-bit values such as `vm.global_user_wire_limit` instead of dropping them when they exceed a 32-bit integer.
 - Network JSON exports include `scope` and `generated_at`. SecureObs ingestion still uses `--format secureobs`.
 - Authorized UniFi and vSphere collectors now read documented configuration endpoints. Wireless security and guest isolation are recorded only from returned UniFi fields. vSphere SSH, shell and NTP responses stay observations and do not claim firmware support. Collected evidence remains unverified until an independent receipt is checked.

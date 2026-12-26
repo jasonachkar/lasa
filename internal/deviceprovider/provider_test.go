@@ -193,6 +193,9 @@ func TestSNMPv3RequiresAuthorizationAndRefusesWrites(t *testing.T) {
 	if len(res.Evidence) == 0 {
 		t.Fatal("expected SNMP inventory evidence")
 	}
+	if _, claimed := evidenceMap(res)["dev.snmp.legacy_disabled"]; claimed {
+		t.Fatal("successful SNMPv3 inventory must not claim that SNMPv1/v2c is disabled")
+	}
 	if err := (SNMPv3{}).Unsupported("set"); err == nil {
 		t.Fatal("SNMP SET was not refused")
 	}
