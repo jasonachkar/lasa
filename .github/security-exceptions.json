@@ -46,6 +46,24 @@
       "expires": "2027-06-30"
     },
     {
+      "path": "internal/cli/network.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied by operator via --report",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/cli/reassess.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied by operator via --from",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
       "path": "internal/collector/firewall/legacy_iptables.go",
       "tool": "gosec",
       "rule": "G103",

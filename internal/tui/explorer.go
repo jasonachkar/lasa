@@ -38,9 +38,10 @@ const (
 	tabDiagnostics
 	tabControls
 	tabVulnerabilities
+	tabUnknowns
 )
 
-var tabNames = []string{"Findings", "Attack Path", "Coverage", "Diagnostics", "Controls", "Vulnerabilities"}
+var tabNames = []string{"Findings", "Attack Path", "Coverage", "Diagnostics", "Controls", "Vulnerabilities", "Unknowns"}
 
 type sortMode int
 
@@ -438,6 +439,8 @@ func (m ExplorerModel) renderScreen() string {
 			body = m.renderControlsView(p, bodyH)
 		case tabVulnerabilities:
 			body = m.renderVulnerabilitiesView(p, bodyH)
+		case tabUnknowns:
+			body = m.renderUnknownsView(p, bodyH)
 		}
 	}
 	footer := m.renderFooter(p)

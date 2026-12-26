@@ -18,7 +18,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 2: Baseline macOS UNKNOWN inventory, reduce avoidable UNKNOWNs (without fabricating evidence), add targeted `MergeTargetedReassessment` / `ReassessControls`, enhance `lasa doctor`.
 - [x] Phase 3: Security research gap inventory, independent vendor-truth tests, device & cross-asset controls, vulnerability applicability (`KEV`/`EPSS`/RPI), MITRE ATT&CK & D3FEND mappings.
 - [x] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
-- [ ] Phase 5: CLI (`network`, `fleet`, `reassess`, `report --interactive`), interactive TUI explorer tabs, self-contained offline HTML environment report with inline SVG topology.
+- [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
 - [ ] Phase 6: Fuzz tests, performance benchmarks, docs & regenerated control catalog, full local CI checks.
 - [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation.
 - [ ] Phase 8: Push both branches, open coordinated PRs (do NOT auto-merge), verify CI green, deliver final acceptance report.
