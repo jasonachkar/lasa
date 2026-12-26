@@ -42,12 +42,12 @@ func openDirNoFollow(abs string, createMissing bool) (*os.File, error) {
 	if err := rejectDarwinSymlinkComponents(clean); err != nil {
 		return nil, err
 	}
-	fd, err := unix.Open(clean, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	fd, err := unix.Open(clean, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW_ANY|unix.O_CLOEXEC, 0)
 	if createMissing && errors.Is(err, unix.ENOENT) {
 		if mkErr := mkdirAllPrivateNoFollow(clean); mkErr != nil {
 			return nil, mkErr
 		}
-		fd, err = unix.Open(clean, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		fd, err = unix.Open(clean, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW_ANY|unix.O_CLOEXEC, 0)
 	}
 	if err != nil {
 		return nil, err
@@ -116,32 +116,40 @@ func rejectDarwinSymlinkComponents(clean string) error {
 }
 
 func mkdirAllPrivateNoFollow(clean string) error {
-	// Walk upward until we find the deepest existing directory, then create
-	// missing children with 0o700 and O_NOFOLLOW verification.
+	// Find the nearest readable, existing ancestor in a single kernel lookup.
+	// O_NOFOLLOW_ANY rejects symlinks in every component, including a swap after
+	// validation. Create each remaining child relative to the checked descriptor.
+	current := canonicalDarwinPath(filepath.Clean(clean))
+	if !filepath.IsAbs(current) {
+		return fmt.Errorf("state directory requires an absolute path")
+	}
 	var missing []string
-	cur := clean
-	for cur != "/" && cur != "." {
-		var st unix.Stat_t
-		err := unix.Lstat(cur, &st)
-		if err == nil {
-			if uint32(st.Mode)&unix.S_IFMT != unix.S_IFDIR {
-				return fmt.Errorf("ancestor %q is not a directory", cur)
+	const flags = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW_ANY | unix.O_CLOEXEC
+	for {
+		fd, err := unix.Open(current, flags, 0)
+		if errors.Is(err, unix.ENOENT) && current != "/" {
+			missing = append(missing, filepath.Base(current))
+			current = filepath.Dir(current)
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		defer func() { _ = unix.Close(fd) }()
+		for i := len(missing) - 1; i >= 0; i-- {
+			child := missing[i]
+			if err := unix.Mkdirat(fd, child, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
+				return err
 			}
-			break
+			next, err := unix.Openat(fd, child, flags, 0)
+			if err != nil {
+				return err
+			}
+			_ = unix.Close(fd)
+			fd = next
 		}
-		if !errors.Is(err, unix.ENOENT) {
-			return err
-		}
-		missing = append(missing, filepath.Base(cur))
-		cur = filepath.Dir(cur)
+		return nil
 	}
-	for i := len(missing) - 1; i >= 0; i-- {
-		cur = filepath.Join(cur, missing[i])
-		if err := unix.Mkdir(cur, 0o700); err != nil && !errors.Is(err, unix.EEXIST) {
-			return err
-		}
-	}
-	return nil
 }
 
 func parent(path string) (*os.File, string, error) {

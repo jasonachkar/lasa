@@ -11,7 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
+
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -61,52 +61,9 @@ func ownerOnlySecurityDescriptor(owner *windows.SID) (*windows.SECURITY_DESCRIPT
 	return sd, nil
 }
 
-func rejectReparsePoint(path string) error {
-	if strings.ContainsRune(path, 0) {
-		return fmt.Errorf("invalid path containing NUL byte")
-	}
-	p16, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	attrs, err := windows.GetFileAttributes(p16)
-	if err != nil {
-		return err
-	}
-	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return fmt.Errorf("refusing reparse point / symlink at %q", path)
-	}
-	return nil
-}
-
-func verifyNoReparseAncestors(abs string) error {
-	clean := filepath.Clean(abs)
-	vol := filepath.VolumeName(clean)
-	rest := strings.TrimPrefix(clean, vol)
-	parts := strings.Split(strings.TrimLeft(rest, `\/`), `\`)
-	cur := vol + `\`
-	for _, p := range parts {
-		if p == "" || p == "." {
-			continue
-		}
-		if p == ".." {
-			return fmt.Errorf("path traversal component not allowed")
-		}
-		cur = filepath.Join(cur, p)
-		err := rejectReparsePoint(cur)
-		if err != nil {
-			if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-				return nil
-			}
-			return err
-		}
-	}
-	return nil
-}
-
 // verifyPrivateOwnerAndDACL validates via GetSecurityInfo on an open handle that
 // the owner is the current user (or SYSTEM/Administrators when allowAdminOwner is true)
-// and that no Allow ACE grants access to Everyone, Users, or Authenticated Users.
+// and that no allow ACE grants access to a third-party principal.
 func verifyPrivateOwnerAndDACL(h windows.Handle, allowAdminOwner bool) error {
 	me, err := currentUserSID()
 	if err != nil {
@@ -140,187 +97,150 @@ func verifyPrivateOwnerAndDACL(h windows.Handle, allowAdminOwner bool) error {
 	if err != nil || dacl == nil {
 		return fmt.Errorf("refusing object with NULL or unreadable DACL (defaulted=%v): %w", defaulted, err)
 	}
-	if err := checkDACLNoBroadAllow(dacl); err != nil {
+	if err := checkPrivateDACL(dacl, me); err != nil {
 		return err
 	}
 	return nil
 }
 
-type aceHeader struct {
-	AceType  uint8
-	AceFlags uint8
-	AceSize  uint16
-}
-
-type accessAllowedACE struct {
-	Header   aceHeader
-	Mask     uint32
-	SidStart uint32
-}
-
-const (
-	aceTypeAccessAllowed = 0x00
-)
-
-func checkDACLNoBroadAllow(dacl *windows.ACL) error {
-	everyone, _ := windows.CreateWellKnownSid(windows.WinWorldSid)
-	users, _ := windows.CreateWellKnownSid(windows.WinBuiltinUsersSid)
-	authUsers, _ := windows.CreateWellKnownSid(windows.WinAuthenticatedUserSid)
-
-	// Walk ACEs safely using AceCount from the ACL header (8-byte ACL header).
-	type aclHeader struct {
-		AclRevision uint8
-		Sbz1        uint8
-		AclSize     uint16
-		AceCount    uint16
-		Sbz2        uint16
+// Existing private state may include Windows' built-in administrators and
+// LocalSystem. Unknown allow forms and grants to any other SID fail closed.
+func checkPrivateDACL(acl *windows.ACL, me *windows.SID) error {
+	system, err := windows.CreateWellKnownSid(windows.WinLocalSystemSid)
+	if err != nil {
+		return err
 	}
-	hdr := (*aclHeader)(unsafe.Pointer(dacl))
-	offset := uintptr(8)
-	end := uintptr(hdr.AclSize)
-	for i := uint16(0); i < hdr.AceCount; i++ {
-		if offset+uintptr(unsafe.Sizeof(aceHeader{})) > end {
-			return fmt.Errorf("malformed DACL: ACE extends past AclSize")
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return err
+	}
+	for i := uint32(0); i < uint32(acl.AceCount); i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			return err
 		}
-		ah := (*aceHeader)(unsafe.Add(unsafe.Pointer(dacl), offset))
-		if ah.AceSize < 8 || offset+uintptr(ah.AceSize) > end {
-			return fmt.Errorf("malformed DACL: invalid ACE size %d", ah.AceSize)
+		if ace == nil {
+			return fmt.Errorf("missing access control entry")
 		}
-		if ah.AceType == aceTypeAccessAllowed && ah.AceSize >= 12 {
-			ace := (*accessAllowedACE)(unsafe.Add(unsafe.Pointer(dacl), offset))
-			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-			if sid.IsValid() {
-				if (everyone != nil && sid.Equals(everyone)) ||
-					(users != nil && sid.Equals(users)) ||
-					(authUsers != nil && sid.Equals(authUsers)) {
-					return fmt.Errorf("private state DACL grants access to broad principal %s", sid.String())
-				}
+		switch ace.Header.AceType {
+		case windows.ACCESS_DENIED_ACE_TYPE:
+			continue
+		case windows.ACCESS_ALLOWED_ACE_TYPE:
+			if ace.Header.AceSize < 16 {
+				return fmt.Errorf("invalid private ACL entry")
 			}
+			sid := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+			if !sid.IsValid() || sid.Len()+8 > int(ace.Header.AceSize) || !sid.Equals(me) && !sid.Equals(system) && !sid.Equals(admins) {
+				return fmt.Errorf("state permissions allow another principal")
+			}
+		default:
+			return fmt.Errorf("private state has an unsupported access control entry")
 		}
-		offset += uintptr(ah.AceSize)
 	}
 	return nil
 }
 
-func openNoFollowHandle(path string, access uint32, share uint32, disp uint32, flags uint32, sa *windows.SecurityAttributes) (windows.Handle, error) {
-	p16, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return windows.InvalidHandle, err
-	}
-	h, err := windows.CreateFile(p16, access, share, sa, disp, flags|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return windows.InvalidHandle, err
-	}
-	var fi windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
-		_ = windows.CloseHandle(h)
-		return windows.InvalidHandle, err
-	}
-	if fi.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		_ = windows.CloseHandle(h)
-		return windows.InvalidHandle, fmt.Errorf("refusing reparse point / symlink at %q", path)
-	}
-	return h, nil
-}
-
-// Atomic writes b privately to path on Windows using a non-reparse temp file
-// with an owner-only protected DACL, fsync, and MoveFileEx write-through replace.
 func Atomic(path string, b []byte) error {
-	abs, err := filepath.Abs(path)
+	h, name, err := windowsParent(path)
 	if err != nil {
 		return err
 	}
-	if err := verifyNoReparseAncestors(filepath.Dir(abs)); err != nil {
-		return fmt.Errorf("validate output directory: %w", err)
-	}
-	if err := rejectReparsePoint(abs); err != nil && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-		return err
-	}
-	return atomicInDir(filepath.Dir(abs), filepath.Base(abs), b)
+	defer func() { _ = windows.CloseHandle(h) }()
+	return atomicInDir(h, name, b)
 }
 
-func atomicInDir(dirPath, base string, b []byte) error {
-	if err := validBaseName(base); err != nil {
+func atomicInDir(dir windows.Handle, base string, b []byte) error {
+	if _, err := regularWindowsFile(dir, base); err != nil {
 		return err
-	}
-	me, err := currentUserSID()
-	if err != nil {
-		return err
-	}
-	sd, err := ownerOnlySecurityDescriptor(me)
-	if err != nil {
-		return err
-	}
-	sa := &windows.SecurityAttributes{
-		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
-		SecurityDescriptor: sd,
 	}
 	var token [12]byte
 	if _, err := rand.Read(token[:]); err != nil {
 		return err
 	}
-	tmpPath := filepath.Join(dirPath, ".lasa-"+hex.EncodeToString(token[:])+".tmp")
-	h, err := openNoFollowHandle(tmpPath, windows.GENERIC_WRITE, 0, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, sa)
-	if err != nil {
-		return err
-	}
-	f := os.NewFile(uintptr(h), tmpPath)
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = f.Close()
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := f.Write(b); err != nil {
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	dstPath := filepath.Join(dirPath, base)
-	if err := rejectReparsePoint(dstPath); err != nil && !errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
-		return err
-	}
-	src16, err := windows.UTF16PtrFromString(tmpPath)
-	if err != nil {
-		return err
-	}
-	dst16, err := windows.UTF16PtrFromString(dstPath)
-	if err != nil {
-		return err
-	}
-	if err := windows.MoveFileEx(src16, dst16, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
+	tmp := ".lasa-" + hex.EncodeToString(token[:]) + ".tmp"
+	return writeWindowsFile(dir, tmp, base, b)
 }
 
-// Read reads a bounded regular file on Windows without following reparse points.
+func regularWindowsFile(dir windows.Handle, base string) (bool, error) {
+	h, err := openRelative(dir, base, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, 0, nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, windows.CloseHandle(h)
+}
+
+func writeWindowsFile(dir windows.Handle, name, dst string, b []byte) error {
+	sd, err := privateSD()
+	if err != nil {
+		return err
+	}
+	h, err := openRelative(dir, name, windows.FILE_GENERIC_WRITE|windows.DELETE|windows.READ_CONTROL, 0, windows.FILE_CREATE, windows.FILE_WRITE_THROUGH, sd)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(h), name)
+	committed := false
+	defer func() {
+		if !committed {
+			_ = removeWindowsHandle(h)
+			_ = f.Close()
+		}
+	}()
+	if err = verifyPrivateOwnerAndDACL(h, false); err != nil {
+		return err
+	}
+	if _, err = f.Write(b); err != nil {
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if dst != "" {
+		if _, err = regularWindowsFile(dir, dst); err != nil {
+			return err
+		}
+		if err = replaceWindowsFile(h, dir, dst); err != nil {
+			return err
+		}
+	}
+	committed = true
+	return f.Close()
+}
+
 func Read(path string, limit int64) ([]byte, error) {
-	abs, err := filepath.Abs(path)
+	h, name, err := windowsParent(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyNoReparseAncestors(abs); err != nil {
-		return nil, err
-	}
-	h, err := openNoFollowHandle(abs, windows.GENERIC_READ, windows.FILE_SHARE_READ, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, nil)
+	defer func() { _ = windows.CloseHandle(h) }()
+	return readWindowsFile(h, name, limit, nil)
+}
+
+func readWindowsFile(dir windows.Handle, name string, limit int64, policy *PrivateFilePolicy) ([]byte, error) {
+	h, err := openRelative(dir, name, windows.FILE_GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, 0, nil)
 	if err != nil {
 		return nil, err
 	}
-	f := os.NewFile(uintptr(h), abs)
+	f := os.NewFile(uintptr(h), name)
 	defer func() { _ = f.Close() }()
+	if policy != nil {
+		var links windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(h, &links); err != nil || links.NumberOfLinks != 1 {
+			return nil, fmt.Errorf("private state requires a single file link")
+		}
+		if err := verifyPrivateOwnerAndDACL(h, !policy.RequireOwnerEUID); err != nil {
+			return nil, err
+		}
+	}
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("input %q is not a regular file", abs)
+		return nil, fmt.Errorf("expected a regular input file")
 	}
 	if info.Size() > limit {
 		return nil, fmt.Errorf("input exceeds %d bytes", limit)
@@ -335,93 +255,27 @@ func Read(path string, limit int64) ([]byte, error) {
 	return b, nil
 }
 
-// State holds a validated private Windows state directory handle and optional lock handle.
 type State struct {
-	path     string
 	dirH     windows.Handle
 	lockFile *os.File
 }
 
-// OpenState creates (if absent) and validates a private Windows state directory
-// with an owner-only protected DACL and no reparse points.
-func OpenState(path string) (*State, error) {
+func OpenState(path string) (*State, error)         { return openWindowsState(path, true) }
+func OpenExistingState(path string) (*State, error) { return openWindowsState(path, false) }
+func openWindowsState(path string, create bool) (*State, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifyNoReparseAncestors(abs); err != nil {
-		return nil, err
-	}
-	me, err := currentUserSID()
+	h, err := walkWindowsDir(abs, true, create)
 	if err != nil {
 		return nil, err
 	}
-	sd, err := ownerOnlySecurityDescriptor(me)
-	if err != nil {
-		return nil, err
-	}
-	if _, statErr := os.Stat(abs); errors.Is(statErr, os.ErrNotExist) {
-		if err := os.MkdirAll(abs, 0o700); err != nil {
-			return nil, err
-		}
-		dacl, _, derr := sd.DACL()
-		if derr != nil {
-			return nil, derr
-		}
-		if err := windows.SetNamedSecurityInfo(
-			abs,
-			windows.SE_FILE_OBJECT,
-			windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
-			me,
-			nil,
-			dacl,
-			nil,
-		); err != nil {
-			return nil, fmt.Errorf("apply owner-only DACL to state dir: %w", err)
-		}
-	}
-	return openValidatedWindowsState(abs)
-}
-
-// OpenExistingState opens an already-initialized private Windows state directory
-// without creating missing directories.
-func OpenExistingState(path string) (*State, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return nil, err
-	}
-	if err := verifyNoReparseAncestors(abs); err != nil {
-		return nil, err
-	}
-	return openValidatedWindowsState(abs)
-}
-
-func openValidatedWindowsState(abs string) (*State, error) {
-	h, err := openNoFollowHandle(
-		abs,
-		windows.READ_CONTROL|windows.FILE_LIST_DIRECTORY,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.OPEN_EXISTING,
-		windows.FILE_FLAG_BACKUP_SEMANTICS,
-		nil,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("open Windows state directory %q: %w", abs, err)
-	}
-	var fi windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &fi); err != nil {
+	if err = verifyPrivateOwnerAndDACL(h, false); err != nil {
 		_ = windows.CloseHandle(h)
 		return nil, err
 	}
-	if fi.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
-		_ = windows.CloseHandle(h)
-		return nil, fmt.Errorf("state path %q is not a directory", abs)
-	}
-	if err := verifyPrivateOwnerAndDACL(h, false); err != nil {
-		_ = windows.CloseHandle(h)
-		return nil, err
-	}
-	return &State{path: abs, dirH: h}, nil
+	return &State{dirH: h}, nil
 }
 
 func (s *State) Close() error {
@@ -441,25 +295,22 @@ func (s *State) WriteSnapshot(name string, data []byte) error {
 	if !snapshotName.MatchString(name) {
 		return fmt.Errorf("invalid snapshot name")
 	}
-	return atomicInDir(s.path, name, data)
+	return s.AtomicFile(name, data)
 }
 
-func lockWindowsFile(lockPath string) (*os.File, error) {
-	me, err := currentUserSID()
+func (s *State) lockWindowsFile(name string) (*os.File, error) {
+	sd, err := privateSD()
 	if err != nil {
 		return nil, err
 	}
-	sd, err := ownerOnlySecurityDescriptor(me)
+	h, err := openRelative(s.dirH, name, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, 0, windows.FILE_OPEN_IF, 0, sd)
 	if err != nil {
 		return nil, err
 	}
-	sa := &windows.SecurityAttributes{
-		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
-		SecurityDescriptor: sd,
-	}
-	h, err := openNoFollowHandle(lockPath, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL, 0, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL, sa)
-	if err != nil {
-		return nil, err
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil || info.NumberOfLinks != 1 {
+		_ = windows.CloseHandle(h)
+		return nil, fmt.Errorf("state lock requires a single link")
 	}
 	if err := verifyPrivateOwnerAndDACL(h, false); err != nil {
 		_ = windows.CloseHandle(h)
@@ -470,21 +321,21 @@ func lockWindowsFile(lockPath string) (*os.File, error) {
 		_ = windows.CloseHandle(h)
 		return nil, fmt.Errorf("state directory is locked by another operation: %w", err)
 	}
-	return os.NewFile(uintptr(h), lockPath), nil
+	return os.NewFile(uintptr(h), name), nil
 }
 
 func (s *State) Lock() (*os.File, error) {
 	if s == nil || s.dirH == windows.InvalidHandle {
 		return nil, fmt.Errorf("state directory is closed")
 	}
-	return lockWindowsFile(filepath.Join(s.path, ".daemon.lock"))
+	return s.lockWindowsFile(".daemon.lock")
 }
 
 func (s *State) LockExclusive() error {
 	if s == nil || s.dirH == windows.InvalidHandle {
 		return fmt.Errorf("state directory is closed")
 	}
-	f, err := lockWindowsFile(filepath.Join(s.path, ".state.lock"))
+	f, err := s.lockWindowsFile(".state.lock")
 	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return fmt.Errorf("%w: %w", errStateBusy, err)
 	}
@@ -510,148 +361,50 @@ func (s *State) AtomicFile(base string, b []byte) error {
 	if s == nil || s.dirH == windows.InvalidHandle {
 		return fmt.Errorf("state directory is closed")
 	}
-	return atomicInDir(s.path, base, b)
+	return atomicInDir(s.dirH, base, b)
 }
 
 func (s *State) ReadFile(base string, limit int64) ([]byte, error) {
-	if s == nil || s.dirH == windows.InvalidHandle {
-		return nil, fmt.Errorf("state directory is closed")
+	if s == nil {
+		return nil, os.ErrClosed
 	}
-	if err := validBaseName(base); err != nil {
-		return nil, err
-	}
-	return Read(filepath.Join(s.path, base), limit)
+	return readWindowsFile(s.dirH, base, limit, nil)
 }
-
 func (s *State) ReadPrivateFile(base string, limit int64, pol PrivateFilePolicy) ([]byte, error) {
-	if s == nil || s.dirH == windows.InvalidHandle {
-		return nil, fmt.Errorf("state directory is closed")
+	if s == nil {
+		return nil, os.ErrClosed
 	}
-	if err := validBaseName(base); err != nil {
-		return nil, err
-	}
-	full := filepath.Join(s.path, base)
-	h, err := openNoFollowHandle(full, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, nil)
-	if err != nil {
-		return nil, err
-	}
-	var infoLink windows.ByHandleFileInformation
-	if err := windows.GetFileInformationByHandle(h, &infoLink); err != nil || infoLink.NumberOfLinks != 1 {
-		_ = windows.CloseHandle(h)
-		return nil, fmt.Errorf("private state requires a single file link")
-	}
-	if err := verifyPrivateOwnerAndDACL(h, !pol.RequireOwnerEUID); err != nil {
-		_ = windows.CloseHandle(h)
-		return nil, err
-	}
-	f := os.NewFile(uintptr(h), full)
-	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("state file %q is not a regular file", base)
-	}
-	if info.Size() > limit {
-		return nil, fmt.Errorf("state file %q exceeds %d byte cap", base, limit)
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(raw)) > limit {
-		return nil, fmt.Errorf("state file %q exceeds %d byte cap", base, limit)
-	}
-	return raw, nil
+	return readWindowsFile(s.dirH, base, limit, &pol)
 }
-
 func (s *State) CreateExclusiveFile(base string, b []byte, mode uint32) error {
-	if s == nil || s.dirH == windows.InvalidHandle {
-		return fmt.Errorf("state directory is closed")
+	if s == nil {
+		return os.ErrClosed
 	}
-	if err := validBaseName(base); err != nil {
-		return err
+	if mode&0177 != 0 {
+		return fmt.Errorf("exclusive create requires owner-only permissions")
 	}
-	if mode&0o177 != 0 {
-		return fmt.Errorf("exclusive create mode must not grant group/other access")
-	}
-	me, err := currentUserSID()
-	if err != nil {
-		return err
-	}
-	sd, err := ownerOnlySecurityDescriptor(me)
-	if err != nil {
-		return err
-	}
-	sa := &windows.SecurityAttributes{
-		Length:             uint32(unsafe.Sizeof(windows.SecurityAttributes{})),
-		SecurityDescriptor: sd,
-	}
-	full := filepath.Join(s.path, base)
-	h, err := openNoFollowHandle(full, windows.GENERIC_WRITE, 0, windows.CREATE_NEW, windows.FILE_ATTRIBUTE_NORMAL, sa)
-	if err != nil {
-		return err
-	}
-	f := os.NewFile(uintptr(h), full)
-	if _, err := f.Write(b); err != nil {
-		_ = f.Close()
-		_ = os.Remove(full)
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(full)
-		return err
-	}
-	return f.Close()
+	return writeWindowsFile(s.dirH, base, "", b)
 }
-
 func (s *State) UnlinkRegularFile(base string) error {
-	if s == nil || s.dirH == windows.InvalidHandle {
-		return fmt.Errorf("state directory is closed")
+	if s == nil {
+		return os.ErrClosed
 	}
-	if err := validBaseName(base); err != nil {
-		return err
-	}
-	full := filepath.Join(s.path, base)
-	if err := rejectReparsePoint(full); err != nil {
-		return err
-	}
-	info, err := os.Lstat(full)
+	h, err := openRelative(s.dirH, base, windows.DELETE|windows.READ_CONTROL, 0, windows.FILE_OPEN, 0, nil)
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("refusing to unlink non-regular state file %q", base)
+	defer func() { _ = windows.CloseHandle(h) }()
+	if err = verifyPrivateOwnerAndDACL(h, false); err != nil {
+		return err
 	}
-	return os.Remove(full)
+	return removeWindowsHandle(h)
 }
-
 func (s *State) FileExists(base string) (bool, error) {
-	if s == nil || s.dirH == windows.InvalidHandle {
-		return false, fmt.Errorf("state directory is closed")
+	if s == nil {
+		return false, os.ErrClosed
 	}
-	if err := validBaseName(base); err != nil {
-		return false, err
-	}
-	full := filepath.Join(s.path, base)
-	if err := rejectReparsePoint(full); err != nil {
-		if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND) {
-			return false, nil
-		}
-		return false, err
-	}
-	info, err := os.Lstat(full)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, nil
-		}
-		return false, err
-	}
-	return info.Mode().IsRegular(), nil
+	return regularWindowsFile(s.dirH, base)
 }
-
 func Prune(path string, keep int) ([]string, error) {
 	st, err := OpenExistingState(path)
 	if err != nil {
@@ -662,8 +415,15 @@ func Prune(path string, keep int) ([]string, error) {
 }
 
 func (s *State) managedSnapshots() ([]string, error) {
-	entries, err := os.ReadDir(s.path)
-	if err != nil {
+	var dup windows.Handle
+	proc := windows.CurrentProcess()
+	if err := windows.DuplicateHandle(proc, s.dirH, proc, &dup, 0, false, windows.DUPLICATE_SAME_ACCESS); err != nil {
+		return nil, err
+	}
+	stream := os.NewFile(uintptr(dup), "private state")
+	defer func() { _ = stream.Close() }()
+	entries, err := stream.ReadDir(20001)
+	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	if len(entries) > 20000 {
@@ -674,11 +434,11 @@ func (s *State) managedSnapshots() ([]string, error) {
 		if !snapshotName.MatchString(ent.Name()) {
 			continue
 		}
-		full := filepath.Join(s.path, ent.Name())
-		if err := rejectReparsePoint(full); err != nil {
+		exists, err := s.FileExists(ent.Name())
+		if err != nil {
 			return nil, err
 		}
-		if ent.Type().IsRegular() {
+		if exists && ent.Type().IsRegular() {
 			managed = append(managed, ent.Name())
 		}
 	}
