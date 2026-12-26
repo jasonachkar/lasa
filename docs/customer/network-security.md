@@ -4,7 +4,7 @@ LASA extends single-host assessment with strictly defensive, passive/offline net
 
 ## Three Separated Operating Modes
 
-1. **Mode A — Local host passive (`lasa scan`, `lasa network posture --report host.json`)**: Default behavior. Zero active network probes. Discloses explicitly that a single endpoint cannot observe upstream firewall rules, switch VLANs, or uncontacted LAN neighbors.
+1. **Mode A — Local host passive (`lasa scan`, `lasa network discover`, `lasa network posture --report host.json`)**: Default behavior. Zero active network probes. `lasa network discover` reads local interface, neighbor, routing and existing socket tables only. Discloses explicitly that a single endpoint cannot observe upstream firewall rules, switch VLANs, or uncontacted LAN neighbors. A discovered neighbor is never enrolled or authorized for assessment.
 2. **Mode B — Offline environment (`lasa network ... --report host1.json --report host2.json --import topology.json`)**: Correlates separately collected host reports and authorized device/firewall exports without network access. Validates provenance, freshness, schema limits, and identity conflicts (duplicate `host_id`, reused hostnames).
 3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with explicit organizational scope and SHA-256 credential fingerprints. Never auto-enrolls discovered neighbors and never scans arbitrary network ranges.
 
@@ -18,6 +18,8 @@ LASA checks signed evidence against an independently trusted key and an authoriz
 
 - Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact private addresses, MAC addresses, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.
 - Credentials and authentication material are removed from every output path, including detailed topology exports.
+- `lasa network discover` remains passive by default. Absence from a later neighbor table is recorded as reduced visibility, not proof that a device left the environment.
+- MAC vendor prefixes and hostnames may support a low-confidence classification. They never establish a verified model, identity, or security assessment.
 - `lasa network impact` models **hypothetical** defensive blast radius using bounded, cycle-safe graph traversal. It never asserts an asset is compromised and never emits exploit sequences or payloads.
 - `lasa network counterfactual` runs strictly in-memory simulations and never modifies hosts, firewalls, or network devices.
 - Connection security tracks transport security, endpoint authentication, authorization, isolation, and host posture independently instead of collapsing them into one Boolean.

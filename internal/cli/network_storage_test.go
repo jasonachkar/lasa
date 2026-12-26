@@ -137,6 +137,31 @@ func TestNetworkExportsRedactCanariesByDefault(t *testing.T) {
 	}
 }
 
+func TestNetworkDiscoverIsPassiveAndDoesNotRequireReports(t *testing.T) {
+	cmd := networkCommand()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs([]string{"discover", "--format", "json"})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err != nil {
+		t.Fatalf("discover: %v\n%s", err, buf.String())
+	}
+	out := buf.Bytes()
+	if !bytes.Contains(out, []byte("local_passive")) && !bytes.Contains(out, []byte("passive")) {
+		t.Fatalf("discover JSON missing passive mode: %s", out)
+	}
+	if bytes.Contains(out, []byte(`"enrollment":"enrolled"`)) {
+		t.Fatal("passive discovery enrolled a device")
+	}
+	cmd = networkCommand()
+	cmd.SetArgs([]string{"discover", "--format", "yaml"})
+	cmd.SilenceErrors, cmd.SilenceUsage = true, true
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("unsupported discover format silently accepted")
+	}
+}
+
 func TestRejectTooManyNetworkInputs(t *testing.T) {
 	file := networkFixture(t, emptyTopology)
 	paths := make([]string, 257)

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// AssetClass enumerates all 20 supported host, infrastructure, appliance, and
+// AssetClass enumerates supported host, infrastructure, appliance, and
 // unmanaged asset classes.
 type AssetClass string
 
@@ -30,9 +30,12 @@ const (
 	AssetHypervisor         AssetClass = "hypervisor"
 	AssetVirtualMachine     AssetClass = "virtual_machine"
 	AssetContainer          AssetClass = "container"
+	AssetContainerHost      AssetClass = "container_host"
 	AssetKubernetesWorkload AssetClass = "kubernetes_workload"
 	AssetMobileDevice       AssetClass = "mobile_device"
 	AssetIoTDevice          AssetClass = "iot_device"
+	AssetSecurityCamera     AssetClass = "security_camera"
+	AssetNetworkStorage     AssetClass = "network_storage"
 	AssetCloudResource      AssetClass = "cloud_resource"
 	AssetNetworkAppliance   AssetClass = "network_appliance"
 	AssetUnmanaged          AssetClass = "unmanaged_device"
@@ -43,7 +46,8 @@ var AllAssetClasses = []AssetClass{
 	AssetLinuxWorkstation, AssetLinuxServer, AssetWindowsWorkstation, AssetWindowsServer,
 	AssetMacOSWorkstation, AssetRouter, AssetFirewall, AssetNetworkSwitch, AssetWirelessAP,
 	AssetPrinter, AssetNAS, AssetHypervisor, AssetVirtualMachine, AssetContainer,
-	AssetKubernetesWorkload, AssetMobileDevice, AssetIoTDevice, AssetCloudResource,
+	AssetContainerHost, AssetKubernetesWorkload, AssetMobileDevice, AssetIoTDevice,
+	AssetSecurityCamera, AssetNetworkStorage, AssetCloudResource,
 	AssetNetworkAppliance, AssetUnmanaged,
 }
 
@@ -52,10 +56,13 @@ var AllAssetClasses = []AssetClass{
 type ClassificationState string
 
 const (
-	ClassVerified  ClassificationState = "verified"
-	ClassInferred  ClassificationState = "inferred"
-	ClassAmbiguous ClassificationState = "ambiguous"
-	ClassUnknown   ClassificationState = "unknown"
+	ClassVerified       ClassificationState = "verified"
+	ClassHighConfidence ClassificationState = "high_confidence"
+	ClassLowConfidence  ClassificationState = "low_confidence"
+	ClassInferred       ClassificationState = "inferred" // retained for existing reports; treated as high-confidence inference
+	ClassAmbiguous      ClassificationState = "ambiguous"
+	ClassConflicting    ClassificationState = "conflicting"
+	ClassUnknown        ClassificationState = "unknown"
 )
 
 // EnrollmentStatus records explicit administrative authorization state.
@@ -103,6 +110,7 @@ type Asset struct {
 	Enrollment          EnrollmentStatus    `json:"enrollment"`
 	AssessmentCapable   bool                `json:"assessment_capable"`
 	EvidenceSource      string              `json:"evidence_source"`
+	FirstObserved       time.Time           `json:"first_observed,omitempty"`
 	LastObserved        time.Time           `json:"last_observed"`
 	LastAssessed        time.Time           `json:"last_assessed,omitempty"`
 	Stale               bool                `json:"stale,omitempty"`

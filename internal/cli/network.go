@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/discovery"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
@@ -371,6 +372,118 @@ func networkCommand() *cobra.Command {
 	addCommon(counterfactualCmd)
 	counterfactualCmd.Flags().StringVar(&sourceAsset, "asset", "", "optional source asset ID for blast-radius comparison")
 
-	root.AddCommand(inventoryCmd, postureCmd, topologyCmd, connectionsCmd, impactCmd, counterfactualCmd)
+	discoverCmd := &cobra.Command{
+		Use:   "discover",
+		Short: "Passively observe locally cached neighbors, routes, and sockets",
+		Long:  "Reads local interface, neighbor, routing and existing socket metadata. Never transmits discovery probes, never captures packets, and never authorizes assessment of a discovered device.",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network discover", "--format", err)
+			}
+			snap, err := discovery.Collect(c.Context())
+			if err != nil {
+				return failure("COLLECTION_FAILED", "network discover", "local interfaces", err)
+			}
+			env := netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets, Connections: env.Connections, MissingVisibility: env.MissingVisibilityHints})
+			}
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			lines := []string{
+				fmt.Sprintf("Passive discovery: assets=%d neighbors_unverified=%d connections=%d", view.InventorySummary.Total, view.InventorySummary.ByEnrollment[netsec.EnrollmentUnverified], len(view.Connections)),
+				"Discovery does not enroll devices or authorize assessment.",
+			}
+			for _, a := range view.Assets {
+				lines = append(lines, fmt.Sprintf("  %-24s class=%-20s state=%-16s enroll=%-10s source=%s", a.ID, a.Class, a.ClassificationState, a.Enrollment, a.EvidenceSource))
+			}
+			for _, h := range view.MissingVisibilityHints {
+				lines = append(lines, "Visibility limit: "+h)
+			}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
+		},
+	}
+	discoverCmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
+	discoverCmd.Flags().StringVar(&output, "output", "", "write output to file path")
+	discoverCmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
+
+	devicesCmd := &cobra.Command{
+		Use:   "devices",
+		Short: "List device classifications, confidence, and assessment capability",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network devices", "--format", err)
+			}
+			var env netsec.Environment
+			var err error
+			if len(reportPaths) == 0 && len(importPaths) == 0 {
+				snap, cerr := discovery.Collect(c.Context())
+				if cerr != nil {
+					return failure("COLLECTION_FAILED", "network devices", "local interfaces", cerr)
+				}
+				env = netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
+			} else {
+				env, err = loadEnvironment(reportPaths, importPaths)
+				if err != nil {
+					return failure("CONFIG_INVALID", "network devices", "--report/--import", err)
+				}
+			}
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets})
+			}
+			opt := viewOptions()
+			view := netsec.ExportEnvironment(env, opt)
+			var lines []string
+			for _, a := range view.Assets {
+				lines = append(lines, fmt.Sprintf("%-24s class=%-20s classification=%-16s assessment_capable=%t enroll=%s", a.ID, a.Class, a.ClassificationState, a.AssessmentCapable, a.Enrollment))
+			}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
+		},
+	}
+	addCommon(devicesCmd)
+
+	doctorCmd := &cobra.Command{
+		Use:   "doctor",
+		Short: "Explain discovery, authorization, and visibility limits",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFormat(); err != nil {
+				return failure("CONFIG_INVALID", "network doctor", "--format", err)
+			}
+			snap, err := discovery.Collect(c.Context())
+			if err != nil {
+				return failure("COLLECTION_FAILED", "network doctor", "local interfaces", err)
+			}
+			env := netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
+			if format != "terminal" {
+				return emitStructured(c, env, report.NetworkExport{MissingVisibility: env.MissingVisibilityHints, Summary: env.InventorySummary})
+			}
+			opt := viewOptions()
+			lines := []string{
+				"Passive discovery is enabled. Active probes and packet capture remain disabled.",
+				fmt.Sprintf("Local interfaces: %d | Cached neighbors: %d | Routes: %d | Sockets: %d", len(snap.Interfaces), len(snap.Neighbors), len(snap.Routes), len(snap.Sockets)),
+			}
+			for _, h := range env.MissingVisibilityHints {
+				lines = append(lines, h)
+			}
+			if opt.Interactive {
+				return emitOut(c, tui.RenderNetworkView(lines, opt))
+			}
+			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
+		},
+	}
+	doctorCmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
+	doctorCmd.Flags().StringVar(&output, "output", "", "write output to file path")
+	doctorCmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
+
+	root.AddCommand(inventoryCmd, postureCmd, topologyCmd, connectionsCmd, impactCmd, counterfactualCmd, discoverCmd, devicesCmd, doctorCmd)
 	return root
 }

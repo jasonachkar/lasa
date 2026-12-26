@@ -216,6 +216,19 @@ lasa daemon --state-dir ./private-state --interval 15m --retention 96
 
 The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM; allow the in-progress scan and bounded filesystem operations time to finish. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
 
+## `lasa network`
+
+```sh
+lasa network discover
+lasa network discover --format json --output network.json
+lasa network devices
+lasa network doctor
+lasa network inventory --report host.report.json
+lasa network posture --report host.report.json --import topology.json
+```
+
+`lasa network discover` reads local interface, neighbor, routing and existing socket metadata. It never sends discovery probes, never captures packets, and never enrolls a discovered device. Shareable exports redact private addresses and topology details unless `--include-topology` is supplied. Unsupported `--format` values return an error instead of falling back to terminal output.
+
 ## `lasa update`
 
 ```sh
