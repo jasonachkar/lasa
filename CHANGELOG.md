@@ -3,6 +3,10 @@
 ## Unreleased
 
 - Security: Redis authentication is recorded as configured or absent, and saved reports are sanitized before persistence and re-export. If a v0.11.0 report from a Redis host was shared, rotate that Redis credential and upgrade.
+- Security: macOS code-signing verification now requires a matching signer certificate, current validity, and code-signing usage. Apple publisher status requires a verified chain to an Apple root. Partial Windows Authenticode results stay incomplete instead of producing a signature PASS.
+- Linux configuration checks fail closed when an Include target cannot be read, so configuration text alone cannot establish effective enforcement.
+- `lasa doctor --report` classifies UNKNOWN controls by missing permission, expired evidence, insufficient visibility and related causes.
+- `lasa network` commands can filter by class, enrollment, segment, severity, outcome, evidence status and freshness. Posture summaries include host and device control totals.
 - `lasa network discover` passively inventories locally cached neighbors, routes and sockets. Discovered devices stay unverified and unauthorized until an administrator enrolls them.
 - `lasa scan` and `lasa report` show compact, prioritized findings. Use `--verbose` for recorded evidence, `--min-severity` to filter the display and `--limit 0` to show every matching finding.
 - Interactive commands adapt to the terminal width and color preferences. Interactive scans report collection and rule evaluation on stderr when they take longer than a moment.

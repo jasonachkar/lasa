@@ -106,9 +106,12 @@ esac
 ```sh
 lasa doctor
 lasa doctor --format json
+lasa doctor --report host.report.json --format json
 ```
 
-Checks Linux compatibility, `openat2` availability (required; LASA has no path-following fallback), the scanner's own procfs/security/socket/mount access and optional BTF/tracepoint visibility. The informational `environment` check identifies WSL2, gVisor and containers and explains what they hide; on WSL2, for example, Windows processes and listeners are not visible. Optional failures do not prevent the static prerequisite result from succeeding. Doctor does not prove that all other processes are accessible or that a BPF program can load; the selected sensor performs actual feature probing and attachment.
+Checks platform prerequisites and optional visibility. On Linux this includes `openat2` availability (required; LASA has no path-following fallback), the scanner's own procfs/security/socket/mount access and optional BTF/tracepoint visibility. The informational `environment` check identifies WSL2, gVisor and containers and explains what they hide; on WSL2, for example, Windows processes and listeners are not visible. Optional failures do not prevent the static prerequisite result from succeeding. Doctor does not prove that all other processes are accessible or that a BPF program can load; the selected sensor performs actual feature probing and attachment.
+
+Pass `--report` to classify UNKNOWN and NOT_APPLICABLE controls from a saved scan. Categories include unsupported platform features, missing permissions, missing applications, missing integrations, expired evidence, collector defects, malformed evidence, insufficient visibility, and genuine non-applicability. These labels explain gaps. They never convert UNKNOWN into PASS.
 
 ## `lasa explain <finding-id> --report <path>`
 
@@ -225,9 +228,12 @@ lasa network devices
 lasa network doctor
 lasa network inventory --report host.report.json
 lasa network posture --report host.report.json --import topology.json
+lasa network posture --report host.report.json --class router --enrollment enrolled
 ```
 
 `lasa network discover` reads local interface, neighbor, routing and existing socket metadata. It never sends discovery probes, never captures packets, and never enrolls a discovered device. Shareable exports redact private addresses and topology details unless `--include-topology` is supplied. Unsupported `--format` values return an error instead of falling back to terminal output.
+
+Network inventory, devices, posture, topology, connections, impact and counterfactual commands accept `--class`, `--enrollment`, `--segment`, `--severity`, `--outcome`, `--evidence-status` and `--stale`. Filters apply to the assets, findings and posture totals together. Posture summaries include native host control totals from included reports and device control totals from authorized or imported evidence.
 
 ## `lasa fleet`
 

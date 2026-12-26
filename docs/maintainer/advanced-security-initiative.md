@@ -20,8 +20,8 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
 - [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
 - [x] Phase 6: Fuzz tests, 10/100/500-asset benchmarks, docs & regenerated control catalog, full local CI checks.
-- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation.
-- [ ] Phase 8: Push both branches, open coordinated PRs (do NOT auto-merge), verify CI green, deliver final acceptance report.
+- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. A local LASA ingestion lab covers tenant isolation, replay prevention and finding lifecycle; live SecureObs credentials and Dashboard verification remain outstanding.
+- [ ] Phase 8: Push the LASA branch, keep coordinated PRs unmerged, verify CI, and deliver an honest acceptance report. Catalog expansion toward 3,500–4,000 controls, 90% conclusive coverage, native Windows/Linux discovery validation, vendor hardware validation, and fleet OS service units remain open.
 
 ## macOS Conclusive Coverage Tracking
 
@@ -30,6 +30,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Baseline (`v0.11.0`, PR #74) | 762 | 351 | 80 | 294 | 37 | 59.4% |
 | Post-Phase 1 (real bundle seal verifier) | 762 | 352 | 80 | 293 | 37 | 59.6% |
 | Post-Phase 2 (honest MDM/absent-app applicability) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
+| Native re-scan on this unprivileged macOS host (2026-12-25) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 
 Remaining 202 UNKNOWNs on this unprivileged, non-MDM macOS host break down into:
 - `MISSING_EVIDENCE` (185): unmanaged browser policy keys (51), unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys.
