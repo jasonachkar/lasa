@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Authorized MikroTik, OPNsense, Proxmox and printer collectors now read documented configuration endpoints. Version or update-status responses no longer claim vendor firmware support. Collected evidence remains unverified until an independent receipt is checked.
+- `lasa fleet sync --enable --output` writes a redacted SecureObs network export of enrolled assets and reports a missing credential. LASA still does not upload reports.
+- macOS file-mode checks treat a confirmed absent optional path as not applicable. Permission failures remain unknown.
 - Security: shareable network exports now redact discovery identifiers, interface address prefixes and multicast observations. Passive discovery skips non-device neighbor entries and merges repeated observations of the same MAC.
 - Security: `golang.org/x/net` is updated to v0.65.0 so Darwin routing collection is outside the module advisories reported by dependency review and binary vulnerability scanning.
 - Security: fleet host reports now require a bound Ed25519 identity and a matching signed snapshot manifest. A stored enrollment-token fingerprint alone no longer authenticates a report, and a report from another host ID is rejected.

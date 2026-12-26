@@ -89,6 +89,51 @@ func TestFleetCommandsRejectUnsupportedFormatAndEnrollHostsOnlyWithIdentity(t *t
 	}
 }
 
+func TestFleetSyncWritesRedactedExportAndReportsCredentialState(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "fleet", "state.json")
+	if _, _, err := runFleetCLI(t, "fleet", "init", "--state", state, "--scope", "org:lab"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("LASA_ENROLL_TOKEN", "fixture-enroll-token")
+	if _, _, err := runFleetCLI(t, "fleet", "enroll", "--state", state, "--asset", "fw-1", "--class", "firewall", "--scope", "org:lab"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, err := runFleetCLI(t, "fleet", "sync", "--state", state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "disabled") {
+		t.Fatalf("sync without opt-in should stay local: %s", out)
+	}
+
+	if _, _, err := runFleetCLI(t, "fleet", "sync", "--state", state, "--enable"); err != nil {
+		t.Fatal(err)
+	}
+	exportPath := filepath.Join(t.TempDir(), "fleet.secureobs.json")
+	t.Setenv("SECUREOBS_TOKEN", "")
+	out, _, err = runFleetCLI(t, "fleet", "sync", "--state", state, "--output", exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "credential") {
+		t.Fatalf("enabled sync without a credential must say so: %s", out)
+	}
+	if strings.Contains(out, "no live SecureObs credential is available in this environment") {
+		t.Fatal("sync still uses the hardcoded unavailable-credential stub")
+	}
+	raw, err := os.ReadFile(exportPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"schema": "lasa.network.report/v1"`) && !strings.Contains(string(raw), `"schema":"lasa.network.report/v1"`) {
+		t.Fatalf("sync export missing network schema: %s", raw)
+	}
+	if strings.Contains(string(raw), "fixture-enroll-token") {
+		t.Fatal("enrollment token leaked into fleet sync export")
+	}
+}
+
 func TestNetworkDiscoverIsPassiveAndRejectsUnsupportedFormat(t *testing.T) {
 	if _, _, err := runFleetCLI(t, "network", "discover", "--format", "csv"); err == nil {
 		t.Fatal("unsupported discover format accepted")

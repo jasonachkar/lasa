@@ -6,7 +6,7 @@
 
 LASA writes a local JSON snapshot using `lasa.report/v1`. Network posture can also be exported with `--format secureobs`, which emits the coordinated `lasa.network.report/v1` contract. To use SecureObs, export that file and arrange an authorized transfer. LASA never uploads reports. `lasa network discover --format json` is a local inventory export and does not include the fleet `scope` field required by SecureObs `lasa-fleet` validation.
 
-Default SecureObs network exports omit addresses, MAC addresses, discovery identifiers, raw connections and detailed topology. They include asset class, classification state, enrollment, staleness, segmentation findings and missing-visibility hints. The current SecureObs fleet adapter validates that contract and records one fleet asset for the report scope. It does not yet create a separate SecureObs asset for every discovered neighbor.
+Default SecureObs network exports omit addresses, MAC addresses, discovery identifiers, raw connections and detailed topology. They include asset class, classification state, enrollment, staleness, segmentation findings and missing-visibility hints. The SecureObs fleet adapter validates that contract, records one fleet asset for the report scope, retains discovered asset identifiers as finding subjects, and lists those identifiers on the fleet asset when they fit the attribute limit. It does not yet create a separate SecureObs asset record for every discovered neighbor.
 
 A SecureObs-side adapter can ingest authorized reports from a controlled file transfer, deployment agent or ingestion service. That adapter owns authentication, transport, tenant authorization, encryption, retention and audit logging. Never infer authorization from the report's host ID alone.
 

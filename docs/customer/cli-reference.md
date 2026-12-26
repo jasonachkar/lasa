@@ -247,9 +247,10 @@ lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-n
 lasa fleet rotate --asset host:srv-01
 lasa fleet run
 lasa fleet doctor
+lasa fleet sync --enable --output fleet.secureobs.json
 ```
 
-Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units.
+Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units. `lasa fleet sync` does not upload reports. `--enable` opts in to local export preparation, and `--output` writes a redacted SecureObs network export.
 
 ## `lasa update`
 

@@ -20,7 +20,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
 - [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
 - [x] Phase 6: Fuzz tests, 10/100/500-asset benchmarks, docs & regenerated control catalog, full local CI checks.
-- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. Local `secureobs findings validate` accepts the current host report and `lasa.network.report/v1` SecureObs export. The fleet adapter still records one asset per report scope. Live SecureObs credentials, organization isolation against a running service, and Dashboard verification remain outstanding. SecureObs PR CI is blocked by GitHub Actions billing.
+- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. Local `secureobs findings validate` accepts the current host report and `lasa.network.report/v1` SecureObs export. The fleet adapter still records one fleet asset per report scope, now with finding subjects and bounded asset identifier attributes. Live SecureObs credentials, organization isolation against a running service, and Dashboard verification remain outstanding. SecureObs PR CI is blocked by GitHub Actions billing.
 - [ ] Phase 8: Push the LASA branch, keep coordinated PRs unmerged, verify CI, and deliver an honest acceptance report. Catalog expansion toward 3,500–4,000 controls, 90% conclusive coverage, native Windows/Linux discovery validation, vendor hardware validation, live SecureObs Dashboard verification, and mTLS fleet transport remain open. Packaged systemd, launchd and Windows scheduled-task units now exist for `lasa fleet run`.
 
 ## macOS Conclusive Coverage Tracking
@@ -32,11 +32,12 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Post-Phase 2 (honest MDM/absent-app applicability) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Native re-scan on this unprivileged macOS host (2026-12-25) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Saved native report rechecked (2026-12-26) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
+| Native re-scan after absent optional file-mode paths became not applicable (2026-12-26) | 762 | 352 | 80 | 182 | 148 | **70.4%** |
 
-Remaining 202 UNKNOWNs on this unprivileged, non-MDM macOS host break down into:
-- `MISSING_EVIDENCE` (185): unmanaged browser policy keys (51), unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys.
-- `PERMISSION_DENIED` (15): `/etc/sudoers` (6), `/var/db/dslocal` account/admin DB (2), privileged host dirs.
-- `PROTECTED_RESOURCE` (2): TCC-protected databases without Full Disk Access.
+The latest native re-scan converted 20 confirmed-absent optional file-mode paths from UNKNOWN to NOT_APPLICABLE. Remaining 182 UNKNOWNs on this unprivileged, non-MDM macOS host are still legitimate gaps:
+- `MISSING_EVIDENCE`: unmanaged browser policy keys, unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys, and sysctls not exposed on this macOS version.
+- `PERMISSION_DENIED`: `/etc/sudoers`, `/var/db/dslocal` account/admin DB, privileged host dirs.
+- `PROTECTED_RESOURCE`: TCC-protected databases without Full Disk Access.
 
 These are **legitimate unknowns** and are never converted to fabricated `PASS` values. Full 97–99% conclusive coverage requires an MDM-enrolled, authorized/elevated test host with Read-Only Full Disk Access.
 

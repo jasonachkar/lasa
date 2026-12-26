@@ -336,11 +336,24 @@ func fleetCommand() *cobra.Command {
 			return write(c, []byte(strings.Join(st.Doctor(time.Now().UTC()), "\n")+"\n"), "")
 		},
 	}
+	var syncOutput string
+	var syncEnable, syncDisable bool
 	syncCmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Synchronize fleet results with SecureObs when configured",
+		Short: "Prepare a redacted fleet export for authorized SecureObs ingestion",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
+			if syncEnable && syncDisable {
+				return failure("CONFIG_INVALID", "fleet sync", "--enable", fmt.Errorf("choose --enable or --disable"))
+			}
+			if syncEnable || syncDisable {
+				if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+					st.SyncEnabled = syncEnable
+					return nil
+				}); err != nil {
+					return failure("CONFIG_INVALID", "fleet sync", statePath, err)
+				}
+			}
 			st, err := fleet.Load(statePath)
 			if err != nil {
 				return failure("CONFIG_INVALID", "fleet sync", statePath, err)
@@ -348,9 +361,30 @@ func fleetCommand() *cobra.Command {
 			if !st.SyncEnabled {
 				return write(c, []byte("SecureObs synchronization is disabled. LASA fleet assessment remains fully local.\n"), "")
 			}
-			return write(c, []byte("SecureObs synchronization is configured locally, but no live SecureObs credential is available in this environment.\n"), "")
+			if syncOutput != "" {
+				raw, err := report.RenderSecureObsNetworkJSON(fleetEnvironment(st, time.Now().UTC()), false)
+				if err != nil {
+					return failure("RENDER_FAILED", "fleet sync", syncOutput, err)
+				}
+				if err := storage.Atomic(syncOutput, raw); err != nil {
+					return failure("OUTPUT_WRITE_FAILED", "fleet sync", syncOutput, err)
+				}
+			}
+			msg := "SecureObs synchronization is enabled. LASA wrote a local redacted export and did not upload it."
+			if strings.TrimSpace(os.Getenv("SECUREOBS_TOKEN")) == "" {
+				msg = "SecureObs synchronization is enabled, but the SecureObs credential is missing. LASA wrote a local redacted export and did not upload it."
+			} else {
+				msg = "SecureObs synchronization is enabled and a credential is present. LASA wrote a local redacted export and did not upload it. Transfer the export with an authorized SecureObs ingestion path."
+			}
+			if syncOutput == "" {
+				msg += " Pass --output to persist the export."
+			}
+			return write(c, []byte(msg+"\n"), "")
 		},
 	}
+	syncCmd.Flags().StringVar(&syncOutput, "output", "", "write a redacted SecureObs network export")
+	syncCmd.Flags().BoolVar(&syncEnable, "enable", false, "opt in to local SecureObs export preparation")
+	syncCmd.Flags().BoolVar(&syncDisable, "disable", false, "keep fleet assessment local")
 
 	root.AddCommand(statusCmd, enrollCmd, revokeCmd, rotateCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
 	return root
@@ -370,6 +404,32 @@ func simpleFleetCmd(use, short string, statePath *string, mutate func(*cobra.Com
 			return write(c, []byte("Fleet "+use+" completed.\n"), "")
 		},
 	}
+}
+
+func fleetEnvironment(st fleet.State, now time.Time) netsec.Environment {
+	env := netsec.Environment{
+		Schema:      netsec.NetworkReportSchema,
+		Mode:        netsec.ModeAuthorizedFleet,
+		GeneratedAt: now,
+		Scope:       st.OrganizationScope,
+	}
+	for _, dev := range st.Devices {
+		enrollment := netsec.EnrollmentEnrolled
+		if dev.Status == "revoked" {
+			enrollment = netsec.EnrollmentRevoked
+		}
+		env.Assets = append(env.Assets, netsec.Asset{
+			ID:                  dev.AssetID,
+			Class:               dev.Class,
+			ClassificationState: netsec.ClassUnknown,
+			Enrollment:          enrollment,
+			EvidenceSource:      "enrolled_fleet_registry",
+			LastObserved:        now,
+			LastAssessed:        dev.LastAssessedAt,
+		})
+	}
+	env.InventorySummary = netsec.SummarizeInventory(env.Assets, 72*time.Hour, now)
+	return env
 }
 
 func fleetDevice(st fleet.State, assetID string) *fleet.EnrolledDevice {
