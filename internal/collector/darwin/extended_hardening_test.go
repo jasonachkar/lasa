@@ -63,3 +63,31 @@ func TestExtendedHardeningCollectorEmptyAndPopulated(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedHardeningClassifiesSysctlOIDAbsenceAndPermissionErrors(t *testing.T) {
+	missingOID := darwinplat.NewMemoryHost()
+	missingOID.SysctlData = darwinplat.SysctlInfo{
+		IntSysctlErrors: map[string]string{"net.inet.ip.forwarding": "enoent"},
+	}
+	b := (ExtendedHardeningCollector{Host: missingOID, HostID: "mac-ext"}).Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if o := byKey["macos.sysctl.net.inet.ip.forwarding"]; o.State != domain.NotApplicable {
+		t.Fatalf("absent sysctl OID should be not applicable, got %+v", o)
+	}
+
+	denied := darwinplat.NewMemoryHost()
+	denied.SysctlData = darwinplat.SysctlInfo{
+		IntSysctlErrors: map[string]string{"security.mac.lockdown_mode_state_public": "eperm"},
+	}
+	b = (ExtendedHardeningCollector{Host: denied, HostID: "mac-ext"}).Collect(context.Background())
+	byKey = map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if o := byKey["macos.sysctl.security.mac.lockdown_mode_state_public"]; o.State != domain.Unknown || o.ReasonCode != domain.ReasonPermissionDenied {
+		t.Fatalf("permission-denied sysctl must stay unknown, got %+v", o)
+	}
+}

@@ -9,11 +9,12 @@ type SourceKind string
 
 const (
 	// Linux sources
-	LinuxSysctl   SourceKind = "linux_sysctl"    // /proc/sys/... path (relative to Proc root)
-	LinuxModprobe SourceKind = "linux_modprobe"  // /etc/modprobe.d/* module disabled check
-	LinuxConfigKV SourceKind = "linux_config_kv" // /etc/... directive key=val / key val check
-	LinuxFileMode SourceKind = "linux_file_mode" // /etc/... or /var/... max octal mode + root owner check
-	LinuxSysFile  SourceKind = "linux_sys_file"  // /sys/... read-only attribute check
+	LinuxSysctl         SourceKind = "linux_sysctl"          // /proc/sys/... path (relative to Proc root)
+	LinuxModprobe       SourceKind = "linux_modprobe"        // /etc/modprobe.d/* + /proc/modules effective disable check
+	LinuxConfigKV       SourceKind = "linux_config_kv"       // /etc/... directive key=val / key val check
+	LinuxConfigPresence SourceKind = "linux_config_presence" // /etc/... credential directive presence only (configured/absent)
+	LinuxFileMode       SourceKind = "linux_file_mode"       // /etc/... or /var/... max octal mode + root owner check
+	LinuxSysFile        SourceKind = "linux_sys_file"        // /sys/... read-only attribute check
 
 	// Windows sources
 	WinRegDWORD  SourceKind = "win_reg_dword"  // HKLM/HKCU DWORD policy value

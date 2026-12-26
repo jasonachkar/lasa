@@ -4,6 +4,7 @@ package darwin
 
 import (
 	"bytes"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -27,6 +29,7 @@ const (
 type LiveHost struct {
 	once   sync.Once
 	hostID string
+	stable bool
 }
 
 // NewLiveHost returns a read-only HostReader backed by the live macOS host.
@@ -81,14 +84,14 @@ func (h *LiveHost) Sysctl() (SysctlInfo, error) {
 		info.SwapEncrypted = enc
 		info.SwapKnown = true
 	}
-	info.IntSysctls = readDarwinSecuritySysctls()
+	info.IntSysctls, info.IntSysctlErrors = readDarwinSecuritySysctls()
 	info.HostID = h.HostID()
 	return info, nil
 }
 
 // readDarwinSecuritySysctls collects read-only XNU kernel, network-stack, MACF,
 // AMFI, and Lockdown Mode integer sysctls without root privileges or subprocesses.
-func readDarwinSecuritySysctls() map[string]int64 {
+func readDarwinSecuritySysctls() (map[string]int64, map[string]string) {
 	keys := []string{
 		"kern.coredump",
 		"kern.safeboot",
@@ -192,36 +195,53 @@ func readDarwinSecuritySysctls() map[string]int64 {
 		"vm.global_user_wire_limit",
 	}
 	out := make(map[string]int64, len(keys))
+	errs := make(map[string]string)
 	for _, k := range keys {
-		if v, err := unix.SysctlUint32(k); err == nil {
-			out[k] = int64(v)
+		v, err := darwinSysctlInt64(k)
+		if err != nil {
+			errs[k] = classifyDarwinSysctlError(err)
+			continue
 		}
+		out[k] = v
 	}
-	return out
+	if len(errs) == 0 {
+		return out, nil
+	}
+	return out, errs
 }
 
-// HostID returns a stable SHA-256 derived host identifier without exposing raw
-// hardware serial numbers or raw platform UUIDs.
+// hostUUID uses the bounded gethostuuid(2) interface. kern.uuid identifies
+// the kernel build, and a root filesystem device number is not host identity.
+func hostUUID() ([16]byte, error) {
+	var uuid [16]byte
+	timeout := unix.Timespec{Nsec: 250_000_000}
+	//lint:ignore SA1019 CGO-free portable builds cannot call the libSystem gethostuuid wrapper
+	_, _, errno := unix.Syscall(unix.SYS_GETHOSTUUID, uintptr(unsafe.Pointer(&uuid[0])), uintptr(unsafe.Pointer(&timeout)), 0)
+	if errno != 0 {
+		return [16]byte{}, errno
+	}
+	if uuid == ([16]byte{}) {
+		return uuid, errors.New("empty platform UUID")
+	}
+	return uuid, nil
+}
+
+// HostID hashes the local platform UUID. If unavailable, use a scan-scoped
+// ID so separate machines cannot collapse onto one common fallback.
 func (h *LiveHost) HostID() string {
 	h.once.Do(func() {
-		var parts []string
-		if uuid, err := unix.Sysctl("kern.uuid"); err == nil && uuid != "" {
-			parts = append(parts, "kern.uuid="+strings.TrimSpace(uuid))
+		uuid, err := hostUUID()
+		if err != nil {
+			h.hostID = HashHostID("scan-only", rand.Text())
+			return
 		}
-		if model, err := unix.Sysctl("hw.model"); err == nil && model != "" {
-			parts = append(parts, "hw.model="+strings.TrimSpace(model))
-		}
-		var rootFS unix.Statfs_t
-		if err := unix.Statfs("/", &rootFS); err == nil {
-			parts = append(parts, fmt.Sprintf("root.fsid=%d:%d", rootFS.Fsid.Val[0], rootFS.Fsid.Val[1]))
-		}
-		if len(parts) == 0 {
-			parts = append(parts, "darwin-fallback")
-		}
-		h.hostID = HashHostID(parts...)
+		h.hostID = HashHostID("hostuuid/v2", string(uuid[:]))
+		h.stable = true
 	})
 	return h.hostID
 }
+
+func (h *LiveHost) StableIdentity() bool { h.HostID(); return h.stable }
 
 // Mounts enumerates active macOS filesystems via Getfsstat(MNT_NOWAIT).
 func (h *LiveHost) Mounts() ([]MountInfo, error) {

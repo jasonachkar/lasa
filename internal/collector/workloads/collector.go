@@ -64,6 +64,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	c.auditTLSPosture(&b, now)
 	c.collectDeepWorkloadAdapters(&b, now)
+	c.emitProvenWorkloadAbsence(&b, now)
 
 	detected := []string{}
 	weakWeb := []string{}
@@ -194,7 +195,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			if strings.Contains(low, "protected-mode no") {
 				weakCache = append(weakCache, "redis:protected_mode_no")
 			}
-			hasAuth := strings.Contains(low, "requirepass ") || strings.Contains(low, "aclfile ")
+			_, hasReqPass := ParseRedisDirectives(strings.Split(txt, "\n"))
+			hasAuth := hasReqPass || strings.Contains(low, "aclfile ")
 			if strings.Contains(low, "bind 0.0.0.0") && !hasAuth {
 				weakCache = append(weakCache, "redis:unauthenticated_public_bind")
 			}

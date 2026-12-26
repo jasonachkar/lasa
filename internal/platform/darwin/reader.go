@@ -36,25 +36,26 @@ var (
 
 // SysctlInfo holds core macOS kernel and hardware sysctl telemetry.
 type SysctlInfo struct {
-	OSProductVersion string           `json:"os_product_version"`
-	OSVersion        string           `json:"os_version"`
-	OSRelease        string           `json:"os_release"`
-	Machine          string           `json:"machine"`
-	Model            string           `json:"model"`
-	ARM64            bool             `json:"arm64"`
-	BootTime         time.Time        `json:"boot_time,omitempty"`
-	SafeBoot         bool             `json:"safe_boot"`
-	SecureLevel      int32            `json:"secure_level"`
-	HostID           string           `json:"host_id"`
-	CSRConfig        uint32           `json:"csr_config,omitempty"`
-	CSRConfigKnown   bool             `json:"csr_config_known,omitempty"`
-	BootArgs         string           `json:"boot_args,omitempty"`
-	BootArgsKnown    bool             `json:"boot_args_known,omitempty"`
-	CoreDump         int32            `json:"core_dump,omitempty"`
-	CoreDumpKnown    bool             `json:"core_dump_known,omitempty"`
-	SwapEncrypted    bool             `json:"swap_encrypted,omitempty"`
-	SwapKnown        bool             `json:"swap_known,omitempty"`
-	IntSysctls       map[string]int64 `json:"int_sysctls,omitempty"`
+	OSProductVersion string            `json:"os_product_version"`
+	OSVersion        string            `json:"os_version"`
+	OSRelease        string            `json:"os_release"`
+	Machine          string            `json:"machine"`
+	Model            string            `json:"model"`
+	ARM64            bool              `json:"arm64"`
+	BootTime         time.Time         `json:"boot_time,omitempty"`
+	SafeBoot         bool              `json:"safe_boot"`
+	SecureLevel      int32             `json:"secure_level"`
+	HostID           string            `json:"host_id"`
+	CSRConfig        uint32            `json:"csr_config,omitempty"`
+	CSRConfigKnown   bool              `json:"csr_config_known,omitempty"`
+	BootArgs         string            `json:"boot_args,omitempty"`
+	BootArgsKnown    bool              `json:"boot_args_known,omitempty"`
+	CoreDump         int32             `json:"core_dump,omitempty"`
+	CoreDumpKnown    bool              `json:"core_dump_known,omitempty"`
+	SwapEncrypted    bool              `json:"swap_encrypted,omitempty"`
+	SwapKnown        bool              `json:"swap_known,omitempty"`
+	IntSysctls       map[string]int64  `json:"int_sysctls,omitempty"`
+	IntSysctlErrors  map[string]string `json:"int_sysctl_errors,omitempty"`
 }
 
 // MountInfo describes a mounted macOS filesystem returned by Getfsstat.
@@ -319,6 +320,7 @@ type MemoryHost struct {
 	Sockets      []SocketEntry
 	HomebrewPkgs []HomebrewPkg
 	ReceiptPkgs  []ReceiptPkg
+	StatErrors   map[string]error
 }
 
 // NewMemoryHost initializes an empty MemoryHost with allocated maps.
@@ -361,6 +363,9 @@ func (m *MemoryHost) Stat(p string) (FileStat, error) {
 		return FileStat{}, ErrPrivacyBlocked
 	}
 	key := normalizeFixturePath(p)
+	if err, ok := m.StatErrors[key]; ok {
+		return FileStat{}, err
+	}
 	if st, ok := m.Stats[key]; ok {
 		if st.Path == "" {
 			st.Path = key

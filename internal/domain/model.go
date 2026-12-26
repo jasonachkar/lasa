@@ -329,37 +329,40 @@ type RuntimeEvent struct {
 	StaticSubject   string `json:"static_subject,omitempty"`
 }
 type Snapshot struct {
-	Schema            string              `json:"schema"`
-	ScannerVersion    string              `json:"scanner_version"`
-	ScanID            string              `json:"scan_id"`
-	Started           time.Time           `json:"started"`
-	Completed         time.Time           `json:"completed"`
-	Profile           string              `json:"profile"`
-	Host              Host                `json:"host"`
-	Processes         []Process           `json:"processes"`
-	Sockets           []Socket            `json:"sockets"`
-	Interfaces        []Interface         `json:"interfaces"`
-	Mounts            []Mount             `json:"mounts"`
-	Files             []File              `json:"files"`
-	Services          []Service           `json:"services"`
-	Containers        []Container         `json:"containers"`
-	Controls          []KernelControl     `json:"controls"`
-	Observations      []Observation       `json:"observations"`
-	Graph             Graph               `json:"graph"`
-	Findings          []Finding           `json:"findings"`
-	Evaluations       []Evaluation        `json:"evaluations"`
-	RuntimeEvents     []RuntimeEvent      `json:"runtime_events"`
-	LostRuntimeEvents uint64              `json:"lost_runtime_events"`
-	Diagnostics       []Diagnostic        `json:"diagnostics"`
-	Coverage          []Coverage          `json:"coverage"`
-	Complete          bool                `json:"complete"`
-	Platform          *PlatformInfo       `json:"platform,omitempty"`
-	Packages          []Package           `json:"packages,omitempty"`
-	Vulnerabilities   []Vulnerability     `json:"vulnerabilities,omitempty"`
-	VulnDB            *VulnDBStatus       `json:"vuln_db,omitempty"`
-	ControlResults    []ControlResult     `json:"control_results,omitempty"`
-	Assessment        *BaselineAssessment `json:"assessment,omitempty"`
-	PolicySummary     *PolicySummary      `json:"policy_summary,omitempty"`
+	CollectionFingerprint string `json:"collection_fingerprint,omitempty"`
+	// Superseded evidence still referenced by an untouched control. Never used for current evaluation.
+	HistoricalObservations []Observation       `json:"historical_observations,omitempty"`
+	Schema                 string              `json:"schema"`
+	ScannerVersion         string              `json:"scanner_version"`
+	ScanID                 string              `json:"scan_id"`
+	Started                time.Time           `json:"started"`
+	Completed              time.Time           `json:"completed"`
+	Profile                string              `json:"profile"`
+	Host                   Host                `json:"host"`
+	Processes              []Process           `json:"processes"`
+	Sockets                []Socket            `json:"sockets"`
+	Interfaces             []Interface         `json:"interfaces"`
+	Mounts                 []Mount             `json:"mounts"`
+	Files                  []File              `json:"files"`
+	Services               []Service           `json:"services"`
+	Containers             []Container         `json:"containers"`
+	Controls               []KernelControl     `json:"controls"`
+	Observations           []Observation       `json:"observations"`
+	Graph                  Graph               `json:"graph"`
+	Findings               []Finding           `json:"findings"`
+	Evaluations            []Evaluation        `json:"evaluations"`
+	RuntimeEvents          []RuntimeEvent      `json:"runtime_events"`
+	LostRuntimeEvents      uint64              `json:"lost_runtime_events"`
+	Diagnostics            []Diagnostic        `json:"diagnostics"`
+	Coverage               []Coverage          `json:"coverage"`
+	Complete               bool                `json:"complete"`
+	Platform               *PlatformInfo       `json:"platform,omitempty"`
+	Packages               []Package           `json:"packages,omitempty"`
+	Vulnerabilities        []Vulnerability     `json:"vulnerabilities,omitempty"`
+	VulnDB                 *VulnDBStatus       `json:"vuln_db,omitempty"`
+	ControlResults         []ControlResult     `json:"control_results,omitempty"`
+	Assessment             *BaselineAssessment `json:"assessment,omitempty"`
+	PolicySummary          *PolicySummary      `json:"policy_summary,omitempty"`
 	// EvidenceManifest is an optional signed attestation over the snapshot's
 	// canonical evidence digest. Ordinary scans leave this unset.
 	EvidenceManifest *EvidenceManifest `json:"evidence_manifest,omitempty"`

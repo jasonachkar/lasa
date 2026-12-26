@@ -53,6 +53,7 @@ func htmlReportTitle(hostOS string) string {
 }
 
 func html(s domain.Snapshot) ([]byte, error) {
+	s = domain.SanitizeSnapshot(s)
 	v := newView(s)
 	ids := ShortIDs(s.Findings)
 	common := commonWarnings(s.Findings)

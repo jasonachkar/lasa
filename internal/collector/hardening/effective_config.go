@@ -1,0 +1,371 @@
+//go:build linux
+
+package hardening
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"sort"
+	"strings"
+
+	linux "github.com/jasonachkar/lasa/internal/platform/linux"
+)
+
+const (
+	maxIncludeDepth = 8
+	maxIncludeFiles = 128
+)
+
+// effectiveConfigStyle encodes application-specific directive precedence.
+type effectiveConfigStyle int
+
+const (
+	styleLastWins  effectiveConfigStyle = iota // sysctl, redis, systemd, login.defs, sudoers
+	styleFirstWins                             // OpenSSH sshd_config (first match wins, Match isolated)
+)
+
+func configStyleForPath(relPath string) effectiveConfigStyle {
+	low := strings.ToLower(relPath)
+	if strings.Contains(low, "sshd_config") {
+		return styleFirstWins
+	}
+	return styleLastWins
+}
+
+// resolveEffectiveConfig reads relPath plus supported Include directives and
+// canonical drop-in directories with bounded depth, cycle detection, lexical
+// ordering, and application-specific precedence.
+func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]string, bool, error) {
+	if root == nil {
+		return nil, false, os.ErrNotExist
+	}
+	rel := strings.TrimPrefix(path.Clean(relPath), "/")
+	raw, err := root.Read(rel)
+	if err != nil {
+		return nil, false, err
+	}
+	style := configStyleForPath(rel)
+	isSudo := strings.HasSuffix(strings.ToLower(rel), "sudoers")
+	visited := map[string]bool{}
+	filesRead := 0
+	out := map[string]string{}
+	var includeErr error
+
+	var parseFile func(curRel, text string, depth int)
+	parseFile = func(curRel, text string, depth int) {
+		if includeErr != nil || depth > maxIncludeDepth || filesRead >= maxIncludeFiles {
+			return
+		}
+		curRel = strings.TrimPrefix(path.Clean(curRel), "/")
+		if visited[curRel] {
+			return
+		}
+		visited[curRel] = true
+		filesRead++
+
+		inMatchBlock := false
+		for _, rawLine := range strings.Split(text, "\n") {
+			line := strings.TrimSpace(strings.SplitN(rawLine, "#", 2)[0])
+			if line == "" {
+				continue
+			}
+			low := strings.ToLower(line)
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			kw := strings.ToLower(fields[0])
+
+			// Isolate OpenSSH Match conditional blocks from global defaults.
+			if style == styleFirstWins && kw == "match" {
+				inMatchBlock = true
+				continue
+			}
+			if inMatchBlock {
+				continue
+			}
+
+			// Handle Include / include / @includedir / #includedir directives.
+			if kw == "include" || (isSudo && (kw == "@includedir" || kw == "#includedir" || kw == "@include" || kw == "#include")) {
+				if len(fields) >= 2 {
+					pattern := strings.Trim(strings.Join(fields[1:], " "), `"'`)
+					if err := expandInclude(root, path.Dir(curRel), pattern, depth+1, &filesRead, visited, parseFile); err != nil && includeErr == nil {
+						includeErr = err
+					}
+				}
+				continue
+			}
+
+			if isSudo {
+				if !strings.HasPrefix(low, "defaults") {
+					continue
+				}
+				for _, tok := range strings.Fields(low[len("defaults"):]) {
+					tok = strings.Trim(tok, ",")
+					if strings.HasPrefix(tok, "!") && len(tok) > 1 {
+						setDirective(out, strings.TrimPrefix(tok, "!"), "0", style)
+					} else if idx := strings.IndexByte(tok, '='); idx > 0 {
+						setDirective(out, tok[:idx], tok[idx+1:], style)
+					} else if tok != "" {
+						setDirective(out, tok, "1", style)
+					}
+				}
+				continue
+			}
+
+			if idx := strings.IndexByte(line, '='); idx > 0 {
+				k := strings.ToLower(strings.TrimSpace(line[:idx]))
+				v := strings.TrimSpace(strings.Trim(strings.TrimSpace(line[idx+1:]), `";`))
+				setDirective(out, k, v, style)
+				continue
+			}
+			if len(fields) >= 2 {
+				v := strings.Trim(strings.TrimSpace(strings.Join(fields[1:], " ")), `";`)
+				setDirective(out, kw, v, style)
+			}
+		}
+	}
+
+	parseFile(rel, string(raw), 0)
+	if includeErr != nil {
+		return nil, false, includeErr
+	}
+
+	// Also apply standard vendor drop-in directories in lexical order when present.
+	for _, dropDir := range defaultDropInDirs(rel) {
+		if filesRead >= maxIncludeFiles {
+			break
+		}
+		names, _, derr := root.Names(dropDir, 128)
+		if derr != nil {
+			continue
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if strings.HasPrefix(n, ".") || (!strings.HasSuffix(n, ".conf") && !isSudo) {
+				continue
+			}
+			child := path.Join(dropDir, n)
+			if visited[child] {
+				continue
+			}
+			if childRaw, rerr := root.Read(child); rerr == nil {
+				parseFile(child, string(childRaw), 1)
+			}
+		}
+	}
+
+	return out, true, nil
+}
+
+func setDirective(out map[string]string, key, val string, style effectiveConfigStyle) {
+	if style == styleFirstWins {
+		if _, exists := out[key]; exists {
+			return
+		}
+	}
+	out[key] = val
+}
+
+func defaultDropInDirs(rel string) []string {
+	switch rel {
+	case "etc/ssh/sshd_config":
+		return []string{"etc/ssh/sshd_config.d"}
+	case "etc/sudoers":
+		return []string{"etc/sudoers.d"}
+	case "etc/systemd/journald.conf":
+		return []string{"etc/systemd/journald.conf.d"}
+	case "etc/systemd/logind.conf":
+		return []string{"etc/systemd/logind.conf.d"}
+	case "etc/systemd/system.conf":
+		return []string{"etc/systemd/system.conf.d"}
+	case "etc/redis/redis.conf":
+		return []string{"etc/redis/redis.conf.d"}
+	case "etc/security/limits.conf":
+		return []string{"etc/security/limits.d"}
+	case "etc/security/pwquality.conf":
+		return []string{"etc/security/pwquality.conf.d"}
+	case "etc/nginx/nginx.conf":
+		return []string{"etc/nginx/conf.d"}
+	default:
+		return nil
+	}
+}
+
+func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesRead *int, visited map[string]bool, parseFile func(string, string, int)) error {
+	if depth > maxIncludeDepth || *filesRead >= maxIncludeFiles || pattern == "" {
+		return nil
+	}
+	target := strings.TrimPrefix(pattern, "/")
+	if !strings.HasPrefix(pattern, "/") && baseDir != "." && baseDir != "" {
+		target = path.Join(baseDir, pattern)
+	}
+	target = path.Clean(target)
+	if strings.HasPrefix(target, "..") {
+		return fmt.Errorf("include path escapes configuration root")
+	}
+	// Directory wildcard or explicit directory include.
+	if strings.ContainsAny(target, "*?[") {
+		dir := path.Dir(target)
+		glob := path.Base(target)
+		names, _, err := root.Names(dir, 128)
+		if err != nil {
+			return err
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if *filesRead >= maxIncludeFiles {
+				return nil
+			}
+			if ok, _ := path.Match(glob, n); !ok {
+				continue
+			}
+			if strings.HasSuffix(n, ".disabled") {
+				continue
+			}
+			child := path.Join(dir, n)
+			if visited[child] {
+				continue
+			}
+			raw, rerr := root.Read(child)
+			if rerr != nil {
+				return rerr
+			}
+			parseFile(child, string(raw), depth)
+		}
+		return nil
+	}
+	// Try direct file first, then directory.
+	if raw, err := root.Read(target); err == nil {
+		parseFile(target, string(raw), depth)
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if names, _, err := root.Names(target, 128); err == nil {
+		sort.Strings(names)
+		for _, n := range names {
+			if *filesRead >= maxIncludeFiles {
+				return nil
+			}
+			if strings.HasPrefix(n, ".") || strings.HasSuffix(n, ".disabled") {
+				continue
+			}
+			child := path.Join(target, n)
+			if visited[child] {
+				continue
+			}
+			raw, rerr := root.Read(child)
+			if rerr != nil {
+				return rerr
+			}
+			parseFile(child, string(raw), depth)
+		}
+		return nil
+	}
+	return os.ErrNotExist
+}
+
+// moduleEffectiveState evaluates kernel module disablement rigorously:
+// A `blacklist <mod>` entry alone does NOT prevent manual or dependency-driven
+// loading and therefore MUST NOT report effective disablement as true.
+type moduleEffectiveState struct {
+	loaded          bool
+	modulesDisabled bool
+	installBlocked  bool
+	blacklistedOnly bool
+}
+
+func (c V4Collector) loadAllModprobeText() cachedFile {
+	if c.Root == nil {
+		return cachedFile{err: os.ErrNotExist}
+	}
+	dirs := []string{"etc/modprobe.d", "lib/modprobe.d", "usr/lib/modprobe.d"}
+	var sb strings.Builder
+	foundDir := false
+	var firstErr error
+	for _, d := range dirs {
+		names, _, err := c.Root.Names(d, 128)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		foundDir = true
+		sort.Strings(names)
+		for _, n := range names {
+			if !strings.HasSuffix(n, ".conf") {
+				continue
+			}
+			if raw, rerr := c.Root.Read(d + "/" + n); rerr == nil {
+				sb.Write(raw)
+				sb.WriteByte('\n')
+			}
+		}
+	}
+	if !foundDir {
+		return cachedFile{err: firstErr}
+	}
+	return cachedFile{text: sb.String()}
+}
+
+func (c V4Collector) readLoadedModules() (map[string]bool, bool) {
+	if c.Proc == nil {
+		return nil, false
+	}
+	raw, err := c.Proc.Read("modules")
+	if err != nil {
+		return nil, false
+	}
+	loaded := map[string]bool{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			loaded[strings.ToLower(strings.ReplaceAll(fields[0], "-", "_"))] = true
+		}
+	}
+	return loaded, true
+}
+
+func (c V4Collector) readModulesDisabledSysctl() bool {
+	if c.Proc == nil {
+		return false
+	}
+	raw, err := c.Proc.Read("sys/kernel/modules_disabled")
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(string(raw)) == "1"
+}
+
+func evaluateModuleEffective(text, mod string, loaded map[string]bool, loadedKnown, modulesDisabled bool) moduleEffectiveState {
+	target := strings.ToLower(strings.ReplaceAll(mod, "-", "_"))
+	st := moduleEffectiveState{
+		loaded:          loadedKnown && loaded[target],
+		modulesDisabled: modulesDisabled,
+	}
+	hasBlacklist := false
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
+		if l == "" {
+			continue
+		}
+		fields := strings.Fields(strings.ToLower(l))
+		if len(fields) >= 3 && fields[0] == "install" && strings.ReplaceAll(fields[1], "-", "_") == target {
+			cmd := strings.Join(fields[2:], " ")
+			if cmd == "/bin/false" || cmd == "/usr/bin/false" || cmd == "/bin/true" || cmd == "/usr/bin/true" || cmd == "false" || cmd == "true" {
+				st.installBlocked = true
+			}
+		}
+		if len(fields) >= 2 && fields[0] == "blacklist" && strings.ReplaceAll(fields[1], "-", "_") == target {
+			hasBlacklist = true
+		}
+	}
+	if hasBlacklist && !st.installBlocked && !st.modulesDisabled {
+		st.blacklistedOnly = true
+	}
+	return st
+}

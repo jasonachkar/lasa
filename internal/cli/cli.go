@@ -170,7 +170,7 @@ func New(out, errOut io.Writer) *cobra.Command {
 		}
 		return nil
 	}
-	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), remediateCommand(), keysCommand(), evidenceCommand(), policyCommand(), monitorCommand(), daemonCommand(), updateCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+	root.AddCommand(manCommand(), scanCommand(), doctorCommand(), reportCommand(), explainCommand(), diffCommand(), rulesCommand(), controlsCommand(), dbCommand(), remediateCommand(), keysCommand(), evidenceCommand(), policyCommand(), monitorCommand(), daemonCommand(), updateCommand(), networkCommand(), fleetCommand(), reassessCommand(), &cobra.Command{Use: "version", Short: "Print scanner version", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if interactive(c) {
 			return show(c, "Version "+domain.Version, runtime.GOOS+"/"+runtime.GOARCH)
 		}
@@ -398,6 +398,7 @@ func scanCommand() *cobra.Command {
 			return failure("SCAN_FAILED", "scan", "local host", e)
 		}
 		application.ApplyPolicy(&s, p, time.Now().UTC())
+		s = domain.SanitizeSnapshot(s)
 		if strings.TrimSpace(scanSigningKeyDir) != "" {
 			if e := attachSignedSnapshotManifest(&s, scanSigningKeyDir); e != nil {
 				return failure("EVIDENCE_SIGN_FAILED", "sign_snapshot", scanSigningKeyDir, e)
@@ -456,7 +457,14 @@ func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
 	if err != nil {
 		return err
 	}
-	digest, err := remediation.ComputeSnapshotEvidenceDigest(s)
+	origin, digestVersion := evidence.OriginLocallyCollectedSigned, remediation.FullReportDigestVersion
+	if s.Reassessed() {
+		origin, digestVersion = evidence.OriginImportedEndorsedLater, remediation.RefreshedDigestVersion
+	}
+	*s = domain.SanitizeSnapshot(*s)
+	s.Sort()
+	domain.EmptyCollections(s)
+	digest, err := remediation.ComputeReportDigest(s)
 	if err != nil {
 		return err
 	}
@@ -468,13 +476,13 @@ func attachSignedSnapshotManifest(s *domain.Snapshot, keyDir string) error {
 	manifest, err := evidence.SignSnapshotManifest(kp, evidence.SnapshotEvidenceManifest{
 		Schema:                evidence.SnapshotManifestSchemaV1,
 		EvidenceDigest:        digest,
-		EvidenceDigestSchema:  remediation.SnapshotEvidenceDigestVersion,
+		EvidenceDigestSchema:  digestVersion,
 		ScanID:                s.ScanID,
 		HostID:                s.Host.ID,
 		BootID:                s.Host.BootID,
 		PolicyFingerprint:     policyFP,
 		PolicyFingerprintVers: policyVer,
-		CollectionOrigin:      evidence.OriginLocallyCollectedSigned,
+		CollectionOrigin:      origin,
 	}, time.Now().UTC())
 	if err != nil {
 		return err
@@ -558,6 +566,7 @@ func reportCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
+		s = domain.SanitizeSnapshot(s)
 		if interactiveUI {
 			if e := tui.Run(c.Context(), s, tuiOptions(c), c.InOrStdin(), c.OutOrStdout()); e != nil && !errors.Is(e, context.Canceled) {
 				return failure("RENDER_FAILED", "interactive", "explorer", e)
@@ -585,6 +594,7 @@ func explainCommand() *cobra.Command {
 		if e != nil {
 			return e
 		}
+		s = domain.SanitizeSnapshot(s)
 		f, e := findFinding(s, args[0], input)
 		if e != nil {
 			return e

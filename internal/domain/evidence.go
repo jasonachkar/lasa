@@ -47,6 +47,7 @@ const (
 	ReasonConflictingEvidence ReasonCode = "CONFLICTING_EVIDENCE"
 	ReasonExcludedPolicy      ReasonCode = "EXCLUDED_POLICY"
 	ReasonMissingEvidence     ReasonCode = "MISSING_EVIDENCE"
+	ReasonResourceDisappeared ReasonCode = "RESOURCE_DISAPPEARED"
 	ReasonNotApplicable       ReasonCode = "NOT_APPLICABLE"
 	ReasonParseError          ReasonCode = "PARSE_ERROR"
 	ReasonIncomplete          ReasonCode = "INCOMPLETE"
@@ -54,7 +55,75 @@ const (
 	ReasonAPIUnavailable      ReasonCode = "API_UNAVAILABLE"
 	ReasonProtectedResource   ReasonCode = "PROTECTED_RESOURCE"
 	ReasonIntegrityFailure    ReasonCode = "INTEGRITY_FAILURE"
+	ReasonPartialEvidence     ReasonCode = "PARTIAL_EVIDENCE"
 )
+
+// VerificationCoverage records exact inventory and verification completeness
+// for subset-vulnerable security checks (such as binary signature checks).
+// A partial scan with zero failures MUST NOT establish comprehensive PASS.
+type VerificationCoverage struct {
+	TotalApplicable  int  `json:"total_applicable"`
+	Discovered       int  `json:"discovered"`
+	Verified         int  `json:"verified"`
+	Failed           int  `json:"failed"`
+	Skipped          int  `json:"skipped"`
+	Unavailable      int  `json:"unavailable"`
+	Truncated        bool `json:"truncated,omitempty"`
+	CoverageComplete bool `json:"coverage_complete"`
+}
+
+// ComputeComplete sets CoverageComplete strictly when every applicable resource
+// was discovered and verified with zero skips, zero unavailable errors, and no
+// inventory truncation.
+func (vc *VerificationCoverage) ComputeComplete() {
+	vc.CoverageComplete = !vc.Truncated &&
+		vc.TotalApplicable > 0 &&
+		vc.Discovered >= vc.TotalApplicable &&
+		vc.Verified == vc.Discovered &&
+		vc.Skipped == 0 &&
+		vc.Unavailable == 0
+}
+
+// LimitationString formats a concise, deterministic coverage limitation message.
+func (vc VerificationCoverage) LimitationString(scope string) string {
+	state := "incomplete"
+	if vc.CoverageComplete {
+		state = "complete"
+	}
+	trunc := ""
+	if vc.Truncated {
+		trunc = " truncated=true"
+	}
+	return "verification coverage (" + scope + ") " + state + ": " +
+		"applicable=" + itoaSimple(vc.TotalApplicable) +
+		" discovered=" + itoaSimple(vc.Discovered) +
+		" verified=" + itoaSimple(vc.Verified) +
+		" failed=" + itoaSimple(vc.Failed) +
+		" skipped=" + itoaSimple(vc.Skipped) +
+		" unavailable=" + itoaSimple(vc.Unavailable) + trunc
+}
+
+func itoaSimple(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	neg := n < 0
+	if neg {
+		n = -n
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
 
 // AssuranceMetrics summarizes multi-dimensional evidence quality across a scan.
 // LASA intentionally reports completeness, assurance distribution, and freshness

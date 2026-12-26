@@ -1,6 +1,7 @@
 package evidence
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
@@ -150,7 +151,16 @@ func VerifyEnvelope(env Envelope, expectedType string, ts TrustStore) VerifyResu
 		res.Detail = "malformed signature encoding"
 		return res
 	}
-	sum := sha256SumBytes([]byte(env.Payload))
+	// JSON encoders can indent an embedded RawMessage. Remove insignificant
+	// whitespace only. Decoding into a map would discard duplicate members,
+	// and normalizing strings could mask changes to signed data.
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, env.Payload); err != nil {
+		res.Status = SigMalformed
+		res.Detail = "invalid signed payload"
+		return res
+	}
+	sum := sha256SumBytes(compact.Bytes())
 	wantDigest := hex.EncodeToString(sum[:])
 	if !strings.EqualFold(wantDigest, env.PayloadDigest) {
 		res.Status = SigInvalid

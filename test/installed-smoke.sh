@@ -185,7 +185,13 @@ check "the daemon stops cleanly on SIGTERM" test $? -eq 124
 check "retention keeps 2 snapshots and logs removals" bash -c "[[ \$(ls '$state' | grep -c '^scan-') -eq 2 ]] && grep -q 'retention removed' daemon1.log"
 chmod 644 "$fx/etc/sudoers.d/evil"
 timeout -s TERM 3 lasa daemon --state-dir "$state" --interval 1s --retention 2 --roots "$fx/etc/sudoers.d" 2> daemon2.log
-check "a restart restores the baseline and logs the resolution" bash -c "grep -q '^baseline scan-' daemon2.log && grep -q 'finding resolved severity=high rule=LASA-009' daemon2.log"
+if grep -q '^baseline scan-' daemon2.log && grep -q 'finding resolved severity=high rule=LASA-009' daemon2.log; then
+  ok "a restart restores the baseline and logs the resolution"
+else
+  bad "a restart restores the baseline and logs the resolution"
+  echo "      daemon2.log:"
+  sed 's/^/      /' daemon2.log || true
+fi
 timeout 3 lasa daemon --state-dir "$state" --interval 1s --roots "$fx/etc/sudoers.d" 2>/dev/null &
 first=$!
 sleep 1

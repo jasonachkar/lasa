@@ -196,6 +196,15 @@ func appSudoInstalled(c *EvalContext) (bool, string) {
 func appSystemdPresent(c *EvalContext) (bool, string) {
 	return checkBoolPresence(c, "svc.systemd_present", "systemd is not present on this host")
 }
+func appJournaldPresent(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "journald.present", "systemd-journald is not present on this host")
+}
+func appPAMPwquality(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "auth.pam_pwquality", "PAM password quality enforcement is not enabled on this host")
+}
+func appPAMFaillock(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "auth.pam_faillock", "PAM account lockout is not enabled on this host")
+}
 func appCronPresent(c *EvalContext) (bool, string) {
 	return checkBoolPresence(c, "cron.present", "cron is not installed on this host")
 }
@@ -1984,7 +1993,7 @@ func baseCatalog() []ControlSpec {
 			Remediation:  "Set 'Storage=persistent' in /etc/systemd/journald.conf and restart systemd-journald.",
 			Verification: "ls -ld /var/log/journal",
 			References:   []string{"https://www.freedesktop.org/software/systemd/man/journald.conf.html"},
-			MandatoryIn:  serverHardened, Applicable: appSystemdPresent,
+			MandatoryIn:  serverHardened, Applicable: appJournaldPresent,
 			Evaluate: evalBoolIs("log.journald_persistent", true),
 		},
 		{

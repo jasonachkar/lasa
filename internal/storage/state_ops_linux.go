@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +20,10 @@ func (s *State) LockExclusive() error {
 		return fmt.Errorf("state directory is closed")
 	}
 	if err := unix.Flock(int(s.dir.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("state directory is locked by another operation: %w", err)
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return fmt.Errorf("%w: %w", errStateBusy, err)
+		}
+		return fmt.Errorf("lock state directory: %w", err)
 	}
 	return nil
 }
@@ -107,6 +111,9 @@ func (s *State) ReadPrivateFile(base string, limit int64, pol PrivateFilePolicy)
 	}
 	if mode&0o177 != 0 {
 		return nil, fmt.Errorf("state file %q must not be group/other accessible (mode %04o)", base, mode)
+	}
+	if st.Nlink != 1 {
+		return nil, fmt.Errorf("private state requires a single file link")
 	}
 	if pol.RequireOwnerEUID && int(st.Uid) != os.Geteuid() {
 		return nil, fmt.Errorf("state file %q must be owned by the calling user", base)

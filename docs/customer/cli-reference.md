@@ -57,6 +57,24 @@ Display filters leave collection, suppression, exports and exit codes intact. In
 
 Timeouts are checked between bounded operations. A blocked kernel or remote-filesystem syscall can outlast the deadline. Use at most 128 normalized roots. LASA rejects `/` and traversal paths. Limits on namespaces, tables, graph edges, rule size and report input produce diagnostics when reached.
 
+## `lasa reassess`
+
+Use a recent full JSON report from the same machine. Keep the original file for comparison.
+
+```sh
+lasa scan --format json --output initial.json
+lasa reassess --from initial.json --only-unknown --output refreshed.json
+lasa report --input refreshed.json --format terminal
+```
+
+Select specific controls with `--controls` and comma-separated IDs. For example, use `--controls LASA-KRN-001` on Linux. Include `--only-unknown` explicitly to refresh both selections. Without either flag, LASA selects UNKNOWN results. Without `--output`, it prints the delta and saves nothing.
+
+LASA collects platform context and the required collectors for those controls. It uses the original profile. Supply the same custom roots, limits, rule pack, advisory database and baseline policy if you changed the defaults. A new full scan is required for older reports without a collection fingerprint, offline images, changed policies, incompatible collector versions or unverified machine identity. The Windows and macOS identity bindings have changed. Start with a new full scan after upgrading.
+
+The original report completion time stays fixed. Each refreshed control has a `reassessment` receipt with its own time, status transition, evidence, resource IDs and collector versions. Refreshing part of a report does not establish current whole-host posture. A changed resource set requires a new full scan. Recheck suppressions against current policy.
+
+Modified reports are unsigned by default. Supply `--signing-key-dir` to endorse the combined report. Verify the saved file with `lasa evidence verify --input refreshed.json --trusted-key public.json` using an independently trusted public key. A signed refresh authenticates the combined document. It does not establish the origin of previously imported evidence or authorize remediation. Ordinary signed full scans authenticate the remediation evidence subset.
+
 ## Exit codes
 
 | Code | Meaning |
@@ -88,9 +106,12 @@ esac
 ```sh
 lasa doctor
 lasa doctor --format json
+lasa doctor --report host.report.json --format json
 ```
 
-Checks Linux compatibility, `openat2` availability (required; LASA has no path-following fallback), the scanner's own procfs/security/socket/mount access and optional BTF/tracepoint visibility. The informational `environment` check identifies WSL2, gVisor and containers and explains what they hide; on WSL2, for example, Windows processes and listeners are not visible. Optional failures do not prevent the static prerequisite result from succeeding. Doctor does not prove that all other processes are accessible or that a BPF program can load; the selected sensor performs actual feature probing and attachment.
+Checks platform prerequisites and optional visibility. On Linux this includes `openat2` availability (required; LASA has no path-following fallback), the scanner's own procfs/security/socket/mount access and optional BTF/tracepoint visibility. The informational `environment` check identifies WSL2, gVisor and containers and explains what they hide; on WSL2, for example, Windows processes and listeners are not visible. Optional failures do not prevent the static prerequisite result from succeeding. Doctor does not prove that all other processes are accessible or that a BPF program can load; the selected sensor performs actual feature probing and attachment.
+
+Pass `--report` to classify UNKNOWN and NOT_APPLICABLE controls from a saved scan. Categories include unsupported platform features, missing permissions, missing applications, missing integrations, expired evidence, collector defects, malformed evidence, insufficient visibility, and genuine non-applicability. These labels explain gaps. They never convert UNKNOWN into PASS.
 
 ## `lasa explain <finding-id> --report <path>`
 
@@ -140,6 +161,15 @@ lasa controls list --baseline server --format json
 ```
 
 Lists LASA's implemented security controls with their domain, severity, mandatory baselines, expected secure state, remediation, and verification commands.
+
+## `lasa controls summary`
+
+```sh
+lasa controls summary
+lasa controls summary --format json
+```
+
+Shows declared, implemented, tested and applicable host control counts. Declared counts stay separated by Linux, Windows, macOS, network infrastructure, device-specific and cross-asset catalogs. Implemented counts controls with a registered evaluator. Tested counts controls covered by automated PASS and FAIL evaluation tests or registered device and cross-asset evaluation paths. Applicable host counts are catalog sizes for each operating system, not live scan results.
 
 ## `lasa db`
 
@@ -196,7 +226,40 @@ The scan flags for profile, timeout and resource scope apply. Additional flags:
 lasa daemon --state-dir ./private-state --interval 15m --retention 96
 ```
 
-The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM; allow the in-progress scan and bounded filesystem operations time to finish. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
+The daemon runs scans sequentially, persists one JSON report at a time and logs to stderr: one `snapshot` line per scan, one `finding new|changed|resolved severity=... rule=... id=... subject=...` line per change compared with the previous snapshot (restored from the state directory after a restart), a count of findings whose status is unknown, and each `retention removed` snapshot. It does not overlap scans or make remote API calls. Stop with SIGINT or SIGTERM. If a stop signal arrives during a scan, LASA logs that the in-progress snapshot was not retained and keeps the last completed snapshot as the restart baseline. Persistence, retention or fatal scan failures terminate the daemon with a diagnostic so a supervisor can alert and restart it.
+
+## `lasa network`
+
+```sh
+lasa network discover
+lasa network discover --format json --output network.json
+lasa network devices
+lasa network doctor
+lasa network inventory --report host.report.json
+lasa network posture --report host.report.json --import topology.json
+lasa network posture --report host.report.json --class router --enrollment enrolled
+lasa network posture --report host.report.json --interactive
+```
+
+`lasa network discover` reads local interface, neighbor, routing and existing socket metadata. It never sends discovery probes, never captures packets, and never enrolls a discovered device. Multicast, broadcast, loopback and incomplete neighbor entries are not inventoried as devices, and repeated observations of the same MAC are merged. Shareable exports redact addresses, MAC-derived identifiers and topology details unless `--include-topology` is supplied. JSON exports include the environment `scope`, `generated_at` and segmentation findings. Use `--format secureobs` when the destination expects the coordinated SecureObs fleet contract. Unsupported `--format` values return an error instead of falling back to terminal output.
+
+Network inventory, devices, posture, topology, connections, impact and counterfactual commands accept `--class`, `--enrollment`, `--segment`, `--severity`, `--outcome`, `--evidence-status` and `--stale`. Filters apply to the assets, findings and posture totals together. Posture summaries include native host control totals from included reports and device control totals from authorized or imported evidence. `--interactive` opens the local network explorer, where `c`, `s`, `e` and `f` cycle class, severity, enrollment and stale filters.
+
+## `lasa fleet`
+
+```sh
+lasa fleet init --scope org:prod
+lasa keys export-public --dir ~/.lasa/keys --output host.pub.json
+lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod --identity-key host.pub.json
+lasa scan --format json --output host.report.json --signing-key-dir ~/.lasa/keys
+lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-nonce
+lasa fleet rotate --asset host:srv-01
+lasa fleet run
+lasa fleet doctor
+lasa fleet sync --enable --output fleet.secureobs.json
+```
+
+Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units. `lasa fleet sync` does not upload reports. `--enable` opts in to local export preparation, and `--output` writes a redacted SecureObs network export.
 
 ## `lasa update`
 

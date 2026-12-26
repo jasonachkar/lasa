@@ -70,7 +70,7 @@ func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) domain.Ba
 	c.collectHostsFile(&b, host, sysRoot, now)
 	c.collectProxySettings(&b, host, now)
 	c.collectKnownAndAppCertDLLs(&b, host, now)
-	c.collectHonestNativeIntegrityGaps(&b, host, now)
+	c.collectHonestNativeIntegrityGaps(&b, host, sysRoot, now)
 	c.collectWinRMAndOpenSSH(ctx, &b, host, now)
 	return b
 }
@@ -267,7 +267,23 @@ func (c PersistenceIntegritySSHCollector) collectWMISubscriptions(b *domain.Batc
 	}
 	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
 		if sum, err := ext.QueryWMISubscriptions(); err == nil {
-			recordObs(b, obsInt(host, "win.pers.wmi_suspicious_subscriptions_count", sum.BindingCount, `WMI/root\subscription`, c.ID(), now))
+			if sum.BindingCount > 0 {
+				o := obsInt(host, "win.pers.wmi_suspicious_subscriptions_count", sum.BindingCount, `WMI/root\subscription`, c.ID(), now)
+				if sum.Truncated {
+					o.Completeness = "partial"
+					o.Limitations = append(o.Limitations, "WMI subscription enumeration truncated at cap; actual count may exceed observed value")
+				}
+				recordObs(b, o)
+				return
+			}
+			if sum.Truncated {
+				o := obsUnknown(host, "win.pers.wmi_suspicious_subscriptions_count", `WMI/root\subscription`, c.ID(),
+					"WMI subscription enumeration truncated before completion; cannot assert zero bindings", nil, now)
+				o.ReasonCode = domain.ReasonPartialEvidence
+				recordObs(b, o)
+				return
+			}
+			recordObs(b, obsInt(host, "win.pers.wmi_suspicious_subscriptions_count", 0, `WMI/root\subscription`, c.ID(), now))
 			return
 		} else {
 			recordObs(b, obsUnknown(host, "win.pers.wmi_suspicious_subscriptions_count", `WMI/root\subscription`, c.ID(),
@@ -479,7 +495,7 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 	recordObs(b, obsInt(host, "win.int.known_appcert_dlls_tampered_count", tampered, src, c.ID(), now))
 }
 
-func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *domain.Batch, host string, now time.Time) {
+func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *domain.Batch, host, sysRoot string, now time.Time) {
 	ext, hasExt := c.Provider.(winplat.ExtendedNativeProvider)
 	if !hasExt {
 		recordObs(b, obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
@@ -491,33 +507,68 @@ func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *do
 		return
 	}
 
-	// 1. Offline WinVerifyTrust check on sampled System32 core binaries.
-	sys32Candidates := []string{
-		`C:\Windows\System32\cmd.exe`,
-		`C:\Windows\System32\svchost.exe`,
-		`C:\Windows\System32\lsass.exe`,
-		`C:\Windows\System32\services.exe`,
-		`C:\Windows\System32\winlogon.exe`,
+	// 1. Offline WinVerifyTrust check on System32 core binaries using discovered SystemRoot.
+	baseDir := sysRoot
+	if baseDir == "" {
+		baseDir = `C:\Windows`
 	}
-	unsigned := 0
-	checked := 0
+	sys32Candidates := []string{
+		baseDir + `\System32\cmd.exe`,
+		baseDir + `\System32\svchost.exe`,
+		baseDir + `\System32\lsass.exe`,
+		baseDir + `\System32\services.exe`,
+		baseDir + `\System32\winlogon.exe`,
+	}
+	vc := domain.VerificationCoverage{
+		TotalApplicable: len(sys32Candidates),
+		Discovered:      len(sys32Candidates),
+	}
 	var sigErr error
 	for _, bin := range sys32Candidates {
 		st, err := ext.VerifyFileSignature(bin)
 		if err != nil {
-			sigErr = err
+			vc.Unavailable++
+			if sigErr == nil {
+				sigErr = err
+			}
 			continue
 		}
-		checked++
-		if !st.Signed {
-			unsigned++
+		unsigned, incomplete := classifySignatureEvidence(st)
+		if incomplete {
+			vc.Unavailable++
+			if sigErr == nil {
+				sigErr = errIncompleteSignature
+			}
+			continue
+		}
+		vc.Verified++
+		if unsigned {
+			vc.Failed++
 		}
 	}
-	if checked > 0 {
-		recordObs(b, obsInt(host, "win.int.unsigned_system32_binaries_count", unsigned, `WinVerifyTrust/System32`, c.ID(), now))
+	vc.ComputeComplete()
+	lim := vc.LimitationString("System32 core binaries")
+	if vc.Failed > 0 {
+		o := obsInt(host, "win.int.unsigned_system32_binaries_count", vc.Failed, `WinVerifyTrust/System32`, c.ID(), now)
+		if !vc.CoverageComplete {
+			o.Completeness = "partial"
+		}
+		o.Limitations = append(o.Limitations, lim)
+		recordObs(b, o)
+	} else if vc.CoverageComplete {
+		o := obsInt(host, "win.int.unsigned_system32_binaries_count", 0, `WinVerifyTrust/System32`, c.ID(), now)
+		o.Completeness = "complete"
+		o.Limitations = append(o.Limitations, lim)
+		recordObs(b, o)
 	} else {
-		recordObs(b, obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
-			"Authenticode and Windows catalog signature verification unavailable", sigErr, now))
+		o := obsUnknown(host, "win.int.unsigned_system32_binaries_count", `WinVerifyTrust/System32`, c.ID(),
+			"Incomplete signature verification cannot establish trust: "+lim, sigErr, now)
+		if vc.Verified > 0 {
+			o.ReasonCode = domain.ReasonPartialEvidence
+			o.Completeness = "partial"
+		}
+		o.Limitations = append(o.Limitations, lim)
+		recordObs(b, o)
 	}
 
 	// 2. Bounded count-only EvtQuery for Security 1102 / System 104 log clears.

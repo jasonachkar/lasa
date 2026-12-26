@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+- Windows private state rejects reserved device names, including names with an extension such as `AUX.txt`.
+- The daemon does not retain a snapshot from a scan interrupted by SIGINT or SIGTERM. Restart comparison continues from the last completed snapshot.
+- Linux process collection records a descriptor that closed after listing, leaves that process `fd_complete=false`, and keeps process coverage complete when the process identity is re-verified. `LASA-CTR-001` is no longer forced UNKNOWN by that expected race.
+- Passive discovery classifies local `vmnet` and `vmenet` interfaces as virtualization bridges inferred from interface names only.
+- Security: private management destinations always require an explicit authorized CIDR. `AllowPrivate` no longer opens unrestricted private-network access.
+- Linux SSH, sudo, hardening and logging configuration parsers, plus host and network report renderers, now have dedicated fuzz targets.
+- Passive discovery now reads Windows IPv6 neighbor and routing tables through IP Helper APIs, and records local Linux bridge-member visibility without authorizing those peers.
+- Windows discovery records local network-profile categories and VPN phonebook presence without collecting profile names, wireless identifiers or credentials.
+- Linux applicability now requires proven presence evidence for optional software and PAM modules. Confirmed absence of SSH, sudo, Redis, Nginx, auditd, journald, SSSD, Kerberos, LDAP, chrony, Docker, containerd, cloud-init, a display manager, `pam_pwquality` or `pam_faillock` is not applicable. Missing presence evidence stays unknown. Docker and containerd sockets are detected through `/run` even when `/var/run` is a symlink.
+- Network JSON exports always include `segmentation_findings`, using an empty array when no findings were produced.
+- The installed-package smoke test prints the restarted daemon log when baseline restoration or finding resolution is missing.
+- macOS sysctl collection treats a confirmed absent kernel OID as not applicable and keeps permission-denied sysctls unknown. `lasa controls summary` now reports declared, implemented, tested and applicable host counts separately.
+- Security: HTTPS or SNMPv3 reachability no longer produces a PASS for encrypted-only management or disabled SNMPv1/v2c. Those controls stay unknown unless a collector inspects the relevant service or community configuration.
+- macOS security sysctl collection reads 64-bit values such as `vm.global_user_wire_limit` instead of dropping them when they exceed a 32-bit integer.
+- Network JSON exports include `scope`, `generated_at` and `segmentation_findings`. `--format secureobs` remains the field-allowlisted SecureObs contract.
+- Authorized UniFi and vSphere collectors now read documented configuration endpoints. Wireless security and guest isolation are recorded only from returned UniFi fields. vSphere SSH, shell and NTP responses stay observations and do not claim firmware support. Collected evidence remains unverified until an independent receipt is checked.
+- Authorized MikroTik, OPNsense, Proxmox and printer collectors now read documented configuration endpoints. Version or update-status responses no longer claim vendor firmware support. Collected evidence remains unverified until an independent receipt is checked.
+- `lasa fleet sync --enable --output` writes a redacted SecureObs network export of enrolled assets and reports a missing credential. LASA still does not upload reports.
+- macOS file-mode checks treat a confirmed absent optional path as not applicable. Permission failures remain unknown.
+- Security: shareable network exports now redact discovery identifiers, interface address prefixes and multicast observations. Passive discovery skips non-device neighbor entries and merges repeated observations of the same MAC.
+- Security: `golang.org/x/net` is updated to v0.65.0 so Darwin routing collection is outside the module advisories reported by dependency review and binary vulnerability scanning.
+- Security: fleet host reports now require a bound Ed25519 identity and a matching signed snapshot manifest. A stored enrollment-token fingerprint alone no longer authenticates a report, and a report from another host ID is rejected.
+- Security: SNMPv3 collection validates destination addresses before connecting, using the same loopback, link-local, metadata and authorized-CIDR rules as HTTPS management APIs.
+- Security: Redis authentication is recorded as configured or absent, and saved reports are sanitized before persistence and re-export. If a v0.11.0 report from a Redis host was shared, rotate that Redis credential and upgrade.
+- Fleet scheduling now queues health checks, retains previous verdicts when a device is unavailable, and can collect authorized device providers without treating API reachability as a verified PASS.
+- `--format secureobs` for network commands now emits the coordinated `lasa.network.report/v1` contract used by SecureObs fleet ingestion.
+- Security: macOS code-signing verification now requires a matching signer certificate, current validity, and code-signing usage. Apple publisher status requires a verified chain to an Apple root. Partial Windows Authenticode results stay incomplete instead of producing a signature PASS.
+- Linux configuration checks fail closed when an Include target cannot be read, so configuration text alone cannot establish effective enforcement.
+- `lasa doctor --report` classifies UNKNOWN controls by missing permission, expired evidence, insufficient visibility and related causes.
+- `lasa network` commands can filter by class, enrollment, segment, severity, outcome, evidence status and freshness. Posture summaries include host and device control totals.
+- `lasa network discover` passively inventories locally cached neighbors, routes and sockets. Discovered devices stay unverified and unauthorized until an administrator enrolls them.
 - `lasa scan` and `lasa report` show compact, prioritized findings. Use `--verbose` for recorded evidence, `--min-severity` to filter the display and `--limit 0` to show every matching finding.
 - Interactive commands adapt to the terminal width and color preferences. Interactive scans report collection and rule evaluation on stderr when they take longer than a moment.
 - HTML reports add light and dark themes, expandable evidence, collector coverage, section navigation and print styles. Reports still open offline.

@@ -45,3 +45,36 @@ func TestCatalogPlatformAndAliasSelections(t *testing.T) {
 		}
 	}
 }
+
+func TestControlsSummarySeparatesDeclaredImplementedAndApplicableCounts(t *testing.T) {
+	var out bytes.Buffer
+	cmd := controlsCommand()
+	cmd.SetOut(&out)
+	cmd.SetArgs([]string{"summary", "--format", "json"})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		TotalOriginal int `json:"total_original_rules"`
+		Declared      int `json:"declared"`
+		Implemented   int `json:"implemented"`
+		Tested        int `json:"tested"`
+		Applicable    struct {
+			Linux   int `json:"linux"`
+			Windows int `json:"windows"`
+			MacOS   int `json:"macos"`
+		} `json:"applicable_host"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TotalOriginal != 2821 || got.Declared != 2821 || got.Implemented != 2821 {
+		t.Fatalf("declared/implemented counts = %+v", got)
+	}
+	if got.Tested <= 0 || got.Tested > got.Implemented {
+		t.Fatalf("tested count must be a positive subset of implemented controls: %+v", got)
+	}
+	if got.Applicable.Linux != 935 || got.Applicable.Windows != 1058 || got.Applicable.MacOS != 762 {
+		t.Fatalf("applicable host counts = %+v", got.Applicable)
+	}
+}

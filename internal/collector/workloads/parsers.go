@@ -269,13 +269,17 @@ func ParseRedisDirectives(lines []string) (directives map[string][]string, hasRe
 			continue
 		}
 		fields := strings.Fields(s)
-		if len(fields) < 2 {
+		if len(fields) == 0 {
 			continue
 		}
 		kw := strings.ToLower(fields[0])
 		if kw == "requirepass" {
-			hasRequirePass = strings.Trim(fields[1], `"'`) != ""
+			// Empty, quoted-empty, or missing values are absent. Last directive wins.
+			hasRequirePass = len(fields) >= 2 && strings.Trim(fields[1], `"'`) != ""
 			continue // Never retain password value in memory map!
+		}
+		if len(fields) < 2 {
+			continue
 		}
 		args := make([]string, len(fields)-1)
 		for i, a := range fields[1:] {

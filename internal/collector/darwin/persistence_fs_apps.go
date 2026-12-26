@@ -846,8 +846,12 @@ func (c PersistenceFSAppsCollector) collectAppsAndSandbox(
 		appleEvents       int
 	)
 
+	var sealVC domain.VerificationCoverage
+	var lastSealErr error
 	for _, name := range entries {
 		if cancelled(ctx) {
+			sealVC.Skipped++
+			sealVC.Truncated = true
 			break
 		}
 		if !strings.HasSuffix(name, ".app") || strings.HasPrefix(name, ".") {
@@ -885,6 +889,28 @@ func (c PersistenceFSAppsCollector) collectAppsAndSandbox(
 		bundleDec := darwinauthz.NonAdminCanModifyAppBundle(toAuthzFileMeta(rootSt, true), toAuthzFileMeta(execSt, true))
 		if bundleDec.Outcome == darwinauthz.Allow {
 			b.Observations = append(b.Observations, obsObserved(dfBundle.ID, "darwin.authz.non_admin_modifiable_bundle", bundleDec.Reason, bundlePath, cid, now))
+		}
+
+		// Cryptographic offline Mach-O + bundle seal verification (bounded to prevent DoS).
+		const maxAppSealChecks = 64
+		sealVC.TotalApplicable++
+		sealVC.Discovered++
+		if sealVC.Verified+sealVC.Unavailable >= maxAppSealChecks {
+			sealVC.Skipped++
+			sealVC.Truncated = true
+		} else if sv, sverr := darwinplat.VerifyMachOSignature(execPath, bundlePath); sverr == nil {
+			sealVC.Verified++
+			sealBroken := !sv.AllSlicesValid ||
+				(sv.ResourceSealPresent && !sv.ResourceSealValid) ||
+				(sv.Nested != nil && sv.Nested.Failed > 0)
+			if sealBroken {
+				sealVC.Failed++
+			}
+		} else {
+			sealVC.Unavailable++
+			if lastSealErr == nil {
+				lastSealErr = sverr
+			}
 		}
 
 		// Inspect main Mach-O executable in pure Go.
@@ -978,10 +1004,34 @@ func (c PersistenceFSAppsCollector) collectAppsAndSandbox(
 
 	emit(obsInt(hostID, "macos.gatekeeper.apps.unsigned_count", unsignedApps, "/Applications", cid, now))
 	emit(obsInt(hostID, "macos.gatekeeper.apps.adhoc_signed_count", adhocApps, "/Applications", cid, now))
-	// Notarization ticket verification and full cryptographic bundle seal hashing
-	// require CMS/Stapler ticket verification beyond local CodeDirectory parsing -> Unknown.
-	emit(obsUnknown(hostID, "macos.gatekeeper.apps.unnotarized_count", "/Applications", cid, "notarization ticket verification requires online/Stapler CMS verification", nil, now))
-	emit(obsUnknown(hostID, "macos.apps.broken_seal_count", "/Applications", cid, "full cryptographic bundle CodeResources seal verification requires Security framework verification", nil, now))
+	// Offline notarization ticket validation cannot establish Apple notarization
+	// without Apple's cryptographic ticket verification / online revocation check.
+	emit(obsUnknown(hostID, "macos.gatekeeper.apps.unnotarized_count", "/Applications", cid, "notarization ticket verification requires Apple ticket/online verification (not inferred from marker presence)", nil, now))
+	sealVC.ComputeComplete()
+	sealLim := sealVC.LimitationString("/Applications bundle seals")
+	if sealVC.Failed > 0 {
+		o := obsInt(hostID, "macos.apps.broken_seal_count", sealVC.Failed, "/Applications", cid, now)
+		if !sealVC.CoverageComplete {
+			o.Completeness = "partial"
+		}
+		o.Limitations = append(o.Limitations, sealLim)
+		emit(o)
+	} else if sealVC.CoverageComplete {
+		o := obsInt(hostID, "macos.apps.broken_seal_count", 0, "/Applications", cid, now)
+		o.Completeness = "complete"
+		o.Limitations = append(o.Limitations, sealLim)
+		emit(o)
+	} else if sealVC.TotalApplicable == 0 {
+		emit(obsNA(hostID, "macos.apps.broken_seal_count", "no_applications_discovered", "/Applications", cid, now))
+	} else {
+		o := obsUnknown(hostID, "macos.apps.broken_seal_count", "/Applications", cid, "incomplete offline bundle seal verification: "+sealLim, lastSealErr, now)
+		if sealVC.Verified > 0 {
+			o.ReasonCode = domain.ReasonPartialEvidence
+			o.Completeness = "partial"
+		}
+		o.Limitations = append(o.Limitations, sealLim)
+		emit(o)
+	}
 
 	emit(obsInt(hostID, "macos.apps.missing_hardened_runtime_count", missingHR, "/Applications", cid, now))
 	emit(obsInt(hostID, "macos.apps.get_task_allow_count", getTaskAllow, "/Applications", cid, now))

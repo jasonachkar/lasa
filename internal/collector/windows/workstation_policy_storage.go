@@ -302,38 +302,83 @@ func (c WorkstationPolicyStorageCollector) collectExecutionHardening(b *domain.B
 	}
 
 	// Use native WinVerifyTrust offline Authenticode/catalog verification when available.
+	// Completeness rule: a verified unsigned binary establishes FAIL; a partial or
+	// truncated scan with zero failures MUST return Unknown rather than PASS.
 	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
 		if svcs, svcErr := c.Provider.ListServices(); svcErr == nil {
-			unsigned := 0
-			checked := 0
+			const maxPrivChecks = 32
+			vc := domain.VerificationCoverage{}
 			var lastErr error
 			for _, s := range svcs {
-				exe := extractServiceExecutablePath(s.BinaryPath)
-				if exe == "" || !strings.HasPrefix(strings.ToLower(s.Account), "localsystem") && !strings.Contains(strings.ToLower(s.Account), "nt authority\\") {
+				acct := strings.ToLower(s.Account)
+				if !strings.HasPrefix(acct, "localsystem") && !strings.Contains(acct, `nt authority\`) {
 					continue
 				}
-				if checked >= 32 {
-					break
+				exe := extractServiceExecutablePath(s.BinaryPath)
+				if exe == "" {
+					vc.TotalApplicable++
+					vc.Skipped++
+					continue
+				}
+				vc.TotalApplicable++
+				vc.Discovered++
+				if vc.Verified+vc.Unavailable >= maxPrivChecks {
+					vc.Skipped++
+					vc.Truncated = true
+					continue
 				}
 				st, err := ext.VerifyFileSignature(exe)
 				if err != nil {
-					lastErr = err
+					vc.Unavailable++
+					if lastErr == nil {
+						lastErr = err
+					}
 					continue
 				}
-				checked++
-				if !st.Signed {
-					unsigned++
+				failed, incomplete := classifySignatureEvidence(st)
+				if incomplete {
+					vc.Unavailable++
+					if lastErr == nil {
+						lastErr = errIncompleteSignature
+					}
+					continue
+				}
+				vc.Verified++
+				if failed {
+					vc.Failed++
 				}
 			}
-			if checked > 0 {
-				recordObs(b, obsInt(host, "win.exec.unsigned_privileged_exes_count", unsigned, `WinVerifyTrust/PrivilegedServices`, c.ID(), now))
+			vc.ComputeComplete()
+			lim := vc.LimitationString("privileged services")
+			if vc.Failed > 0 {
+				o := obsInt(host, "win.exec.unsigned_privileged_exes_count", vc.Failed, `WinVerifyTrust/PrivilegedServices`, c.ID(), now)
+				if !vc.CoverageComplete {
+					o.Completeness = "partial"
+				}
+				o.Limitations = append(o.Limitations, lim)
+				recordObs(b, o)
 				return
 			}
-			if lastErr != nil {
-				recordObs(b, obsUnknown(host, "win.exec.unsigned_privileged_exes_count", `WinVerifyTrust/PrivilegedServices`, c.ID(),
-					"Authenticode verification of privileged service binaries unavailable", lastErr, now))
+			if vc.CoverageComplete {
+				o := obsInt(host, "win.exec.unsigned_privileged_exes_count", 0, `WinVerifyTrust/PrivilegedServices`, c.ID(), now)
+				o.Completeness = "complete"
+				o.Limitations = append(o.Limitations, lim)
+				recordObs(b, o)
 				return
 			}
+			if vc.TotalApplicable == 0 {
+				recordObs(b, obsNA(host, "win.exec.unsigned_privileged_exes_count", "no_privileged_services_discovered", `WinVerifyTrust/PrivilegedServices`, c.ID(), now))
+				return
+			}
+			o := obsUnknown(host, "win.exec.unsigned_privileged_exes_count", `WinVerifyTrust/PrivilegedServices`, c.ID(),
+				"Incomplete privileged service signature verification cannot establish trust: "+lim, lastErr, now)
+			if vc.Verified > 0 {
+				o.ReasonCode = domain.ReasonPartialEvidence
+				o.Completeness = "partial"
+			}
+			o.Limitations = append(o.Limitations, lim)
+			recordObs(b, o)
+			return
 		}
 	}
 	recordObs(b, obsUnknown(host, "win.exec.unsigned_privileged_exes_count", `WinVerifyTrust/PrivilegedServices`, c.ID(),
@@ -710,34 +755,73 @@ func (c WorkstationPolicyStorageCollector) collectPackagesAndRuntimes(b *domain.
 		recordObs(b, obsInt(host, "win.pkg.eol_runtimes_count", eolRuntimes, `Uninstall`, c.ID(), now))
 	}
 
-	// Use native WinVerifyTrust offline signature check on installed app directories when available.
+	// Use native WinVerifyTrust offline signature check on installed app executables when available.
+	// Completeness rule: a verified unsigned binary establishes FAIL; a partial or
+	// truncated scan with zero failures MUST return Unknown rather than PASS.
 	if ext, ok := c.Provider.(winplat.ExtendedNativeProvider); ok {
-		unsigned := 0
-		checked := 0
+		const maxAppChecks = 32
+		vc := domain.VerificationCoverage{}
 		var lastErr error
 		for _, a := range apps {
-			if checked >= 32 {
-				break
-			}
 			exe := extractServiceExecutablePath(a.UninstallString)
 			if exe == "" || !strings.HasSuffix(strings.ToLower(exe), ".exe") {
+				vc.TotalApplicable++
+				vc.Skipped++
+				continue
+			}
+			vc.TotalApplicable++
+			vc.Discovered++
+			if vc.Verified+vc.Unavailable >= maxAppChecks {
+				vc.Skipped++
+				vc.Truncated = true
 				continue
 			}
 			st, err := ext.VerifyFileSignature(exe)
 			if err != nil {
-				lastErr = err
+				vc.Unavailable++
+				if lastErr == nil {
+					lastErr = err
+				}
 				continue
 			}
-			checked++
-			if !st.Signed {
-				unsigned++
+			failed, incomplete := classifySignatureEvidence(st)
+			if incomplete {
+				vc.Unavailable++
+				if lastErr == nil {
+					lastErr = errIncompleteSignature
+				}
+				continue
+			}
+			vc.Verified++
+			if failed {
+				vc.Failed++
 			}
 		}
-		if checked > 0 {
-			recordObs(b, obsInt(host, "win.pkg.unsigned_program_files_count", unsigned, `WinVerifyTrust/ProgramFiles`, c.ID(), now))
+		vc.ComputeComplete()
+		lim := vc.LimitationString("ProgramFiles executables")
+		if vc.Failed > 0 {
+			o := obsInt(host, "win.pkg.unsigned_program_files_count", vc.Failed, `WinVerifyTrust/ProgramFiles`, c.ID(), now)
+			if !vc.CoverageComplete {
+				o.Completeness = "partial"
+			}
+			o.Limitations = append(o.Limitations, lim)
+			recordObs(b, o)
+		} else if vc.CoverageComplete {
+			o := obsInt(host, "win.pkg.unsigned_program_files_count", 0, `WinVerifyTrust/ProgramFiles`, c.ID(), now)
+			o.Completeness = "complete"
+			o.Limitations = append(o.Limitations, lim)
+			recordObs(b, o)
+		} else if appsErr == nil && vc.TotalApplicable == 0 {
+			recordObs(b, obsNA(host, "win.pkg.unsigned_program_files_count", "no_installed_executables_discovered", `WinVerifyTrust/ProgramFiles`, c.ID(), now))
 		} else {
-			recordObs(b, obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
-				"Authenticode signature verification of Program Files executables unavailable", lastErr, now))
+			o := obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
+				"Incomplete installed-application signature verification cannot establish trust: "+lim, lastErr, now)
+			if vc.Verified > 0 {
+				o.ReasonCode = domain.ReasonPartialEvidence
+				o.Completeness = "partial"
+			}
+			o.Limitations = append(o.Limitations, lim)
+			recordObs(b, o)
 		}
 	} else {
 		recordObs(b, obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),

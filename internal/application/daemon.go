@@ -73,6 +73,13 @@ func (d Daemon) Run(ctx context.Context) error {
 				}
 				return fmt.Errorf("scheduled scan failed: %w", e)
 			}
+			if ctx.Err() != nil {
+				// SIGTERM can cancel collection and still return a partial
+				// snapshot. Do not retain that snapshot or replace the
+				// restart baseline with incomplete findings.
+				_ = d.logf("scan interrupted; the in-progress snapshot was not retained\n")
+				return nil
+			}
 			raw, e := report.Render(s, "json")
 			if e != nil {
 				return fmt.Errorf("snapshot export failed: %w", e)

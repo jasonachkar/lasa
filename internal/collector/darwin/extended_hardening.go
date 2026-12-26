@@ -72,14 +72,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 
 	// 1. XNU AMFI, MACF, Lockdown Mode, Boot.plist & RSR (18)
 	emitSysctl := func(sysKey string) {
-		obsKey := "macos.sysctl." + sysKey
-		if sysErr == nil && sys.IntSysctls != nil {
-			if v, ok := sys.IntSysctls[sysKey]; ok {
-				emit(obsObserved(hostID, obsKey, strconv.FormatInt(v, 10), "sysctl:"+sysKey, cid, now))
-				return
-			}
-		}
-		emit(obsUnknown(hostID, obsKey, "sysctl:"+sysKey, cid, "XNU sysctl "+sysKey+" unavailable", sysErr, now))
+		emit(emitDarwinSysctl(hostID, "macos.sysctl."+sysKey, sysKey, cid, sys, sysErr, now))
 	}
 	for _, sk := range []string{
 		"security.mac.amfi.force_policy",

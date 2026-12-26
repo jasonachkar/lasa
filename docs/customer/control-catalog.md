@@ -3141,7 +3141,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-CFG-0495` | `low` | `hardened` | Nginx bounds HTTP keepalive timeout <= 65s | `lnx4.cfg.nginx_conf.keepalive_timeout <= 65` |
 | `LASA-LNX-CFG-0496` | `critical` | `server`, `hardened` | Redis enables protected mode | `lnx4.cfg.redis_conf.protected_mode = yes` |
 | `LASA-LNX-CFG-0497` | `high` | `server`, `hardened` | Redis binds strictly to loopback | `lnx4.cfg.redis_conf.bind = 127.0.0.1` |
-| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis requires client authentication | `lnx4.cfg.redis_conf.requirepass != ` |
+| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis requires client authentication | `lnx4.cfg.redis_conf.requirepass = configured` |
 | `LASA-LNX-CFG-0499` | `high` | `server`, `hardened` | Redis blocks runtime config rewriting | `lnx4.cfg.redis_conf.enable_protected_configs = no` |
 | `LASA-LNX-CFG-0500` | `medium` | `server`, `hardened` | Redis disables DEBUG command | `lnx4.cfg.redis_conf.enable_debug_command = no` |
 | `LASA-LNX-CFG-0501` | `high` | `server`, `hardened` | Redis disables dynamic MODULE loading | `lnx4.cfg.redis_conf.enable_module_command = no` |

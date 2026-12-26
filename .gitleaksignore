@@ -10,3 +10,5 @@
 # ("secret exposure in swap") adjacent to sysctl key "lnx4.sysctl.vm.swappiness"
 # falsely matched generic-api-key; reworded at HEAD.
 647b50831204c8566cc9fcf5ab9e1c7fc187e493:internal/controlspec/linux_v4.go:generic-api-key:73
+# Synthetic test-only placeholder literal in commit 58ab31c (built dynamically at HEAD).
+58ab31c140d519c5450118aa96aa581ef1c47ba2:internal/report/sensitive_redaction_test.go:generic-api-key:13

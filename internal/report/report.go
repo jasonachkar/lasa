@@ -43,12 +43,14 @@ var ErrExportLimit = fmt.Errorf("report exceeds the %d MiB export limit even aft
 // Marshal produces the canonical JSON export: sorted, with empty collections
 // encoded as [] or {} rather than null.
 func Marshal(s domain.Snapshot) ([]byte, error) {
+	s = domain.SanitizeSnapshot(s)
 	s.Sort()
 	domain.EmptyCollections(&s)
 	return json.MarshalIndent(s, "", "  ")
 }
 
 func Render(s domain.Snapshot, format string) ([]byte, error) {
+	s = domain.SanitizeSnapshot(s)
 	s.Sort()
 	domain.EmptyCollections(&s)
 	switch format {
@@ -83,7 +85,7 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 	if s.Schema != domain.SchemaVersion || s.ScanID == "" || s.Host.ID == "" {
 		return s, fmt.Errorf("report requires supported schema %s, scan_id and host.id", domain.SchemaVersion)
 	}
-	if len(s.Observations) > 200000 || len(s.Graph.Edges) > 200000 || len(s.Findings) > 65536 {
+	if len(s.Observations)+len(s.HistoricalObservations) > 200000 || len(s.Graph.Edges) > 200000 || len(s.Findings) > 65536 {
 		return s, fmt.Errorf("report structural budget exceeded")
 	}
 	nodes := map[string]bool{}
@@ -133,6 +135,9 @@ func Decode(raw []byte) (domain.Snapshot, error) {
 				return s, fmt.Errorf("observation %s references missing evidence %s", o.ID, id)
 			}
 		}
+	}
+	if err := validateReceipts(s, ids); err != nil {
+		return s, err
 	}
 	findingIDs := map[string]bool{}
 	for _, f := range s.Findings {

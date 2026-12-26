@@ -1,5 +1,7 @@
 package assessment
 
+import "strings"
+
 type linuxCompactSpec struct {
 	id, domain, sev, title, key, kind, want string
 	minVal, maxVal                          int
@@ -14,6 +16,18 @@ func buildLinuxCompact(items []linuxCompactSpec) []ControlSpec {
 		app := appAlways
 		if it.nativeOnly {
 			app = appNativeHost
+		}
+		switch it.domain {
+		case "sudo":
+			app = appSudoInstalled
+		case "ssh":
+			app = appSSHInstalled
+		}
+		switch {
+		case strings.HasPrefix(it.key, "auth.pwquality."):
+			app = appPAMPwquality
+		case it.key == "auth.faillock.deny" || it.key == "auth.faillock.unlock_time":
+			app = appPAMFaillock
 		}
 		var eval func(*EvalContext) evalOutcome
 		expected := it.key
