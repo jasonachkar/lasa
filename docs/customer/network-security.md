@@ -6,7 +6,7 @@ LASA extends single-host assessment with strictly defensive, passive/offline net
 
 1. **Mode A — Local host passive (`lasa scan`, `lasa network discover`, `lasa network posture --report host.json`)**: Default behavior. Zero active network probes. `lasa network discover` reads local interface, neighbor, routing and existing socket tables only. Discloses explicitly that a single endpoint cannot observe upstream firewall rules, switch VLANs, or uncontacted LAN neighbors. A discovered neighbor is never enrolled or authorized for assessment.
 2. **Mode B — Offline environment (`lasa network ... --report host1.json --report host2.json --import topology.json`)**: Correlates separately collected host reports and authorized device/firewall exports without network access. Validates provenance, freshness, schema limits, and identity conflicts (duplicate `host_id`, reused hostnames).
-3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with explicit organizational scope and SHA-256 credential fingerprints. Never auto-enrolls discovered neighbors and never scans arbitrary network ranges.
+3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with an explicit organizational scope. Enrollment tokens are stored as SHA-256 fingerprints, and host reports also require a bound Ed25519 identity plus a matching signed snapshot manifest. A fingerprint alone does not authenticate a report. Discovery never auto-enrolls neighbors and never scans arbitrary network ranges.
 
 ## Evidence and authorization
 
@@ -16,7 +16,7 @@ LASA checks signed evidence against an independently trusted key and an authoriz
 
 ## Strict Privacy & Non-Exploitation Boundaries
 
-- Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact private addresses, MAC addresses, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.
+- Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact addresses, interface prefixes, MAC addresses, discovery identifiers derived from those values, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.
 - Credentials and authentication material are removed from every output path, including detailed topology exports.
 - `lasa network discover` remains passive by default. Absence from a later neighbor table is recorded as reduced visibility, not proof that a device left the environment.
 - MAC vendor prefixes and hostnames may support a low-confidence classification. They never establish a verified model, identity, or security assessment.

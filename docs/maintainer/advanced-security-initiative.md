@@ -1,6 +1,6 @@
 # Advanced Host Security, Network Posture, Trust Graph & Cross-Machine Risk Initiative
 
-Last updated: 2026-12-25  
+Last updated: 2026-12-26  
 LASA branch: `feature/advanced-host-network-security-readiness` (base: `d6a6fe9` / `v0.11.0`)  
 Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a9bf4b3`)
 
@@ -20,7 +20,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 - [x] Phase 4: Network security architecture (`internal/netsec/`), 3 operating modes, 20-class asset inventory, device capability registry, connection security, topology/segmentation, hypothetical compromise-impact, counterfactual simulations, fleet automation (`internal/fleet/`), lab fixtures.
 - [x] Phase 5: CLI (`network`, `fleet`, `reassess`, `controls summary`), interactive TUI `Unknowns` tab, self-contained offline HTML environment report with inline SVG topology.
 - [x] Phase 6: Fuzz tests, 10/100/500-asset benchmarks, docs & regenerated control catalog, full local CI checks.
-- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. A local LASA ingestion lab covers tenant isolation, replay prevention and finding lifecycle; live SecureObs credentials and Dashboard verification remain outstanding.
+- [ ] Phase 7: Coordinated SecureObs fleet/device contract, minimal-by-default export, cross-product asset correlation, Dashboard fleet view, cross-repo interop validation. Local `secureobs findings validate` accepts the current host report and `lasa.network.report/v1` SecureObs export. The fleet adapter still records one asset per report scope. Live SecureObs credentials, organization isolation against a running service, and Dashboard verification remain outstanding. SecureObs PR CI is blocked by GitHub Actions billing.
 - [ ] Phase 8: Push the LASA branch, keep coordinated PRs unmerged, verify CI, and deliver an honest acceptance report. Catalog expansion toward 3,500–4,000 controls, 90% conclusive coverage, native Windows/Linux discovery validation, vendor hardware validation, live SecureObs Dashboard verification, and mTLS fleet transport remain open. Packaged systemd, launchd and Windows scheduled-task units now exist for `lasa fleet run`.
 
 ## macOS Conclusive Coverage Tracking
@@ -31,6 +31,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Post-Phase 1 (real bundle seal verifier) | 762 | 352 | 80 | 293 | 37 | 59.6% |
 | Post-Phase 2 (honest MDM/absent-app applicability) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 | Native re-scan on this unprivileged macOS host (2026-12-25) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
+| Saved native report rechecked (2026-12-26) | 762 | 352 | 80 | 202 | 128 | **68.1%** |
 
 Remaining 202 UNKNOWNs on this unprivileged, non-MDM macOS host break down into:
 - `MISSING_EVIDENCE` (185): unmanaged browser policy keys (51), unconfigured optional `com.apple.alf`/`loginwindow`/sharing/storage/platform plist keys.
@@ -44,14 +45,15 @@ These are **legitimate unknowns** and are never converted to fabricated `PASS` v
 | Check | Evidence Type | Status |
 |---|---|---|
 | Synthetic secret non-leakage (JSON/HTML/SARIF/terminal/TUI/SecureObs) | Unit tests | PASS (local Darwin and Linux) |
-| Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | PASS (cross-build and Windows staticcheck); native Windows CI pending this push |
+| Windows partial signature coverage + COM/WMI lifecycle | Fixture tests + `GOOS=windows` vet/build | PASS (cross-build and Windows staticcheck). PR #75 native Windows job passed on `2cfeac1`. |
 | macOS real Mach-O multi-arch, CMS, bundle seal, fake-ticket rejection | Native `darwin/arm64` tests | PASS (`go test ./internal/platform/darwin`) |
 | Linux include/Match precedence + `blacklist`-only vs `install /bin/false` | Unit tests + `GOOS=linux` vet/build | PASS (Linux Docker `go test` / vet) |
 | Default local scan makes zero network requests | Regression test (`TestDefaultLocalScanMakesZeroNetworkRequests`) | PASS |
+| Shareable discovery export redaction | Unit tests plus native macOS `lasa network discover` | PASS. Default JSON and SecureObs exports omitted addresses, MAC-derived IDs and interface prefixes. `--include-topology` retained local identifiers. |
 | Fuzzing (`FuzzTopologyImport` 449,314 execs; `FuzzGraphImpactInputs` 393,480 execs) | Go native fuzzing | PASS |
-| Environment benchmarks (Apple M5: 10=7.4µs, 100=56.2µs, 500=325.5µs) | Go benchmark | PASS |
+| Environment benchmarks (Apple M5, 2026-12-26) | Go benchmark | PASS. 10=11.6µs / 39 KB / 238 allocs; 100=91.2µs / 351 KB / 1,587 allocs; 1,000=883µs / 3.6 MB / 14,943 allocs; 10,000=8.61ms / 34.5 MB / 148,323 allocs. |
 | Separated original rule counts (`lasa controls summary`) | 2,755 native host + 32 network infra + 22 device-specific + 12 cross-asset = 2,821 | PASS |
-| Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | Pending |
-| Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | Pending |
-| Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) |
-| LASA CI (all workflows + CodeQL) | GitHub Actions | Pending — previous run on `f32b860` failed; this push is required to re-verify |
+| Multi-asset lab (hosts + router/FW/switch/printer/NAS/hypervisor/IoT) | Isolated fixtures | PASS for synthetic fixtures in `internal/netsec/lab_fixtures_test.go`. No physical device lab was available. |
+| Real SecureObs CLI interop (`findings validate` host & fleet) | Cross-repo execution | PASS locally for the native macOS host report, the redacted discovery SecureObs export, and the shared fleet fixture. This is CLI validation, not a live Dashboard upload. |
+| Local Linux coverage / race / staticcheck / gosec | Docker `golang:1.27.5` | PASS (coverage 85.5%, core 95.8%) on the previous verification pass |
+| LASA CI (all workflows + CodeQL) | GitHub Actions | PASS on `2cfeac1`. Re-verify after the discovery-redaction push. |

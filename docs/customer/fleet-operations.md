@@ -33,6 +33,8 @@ lasa fleet sync
 lasa fleet revoke --asset host:srv-01
 ```
 
+`lasa fleet sync` does not upload reports. Without a configured SecureObs destination it reports that synchronization is disabled and fleet assessment remains local. Export host or network reports and transfer them through an authorized SecureObs ingestion path.
+
 Scheduled assessment uses local authenticated reports for hosts and authorized read-only providers for enrolled network devices. A device that becomes unavailable keeps its previous verdict. Findings resolve only after a fresh authenticated reassessment. Provider collection remains unverified until an independent receipt is checked, so a successful API response does not become a verified PASS.
 
 Packaged coordinator units:
