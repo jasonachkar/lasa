@@ -115,6 +115,23 @@ func windowsMIBRows(raw []byte, header, rowSize int) ([][]byte, error) {
 	return rows, nil
 }
 
+func summarizeWindowsNetworkProfiles(categories []uint32) string {
+	public, private, domain, other := 0, 0, 0, 0
+	for _, category := range categories {
+		switch category {
+		case 0:
+			public++
+		case 1:
+			private++
+		case 2:
+			domain++
+		default:
+			other++
+		}
+	}
+	return fmt.Sprintf("Windows network profiles observed locally: public=%d private=%d domain=%d other=%d. Profile names and wireless identifiers are omitted.", public, private, domain, other)
+}
+
 func parseWindowsSockaddrInet(raw []byte) (string, string, bool) {
 	if len(raw) < windowsSockaddrInetSize {
 		return "", "", false

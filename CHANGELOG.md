@@ -5,6 +5,7 @@
 - Security: private management destinations always require an explicit authorized CIDR. `AllowPrivate` no longer opens unrestricted private-network access.
 - Linux SSH, sudo, hardening and logging configuration parsers, plus host and network report renderers, now have dedicated fuzz targets.
 - Passive discovery now reads Windows IPv6 neighbor and routing tables through IP Helper APIs, and records local Linux bridge-member visibility without authorizing those peers.
+- Windows discovery records local network-profile categories and VPN phonebook presence without collecting profile names, wireless identifiers or credentials.
 - Linux applicability now requires proven presence evidence for optional software and PAM modules. Confirmed absence of SSH, sudo, Redis, Nginx, auditd, journald, SSSD, Kerberos, LDAP, chrony, Docker, containerd, cloud-init, a display manager, `pam_pwquality` or `pam_faillock` is not applicable. Missing presence evidence stays unknown. Docker and containerd sockets are detected through `/run` even when `/var/run` is a symlink.
 - Network JSON exports always include `segmentation_findings`, using an empty array when no findings were produced.
 - The installed-package smoke test prints the restarted daemon log when baseline restoration or finding resolution is missing.

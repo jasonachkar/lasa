@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"encoding/binary"
+	"strings"
 	"testing"
 )
 
@@ -142,6 +143,16 @@ func TestParseWindowsMIBTablesRejectTruncatedBuffers(t *testing.T) {
 	}
 	if _, err := ParseWindowsIPForwardTable2([]byte{1, 0, 0, 0}); err == nil {
 		t.Fatal("truncated routing table accepted")
+	}
+}
+
+func TestSummarizeWindowsNetworkProfilesOmitsProfileNames(t *testing.T) {
+	got := summarizeWindowsNetworkProfiles([]uint32{0, 1, 1, 2, 9})
+	if got != "Windows network profiles observed locally: public=1 private=2 domain=1 other=1. Profile names and wireless identifiers are omitted." {
+		t.Fatalf("unexpected profile summary: %s", got)
+	}
+	if strings.Contains(strings.ToLower(got), "ssid") && !strings.Contains(got, "wireless identifiers are omitted") {
+		t.Fatal("profile summary leaked a wireless identifier")
 	}
 }
 

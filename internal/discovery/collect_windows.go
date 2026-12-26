@@ -72,7 +72,45 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 		snap.Limitations = append(snap.Limitations, "Windows socket metadata unavailable")
 	}
 	snap.Limitations = append(snap.Limitations, "Windows discovery uses local adapter, neighbor, route and socket tables only; no probes are sent")
-	snap.Limitations = append(snap.Limitations, "Windows network profile and VPN configuration metadata are not collected unless they appear as local interface or routing state")
+	if cats, err := windowsNetworkProfileCategories(provider); err == nil {
+		snap.Limitations = append(snap.Limitations, summarizeWindowsNetworkProfiles(cats))
+	} else {
+		snap.Limitations = append(snap.Limitations, "Windows network profile metadata unavailable")
+	}
+	if windowsVPNPhonebookPresent() {
+		snap.Limitations = append(snap.Limitations, "A local Windows VPN phonebook is present. Profile names and credentials are omitted.")
+	} else {
+		snap.Limitations = append(snap.Limitations, "No local Windows VPN phonebook was readable.")
+	}
+}
+
+func windowsNetworkProfileCategories(provider *winplat.NativeProvider) ([]uint32, error) {
+	const profiles = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\NetworkList\Profiles`
+	keys, err := provider.EnumSubkeys(winplat.HKLM, profiles)
+	if err != nil {
+		return nil, err
+	}
+	var cats []uint32
+	for _, key := range keys {
+		if len(cats) >= 256 {
+			break
+		}
+		val, err := provider.ReadValue(winplat.HKLM, profiles+`\`+key, "Category")
+		if err != nil {
+			continue
+		}
+		cats = append(cats, val.DWORD)
+	}
+	return cats, nil
+}
+
+func windowsVPNPhonebookPresent() bool {
+	appData, ok := windows.Getenv("APPDATA")
+	if !ok || appData == "" {
+		return false
+	}
+	_, err := winplat.NewNativeProvider().StatFile(appData + `\Microsoft\Network\Connections\Pbk\rasphone.pbk`)
+	return err == nil
 }
 
 func dumpWindowsNeighbors() ([]Neighbor, error) {
