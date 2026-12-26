@@ -9,6 +9,8 @@ package cloud
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strings"
 	"time"
 
@@ -81,25 +83,50 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			unrestrictedSudo := strings.Contains(low, "nopasswd:all")
 			fact("cloud.cloud_init_nopasswd_sudo", bool01(unrestrictedSudo), "/etc/cloud/cloud.cfg", domain.Observed)
 		} else {
-			b.Coverage.Successful++
+			emitCloudPresence(&b, c.HostID, "cloud.cloud_init_present", "/etc/cloud/cloud.cfg", err, at)
 		}
 		// Local Azure Linux Agent (waagent.conf) posture (zero network calls)
+		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/waagent.conf"); err == nil {
+			b.Coverage.Successful++
 			low := strings.ToLower(string(raw))
 			fact("cloud.waagent_present", "1", "/etc/waagent.conf", domain.Observed)
 			resetSys := strings.Contains(low, "provisioning.allowresetsysuser=y")
 			fact("cloud.waagent_allow_reset_sysuser", bool01(resetSys), "/etc/waagent.conf", domain.Observed)
+		} else {
+			emitCloudPresence(&b, c.HostID, "cloud.waagent_present", "/etc/waagent.conf", err, at)
 		}
 		// Local GCP guest agent posture (instance_configs.cfg)
+		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/default/instance_configs.cfg"); err == nil {
+			b.Coverage.Successful++
 			low := strings.ToLower(string(raw))
 			fact("cloud.gcp_agent_present", "1", "/etc/default/instance_configs.cfg", domain.Observed)
 			osLoginOff := strings.Contains(low, "enable-oslogin = false")
 			fact("cloud.gcp_oslogin_disabled", bool01(osLoginOff), "/etc/default/instance_configs.cfg", domain.Observed)
+		} else {
+			emitCloudPresence(&b, c.HostID, "cloud.gcp_agent_present", "/etc/default/instance_configs.cfg", err, at)
 		}
 	}
 
 	return b
+}
+
+func emitCloudPresence(b *domain.Batch, hostID, key, source string, err error, at time.Time) {
+	if errors.Is(err, os.ErrNotExist) {
+		b.Coverage.Successful++
+		b.Observations = append(b.Observations, domain.Fact(hostID, key, "0", source, "cloud", domain.Observed, at))
+		return
+	}
+	b.Coverage.Inconclusive++
+	o := domain.Fact(hostID, key, "", source, "cloud", domain.Unknown, at)
+	if errors.Is(err, os.ErrPermission) {
+		o.ErrorCode = "PERMISSION_DENIED"
+		o.ReasonCode = domain.ReasonPermissionDenied
+	} else {
+		o.ReasonCode = domain.ReasonMissingEvidence
+	}
+	b.Observations = append(b.Observations, o)
 }
 
 func bool01(v bool) string {

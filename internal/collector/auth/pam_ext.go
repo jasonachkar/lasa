@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"os"
 	"path"
 	"sort"
 	"strconv"
@@ -173,6 +174,67 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 		unsafe := uid != 0 || perm&0o022 != 0
 		fact("auth.skel_unsafe_perms", bool01(unsafe), "/etc/skel", domain.Observed)
 	}
+
+	c.emitDirectoryServicePresence(b, statFn, at)
+}
+
+func (c Collector) emitDirectoryServicePresence(b *domain.Batch, statFn func(string) (uint32, uint32, uint32, error), at time.Time) {
+	c.emitPathPresence(b, at, "auth.sssd_present", []string{"etc/sssd/sssd.conf"}, nil, statFn)
+	c.emitPathPresence(b, at, "auth.krb5_present", []string{"etc/krb5.conf"}, []string{"/etc/krb5.keytab"}, statFn)
+	c.emitPathPresence(b, at, "auth.ldap_present", []string{"etc/ldap/ldap.conf", "etc/openldap/ldap.conf"}, nil, statFn)
+}
+
+func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, readPaths, statPaths []string, statFn func(string) (uint32, uint32, uint32, error)) {
+	unknown := false
+	perm := false
+	if c.Root == nil {
+		o := domain.Fact(c.HostID, key, "", "config", "auth", domain.Unknown, at)
+		o.ReasonCode = domain.ReasonMissingEvidence
+		b.Observations = append(b.Observations, o)
+		return
+	}
+	for _, p := range readPaths {
+		_, err := c.Root.Read(p)
+		if err == nil {
+			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", "/"+p, "auth", domain.Observed, at))
+			return
+		}
+		if os.IsPermission(err) {
+			unknown = true
+			perm = true
+			continue
+		}
+		if !os.IsNotExist(err) {
+			unknown = true
+		}
+	}
+	for _, p := range statPaths {
+		_, _, _, err := statFn(p)
+		if err == nil {
+			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", p, "auth", domain.Observed, at))
+			return
+		}
+		if os.IsPermission(err) {
+			unknown = true
+			perm = true
+			continue
+		}
+		if !os.IsNotExist(err) {
+			unknown = true
+		}
+	}
+	if unknown {
+		o := domain.Fact(c.HostID, key, "", "config", "auth", domain.Unknown, at)
+		if perm {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+		return
+	}
+	b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "0", "config", "auth", domain.Observed, at))
 }
 
 func bool01(v bool) string {

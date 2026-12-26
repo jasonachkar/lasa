@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/jasonachkar/lasa/internal/controlspec"
 )
 
 // Collector plans are keyed by the registry, never by collector names supplied
@@ -108,7 +110,10 @@ func (s ControlSpec) Collectors() []string {
 	id := strings.TrimPrefix(s.ID, "LASA-")
 	switch {
 	case strings.HasPrefix(id, "LNX-"):
-		return []string{"hardening-v4", "platform"}
+		plan := []string{"hardening-v4", "platform"}
+		plan = append(plan, linuxV4PresenceCollectors(s.ID)...)
+		slices.Sort(plan)
+		return slices.Compact(plan)
 	case strings.HasPrefix(id, "MACOS-V4-"):
 		return []string{"darwin-hardening-v4", macPlatform}
 	case strings.HasPrefix(id, "WIN-V4-"):
@@ -154,7 +159,45 @@ func (s ControlSpec) Collectors() []string {
 		case "ssh", "logging", "desktop", "anomalies":
 			plan = append(plan, "process")
 		}
+		if strings.HasPrefix(id, "AUTH-") && n >= 17 && n <= 25 {
+			plan = append(plan, "auth")
+		}
 	}
 	slices.Sort(plan)
 	return slices.Compact(plan)
+}
+
+func linuxV4PresenceCollectors(id string) []string {
+	for _, it := range controlspec.LinuxV4 {
+		if it.ID != id {
+			continue
+		}
+		switch it.Path {
+		case "etc/ssh/sshd_config":
+			return []string{"process", "ssh"}
+		case "etc/sudoers":
+			return []string{"sudo"}
+		case "etc/default/grub":
+			return []string{"storage"}
+		case "etc/nginx/nginx.conf", "etc/redis/redis.conf", "etc/samba/smb.conf", "etc/postfix/main.cf", "etc/mysql/my.cnf":
+			return []string{"network", "process", "workloads"}
+		case "etc/gdm3/custom.conf":
+			return []string{"desktop", "process"}
+		case "etc/cloud/cloud.cfg":
+			return []string{"cloud"}
+		case "etc/dnf/dnf.conf", "etc/yum.conf", "etc/zypp/zypp.conf":
+			return []string{"packages"}
+		case "etc/audit/auditd.conf", "var/log/audit", "etc/systemd/journald.conf":
+			return []string{"logging"}
+		case "etc/sssd/sssd.conf", "etc/krb5.conf", "etc/ldap/ldap.conf", "etc/security/pwquality.conf", "etc/security/faillock.conf":
+			return []string{"auth"}
+		case "etc/chrony/chrony.conf":
+			return []string{"logging", "process"}
+		case "etc/docker/daemon.json", "etc/containerd/config.toml":
+			return []string{"process", "workloads"}
+		default:
+			return nil
+		}
+	}
+	return nil
 }

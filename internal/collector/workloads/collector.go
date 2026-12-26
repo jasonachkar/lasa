@@ -64,6 +64,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	c.auditTLSPosture(&b, now)
 	c.collectDeepWorkloadAdapters(&b, now)
+	c.emitProvenWorkloadAbsence(&b, now)
 
 	detected := []string{}
 	weakWeb := []string{}

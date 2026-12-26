@@ -71,6 +71,10 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		case domain.Observed:
 			b.Coverage.Successful++
 			o.Confidence = "high"
+		case domain.NotApplicable:
+			b.Coverage.Successful++
+			o.Confidence = "high"
+			o.ReasonCode = domain.ReasonNotApplicable
 		default:
 			b.Coverage.Inconclusive++
 			if errors.Is(err, os.ErrPermission) {
@@ -166,6 +170,10 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			meta, err := statter.StatMeta(it.Path)
 			if err != nil {
+				if (errors.Is(err, os.ErrNotExist) || os.IsNotExist(err)) && linuxOptionalFileModePath(it.Path) {
+					emit(it.Key, "path_absent", "/"+it.Path, domain.NotApplicable, err)
+					continue
+				}
 				emit(it.Key, "", "/"+it.Path, domain.Unknown, err)
 				continue
 			}
@@ -195,6 +203,20 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 	return b
+}
+
+func linuxOptionalFileModePath(path string) bool {
+	switch path {
+	case "etc/at.allow", "etc/bashrc", "etc/bash.bashrc", "etc/hosts.allow", "etc/hosts.deny",
+		"etc/securetty", "etc/krb5.conf", "etc/apparmor.d", "etc/docker/daemon.json",
+		"etc/containerd/config.toml", "var/log/audit", "etc/pam.conf", "etc/gshadow-",
+		"etc/security/opasswd", "etc/motd", "etc/issue.net",
+		"etc/systemd/system.conf", "etc/systemd/journald.conf", "etc/systemd/coredump.conf",
+		"etc/systemd/logind.conf", "etc/systemd/resolved.conf", "etc/systemd/timesyncd.conf":
+		return true
+	default:
+		return false
+	}
 }
 
 type cachedFile struct {

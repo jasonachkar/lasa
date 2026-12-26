@@ -16,7 +16,7 @@ func TestCollectorPlanIsTotalAndSelective(t *testing.T) {
 	}
 	for id, want := range map[string][]string{
 		"LASA-KRN-001":              {"kernel", "platform"},
-		"LASA-LNX-CFG-0498":         {"hardening-v4", "platform"},
+		"LASA-LNX-CFG-0498":         {"hardening-v4", "network", "platform", "process", "workloads"},
 		"LASA-WIN-AUTH-010":         {"win-auth-accounts", "win-platform-boot", "win-workloads-virt-accounts"},
 		"LASA-WIN-VIRT-006":         {"win-hardening-storage-services", "win-platform-boot", "win-workloads-virt-accounts"},
 		"LASA-MACOS-GK-009":         {"darwin-persistence-fs-apps", "darwin-platform-boot"},

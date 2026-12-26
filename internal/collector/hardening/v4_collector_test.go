@@ -119,3 +119,49 @@ func TestLinuxConfigTextAloneDoesNotEstablishEffectiveEnforcement(t *testing.T) 
 	}
 	t.Fatal("missing lnx4.ssh.allowtcpforwarding observation")
 }
+
+type fmodeFS struct {
+	deny map[string]bool
+}
+
+func (f fmodeFS) Read(string) ([]byte, error) { return nil, os.ErrNotExist }
+func (f fmodeFS) Readlink(string) (string, error) {
+	return "", os.ErrNotExist
+}
+func (f fmodeFS) Names(string, int) ([]string, bool, error) {
+	return nil, false, os.ErrNotExist
+}
+func (f fmodeFS) StatMeta(p string) (linux.FileMeta, error) {
+	if f.deny[p] {
+		return linux.FileMeta{}, os.ErrPermission
+	}
+	return linux.FileMeta{}, os.ErrNotExist
+}
+
+func TestLinuxOptionalFileModeAbsenceIsNotApplicable(t *testing.T) {
+	absent := V4Collector{Root: fmodeFS{}, HostID: "lnx-v4-fmode"}
+	byKey := map[string]domain.Observation{}
+	for _, o := range absent.Collect(context.Background()).Observations {
+		byKey[o.Key] = o
+	}
+	for _, key := range []string{"lnx4.fmode.etc_hosts_allow", "lnx4.fmode.etc_bashrc", "lnx4.fmode.etc_securetty", "lnx4.fmode.etc_systemd_system_conf", "lnx4.fmode.etc_systemd_coredump_conf", "lnx4.fmode.etc_systemd_logind_conf", "lnx4.fmode.etc_systemd_resolved_conf"} {
+		o := byKey[key]
+		if o.State != domain.NotApplicable {
+			t.Fatalf("confirmed absence of optional path must make %s NOT_APPLICABLE, got %+v", key, o)
+		}
+	}
+	if o := byKey["lnx4.fmode.etc_passwd"]; o.State != domain.Unknown {
+		t.Fatalf("missing required /etc/passwd must stay UNKNOWN, got %+v", o)
+	}
+
+	denied := V4Collector{Root: fmodeFS{deny: map[string]bool{"etc/hosts.allow": true}}, HostID: "lnx-v4-fmode"}
+	for _, o := range denied.Collect(context.Background()).Observations {
+		if o.Key == "lnx4.fmode.etc_hosts_allow" {
+			if o.State != domain.Unknown || o.Value == "path_absent" {
+				t.Fatalf("permission-denied optional file mode must stay UNKNOWN, got %+v", o)
+			}
+			return
+		}
+	}
+	t.Fatal("missing lnx4.fmode.etc_hosts_allow observation")
+}

@@ -75,6 +75,12 @@ func TestVendorDocumentedTruthCases(t *testing.T) {
 					obs,
 				},
 			}
+			switch tc.id {
+			case "LASA-LNX-SSH-0327":
+				snap.Observations = append(snap.Observations, domain.Fact(hostID, "ssh.installed", "true", "/etc/ssh/sshd_config", "ssh", domain.Observed, now))
+			case "LASA-LNX-CFG-0498":
+				snap.Observations = append(snap.Observations, domain.Fact(hostID, "workload.redis.present", "1", "/etc/redis/redis.conf", "workloads", domain.Observed, now))
+			}
 			results, _, _ := Evaluate(snap, Options{Policy: &PolicyFile{MaxFreshnessHours: 72}})
 			var got *domain.ControlResult
 			for i := range results {

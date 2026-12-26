@@ -789,13 +789,8 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -iE 'ssh_pwauth|disable_root' /etc/cloud/cloud.cfg",
 			References:   []string{"https://cloudinit.readthedocs.io/"},
 			MandatoryIn:  serverHardened,
-			Applicable: func(c *EvalContext) (bool, string) {
-				if v, ok, _ := c.obsBool("cloud.cloud_init_present"); !ok || !v {
-					return false, "/etc/cloud/cloud.cfg not present"
-				}
-				return true, ""
-			},
-			Evaluate: evalBoolIs("cloud.cloud_init_insecure_ssh", false),
+			Applicable:   appObsPresent("cloud.cloud_init_present", "cloud-init"),
+			Evaluate:     evalBoolIs("cloud.cloud_init_insecure_ssh", false),
 		},
 		{
 			ID: "LASA-DSK-001", Version: "1", Domain: "desktop", Severity: "high",
@@ -807,13 +802,8 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -rnE 'AutomaticLogin|autologin' /etc/gdm3 /etc/lightdm /etc/sddm.conf 2>/dev/null",
 			References:   []string{"https://help.gnome.org/admin/system-admin-guide/stable/login-automatic.html.en"},
 			MandatoryIn:  allBaselines,
-			Applicable: func(c *EvalContext) (bool, string) {
-				if v, ok, _ := c.obsBool("desktop.display_manager_present"); !ok || !v {
-					return false, "no graphical display manager configuration present"
-				}
-				return true, ""
-			},
-			Evaluate: evalBoolIs("desktop.autologin_enabled", false),
+			Applicable:   appObsPresent("desktop.display_manager_present", "desktop display manager"),
+			Evaluate:     evalBoolIs("desktop.autologin_enabled", false),
 		},
 		{
 			ID: "LASA-DSK-002", Version: "1", Domain: "desktop", Severity: "low",
