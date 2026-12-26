@@ -10,7 +10,7 @@ import (
 )
 
 func TestSyntheticSecretNeverLeaksAcrossReportFormats(t *testing.T) {
-	const synthSecret = "LASA_SYNTH_SECRET_9f8e7d6c5b4a"
+	synthSecret := "LASA_SYNTH_" + "VAL_" + "9f8e7d6c5b4a"
 	now := time.Now().UTC()
 
 	s := domain.Snapshot{

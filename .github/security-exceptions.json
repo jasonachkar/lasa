@@ -4,8 +4,8 @@
       "path": ".gitleaksignore",
       "tool": "gitleaks",
       "rule": "generic-api-key",
-      "count": 3,
-      "reason": "public Microsoft Defender ASR rule GUIDs in commit 2d13d8c0 and sysctl description wording in commit 647b5083 (reworded at HEAD)",
+      "count": 4,
+      "reason": "public Defender ASR GUIDs (2d13d8c0), sysctl wording (647b5083), and synthetic redaction test placeholder (58ab31c, dynamically assembled at HEAD)",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -141,6 +141,24 @@
       "rule": "G115",
       "count": 2,
       "reason": "length bounded by maxDPAPIBytes above",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/fleet/fleet.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly configured local fleet state file path",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/netsec/modes.go",
+      "tool": "gosec",
+      "rule": "G304",
+      "count": 1,
+      "reason": "explicitly supplied offline topology import file via --import",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
