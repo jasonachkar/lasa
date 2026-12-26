@@ -56,22 +56,40 @@ func EnvironmentFromDiscovery(snap discovery.Snapshot, now time.Time) Environmen
 		}
 	}
 	addrToID := map[string]string{}
+	merged := map[string]int{}
+	gatewayMAC := map[string]bool{}
 	for _, n := range snap.Neighbors {
+		if !deviceNeighbor(n) {
+			continue
+		}
+		if gateways[n.Address] {
+			if mac := normalizeMAC(n.MAC); mac != "" {
+				gatewayMAC[mac] = true
+			}
+		}
+		key := neighborKey(n)
+		if idx, ok := merged[key]; ok {
+			asset := &env.Assets[idx]
+			asset.ObservedAddresses = appendUnique(asset.ObservedAddresses, n.Address)
+			asset.Interfaces = mergeNeighborInterface(asset.Interfaces, n)
+			addrToID[n.Address] = asset.ID
+			if gatewayMAC[normalizeMAC(n.MAC)] || gateways[n.Address] {
+				class := ClassifyAsset(neighborSignals(n, true), false)
+				asset.Class = class.Class
+				asset.ClassificationState = class.State
+				asset.Conflicts = class.Conflicts
+			}
+			continue
+		}
 		if len(env.Assets) >= MaxTopologyAssets {
 			env.Truncated = true
 			env.TruncationReason = "discovery neighbor budget exceeded"
 			break
 		}
-		signals := []ClassificationSignal{}
-		if gateways[n.Address] {
-			signals = append(signals, ClassificationSignal{Kind: "gateway", Value: "default-gateway", Weight: 3})
-		}
-		if n.MAC != "" {
-			signals = append(signals, ClassificationSignal{Kind: "mac_vendor", Value: vendorHint(n.MAC), Weight: 1})
-		}
-		class := ClassifyAsset(signals, false)
+		class := ClassifyAsset(neighborSignals(n, gateways[n.Address] || gatewayMAC[normalizeMAC(n.MAC)]), false)
 		id := discoveryAssetID(n)
 		addrToID[n.Address] = id
+		merged[key] = len(env.Assets)
 		env.Assets = append(env.Assets, Asset{
 			ID:                  id,
 			Class:               class.Class,
@@ -160,15 +178,92 @@ func MergeDiscovery(previous, next Environment, now time.Time) Environment {
 }
 
 func discoveryAssetID(n discovery.Neighbor) string {
-	if n.MAC != "" {
-		return "neigh:" + strings.ReplaceAll(strings.ToLower(n.MAC), ":", "")
+	if mac := normalizeMAC(n.MAC); mac != "" {
+		return "neigh:" + mac
 	}
 	return "neigh:" + strings.ReplaceAll(n.Address, ":", "-")
 }
 
+func neighborKey(n discovery.Neighbor) string {
+	if mac := normalizeMAC(n.MAC); mac != "" {
+		return "mac:" + mac
+	}
+	return "ip:" + strings.TrimSpace(n.Address)
+}
+
+func neighborSignals(n discovery.Neighbor, gateway bool) []ClassificationSignal {
+	var signals []ClassificationSignal
+	if gateway {
+		signals = append(signals, ClassificationSignal{Kind: "gateway", Value: "default-gateway", Weight: 3})
+	}
+	if n.MAC != "" {
+		signals = append(signals, ClassificationSignal{Kind: "mac_vendor", Value: vendorHint(n.MAC), Weight: 1})
+	}
+	return signals
+}
+
+func deviceNeighbor(n discovery.Neighbor) bool {
+	addr := strings.TrimSpace(n.Address)
+	if addr == "" {
+		return false
+	}
+	host := addr
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+			return false
+		}
+	}
+	mac := strings.TrimSpace(n.MAC)
+	if mac == "" {
+		return true
+	}
+	hw, err := net.ParseMAC(mac)
+	if err != nil || len(hw) < 6 || hw[0]&1 == 1 {
+		return false
+	}
+	for _, b := range hw {
+		if b != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeMAC(mac string) string {
+	hw, err := net.ParseMAC(strings.TrimSpace(mac))
+	if err != nil || len(hw) < 6 {
+		return ""
+	}
+	return strings.ReplaceAll(strings.ToLower(hw.String()), ":", "")
+}
+
+func appendUnique(in []string, value string) []string {
+	for _, existing := range in {
+		if existing == value {
+			return in
+		}
+	}
+	return append(in, value)
+}
+
+func mergeNeighborInterface(in []NetworkInterface, n discovery.Neighbor) []NetworkInterface {
+	for i := range in {
+		if in[i].Name == n.Interface && strings.EqualFold(in[i].MAC, n.MAC) {
+			in[i].Addresses = appendUnique(in[i].Addresses, n.Address)
+			return in
+		}
+	}
+	return append(in, NetworkInterface{Name: n.Interface, MAC: n.MAC, Addresses: []string{n.Address}})
+}
+
 func discoveryKey(a Asset) string {
-	if len(a.Interfaces) > 0 && a.Interfaces[0].MAC != "" {
-		return "mac:" + strings.ToLower(a.Interfaces[0].MAC)
+	if len(a.Interfaces) > 0 {
+		if mac := normalizeMAC(a.Interfaces[0].MAC); mac != "" {
+			return "mac:" + mac
+		}
 	}
 	if len(a.ObservedAddresses) > 0 {
 		return "ip:" + a.ObservedAddresses[0]

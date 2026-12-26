@@ -105,6 +105,73 @@ func TestExportPolicyRedactsShareableDefaultsAndNeverLeaksSecrets(t *testing.T) 
 	}
 }
 
+func TestShareableExportRedactsDiscoveryIdentifiersAndPrefixedAddresses(t *testing.T) {
+	now := time.Date(2026, 12, 26, 2, 0, 0, 0, time.UTC)
+	env := Environment{
+		Schema: NetworkReportSchema, Mode: ModeLocalPassive, GeneratedAt: now, Scope: "local_passive_discovery",
+		Assets: []Asset{{
+			ID: "local:observer", Class: AssetMacOSWorkstation, ClassificationState: ClassVerified,
+			Enrollment: EnrollmentUnverified, EvidenceSource: "local_authenticated_collector",
+			ObservedAddresses: []string{"192.168.0.190/24", "fe80::899:22ad:a779:c29f/64", "2607:fa49:553c:7500::fe46/64"},
+			Interfaces: []NetworkInterface{{
+				Name: "en0", MAC: "aa:bb:cc:dd:ee:01",
+				Addresses: []string{"192.168.0.190/24", "fe80::899:22ad:a779:c29f/64"},
+			}},
+		}, {
+			ID: "neigh:aabbccddee30", Class: AssetUnmanaged, ClassificationState: ClassUnknown,
+			Enrollment: EnrollmentUnverified, EvidenceSource: "passive_neighbor",
+			ObservedAddresses: []string{"192.168.10.30", "239.255.255.250"},
+			Interfaces:        []NetworkInterface{{Name: "en0", MAC: "aa:bb:cc:dd:ee:30", Addresses: []string{"192.168.10.30"}}},
+		}, {
+			ID: "neigh:fe80--30%1", Class: AssetUnmanaged, ClassificationState: ClassUnknown,
+			Enrollment: EnrollmentUnverified, EvidenceSource: "passive_neighbor",
+			ObservedAddresses: []string{"fe80::30"},
+		}, {
+			ID: "neigh:169.254.169.254", Class: AssetUnmanaged, ClassificationState: ClassUnknown,
+			Enrollment: EnrollmentUnverified, EvidenceSource: "passive_neighbor",
+			ObservedAddresses: []string{"169.254.169.254"},
+		}},
+		SegmentationFindings: []SegmentationFinding{{
+			RuleID: "LASA-XNET-VIS-0001", Severity: "medium",
+			Title:    "Discovered neighbor device is unverified and unenrolled",
+			Detail:   "asset neigh:169.254.169.254 (unmanaged_device) was observed without enrollment or authorized assessment evidence",
+			AssetIDs: []string{"neigh:169.254.169.254"},
+		}},
+	}
+	redacted := ExportEnvironment(env, ExportOptions{})
+	raw, err := json.Marshal(redacted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := string(raw)
+	for _, leak := range []string{
+		"neigh:aabbccddee30", "aabbccddee30", "aa:bb:cc:dd:ee:30", "aa:bb:cc:dd:ee:01",
+		"192.168.0.190", "192.168.10.30", "fe80::", "fe80--30", "169.254.169.254",
+		"239.255.255.250", "2607:fa49:553c:7500::fe46",
+	} {
+		if strings.Contains(body, leak) {
+			t.Errorf("shareable discovery export leaked %q: %s", leak, body)
+		}
+	}
+	if len(redacted.SegmentationFindings) != 1 || strings.Contains(redacted.SegmentationFindings[0].Detail, "redacted-address") {
+		t.Fatalf("finding detail lost the redacted asset identity: %+v", redacted.SegmentationFindings)
+	}
+	if !strings.Contains(redacted.SegmentationFindings[0].Detail, "redacted-identity") {
+		t.Fatalf("finding detail did not rewrite the discovery identifier: %s", redacted.SegmentationFindings[0].Detail)
+	}
+	if strings.Contains(redacted.SegmentationFindings[0].Detail, "redacted-hostname") {
+		t.Fatalf("finding detail treated a discovery identifier as a hostname: %s", redacted.SegmentationFindings[0].Detail)
+	}
+	detailed := ExportEnvironment(env, ExportOptions{IncludeTopology: true})
+	raw, err = json.Marshal(detailed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "neigh:aabbccddee30") || !strings.Contains(string(raw), "192.168.0.190/24") {
+		t.Fatal("explicit topology export omitted authorized discovery identifiers")
+	}
+}
+
 func TestExportImpactAppliesIdentityPolicy(t *testing.T) {
 	env := canaryEnvironment()
 	rep := CompromiseImpactReport{

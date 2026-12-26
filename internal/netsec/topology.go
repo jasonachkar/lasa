@@ -154,7 +154,7 @@ func AnalyzeSegmentation(env *Environment) []SegmentationFinding {
 			})
 		}
 		// 3. Unverified neighbor visibility gap.
-		if a.Enrollment == EnrollmentUnverified {
+		if a.Enrollment == EnrollmentUnverified && a.EvidenceSource != "local_authenticated_collector" && a.ID != "local:observer" {
 			findings = append(findings, SegmentationFinding{
 				RuleID:      "LASA-XNET-VIS-0001",
 				Severity:    "medium",

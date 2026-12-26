@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"sort"
 	"strings"
 	"time"
 
@@ -309,7 +310,7 @@ func scrubSecrets(env *Environment) {
 }
 
 func redactTopology(env *Environment) {
-	tokens := sensitiveTokens(*env)
+	tokens := replaceTokensSorted(sensitiveTokens(*env))
 	idMap := make(map[string]string, len(env.Assets))
 	redactedN := 0
 	for i := range env.Assets {
@@ -381,27 +382,19 @@ func redactAddresses(in []string) []string {
 	}
 	out := make([]string, 0, len(in))
 	for _, addr := range in {
-		if sensitiveAddress(addr) {
-			out = append(out, redactedAddress)
+		if strings.TrimSpace(addr) == "" {
 			continue
 		}
-		out = append(out, addr)
+		out = append(out, redactedAddress)
 	}
 	return out
 }
 
 func redactCIDR(cidr string) string {
-	if cidr == "" {
+	if strings.TrimSpace(cidr) == "" {
 		return ""
 	}
-	if prefix, err := netip.ParsePrefix(cidr); err == nil && sensitiveIP(prefix.Addr()) {
-		return redactedRange
-	}
-	host, _, _ := strings.Cut(cidr, "/")
-	if sensitiveAddress(host) {
-		return redactedRange
-	}
-	return cidr
+	return redactedRange
 }
 
 func redactHostname(name string) string {
@@ -422,10 +415,7 @@ func redactIdentifier(id string) string {
 	if id == "" {
 		return id
 	}
-	if sensitiveAddress(id) || looksLikeMAC(id) {
-		return redactedIdentity
-	}
-	if host, _, err := net.SplitHostPort(id); err == nil && sensitiveAddress(host) {
+	if identifierSensitive(id) {
 		return redactedIdentity
 	}
 	return id
@@ -452,7 +442,7 @@ func redactText(s string, opt ExportOptions) string {
 		switch {
 		case sensitiveAddress(trim) || looksLikeMAC(trim):
 			fields[i] = strings.ReplaceAll(f, trim, redactedAddress)
-		case redactCIDR(trim) == redactedRange:
+		case strings.Contains(trim, "/") && (sensitiveAddress(trim) || addressHost(trim) != trim):
 			fields[i] = strings.ReplaceAll(f, trim, redactedRange)
 		case looksInternalHostname(trim):
 			fields[i] = strings.ReplaceAll(f, trim, redactedHostname)
@@ -492,16 +482,24 @@ func sensitiveTokens(env Environment) []string {
 		add(a.ManagedBy)
 		add(a.HostedBy)
 		add(a.Owner)
-		if sensitiveAddress(a.ID) || looksLikeMAC(a.ID) {
+		if identifierSensitive(a.ID) {
 			add(a.ID)
+			if mac := colonlessMACValue(a.ID); mac != "" {
+				add(mac)
+			}
 		}
 		for _, addr := range a.ObservedAddresses {
 			add(addr)
+			add(addressHost(addr))
 		}
 		for _, iface := range a.Interfaces {
 			add(iface.MAC)
+			if mac := normalizeExportMAC(iface.MAC); mac != "" {
+				add(mac)
+			}
 			for _, addr := range iface.Addresses {
 				add(addr)
+				add(addressHost(addr))
 			}
 		}
 	}
@@ -525,6 +523,12 @@ func replaceTokens(in []string, tokens []string) []string {
 	return out
 }
 
+func replaceTokensSorted(tokens []string) []string {
+	out := append([]string(nil), tokens...)
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
 func replaceTokenString(s string, tokens []string) string {
 	for _, tok := range tokens {
 		if tok == "" || !strings.Contains(s, tok) {
@@ -532,11 +536,13 @@ func replaceTokenString(s string, tokens []string) string {
 		}
 		repl := redactedIdentity
 		switch {
+		case identifierSensitive(tok):
+			repl = redactedIdentity
 		case sensitiveAddress(tok):
 			repl = redactedAddress
 		case looksLikeMAC(tok):
 			repl = redactedMAC
-		case redactCIDR(tok) == redactedRange:
+		case strings.Contains(tok, "/") && addressHost(tok) != tok:
 			repl = redactedRange
 		case looksInternalHostname(tok) || strings.Contains(tok, "."):
 			repl = redactedHostname
@@ -547,9 +553,10 @@ func replaceTokenString(s string, tokens []string) string {
 }
 
 func sensitiveAddress(s string) bool {
-	ip := net.ParseIP(strings.TrimSpace(s))
+	host := addressHost(s)
+	ip := net.ParseIP(host)
 	if ip == nil {
-		addr, err := netip.ParseAddr(strings.TrimSpace(s))
+		addr, err := netip.ParseAddr(host)
 		if err != nil {
 			return false
 		}
@@ -566,13 +573,16 @@ func sensitiveIP(addr netip.Addr) bool {
 	if !addr.IsValid() {
 		return false
 	}
-	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
+	if addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
 	if addr.Is4() {
 		a := addr.As4()
 		// Carrier-grade NAT 100.64.0.0/10 is an internal range, not a public identity.
 		if a[0] == 100 && a[1] >= 64 && a[1] <= 127 {
+			return true
+		}
+		if a == [4]byte{255, 255, 255, 255} {
 			return true
 		}
 	}
@@ -584,7 +594,96 @@ func looksLikeMAC(s string) bool {
 	return err == nil && len(hw) >= 6
 }
 
+func addressHost(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return s
+	}
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	if i := strings.IndexByte(s, '%'); i >= 0 {
+		s = s[:i]
+	}
+	if host, _, ok := strings.Cut(s, "/"); ok && net.ParseIP(host) != nil {
+		return host
+	}
+	return s
+}
+
+func identifierSensitive(id string) bool {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	if strings.HasPrefix(strings.ToLower(id), "neigh:") {
+		return true
+	}
+	if sensitiveAddress(id) || looksLikeMAC(id) || colonlessMAC(id) || containsIPv4(id) {
+		return true
+	}
+	body := id
+	if strings.HasPrefix(strings.ToLower(id), "neigh:") {
+		body = id[len("neigh:"):]
+	}
+	if sensitiveAddress(body) || looksLikeMAC(body) || colonlessMAC(body) {
+		return true
+	}
+	restored := strings.ReplaceAll(body, "-", ":")
+	host, _, _ := strings.Cut(restored, "%")
+	return sensitiveAddress(host) || sensitiveAddress(restored)
+}
+
+func colonlessMAC(s string) bool {
+	return colonlessMACValue(s) != ""
+}
+
+func colonlessMACValue(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(strings.ToLower(s), "neigh:") {
+		s = s[len("neigh:"):]
+	}
+	if len(s) != 12 {
+		return ""
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789abcdefABCDEF", c) {
+			return ""
+		}
+	}
+	return strings.ToLower(s)
+}
+
+func normalizeExportMAC(mac string) string {
+	hw, err := net.ParseMAC(strings.TrimSpace(mac))
+	if err != nil || len(hw) < 6 {
+		return ""
+	}
+	return strings.ReplaceAll(strings.ToLower(hw.String()), ":", "")
+}
+
+func containsIPv4(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			continue
+		}
+		j := i
+		dots := 0
+		for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.') {
+			if s[j] == '.' {
+				dots++
+			}
+			j++
+		}
+		if dots == 3 && sensitiveAddress(s[i:j]) {
+			return true
+		}
+		i = j
+	}
+	return false
+}
+
 // SensitiveShareableToken reports whether a token is redacted from default exports.
 func SensitiveShareableToken(s string) bool {
-	return sensitiveAddress(s) || looksLikeMAC(s)
+	return sensitiveAddress(s) || looksLikeMAC(s) || identifierSensitive(s)
 }

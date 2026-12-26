@@ -154,6 +154,11 @@ func TestNetworkDiscoverIsPassiveAndDoesNotRequireReports(t *testing.T) {
 	if bytes.Contains(out, []byte(`"enrollment":"enrolled"`)) {
 		t.Fatal("passive discovery enrolled a device")
 	}
+	for _, leak := range []string{"fe80:", "192.168.", "169.254.", "239.255.", "neigh:01005e", "neigh:ffffffffffff", "neigh:fe80"} {
+		if bytes.Contains(out, []byte(leak)) {
+			t.Fatalf("default discover JSON leaked %q", leak)
+		}
+	}
 	cmd = networkCommand()
 	cmd.SetArgs([]string{"discover", "--format", "yaml"})
 	cmd.SilenceErrors, cmd.SilenceUsage = true, true
