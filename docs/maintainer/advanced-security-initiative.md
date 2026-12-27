@@ -39,6 +39,7 @@ Coordinated SecureObs branch: `feature/lasa-fleet-network-correlation` (base: `a
 | Native re-scan of current head `e131cc5` (2026-12-26) | 762 | 353 | 80 | 170 | 159 | **71.8%** |
 | Native re-scan of current head `e7d167e` (2026-12-27) | 762 | 354 | 79 | 170 | 159 | **71.8%** |
 | Native re-scan after `LASA-MACOS-STOR-013` rejects display sleep 0 (2026-12-27) | 762 | 353 | 80 | 170 | 159 | **71.8%** |
+| Native re-scan after incomplete inspections became unknown and `/tmp` was listed (2026-12-27) | 762 | 351 | 81 | 171 | 159 | **71.6%** |
 
 The `e7d167e` macOS re-scan kept 170 UNKNOWN results. One control, `LASA-MACOS-STOR-013`, changed from FAIL to PASS because the host display-sleep timer changed from 20 minutes to 0. macOS treats a display-sleep value of 0 as never. That earlier PASS was not evidence that the display sleeps within 15 minutes. The control now requires a timer from 1 to 15 minutes, and the later re-scan records `LASA-MACOS-STOR-013` as FAIL while the host value remains 0.
 
