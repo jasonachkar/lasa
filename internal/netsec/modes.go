@@ -33,6 +33,8 @@ const (
 // device-management evidence bundle.
 type TopologyImport struct {
 	signedPolicy  bool
+	receipt       *policyReceipt
+	Coverage      *PolicyCoverage     `json:"coverage,omitempty"`
 	ExpiresAt     time.Time           `json:"expires_at,omitzero"`
 	Schema        string              `json:"schema"`
 	Source        string              `json:"source"`
@@ -146,9 +148,6 @@ func BuildLocalPassiveEnvironment(snap domain.Snapshot, now time.Time) Environme
 			})
 		}
 		transportSec := EvUnknown
-		if IsLegacyCleartextService(sock.Port, "") {
-			transportSec = EvVerifiedWeak
-		}
 		env.Connections = append(env.Connections, ConnectionRecord{
 			ID:                fmt.Sprintf("conn-%d", len(env.Connections)+1),
 			Kind:              ConnWorkloadToSvc,
@@ -196,6 +195,9 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 			break
 		}
 		env.Assets = append(env.Assets, assetFromSnapshot(s, EnrollmentImported))
+	}
+	if len(imports) == 1 {
+		env.receipt = imports[0].receipt
 	}
 	count := 0
 	for _, imp := range imports {

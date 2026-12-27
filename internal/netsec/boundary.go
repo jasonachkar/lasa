@@ -84,7 +84,7 @@ func VerifyTopologyImport(raw []byte, g TopologyGrant, trust evidence.TrustStore
 		imp.Assets[i] = offlineAsset(a)
 	}
 	valid := func(r *domain.EvidenceRecord, source, resource, key string, observed time.Time) bool {
-		return r != nil && r.AssetID == source && r.ResourceID == resource && r.Key == key && r.AuthorizationScope == g.Scope && r.CollectorID == g.CollectorID && r.Boolean != nil && *r.Boolean && r.Count == nil && r.Source == domain.SourceSignedImport && r.Verification == domain.Verified && r.Integrity == domain.Verified && r.Confidence == domain.ConfidenceHigh && len(r.Limitations) == 0 && r.CollectedAt.Equal(observed) && !r.CollectedAt.Before(g.ValidFrom) && !r.CollectedAt.After(imp.CollectedAt) && !r.ExpiresAt.After(imp.ExpiresAt) && r.Current(now, DefaultEvidenceAge)
+		return r != nil && r.AssetID == source && r.ResourceID == resource && r.Key == key && r.AuthorizationScope == g.Scope && r.CollectorID == g.CollectorID && r.Boolean != nil && (*r.Boolean || key == "backup.immutable_or_isolated") && r.Count == nil && r.Source == domain.SourceSignedImport && r.Verification == domain.Verified && r.Integrity == domain.Verified && r.Confidence == domain.ConfidenceHigh && len(r.Limitations) == 0 && r.CollectedAt.Equal(observed) && !r.CollectedAt.Before(g.ValidFrom) && !r.CollectedAt.After(imp.CollectedAt) && !r.ExpiresAt.After(imp.ExpiresAt) && r.Current(now, DefaultEvidenceAge)
 	}
 	for i := range imp.Connections {
 		c := &imp.Connections[i]
@@ -114,7 +114,11 @@ func VerifyTopologyImport(raw []byte, g TopologyGrant, trust evidence.TrustStore
 			*r = untrustedRelationship(*r)
 			continue
 		}
-		if !valid(r.Evidence, r.FromAssetID, r.ID, "boundary.relationship", r.ObservedAt) {
+		key := "boundary.relationship"
+		if r.Type == "backup_target" && r.Evidence.Key == "backup.immutable_or_isolated" {
+			key = r.Evidence.Key
+		}
+		if !valid(r.Evidence, r.FromAssetID, r.ID, key, r.ObservedAt) {
 			return TopologyImport{}, errors.New("invalid relationship attestation")
 		}
 		r.EvidenceSource = imp.Source
@@ -123,6 +127,9 @@ func VerifyTopologyImport(raw []byte, g TopologyGrant, trust evidence.TrustStore
 			return TopologyImport{}, err
 		}
 		r.proof = proof
+	}
+	if err := imp.bindCoverage(g); err != nil {
+		return TopologyImport{}, err
 	}
 	imp.signedPolicy = true
 	return imp, nil

@@ -122,6 +122,9 @@ func CombineNetworkInputs(snaps []domain.Snapshot, imports []TopologyImport, now
 	var joined TopologyImport
 	joined.Schema, joined.Source = NetworkReportSchema, "combined"
 	for _, imp := range imports {
+		if imp.receipt != nil {
+			joined.receipt = imp.receipt
+		}
 		for _, a := range imp.Assets {
 			sub := subject{len(joined.Assets), imp.Scope, imp.signedPolicy}
 			if len(a.receipts) > 0 {

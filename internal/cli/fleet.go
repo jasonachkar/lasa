@@ -366,20 +366,14 @@ func fleetEnvironment(st fleet.State, now time.Time) netsec.Environment {
 		Scope:       st.OrganizationScope,
 	}
 	for _, dev := range st.Devices {
-		enrollment := netsec.EnrollmentEnrolled
+		a := netsec.FleetMember(dev.AssetID, dev.Class, dev.LastAssessedAt, dev.ExpiresAt)
 		if dev.Status == "revoked" {
-			enrollment = netsec.EnrollmentRevoked
+			a.Enrollment = netsec.EnrollmentRevoked
 		}
-		env.Assets = append(env.Assets, netsec.Asset{
-			ID:                  dev.AssetID,
-			Class:               dev.Class,
-			ClassificationState: netsec.ClassUnknown,
-			Enrollment:          enrollment,
-			EvidenceSource:      "enrolled_fleet_registry",
-			LastObserved:        now,
-			LastAssessed:        dev.LastAssessedAt,
-		})
+		a.LastObserved = dev.LastAssessedAt
+		env.Assets = append(env.Assets, a)
 	}
-	env.InventorySummary = netsec.SummarizeInventory(env.Assets, 72*time.Hour, now)
+	env.InventorySummary = netsec.SummarizeInventory(env.Assets, netsec.DefaultEvidenceAge, now)
+	env.CrossAssetResults = netsec.EvaluateCrossAssetControls(env)
 	return env
 }

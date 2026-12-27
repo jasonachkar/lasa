@@ -2,12 +2,13 @@ package netsec
 
 import (
 	"errors"
-	"github.com/jasonachkar/lasa/internal/controlspec"
-	"github.com/jasonachkar/lasa/internal/domain"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jasonachkar/lasa/internal/controlspec"
+	"github.com/jasonachkar/lasa/internal/domain"
 )
 
 func validateTopology(t TopologyImport) error {
@@ -57,6 +58,11 @@ func validateTopology(t TopologyImport) error {
 		if c.Evidence != nil && !add("e", c.Evidence.ID) {
 			return errors.New("invalid or duplicate boundary evidence")
 		}
+		switch c.Direction {
+		case "", "inbound", "outbound", "bidirectional":
+		default:
+			return errors.New("unsupported connection direction")
+		}
 		switch c.State {
 		case "", ConnObserved, ConnConfigured, ConnPotential, ConnVerifiedPolicyReachable, ConnBlockedByPolicy, ConnUnknown:
 		default:
@@ -83,6 +89,7 @@ func validateTopology(t TopologyImport) error {
 
 func offlineAsset(a Asset) Asset {
 	a.receipts = nil
+	a.fleet = nil
 	a.EvidenceSource = string(domain.SourceOffline)
 	if a.Enrollment != EnrollmentRevoked && a.Enrollment != EnrollmentUnverified {
 		a.Enrollment = EnrollmentImported

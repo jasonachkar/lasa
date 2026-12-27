@@ -68,6 +68,8 @@ func TestGuestIsolationAndBackupControlsUseVerifiedEvidence(t *testing.T) {
 			ID: "b1", FromAssetID: "srv-1", ToAssetID: "nas-1", Type: "backup_target",
 		}},
 	}
+	env.Assets = append(env.Assets, Asset{ID: "nas-1", Class: AssetNAS, Segments: []string{"server"}})
+	env = policyFixture(t, env, "backup.immutable_or_isolated", false)
 	got := map[string]domain.ControlStatus{}
 	for _, r := range EvaluateCrossAssetControls(env) {
 		got[r.ControlID] = r.Status
@@ -78,6 +80,12 @@ func TestGuestIsolationAndBackupControlsUseVerifiedEvidence(t *testing.T) {
 	if got["LASA-XNET-RANS-0001"] != domain.ControlFail {
 		t.Fatalf("backup control = %s", got["LASA-XNET-RANS-0001"])
 	}
+	if got["LASA-XNET-VIS-0002"] != domain.ControlUnknown {
+		t.Fatal("a policy signer must not authenticate host enrollment")
+	}
+	member := FleetMember("srv-1", AssetLinuxServer, now, now.Add(7*24*time.Hour))
+	enrolled := Environment{Assets: []Asset{member}, GeneratedAt: now}
+	got = statuses(enrolled)
 	if got["LASA-XNET-VIS-0002"] != domain.ControlPass {
 		t.Fatalf("freshness = %s", got["LASA-XNET-VIS-0002"])
 	}

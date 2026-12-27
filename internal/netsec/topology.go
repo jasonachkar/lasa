@@ -60,6 +60,7 @@ type SegmentationFinding struct {
 
 // Environment represents a bounded, provenance-aware multi-asset defensive model.
 type Environment struct {
+	receipt                 *policyReceipt
 	Schema                  string                `json:"schema"`
 	Mode                    OperatingMode         `json:"mode"`
 	GeneratedAt             time.Time             `json:"generated_at"`
@@ -223,7 +224,7 @@ func AnalyzeSegmentation(env *Environment) []SegmentationFinding {
 				Evidence:    conn.EvidenceSource,
 			})
 		}
-		if IsLegacyCleartextService(conn.DestPort, conn.Service) {
+		if IsLegacyCleartextService(conn.DestPort, conn.Service) && conn.TransportSecurity == EvVerifiedWeak && conn.State == ConnObserved && conn.verified(env.GeneratedAt) {
 			findings = append(findings, SegmentationFinding{
 				RuleID:      "LASA-XNET-EXP-0001",
 				Severity:    "high",

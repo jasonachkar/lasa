@@ -88,6 +88,7 @@ type NetworkInterface struct {
 
 // Asset represents one inventoried machine, device, workload, or unknown neighbor.
 type Asset struct {
+	fleet               *fleetReceipt
 	Evidence            []domain.EvidenceRecord `json:"evidence,omitempty"`
 	receipts            map[string]deviceReceipt
 	ID                  string              `json:"id"`

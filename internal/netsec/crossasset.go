@@ -23,186 +23,177 @@ func EvaluateCrossAssetControls(env Environment) []CrossAssetResult {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	findings := AnalyzeSegmentation(&env)
-	byRule := map[string][]SegmentationFinding{}
-	for _, f := range findings {
-		byRule[f.RuleID] = append(byRule[f.RuleID], f)
+	coverage := env.verifiedCoverage(now)
+	findings := map[string][]SegmentationFinding{}
+	for _, f := range AnalyzeSegmentation(&env) {
+		findings[f.RuleID] = append(findings[f.RuleID], f)
+	}
+	assets := make(map[string]Asset, len(env.Assets))
+	segments := make(map[string]NetworkSegment, len(env.Segments))
+	for _, a := range env.Assets {
+		assets[a.ID] = a
+	}
+	for _, s := range env.Segments {
+		segments[s.ID] = s
 	}
 	var out []CrossAssetResult
 	for _, spec := range controlspec.CrossAssetControls {
-		out = append(out, evaluateCrossAsset(spec, env, byRule, now))
+		id := spec.ID
+		r := CrossAssetResult{ControlID: id, Status: domain.ControlUnknown, Reason: "Current signed inventory coverage is required."}
+		switch id {
+		case "LASA-XNET-SEG-0001", "LASA-XNET-SEG-0003", "LASA-XNET-VIS-0001", "LASA-XNET-ID-0001":
+			if !coverage.Inventory {
+				break
+			}
+			if id == "LASA-XNET-ID-0001" {
+				r = identityControl(r, env.Assets)
+				break
+			}
+			if id != "LASA-XNET-VIS-0001" && !coverage.Segments {
+				r.Reason = "Segment membership is incomplete."
+				break
+			}
+			if len(findings[id]) > 0 {
+				r = failFromFindings(id, findings[id])
+				break
+			}
+			r.Status = domain.ControlPass
+			r.Reason = "The complete signed inventory meets the requirement."
+		case "LASA-XNET-SEG-0002", "LASA-XNET-SEG-0004", "LASA-XNET-TRUST-0001", "LASA-XNET-TRUST-0002", "LASA-XNET-TRUST-0003", "LASA-XNET-EXP-0001":
+			r = connectionControl(r, env, assets, segments, coverage, now)
+		case "LASA-XNET-VIS-0002":
+			r = freshnessControl(env, now)
+		case "LASA-XNET-RANS-0001":
+			r = backupControl(r, env, coverage, now)
+		default:
+			r.Status = domain.ControlError
+			r.Reason = "Missing cross-asset evaluator."
+		}
+		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ControlID < out[j].ControlID })
 	return out
 }
 
-func evaluateCrossAsset(spec controlspec.CrossAssetControlSpec, env Environment, byRule map[string][]SegmentationFinding, now time.Time) CrossAssetResult {
-	res := CrossAssetResult{ControlID: spec.ID, Status: domain.ControlUnknown, Reason: "Insufficient authorized evidence to evaluate this cross-asset control."}
-	switch spec.ID {
-	case "LASA-XNET-SEG-0001":
-		return segmentMembershipControl(spec.ID, env, byRule[spec.ID], func(a Asset, seg NetworkSegment) bool {
-			return (a.Class == AssetUnmanaged || a.Class == AssetIoTDevice || a.Enrollment == EnrollmentUnverified) && IsSensitiveSegment(seg)
-		}, "No unmanaged, IoT or unverified asset shares a sensitive segment.", "Sensitive-segment membership is unknown without segment evidence.")
-	case "LASA-XNET-SEG-0002":
-		if len(env.Connections) == 0 || len(env.Segments) == 0 {
-			res.Reason = "Management-plane reachability cannot be assessed without connection and segment evidence."
-			return res
+func identityControl(r CrossAssetResult, assets []Asset) CrossAssetResult {
+	seen := map[string]string{}
+	missing := false
+	for _, a := range assets {
+		if a.StableHostID == "" {
+			missing = true
+			continue
 		}
-		if fs := byRule[spec.ID]; len(fs) > 0 {
-			return failFromFindings(spec.ID, fs)
+		if other, ok := seen[a.StableHostID]; ok {
+			r.AssetIDs = []string{other, a.ID}
+			r.Status = domain.ControlFail
+			r.Reason = "Two documented assets share one host identity."
+			return r
 		}
-		res.Reason = "No management-plane finding was observed, but verified isolation evidence is still required for PASS."
-		return res
-	case "LASA-XNET-SEG-0003":
-		return segmentMembershipControl(spec.ID, env, byRule[spec.ID], func(a Asset, seg NetworkSegment) bool {
-			return false
-		}, "No dual-homed bridge between untrusted and sensitive segments was observed.", "Host segment attachments are unknown.")
-	case "LASA-XNET-SEG-0004":
-		return guestIsolationControl(env)
-	case "LASA-XNET-TRUST-0001", "LASA-XNET-TRUST-0002", "LASA-XNET-TRUST-0003", "LASA-XNET-EXP-0001":
-		if len(env.Connections) == 0 {
-			res.Reason = "No authorized connection evidence is available."
-			return res
-		}
-		if fs := byRule[spec.ID]; len(fs) > 0 {
-			return failFromFindings(spec.ID, fs)
-		}
-		res.Status = domain.ControlUnknown
-		res.Reason = "Observed connections lack verified transport, authentication or authorization evidence."
-		for _, c := range env.Connections {
-			if c.TransportSecurity == EvVerifiedStrong && c.EndpointAuth == EvVerifiedStrong && c.Authorization == EvVerifiedStrong {
-				res.Status = domain.ControlPass
-				res.Reason = "Observed connections include verified transport, authentication and authorization."
-				return res
-			}
-		}
-		return res
-	case "LASA-XNET-VIS-0001":
-		if len(env.Assets) == 0 {
-			return res
-		}
-		if fs := byRule[spec.ID]; len(fs) > 0 {
-			return failFromFindings(spec.ID, fs)
-		}
-		res.Status = domain.ControlPass
-		res.Reason = "Every inventoried asset is enrolled or documented."
-		return res
-	case "LASA-XNET-VIS-0002":
-		return freshnessControl(env, now)
-	case "LASA-XNET-ID-0001":
-		if len(env.Assets) == 0 {
-			return res
-		}
-		if fs := byRule[spec.ID]; len(fs) > 0 {
-			return failFromFindings(spec.ID, fs)
-		}
-		res.Status = domain.ControlPass
-		res.Reason = "No duplicate stable host identities were detected."
-		return res
-	case "LASA-XNET-RANS-0001":
-		return backupControl(env)
-	default:
-		res.Status = domain.ControlError
-		res.Reason = "No evaluation path is registered for this declared control."
-		return res
+		seen[a.StableHostID] = a.ID
 	}
+	if missing {
+		r.Reason = "A stable identity was missing from the signed inventory."
+		return r
+	}
+	if len(seen) > 1 {
+		r.Status = domain.ControlPass
+		r.Reason = "All supplied host identities are distinct."
+	}
+	return r
 }
 
-func segmentMembershipControl(id string, env Environment, findings []SegmentationFinding, _ func(Asset, NetworkSegment) bool, passReason, unknownReason string) CrossAssetResult {
-	res := CrossAssetResult{ControlID: id, Status: domain.ControlUnknown, Reason: unknownReason}
-	hasMembership := false
-	for _, a := range env.Assets {
-		if len(a.Segments) > 0 {
-			hasMembership = true
-			break
+func untrustedZone(a Asset, segments map[string]NetworkSegment) bool {
+	for _, id := range a.Segments {
+		if s := segments[id]; s.Guest || s.Untrusted {
+			return true
 		}
 	}
-	if !hasMembership || len(env.Segments) == 0 {
-		return res
-	}
-	if id == "LASA-XNET-SEG-0003" {
-		findings = dualHomedFindings(env)
-	}
-	if len(findings) > 0 {
-		return failFromFindings(id, findings)
-	}
-	res.Status = domain.ControlPass
-	res.Reason = passReason
-	return res
+	return false
 }
 
-func dualHomedFindings(env Environment) []SegmentationFinding {
-	segByID := map[string]NetworkSegment{}
-	for _, s := range env.Segments {
-		segByID[s.ID] = s
+// Evaluate only the relationships relevant to this predicate. A strong
+// storage connection is not evidence for management or guest isolation.
+func connectionControl(r CrossAssetResult, env Environment, assets map[string]Asset, segments map[string]NetworkSegment, coverage PolicyCoverage, now time.Time) CrossAssetResult {
+	if !coverage.Inventory {
+		return r
 	}
-	var findings []SegmentationFinding
-	for _, a := range env.Assets {
-		var untrusted, sensitive []string
-		for _, sid := range a.Segments {
-			seg, ok := segByID[sid]
-			if !ok {
-				continue
-			}
-			if seg.Guest || seg.Untrusted {
-				untrusted = append(untrusted, sid)
-			}
-			if IsSensitiveSegment(seg) {
-				sensitive = append(sensitive, sid)
-			}
-		}
-		if len(untrusted) > 0 && len(sensitive) > 0 {
-			findings = append(findings, SegmentationFinding{RuleID: "LASA-XNET-SEG-0003", AssetIDs: []string{a.ID}, Detail: a.ID})
-		}
+	boundary := r.ControlID == "LASA-XNET-SEG-0002" || r.ControlID == "LASA-XNET-SEG-0004"
+	if boundary && !coverage.Segments {
+		r.Reason = "Verified zone membership is missing."
+		return r
 	}
-	return findings
-}
-
-func guestIsolationControl(env Environment) CrossAssetResult {
-	res := CrossAssetResult{ControlID: "LASA-XNET-SEG-0004", Status: domain.ControlUnknown, Reason: "Guest isolation cannot be assessed without segment or policy evidence."}
-	if len(env.Segments) == 0 {
-		return res
-	}
-	guest := false
-	for _, s := range env.Segments {
-		if s.Guest || s.Untrusted {
-			guest = true
-		}
-	}
-	if !guest {
-		res.Status = domain.ControlNotApplicable
-		res.Reason = "Authorized segment inventory contains no guest or untrusted zone."
-		return res
-	}
-	segByID := map[string]NetworkSegment{}
-	for _, s := range env.Segments {
-		segByID[s.ID] = s
-	}
-	assetByID := map[string]Asset{}
-	for _, a := range env.Assets {
-		assetByID[a.ID] = a
-	}
-	verifiedIsolated := false
+	applicable, unknown := 0, false
 	for _, c := range env.Connections {
-		src, dst := assetByID[c.SourceAssetID], assetByID[c.DestAssetID]
-		if guestToInternal(src, dst, segByID) {
-			if c.State == ConnBlockedByPolicy && c.Isolation == EvVerifiedStrong {
-				verifiedIsolated = true
-				continue
+		src, dst := assets[c.SourceAssetID], assets[c.DestAssetID]
+		relevant := false
+		switch r.ControlID {
+		case "LASA-XNET-SEG-0002":
+			relevant = c.IsAdminPlane && (untrustedZone(src, segments) || c.Direction == "bidirectional" && untrustedZone(dst, segments))
+		case "LASA-XNET-SEG-0004":
+			relevant = guestToInternal(src, dst, segments) || c.Direction == "bidirectional" && guestToInternal(dst, src, segments)
+		case "LASA-XNET-TRUST-0001":
+			relevant = c.IsAdminPlane
+		case "LASA-XNET-TRUST-0002":
+			relevant = c.Kind == ConnHostToStorage
+		case "LASA-XNET-TRUST-0003":
+			relevant = c.Kind == ConnGuestToHost && c.IsAdminPlane
+		case "LASA-XNET-EXP-0001":
+			relevant = IsLegacyCleartextService(c.DestPort, c.Service)
+		}
+		if !relevant {
+			continue
+		}
+		applicable++
+		if !c.verified(now) {
+			unknown = true
+			continue
+		}
+		if c.State == ConnBlockedByPolicy && c.Isolation == EvVerifiedStrong {
+			continue
+		}
+		if c.State != ConnVerifiedPolicyReachable && c.State != ConnObserved {
+			unknown = true
+			continue
+		}
+		violation := boundary || r.ControlID == "LASA-XNET-TRUST-0003"
+		dimensions := []EvidenceState{c.TransportSecurity, c.EndpointAuth, c.Authorization, c.Isolation}
+		if r.ControlID == "LASA-XNET-EXP-0001" {
+			dimensions = dimensions[:1]
+		}
+		for _, prop := range dimensions {
+			if prop == EvVerifiedWeak {
+				violation = true
+			} else if prop != EvVerifiedStrong {
+				unknown = true
 			}
-			res.Status = domain.ControlFail
-			res.Reason = "A guest or untrusted asset has a connection path toward an internal workload without verified isolation."
-			res.AssetIDs = []string{c.SourceAssetID, c.DestAssetID}
-			return res
+		}
+		if violation {
+			r.Status = domain.ControlFail
+			r.Reason = "A verified relationship violates the required boundary or connection policy."
+			r.AssetIDs = []string{src.ID, dst.ID}
+			return r
 		}
 	}
-	if verifiedIsolated {
-		res.Status = domain.ControlPass
-		res.Reason = "Verified policy evidence blocks guest-to-internal connectivity."
-		return res
+	if !coverage.Connections || unknown {
+		r.Reason = "Coverage or security evidence for relevant connections is incomplete."
+		return r
 	}
-	res.Reason = "Guest networks are present, but isolation from internal workloads is not verified."
-	return res
+	if applicable == 0 {
+		if boundary {
+			for _, s := range segments {
+				if s.Guest || s.Untrusted {
+					r.Reason = "No explicit isolation evidence for the guest or untrusted zone."
+					return r
+				}
+			}
+		}
+		r.Status = domain.ControlNotApplicable
+		r.Reason = "The signed inventory establishes no relevant connection class."
+		return r
+	}
+	r.Status = domain.ControlPass
+	r.Reason = "Every applicable connection has verified boundary evidence."
+	return r
 }
 
 func guestToInternal(src, dst Asset, segs map[string]NetworkSegment) bool {
@@ -220,81 +211,97 @@ func guestToInternal(src, dst Asset, segs map[string]NetworkSegment) bool {
 	return srcGuest && dstInternal
 }
 
+// FleetMember projects only enrollment metadata from the verified coordinator.
+// The private marker cannot be deserialized from a report or topology file.
+type fleetReceipt struct {
+	id          string
+	at, expires time.Time
+}
+
+func FleetMember(id string, class AssetClass, assessed, expires time.Time) Asset {
+	return Asset{ID: id, Class: class, LastAssessed: assessed, Enrollment: EnrollmentEnrolled, ClassificationState: ClassUnknown, EvidenceSource: "enrolled_fleet_registry", fleet: &fleetReceipt{id, assessed, expires}}
+}
+
 func freshnessControl(env Environment, now time.Time) CrossAssetResult {
-	res := CrossAssetResult{ControlID: "LASA-XNET-VIS-0002", Status: domain.ControlUnknown, Reason: "No enrolled assessment timestamps are available."}
-	enrolled := 0
-	stale := 0
+	r := CrossAssetResult{ControlID: "LASA-XNET-VIS-0002", Status: domain.ControlUnknown, Reason: "An authenticated assessment time is required for every enrolled asset."}
+	count := 0
+	gap := env.Truncated
 	for _, a := range env.Assets {
 		if a.Enrollment != EnrollmentEnrolled {
 			continue
 		}
-		enrolled++
-		ref := a.LastAssessed
-		if ref.IsZero() {
-			ref = a.LastObserved
+		count++
+		f := a.fleet
+		if f == nil || f.id != a.ID || !f.at.Equal(a.LastAssessed) || !now.Before(f.expires) || f.at.IsZero() || now.Before(f.at) {
+			gap = true
+			continue
 		}
-		if ref.IsZero() || now.Sub(ref) > DefaultEvidenceAge {
-			stale++
-			res.AssetIDs = append(res.AssetIDs, a.ID)
+		if now.Sub(f.at) >= DefaultEvidenceAge {
+			r.AssetIDs = append(r.AssetIDs, a.ID)
 		}
 	}
-	if enrolled == 0 {
-		return res
+	if len(r.AssetIDs) > 0 {
+		r.Status = domain.ControlFail
+		r.Reason = "An enrolled asset has stale assessment evidence."
+	} else if count > 0 && !gap {
+		r.Status = domain.ControlPass
+		r.Reason = "Enrolled assessment evidence is current."
 	}
-	if stale > 0 {
-		res.Status = domain.ControlFail
-		res.Reason = "One or more enrolled assets have stale assessment evidence."
-		return res
-	}
-	res.Status = domain.ControlPass
-	res.Reason = "Enrolled asset assessment evidence is within the freshness threshold."
-	return res
+	return r
 }
 
-func backupControl(env Environment) CrossAssetResult {
-	res := CrossAssetResult{ControlID: "LASA-XNET-RANS-0001", Status: domain.ControlUnknown, Reason: "Backup relationships are not verified."}
-	critical := 0
-	verified := 0
-	mutableOnly := 0
+func backupControl(r CrossAssetResult, env Environment, coverage PolicyCoverage, now time.Time) CrossAssetResult {
+	if !coverage.Inventory || !coverage.Backups {
+		return r
+	}
+	proved := map[string]bool{}
+	unknown := map[string]bool{}
+	mutable := map[string]bool{}
+	for _, rel := range env.Relationships {
+		if rel.Type != "backup_target" {
+			continue
+		}
+		id := rel.FromAssetID
+		if id == rel.ToAssetID || !rel.verified(now) || rel.Evidence.Key != "backup.immutable_or_isolated" || !rel.ExpiresAt.IsZero() && !now.Before(rel.ExpiresAt) {
+			unknown[id] = true
+			continue
+		}
+		if *rel.Evidence.Boolean {
+			proved[id] = true
+		} else {
+			mutable[id] = true
+		}
+	}
+	count := 0
+	gap := false
 	for _, a := range env.Assets {
 		if a.Criticality != "critical" && a.Class != AssetLinuxServer && a.Class != AssetWindowsServer {
 			continue
 		}
-		critical++
-		hasBackup := false
-		immutable := false
-		for _, r := range env.Relationships {
-			if r.FromAssetID != a.ID || r.Type != "backup_target" {
-				continue
-			}
-			hasBackup = true
-			if r.Evidence != nil && r.Evidence.Verification == domain.Verified && r.Evidence.Boolean != nil && *r.Evidence.Boolean {
-				immutable = true
-			}
+		count++
+		if proved[a.ID] {
+			continue
 		}
-		if immutable {
-			verified++
-		} else if hasBackup {
-			mutableOnly++
-			res.AssetIDs = append(res.AssetIDs, a.ID)
+		if unknown[a.ID] || !mutable[a.ID] {
+			gap = true
+			continue
 		}
+		r.AssetIDs = append(r.AssetIDs, a.ID)
 	}
-	if critical == 0 {
-		res.Status = domain.ControlNotApplicable
-		res.Reason = "No critical servers are present in the authorized inventory."
-		return res
+	switch {
+	case len(r.AssetIDs) > 0:
+		r.Status = domain.ControlFail
+		r.Reason = "At least one critical host has only verified mutable, non-isolated backups."
+	case count == 0:
+		r.Status = domain.ControlNotApplicable
+		r.Reason = "No critical hosts are in the complete signed scope."
+	case gap:
+		r.Reason = "Immutability or isolation has not been verified for every critical host."
+	default:
+		r.Status = domain.ControlPass
+		r.Reason = "Every critical host has a verified immutable or isolated backup."
 	}
-	if mutableOnly > 0 {
-		res.Status = domain.ControlFail
-		res.Reason = "Critical hosts report backup targets without verified immutability or isolation."
-		return res
-	}
-	if verified == critical {
-		res.Status = domain.ControlPass
-		res.Reason = "Critical hosts have verified immutable or isolated backup relationships."
-		return res
-	}
-	return res
+	return r
 }
 
 func failFromFindings(id string, findings []SegmentationFinding) CrossAssetResult {
