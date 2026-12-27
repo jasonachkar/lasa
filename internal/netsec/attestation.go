@@ -221,3 +221,9 @@ func (a Asset) recordProblem(r domain.EvidenceRecord, now time.Time) domain.Reas
 	}
 	return domain.ReasonOK
 }
+
+// DeviceProperty returns the canonical measurement accepted for this class.
+func DeviceProperty(class AssetClass, key string) (controlspec.DeviceControlSpec, bool) {
+	spec, ok := deviceSpecs[class][key]
+	return spec, ok
+}

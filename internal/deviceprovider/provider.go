@@ -133,6 +133,10 @@ func credentialFromEnv(name string) (string, error) {
 func boolPtr(v bool) *bool { return &v }
 
 func evidenceRecord(assetID, collector, scope, key string, value bool, now time.Time, source domain.EvidenceSource) domain.EvidenceRecord {
+	var expiry time.Time
+	if !now.IsZero() {
+		expiry = now.Add(netsec.DefaultEvidenceAge)
+	}
 	return domain.EvidenceRecord{
 		ID:                 collector + ":" + key,
 		Source:             source,
@@ -140,7 +144,7 @@ func evidenceRecord(assetID, collector, scope, key string, value bool, now time.
 		AssetID:            assetID,
 		ResourceID:         assetID + "/" + key,
 		CollectedAt:        now,
-		ExpiresAt:          now.Add(netsec.DefaultEvidenceAge),
+		ExpiresAt:          expiry,
 		Verification:       domain.Unverified,
 		AuthorizationScope: scope,
 		Integrity:          domain.Unverified,

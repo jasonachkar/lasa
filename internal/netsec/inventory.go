@@ -240,3 +240,16 @@ func IsSensitiveSegment(seg NetworkSegment) bool {
 	z := strings.ToLower(seg.Zone)
 	return z == "server" || z == "servers" || z == "management" || z == "mgmt" || z == "admin" || z == "storage" || z == "production" || z == "prod" || seg.Sensitive
 }
+
+// MatchesPlatform checks the OS family only. It does not verify the asset identity or host role.
+func (class AssetClass) MatchesPlatform(os string) bool {
+	switch class {
+	case AssetLinuxServer, AssetLinuxWorkstation:
+		return os == "linux"
+	case AssetWindowsServer, AssetWindowsWorkstation:
+		return os == "windows"
+	case AssetMacOSWorkstation:
+		return os == "darwin"
+	}
+	return false
+}

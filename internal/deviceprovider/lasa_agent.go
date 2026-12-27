@@ -27,12 +27,15 @@ func (LASAAgent) SupportedEvidence() []string {
 func (p LASAAgent) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
 }
-func (p LASAAgent) Collect(_ context.Context, t Target) (Result, error) {
+func (p LASAAgent) Collect(ctx context.Context, t Target) (Result, error) {
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
 	if t.ImportPath == "" {
 		return Result{}, fmt.Errorf("enrolled LASA assessment requires a local report path")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
 	raw, err := storage.Read(t.ImportPath, report.MaxInput)
 	if err != nil {
@@ -40,13 +43,16 @@ func (p LASAAgent) Collect(_ context.Context, t Target) (Result, error) {
 	}
 	snap, err := report.Decode(raw)
 	if err != nil {
-		return Result{}, err
+		return Result{}, fmt.Errorf("enrolled report failed validation")
 	}
-	now := time.Now().UTC()
-	res := Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Observations: map[string]string{"host_id": snap.Host.ID, "os": snap.Host.OS}}
+	if snap.Host.ID != t.AssetID || !t.Class.MatchesPlatform(snap.Host.OS) || snap.Completed.IsZero() || snap.Completed.After(time.Now()) {
+		return Result{}, fmt.Errorf("host report does not match the authorized identity, platform or time")
+	}
+	now := snap.Completed
+	res := Result{ProviderID: p.ID(), AssetID: t.AssetID, CollectedAt: now, Observations: map[string]string{"os": snap.Host.OS}}
 	res.Evidence = []domain.EvidenceRecord{
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "host.report.complete", snap.Complete, now, domain.SourceEnrolled),
-		evidenceRecord(t.AssetID, p.ID(), t.Scope, "host.assessment.present", snap.Assessment != nil, now, domain.SourceEnrolled),
+		evidenceRecord(t.AssetID, p.ID(), t.Scope, "host.report.complete", snap.Complete, now, domain.SourceOffline),
+		evidenceRecord(t.AssetID, p.ID(), t.Scope, "host.assessment.present", snap.Assessment != nil, now, domain.SourceOffline),
 	}
 	res.Limitations = append(res.Limitations, "Decoded host reports remain unverified until signature and enrollment receipts are checked.")
 	return res, nil

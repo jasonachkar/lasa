@@ -86,7 +86,7 @@ func authenticateHostReport(dev *EnrolledDevice, snap domain.Snapshot) error {
 	if snap.Host.ID != dev.AssetID {
 		return fmt.Errorf("report host identity does not match enrolled asset")
 	}
-	if !hostClass(dev.Class) || !matchesPlatform(dev.Class, snap.Host.OS) {
+	if !dev.Class.MatchesPlatform(snap.Host.OS) {
 		return fmt.Errorf("host report incompatible with enrolled device class")
 	}
 	if snap.EvidenceManifest == nil || snap.EvidenceManifest.EvidenceDigestSchema != remediation.FullReportDigestVersion || snap.Reassessed() {
@@ -99,18 +99,6 @@ func authenticateHostReport(dev *EnrolledDevice, snap domain.Snapshot) error {
 		return fmt.Errorf("host report authenticity check failed")
 	}
 	return nil
-}
-
-func matchesPlatform(class netsec.AssetClass, os string) bool {
-	switch class {
-	case netsec.AssetLinuxServer, netsec.AssetLinuxWorkstation:
-		return os == "linux"
-	case netsec.AssetWindowsServer, netsec.AssetWindowsWorkstation:
-		return os == "windows"
-	case netsec.AssetMacOSWorkstation:
-		return os == "darwin"
-	}
-	return false
 }
 
 // validateIntake is called only after authentication. The reported verdict must
