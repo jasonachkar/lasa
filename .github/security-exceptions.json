@@ -388,15 +388,6 @@
       "expires": "2027-06-30"
     },
     {
-      "path": "internal/vuln/enrich.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 2,
-      "reason": "local cache sidecar",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
       "path": "internal/vuln/windows_db.go",
       "tool": "gosec",
       "rule": "G304",
