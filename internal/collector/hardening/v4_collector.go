@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/domain"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
@@ -29,7 +30,7 @@ type V4Collector struct {
 func (c V4Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{
 		ID:       "hardening-v4",
-		Version:  "1",
+		Version:  "2",
 		Features: []string{"sysctl-v4", "modprobe-v4", "config-kv-v4", "file-mode-v4", "sys-v4"},
 	}
 }
@@ -48,16 +49,20 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 	loadedMods, loadedKnown := c.readLoadedModules()
 	modulesDisabled := c.readModulesDisabledSysctl()
 	type effCacheEntry struct {
-		dirs map[string]string
-		err  error
+		source string
+		dirs   map[string]string
+		err    error
 	}
 	effCache := make(map[string]effCacheEntry)
 	resolveCached := func(rel string) effCacheEntry {
 		if ce, ok := effCache[rel]; ok {
 			return ce
 		}
-		dirs, _, err := resolveEffectiveConfig(c.Root, rel)
-		ce := effCacheEntry{dirs: dirs, err: err}
+		dirs, source, err := resolveEffectiveConfig(c.Root, rel)
+		if source == "" {
+			source = "/" + rel
+		}
+		ce := effCacheEntry{dirs: dirs, source: source, err: err}
 		effCache[rel] = ce
 		return ce
 	}
@@ -77,7 +82,9 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			o.ReasonCode = domain.ReasonNotApplicable
 		default:
 			b.Coverage.Inconclusive++
-			if errors.Is(err, os.ErrPermission) {
+			if errors.Is(err, workloads.ErrIncludeBudget) {
+				o.ReasonCode = domain.ReasonBudgetExhausted
+			} else if errors.Is(err, os.ErrPermission) {
 				o.ErrorCode = "EACCES"
 				o.ReasonCode = domain.ReasonPermissionDenied
 			} else if errors.Is(err, os.ErrNotExist) {
@@ -134,33 +141,28 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			emit(it.Key, "false", "/etc/modprobe.d", domain.Observed, nil)
 
-		case controlspec.LinuxConfigKV:
+		case controlspec.LinuxConfigKV, controlspec.LinuxConfigPresence:
 			ce := resolveCached(it.Path)
 			if ce.err != nil {
-				emit(it.Key, "", "/"+it.Path, domain.Unknown, ce.err)
+				emit(it.Key, "", ce.source, domain.Unknown, ce.err)
 				continue
 			}
 			wantKey := strings.ToLower(it.Target)
 			val, found := ce.dirs[wantKey]
 			if !found {
-				emit(it.Key, "", "/"+it.Path, domain.Unknown, nil)
+				emit(it.Key, "", ce.source, domain.Unknown, nil)
 				continue
 			}
 			// Centralized defense-in-depth: never emit raw credential values.
-			if domain.IsSensitiveKey(it.Key) || domain.IsSensitiveKey(it.Target) {
+			if it.SourceKind == controlspec.LinuxConfigPresence {
+				if val != domain.PresenceAbsent && val != domain.PresenceConfigured {
+					emit(it.Key, "", ce.source, domain.Unknown, nil)
+					continue
+				}
+			} else if domain.IsSensitiveKey(it.Key) || domain.IsSensitiveKey(it.Target) {
 				val = domain.PresenceState(strings.TrimSpace(val) != "")
 			}
-			emit(it.Key, val, "/"+it.Path, domain.Observed, nil)
-
-		case controlspec.LinuxConfigPresence:
-			ce := resolveCached(it.Path)
-			if ce.err != nil {
-				emit(it.Key, "", "/"+it.Path, domain.Unknown, ce.err)
-				continue
-			}
-			wantKey := strings.ToLower(it.Target)
-			rawVal, found := ce.dirs[wantKey]
-			emit(it.Key, domain.PresenceState(found && strings.TrimSpace(rawVal) != ""), "/"+it.Path, domain.Observed, nil)
+			emit(it.Key, val, ce.source, domain.Observed, nil)
 
 		case controlspec.LinuxFileMode:
 			statter, ok := c.Root.(linux.Statter)

@@ -41,7 +41,7 @@ type Collector struct {
 func (c Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{
 		ID:       "workloads",
-		Version:  "1",
+		Version:  "2",
 		Features: []string{"tls", "web", "proxies", "databases", "caches", "search", "brokers", "filesharing", "dns", "mail", "observability", "cicd", "virtualization"},
 	}
 }
@@ -188,19 +188,25 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// 4. Caches: Redis, Memcached
-	for _, rc := range []string{"etc/redis/redis.conf", "etc/redis.conf"} {
-		if txt, ok := read(rc); ok {
-			detected = append(detected, "redis")
-			low := strings.ToLower(stripComments(txt, "#"))
-			if strings.Contains(low, "protected-mode no") {
-				weakCache = append(weakCache, "redis:protected_mode_no")
+	cacheIncomplete := false
+	for _, o := range b.Observations {
+		switch o.Key {
+		case "workload.redis.present":
+			if o.State == domain.Observed && o.Value == "1" {
+				detected = append(detected, "redis")
+			} else if o.State == domain.Unknown {
+				cacheIncomplete = true
 			}
-			_, hasReqPass := ParseRedisDirectives(strings.Split(txt, "\n"))
-			hasAuth := hasReqPass || strings.Contains(low, "aclfile ")
-			if strings.Contains(low, "bind 0.0.0.0") && !hasAuth {
-				weakCache = append(weakCache, "redis:unauthenticated_public_bind")
+		case "workload.redis.protected_mode_off", "workload.redis.unauth_public_bind":
+			if o.State != domain.Observed {
+				cacheIncomplete = true
+			} else if o.Value == "1" {
+				if o.Key == "workload.redis.protected_mode_off" {
+					weakCache = append(weakCache, "redis:protected_mode_no")
+				} else {
+					weakCache = append(weakCache, "redis:unauthenticated_non_loopback_bind")
+				}
 			}
-			break
 		}
 	}
 	if txt, ok := read("etc/memcached.conf"); ok {
@@ -367,7 +373,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	emitCat("web_proxy", weakWeb)
 	emitCat("database", weakDB)
-	emitCat("cache", weakCache)
+	if cacheIncomplete && len(weakCache) == 0 {
+		fact("workload.cache_issues_count", "", "/etc", domain.Unknown)
+	} else {
+		emitCat("cache", weakCache)
+	}
 	emitCat("search_broker", weakSearchBroker)
 	emitCat("fileshare", weakFileShare)
 	emitCat("dns_mail", weakDNSMail)

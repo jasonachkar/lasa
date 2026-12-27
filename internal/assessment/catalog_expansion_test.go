@@ -112,6 +112,9 @@ func secureSampleFor(it controlspec.V4Item) string {
 }
 
 func insecureSampleFor(it controlspec.V4Item) string {
+	if it.SourceKind == controlspec.LinuxConfigPresence {
+		return "absent"
+	}
 	switch it.Eval {
 	case controlspec.EvalBool:
 		if it.Want == "false" || it.Want == "0" {

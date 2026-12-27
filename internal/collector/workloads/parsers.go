@@ -37,6 +37,8 @@ type ConfigDocument struct {
 	PrimarySource string
 	Lines         []string
 	Completeness  ParseCompleteness
+	redis         redisParser
+	readErr       error
 }
 
 // ResolveIncludes parses actual include directives (nginx `include`, apache
@@ -49,7 +51,9 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 		doc.Completeness.Complete = false
 		return doc, false
 	}
-	visited := map[string]bool{}
+	active := map[string]bool{}
+	attempts := 0
+	strictRedis := style == "redis" && (primaryRel == "etc/redis/redis.conf" || primaryRel == "etc/redis.conf")
 
 	var walk func(rel string, depth int, optional bool) bool
 	walk = func(rel string, depth int, optional bool) bool {
@@ -57,12 +61,14 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 		if clean == "" || clean == "." {
 			return false
 		}
-		if depth > maxIncludeDepth {
+		attempts++
+		if depth > maxIncludeDepth || attempts > maxIncludeFiles*2 {
 			doc.Completeness.Complete = false
 			doc.Completeness.BudgetExceeded = true
 			return false
 		}
-		if visited[clean] {
+		if active[clean] {
+			doc.Completeness.Complete = false
 			doc.Completeness.CycleDetected = true
 			return false
 		}
@@ -73,6 +79,9 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 		}
 		raw, err := root.Read(clean)
 		if err != nil {
+			if !optional || depth == 0 {
+				doc.readErr = err
+			}
 			if depth == 0 {
 				return false
 			}
@@ -82,7 +91,13 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 			}
 			return false
 		}
-		visited[clean] = true
+		if len(raw) > maxIncludeBytes-doc.Completeness.TotalBytes {
+			doc.Completeness.Complete = false
+			doc.Completeness.BudgetExceeded = true
+			return false
+		}
+		active[clean] = true
+		defer delete(active, clean)
 		doc.Completeness.FilesRead++
 		doc.Completeness.TotalBytes += len(raw)
 		if doc.PrimarySource == "" {
@@ -90,13 +105,31 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 		}
 
 		parentDir := path.Dir(clean)
-		for _, line := range strings.Split(string(raw), "\n") {
-			doc.Lines = append(doc.Lines, line)
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if doc.Completeness.BudgetExceeded {
+				break
+			}
+			if style == "redis" {
+				trimmed := strings.TrimSpace(line)
+				if len(trimmed) > 16384 || strings.IndexByte(trimmed, 0) >= 0 || strictRedis && (!redisIncludeAllowed(trimmed) || strings.HasPrefix(strings.ToLower(trimmed), "include_dir")) {
+					doc.Completeness.Complete = false
+					continue
+				}
+				doc.redis.add(trimmed)
+			} else {
+				doc.Lines = append(doc.Lines, line)
+			}
 			incTargets, isDir, opt := extractIncludeDirective(line, style, parentDir)
 			for _, tgt := range incTargets {
 				if isDir {
-					names, _, derr := root.Names(tgt, 64)
+					names, more, derr := root.Names(tgt, 64)
+					if more {
+						doc.Completeness.BudgetExceeded = true
+						doc.Completeness.Complete = false
+						continue
+					}
 					if derr != nil {
+						doc.readErr = derr
 						if !opt {
 							doc.Completeness.Complete = false
 							doc.Completeness.InaccessibleIncludes = append(doc.Completeness.InaccessibleIncludes, "/"+tgt)
@@ -105,13 +138,22 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 					}
 					sort.Strings(names)
 					for _, n := range names {
+						if doc.Completeness.BudgetExceeded {
+							break
+						}
 						walk(path.Join(tgt, n), depth+1, opt)
 					}
 				} else if strings.ContainsAny(tgt, "*?[") {
 					dir := path.Dir(tgt)
 					pat := path.Base(tgt)
-					names, _, derr := root.Names(dir, 128)
+					names, more, derr := root.Names(dir, 128)
+					if more {
+						doc.Completeness.BudgetExceeded = true
+						doc.Completeness.Complete = false
+						continue
+					}
 					if derr != nil {
+						doc.readErr = derr
 						if !opt {
 							doc.Completeness.Complete = false
 							doc.Completeness.MissingIncludes = append(doc.Completeness.MissingIncludes, "/"+tgt)
@@ -120,7 +162,13 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 					}
 					sort.Strings(names)
 					for _, n := range names {
-						if ok, _ := filepath.Match(pat, n); ok {
+						if doc.Completeness.BudgetExceeded {
+							break
+						}
+						if ok, err := filepath.Match(pat, n); err != nil {
+							doc.Completeness.Complete = false
+							break
+						} else if ok {
 							walk(path.Join(dir, n), depth+1, opt)
 						}
 					}
@@ -257,37 +305,6 @@ func ParseNginxDirectives(lines []string) map[string][][]string {
 		out[kw] = append(out[kw], args)
 	}
 	return out
-}
-
-// ParseRedisDirectives parses Redis config lines preserving last-directive
-// precedence without retaining secret values (requirepass stored only as presence bool).
-func ParseRedisDirectives(lines []string) (directives map[string][]string, hasRequirePass bool) {
-	directives = map[string][]string{}
-	for _, raw := range lines {
-		s := strings.TrimSpace(raw)
-		if s == "" || strings.HasPrefix(s, "#") {
-			continue
-		}
-		fields := strings.Fields(s)
-		if len(fields) == 0 {
-			continue
-		}
-		kw := strings.ToLower(fields[0])
-		if kw == "requirepass" {
-			// Empty, quoted-empty, or missing values are absent. Last directive wins.
-			hasRequirePass = len(fields) >= 2 && strings.Trim(fields[1], `"'`) != ""
-			continue // Never retain password value in memory map!
-		}
-		if len(fields) < 2 {
-			continue
-		}
-		args := make([]string, len(fields)-1)
-		for i, a := range fields[1:] {
-			args[i] = strings.ToLower(strings.Trim(a, `"'`))
-		}
-		directives[kw] = args
-	}
-	return directives, hasRequirePass
 }
 
 // ParseBoundedYAML strictly parses a YAML configuration document up to 1 MiB.

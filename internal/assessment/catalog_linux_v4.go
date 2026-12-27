@@ -12,7 +12,7 @@ func linuxV4Catalog() []ControlSpec {
 	for _, it := range controlspec.LinuxV4 {
 		app := linuxV4Applicable(it)
 		eval, expected := buildV4Eval(it, evalEq, evalNotEq, evalIntMin, evalIntMax, evalBoolIs)
-		out = append(out, ControlSpec{
+		spec := ControlSpec{
 			ID:           it.ID,
 			Version:      "1",
 			Domain:       it.Domain,
@@ -28,7 +28,19 @@ func linuxV4Catalog() []ControlSpec {
 			MandatoryIn:  it.Baselines,
 			Applicable:   app,
 			Evaluate:     eval,
-		})
+		}
+		if it.Path == "etc/redis/redis.conf" {
+			spec.Version = "2"
+			spec.Limitations = []string{"Uses local file settings and supported explicit includes. The running instance may use a different path or runtime overrides."}
+		}
+		if it.SourceKind == controlspec.LinuxConfigPresence {
+			spec.Evaluate = evalCredentialPresence(it.Key)
+			spec.Explanation = "Checks for a nonempty Redis authentication setting. LASA discards the value during parsing."
+			spec.Impact = "An absent setting can leave clients unauthenticated when no separate access policy applies."
+			spec.Verification = "Review the active Redis ACL and default user locally. Reassess after an approved change without copying credentials into logs."
+			spec.Limitations = append(spec.Limitations, "An external ACL file or explicit default user can supersede requirepass. LASA does not inspect credentials, authenticate or infer live enforcement.")
+		}
+		out = append(out, spec)
 	}
 	return out
 }
@@ -187,5 +199,22 @@ func evalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
 			return false, "observed forbidden " + key + "=" + val
 		}
 		return true, "observed " + key + "=" + val + " (not " + forbidden + ")"
+	})
+}
+
+func evalCredentialPresence(key string) func(*EvalContext) evalOutcome {
+	return evalObsStrict(key, func(v string, ids []string) evalOutcome {
+		out := evalOutcome{Evidence: ids, Confidence: "high", Actual: v}
+		switch v {
+		case domain.PresenceConfigured:
+			out.Status = domain.ControlPass
+			out.Reason = "The configuration declares a nonempty authentication setting."
+		case domain.PresenceAbsent:
+			out.Status = domain.ControlFail
+			out.Reason = "No nonempty authentication setting was found in the inspected configuration."
+		default:
+			return evalOutcome{Status: domain.ControlUnknown, Reason: "Credential presence is not established.", ReasonCode: domain.ReasonParseError, Evidence: ids, Confidence: "low"}
+		}
+		return out
 	})
 }

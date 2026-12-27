@@ -3097,7 +3097,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WKL-019` | `high` | `server`, `hardened` | MySQL/MariaDB does not bind indiscriminately to 0.0.0.0 | `workload.mysql.public_bind = 0` |
 | `LASA-WKL-020` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | MongoDB enforces role-based access control (security.authorization: enabled) | `workload.mongodb.auth_disabled = 0` |
 | `LASA-WKL-021` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis keeps protected-mode enabled | `workload.redis.protected_mode_off = 0` |
-| `LASA-WKL-022` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis prohibits unauthenticated non-loopback network listeners | `workload.redis.unauth_public_bind = 0` |
+| `LASA-WKL-022` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis configuration restricts non-loopback bindings without authentication | `workload.redis.unauth_public_bind = 0` |
 | `LASA-WKL-023` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Memcached binds to loopback rather than 0.0.0.0 | `workload.memcached.public_bind = 0` |
 | `LASA-WKL-024` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Elasticsearch keeps xpack.security enabled | `workload.elasticsearch.security_disabled = 0` |
 | `LASA-WKL-025` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSearch keeps the security plugin enabled | `workload.opensearch.security_disabled = 0` |
@@ -3141,7 +3141,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-CFG-0495` | `low` | `hardened` | Nginx bounds HTTP keepalive timeout <= 65s | `lnx4.cfg.nginx_conf.keepalive_timeout <= 65` |
 | `LASA-LNX-CFG-0496` | `critical` | `server`, `hardened` | Redis enables protected mode | `lnx4.cfg.redis_conf.protected_mode = yes` |
 | `LASA-LNX-CFG-0497` | `high` | `server`, `hardened` | Redis binds strictly to loopback | `lnx4.cfg.redis_conf.bind = 127.0.0.1` |
-| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis requires client authentication | `lnx4.cfg.redis_conf.requirepass = configured` |
+| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis configuration declares an authentication requirement | `lnx4.cfg.redis_conf.requirepass = configured` |
 | `LASA-LNX-CFG-0499` | `high` | `server`, `hardened` | Redis blocks runtime config rewriting | `lnx4.cfg.redis_conf.enable_protected_configs = no` |
 | `LASA-LNX-CFG-0500` | `medium` | `server`, `hardened` | Redis disables DEBUG command | `lnx4.cfg.redis_conf.enable_debug_command = no` |
 | `LASA-LNX-CFG-0501` | `high` | `server`, `hardened` | Redis disables dynamic MODULE loading | `lnx4.cfg.redis_conf.enable_module_command = no` |

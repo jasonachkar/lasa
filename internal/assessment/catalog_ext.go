@@ -678,7 +678,7 @@ func extendedCatalog() []ControlSpec {
 			Explanation:  "Audits Redis and Memcached configs for protected-mode no or unauthenticated 0.0.0.0 network binding.",
 			Impact:       "Unauthenticated network-exposed Redis or Memcached frequently leads to remote code execution or cache poisoning.",
 			Remediation:  "Bind Redis/Memcached to 127.0.0.1, enable protected-mode yes, and configure ACL/requirepass authentication.",
-			Verification: "grep -iE '^(bind|protected-mode|requirepass|aclfile)' /etc/redis/redis.conf 2>/dev/null",
+			Verification: "Review the cache binding, protected mode and access policy locally. Keep authentication values private.",
 			References:   []string{"https://redis.io/docs/latest/operate/oss_and_stack/management/security/"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
 )
 
@@ -37,14 +38,18 @@ func configStyleForPath(relPath string) effectiveConfigStyle {
 // resolveEffectiveConfig reads relPath plus supported Include directives and
 // canonical drop-in directories with bounded depth, cycle detection, lexical
 // ordering, and application-specific precedence.
-func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]string, bool, error) {
+func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]string, string, error) {
 	if root == nil {
-		return nil, false, os.ErrNotExist
+		return nil, "/" + relPath, os.ErrNotExist
 	}
 	rel := strings.TrimPrefix(path.Clean(relPath), "/")
+	if rel == "etc/redis/redis.conf" || rel == "etc/redis.conf" {
+		cfg, err := workloads.ReadRedisConfig(root)
+		return cfg.Values, cfg.Source, err
+	}
 	raw, err := root.Read(rel)
 	if err != nil {
-		return nil, false, err
+		return nil, "/" + relPath, err
 	}
 	style := configStyleForPath(rel)
 	isSudo := strings.HasSuffix(strings.ToLower(rel), "sudoers")
@@ -130,7 +135,7 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 
 	parseFile(rel, string(raw), 0)
 	if includeErr != nil {
-		return nil, false, includeErr
+		return nil, "/" + relPath, includeErr
 	}
 
 	// Also apply standard vendor drop-in directories in lexical order when present.
@@ -157,7 +162,7 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 		}
 	}
 
-	return out, true, nil
+	return out, "/" + rel, nil
 }
 
 func setDirective(out map[string]string, key, val string, style effectiveConfigStyle) {
@@ -181,8 +186,6 @@ func defaultDropInDirs(rel string) []string {
 		return []string{"etc/systemd/logind.conf.d"}
 	case "etc/systemd/system.conf":
 		return []string{"etc/systemd/system.conf.d"}
-	case "etc/redis/redis.conf":
-		return []string{"etc/redis/redis.conf.d"}
 	case "etc/security/limits.conf":
 		return []string{"etc/security/limits.d"}
 	case "etc/security/pwquality.conf":
