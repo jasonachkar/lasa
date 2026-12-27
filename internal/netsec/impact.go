@@ -1,9 +1,12 @@
 package netsec
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -98,13 +101,25 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 		opts.MaxAssets = HardImpactAssets
 	}
 	assetByID := make(map[string]Asset, len(env.Assets))
+	if len(env.Assets) > MaxTopologyAssets || len(env.Relationships) > MaxTopologyRelationships || len(env.Connections) > MaxTopologyConnections {
+		return CompromiseImpactReport{}, fmt.Errorf("analysis exceeds the topology budget")
+	}
 	for _, a := range env.Assets {
+		if _, dup := assetByID[a.ID]; dup || a.ID == "" {
+			return CompromiseImpactReport{}, fmt.Errorf("ambiguous asset identity")
+		}
 		assetByID[a.ID] = a
 	}
 	if _, ok := assetByID[sourceAssetID]; !ok {
 		return CompromiseImpactReport{}, fmt.Errorf("source asset not found in environment")
 	}
 
+	if assetByID[sourceAssetID].Enrollment == EnrollmentRevoked {
+		return CompromiseImpactReport{}, fmt.Errorf("source enrollment was revoked")
+	}
+	if ctx.Err() != nil {
+		return CompromiseImpactReport{Hypothetical: true, Truncated: true, TruncationReason: "analysis canceled"}, nil
+	}
 	now := env.GeneratedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -124,6 +139,10 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 		path  []string
 	}
 	best := map[string]AffectedAsset{}
+	if env.Truncated {
+		report.Truncated = true
+		report.TruncationReason = "input inventory was truncated"
+	}
 	queue := []queueItem{{id: sourceAssetID, depth: 0, tier: ImpactStrongTrustDependency, path: []string{sourceAssetID}}}
 	expansions := 0
 	maxExpansions := opts.MaxAssets * opts.MaxDepth * 4
@@ -140,9 +159,19 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 		cur := queue[0]
 		queue = queue[1:]
 		if cur.depth >= opts.MaxDepth {
+			for _, edge := range adj[cur.id] {
+				if _, reached := best[edge.to]; !reached && edge.to != sourceAssetID {
+					report.Truncated = true
+					report.TruncationReason = "analysis depth limit reached"
+					break
+				}
+			}
 			continue
 		}
 		for _, e := range adj[cur.id] {
+			if e.to == sourceAssetID || pathHasAsset(cur.path, e.to) {
+				continue
+			}
 			expansions++
 			if expansions > maxExpansions {
 				report.Truncated = true
@@ -162,7 +191,7 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 				continue
 			}
 			effTier := pathImpact(cur.tier, e.tier)
-			if dst.Stale && tierSeverity(effTier) > tierSeverity(ImpactInsufficientEvidence) {
+			if dst.Stale || assetByID[sourceAssetID].Stale || len(dst.Conflicts) > 0 || len(assetByID[sourceAssetID].Conflicts) > 0 {
 				effTier = ImpactInsufficientEvidence
 			}
 			nextPath := append(append([]string(nil), cur.path...), e.label, e.to)
@@ -187,7 +216,14 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 				report.TruncationReason = "affected-asset budget exceeded"
 				continue
 			}
+			if effTier == ImpactInsufficientEvidence {
+				candidate.Containment = "The path lacks current, consistent boundary evidence."
+				candidate.DefensiveAction = "Refresh the relevant authorization and boundary evidence."
+			}
 			best[dst.ID] = candidate
+			if effTier == ImpactProtectedByControls {
+				continue
+			}
 			queue = append(queue, queueItem{id: dst.ID, depth: cur.depth + 1, tier: effTier, path: nextPath})
 		}
 	}
@@ -218,7 +254,10 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 	adj := map[string][]impactEdge{}
 	for _, r := range env.Relationships {
 		e := impactEdge{to: r.ToAssetID, label: r.Type, reach: r.EvidenceSource, auth: "unverified"}
-		stale := !r.ExpiresAt.IsZero() && now.After(r.ExpiresAt)
+		stale := !r.ExpiresAt.IsZero() && !now.Before(r.ExpiresAt) || !r.ObservedAt.IsZero() && (now.Before(r.ObservedAt) || now.Sub(r.ObservedAt) >= DefaultEvidenceAge) || r.Evidence != nil && !r.verified(now)
+		if r.verified(now) {
+			e.auth = "verified relationship"
+		}
 		switch {
 		case stale:
 			e.tier = ImpactInsufficientEvidence
@@ -251,6 +290,11 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 		adj[r.FromAssetID] = append(adj[r.FromAssetID], e)
 	}
 	for _, c := range env.Connections {
+		verified := c.verified(now)
+		stale := !c.ObservedAt.IsZero() && (now.Before(c.ObservedAt) || now.Sub(c.ObservedAt) >= DefaultEvidenceAge) || c.Evidence != nil && !verified
+		if !verified {
+			c = untrustedConnection(c)
+		}
 		e := impactEdge{
 			to:    c.DestAssetID,
 			label: string(c.Kind) + ":" + c.Service,
@@ -258,6 +302,8 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 			auth:  string(c.EndpointAuth),
 		}
 		switch {
+		case stale:
+			e.tier = ImpactInsufficientEvidence
 		case c.State == ConnBlockedByPolicy && c.Isolation == EvVerifiedStrong:
 			e.tier = ImpactProtectedByControls
 			e.contain = "blocked by verified firewall/segmentation policy"
@@ -290,31 +336,27 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 			e.action = "Import authorized firewall/router policy to establish reachability."
 		}
 		adj[c.SourceAssetID] = append(adj[c.SourceAssetID], e)
+		if c.Direction == "bidirectional" {
+			e.to = c.SourceAssetID
+			adj[c.DestAssetID] = append(adj[c.DestAssetID], e)
+		}
 	}
 	for from, edges := range adj {
-		sort.Slice(edges, func(i, j int) bool {
-			if edges[i].to != edges[j].to {
-				return edges[i].to < edges[j].to
-			}
-			return edges[i].label < edges[j].label
+		slices.SortFunc(edges, func(a, b impactEdge) int {
+			return cmp.Or(strings.Compare(a.to, b.to), cmp.Compare(tierSeverity(b.tier), tierSeverity(a.tier)), strings.Compare(a.label, b.label), strings.Compare(a.reach, b.reach), strings.Compare(a.auth, b.auth), strings.Compare(a.contain, b.contain), strings.Compare(a.action, b.action))
 		})
-		adj[from] = dedupeImpactEdges(edges)
+		adj[from] = slices.Compact(edges)
 	}
 	return adj
 }
 
-func dedupeImpactEdges(edges []impactEdge) []impactEdge {
-	seen := map[string]bool{}
-	var out []impactEdge
-	for _, e := range edges {
-		key := e.to + "|" + e.label
-		if seen[key] {
-			continue
+func pathHasAsset(path []string, id string) bool {
+	for i := 0; i < len(path); i += 2 {
+		if path[i] == id {
+			return true
 		}
-		seen[key] = true
-		out = append(out, e)
 	}
-	return out
+	return false
 }
 
 func tierSeverity(t ImpactTier) int {
@@ -331,8 +373,8 @@ func tierSeverity(t ImpactTier) int {
 }
 
 func pathImpact(parent, edgeTier ImpactTier) ImpactTier {
-	if parent == ImpactProtectedByControls {
-		return ImpactProtectedByControls
+	if parent == ImpactProtectedByControls || parent == ImpactInsufficientEvidence {
+		return parent
 	}
 	return edgeTier
 }
