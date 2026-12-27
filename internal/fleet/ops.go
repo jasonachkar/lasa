@@ -121,8 +121,11 @@ func (st *State) submissionDevice(assetID, token, nonce string, now time.Time) (
 	if strings.TrimSpace(token) == "" || subtle.ConstantTimeCompare([]byte(FingerprintCredential(token)), []byte(dev.AuthFingerprint)) != 1 {
 		return nil, fmt.Errorf("enrollment credential rejected")
 	}
-	if !validFleetID.MatchString(nonce) || st.nonceUsed(nonce) {
-		return nil, fmt.Errorf("report nonce rejected")
+	if !validFleetID.MatchString(nonce) {
+		return nil, fmt.Errorf("report nonce rejected: supply --nonce with a new unique value of letters, digits, '.', '_', ':' or '-'")
+	}
+	if st.nonceUsed(nonce) {
+		return nil, fmt.Errorf("report nonce rejected: this value was already used")
 	}
 	return dev, nil
 }
