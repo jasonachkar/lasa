@@ -1,16 +1,15 @@
 package vuln
 
 import (
-	"encoding/json"
+	json "encoding/json/v2"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/storage"
 )
 
 // Explicit runtime vulnerability classification states.
@@ -30,6 +29,7 @@ type ThreatIntelCatalog struct {
 	EPSS          map[string]float64 `json:"epss,omitempty"`
 	KEVAvailable  bool               `json:"kev_available"`
 	EPSSAvailable bool               `json:"epss_available"`
+	EPSSUpdatedAt time.Time          `json:"epss_updated_at,omitzero"`
 	UpdatedAt     time.Time          `json:"updated_at,omitempty"`
 }
 
@@ -46,52 +46,50 @@ func LoadThreatIntelCatalog(dbPath string) *ThreatIntelCatalog {
 		KEV:  map[string]bool{},
 		EPSS: map[string]float64{},
 	}
-	if f, err := os.Open(filepath.Join(dir, "kev.json")); err == nil { // #nosec G304 -- local cache sidecar
-		raw, rerr := io.ReadAll(io.LimitReader(f, 16<<20))
-		_ = f.Close()
-		if rerr == nil {
-			var doc struct {
-				UpdatedAt       time.Time `json:"updated_at"`
-				Vulnerabilities []struct {
-					CVEID string `json:"cveID"`
-				} `json:"vulnerabilities"`
-				CVEs []string `json:"cves"`
+	if raw, err := storage.Read(filepath.Join(dir, "kev.json"), 16<<20); err == nil {
+		var doc struct {
+			UpdatedAt       time.Time `json:"updated_at"`
+			DateReleased    time.Time `json:"dateReleased"`
+			Vulnerabilities []struct {
+				CVEID string `json:"cveID"`
+			} `json:"vulnerabilities"`
+			CVEs []string `json:"cves"`
+		}
+		if json.Unmarshal(raw, &doc) == nil {
+			for _, v := range doc.Vulnerabilities {
+				if v.CVEID != "" {
+					cat.KEV[strings.ToUpper(strings.TrimSpace(v.CVEID))] = true
+				}
 			}
-			if json.Unmarshal(raw, &doc) == nil {
-				for _, v := range doc.Vulnerabilities {
-					if v.CVEID != "" {
-						cat.KEV[strings.ToUpper(strings.TrimSpace(v.CVEID))] = true
-					}
+			for _, id := range doc.CVEs {
+				if id != "" {
+					cat.KEV[strings.ToUpper(strings.TrimSpace(id))] = true
 				}
-				for _, id := range doc.CVEs {
-					if id != "" {
-						cat.KEV[strings.ToUpper(strings.TrimSpace(id))] = true
-					}
+			}
+			if len(cat.KEV) > 0 {
+				cat.KEVAvailable = true
+				if doc.UpdatedAt.IsZero() {
+					doc.UpdatedAt = doc.DateReleased
 				}
-				if len(cat.KEV) > 0 {
-					cat.KEVAvailable = true
-					if !doc.UpdatedAt.IsZero() {
-						cat.UpdatedAt = doc.UpdatedAt
-					}
+				if !doc.UpdatedAt.IsZero() {
+					cat.UpdatedAt = doc.UpdatedAt
 				}
 			}
 		}
 	}
-	if f, err := os.Open(filepath.Join(dir, "epss.json")); err == nil { // #nosec G304 -- local cache sidecar
-		raw, rerr := io.ReadAll(io.LimitReader(f, 16<<20))
-		_ = f.Close()
-		if rerr == nil {
-			var doc struct {
-				Scores map[string]float64 `json:"scores"`
-			}
-			if json.Unmarshal(raw, &doc) == nil && len(doc.Scores) > 0 {
-				for k, v := range doc.Scores {
-					if v >= 0 && v <= 1 {
-						cat.EPSS[strings.ToUpper(strings.TrimSpace(k))] = v
-					}
+	if raw, err := storage.Read(filepath.Join(dir, "epss.json"), 16<<20); err == nil {
+		var doc struct {
+			Scores    map[string]float64 `json:"scores"`
+			UpdatedAt time.Time          `json:"updated_at"`
+		}
+		if json.Unmarshal(raw, &doc) == nil && len(doc.Scores) > 0 {
+			for k, v := range doc.Scores {
+				if v >= 0 && v <= 1 {
+					cat.EPSS[strings.ToUpper(strings.TrimSpace(k))] = v
 				}
-				cat.EPSSAvailable = len(cat.EPSS) > 0
 			}
+			cat.EPSSAvailable = len(cat.EPSS) > 0
+			cat.EPSSUpdatedAt = doc.UpdatedAt
 		}
 	}
 	if !cat.KEVAvailable && !cat.EPSSAvailable {
@@ -216,7 +214,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 	for _, v := range snap.Vulnerabilities {
 		pv := PrioritizedVulnerability{
 			Vulnerability: v,
-			ContextScore:  baseSeverityScore(v.Severity),
+			ContextScore:  baseSeverityScore(v.Severity), KnownExploited: v.KnownExploited, EPSSScore: clamp01(v.EPSSScore),
 		}
 		pv.ContextReasons = append(pv.ContextReasons, fmt.Sprintf("advisory_severity=%s", v.Severity))
 
@@ -291,11 +289,17 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 		if v.FixedVersion != "" {
 			pv.ContextReasons = append(pv.ContextReasons, "vendor_fix_available="+v.FixedVersion)
 		}
+		if v.KnownExploited {
+			pv.ContextScore += 20
+			pv.ContextReasons = append(pv.ContextReasons, "vendor_reported_exploitation")
+		}
 		if intel != nil {
 			cveKey := strings.ToUpper(strings.TrimSpace(v.ID))
 			if intel.KEV[cveKey] {
+				if !pv.KnownExploited {
+					pv.ContextScore += 20
+				}
 				pv.KnownExploited = true
-				pv.ContextScore += 20
 				pv.ContextReasons = append(pv.ContextReasons, "cisa_kev_listed")
 			}
 			if epss, ok := intel.EPSS[cveKey]; ok && epss > 0 {
@@ -308,12 +312,57 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 		} else {
 			pv.ContextReasons = append(pv.ContextReasons, "kev_epss_offline_catalog_unavailable")
 		}
+		explainPriority(snap, intel, &pv)
 		if pv.ContextScore > 100 {
 			pv.ContextScore = 100
 		}
 		out = append(out, pv)
 	}
 	return out
+}
+
+// A process-name hint cannot establish an installed build, effective
+// reachability or mitigation. The risk index is a separate triage input
+// alongside the existing runtime context score.
+func explainPriority(s *domain.Snapshot, intel *ThreatIntelCatalog, p *PrioritizedVulnerability) {
+	at := s.Started
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	v := p.Vulnerability
+	input := ApplicabilityInput{Severity: strings.ToLower(v.Severity), EvaluatedAt: at, EvidenceConfidence: "low", Intel: IntelMetadata{EPSSScore: p.EPSSScore, MaxIntelAgeDays: int(DefaultMaxAge / (24 * time.Hour))}}
+	if db := s.VulnDB; db != nil {
+		input.VersionMatched = db.Available && !db.Partial && v.InstalledVersion != "" && v.Package != "" && v.AdvisorySource != ""
+		input.Intel.IntelUpdatedAt = db.UpdatedAt
+		if db.Stale || db.FutureTimestamp {
+			p.ContextReasons = append(p.ContextReasons, "advisory_database_stale_or_future_dated")
+		}
+	}
+	if intel != nil {
+		key := strings.ToUpper(strings.TrimSpace(v.ID))
+		input.Intel.CISAKEV = intel.KEV[key]
+		for _, src := range []struct {
+			label     string
+			available bool
+			at        time.Time
+		}{{"kev", intel.KEVAvailable, intel.UpdatedAt}, {"epss", intel.EPSSAvailable, intel.EPSSUpdatedAt}} {
+			switch {
+			case !src.available:
+				p.ContextReasons = append(p.ContextReasons, src.label+"_unavailable")
+			case src.at.IsZero():
+				p.ContextReasons = append(p.ContextReasons, src.label+"_freshness_unknown")
+			default:
+				p.ContextReasons = append(p.ContextReasons, src.label+"_updated_at="+src.at.UTC().Format(time.RFC3339))
+				if src.at.After(at) || at.Sub(src.at) >= DefaultMaxAge {
+					p.ContextReasons = append(p.ContextReasons, src.label+"_stale_or_future_dated")
+					input.Intel.IntelUpdatedAt = src.at
+				}
+			}
+		}
+	}
+	risk := AssessApplicabilityAndRPI(input)
+	p.ContextReasons = append(p.ContextReasons, "applicability="+string(risk.Applicability), fmt.Sprintf("advisory_triage_%s=%d/100", risk.Version, risk.Score))
+	p.ContextReasons = append(p.ContextReasons, risk.PriorityChangers...)
 }
 
 func packageMatchesProcess(pkgLow, procName string) bool {

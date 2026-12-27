@@ -76,12 +76,12 @@ func AssessApplicabilityAndRPI(in ApplicabilityInput) RiskPrioritizationIndex {
 	}
 
 	maxAgeDays := in.Intel.MaxIntelAgeDays
-	if maxAgeDays <= 0 {
+	if maxAgeDays <= 0 || maxAgeDays > 3650 {
 		maxAgeDays = 30
 	}
-	if !in.Intel.IntelUpdatedAt.IsZero() && at.Sub(in.Intel.IntelUpdatedAt) > time.Duration(maxAgeDays)*24*time.Hour {
+	if !in.Intel.IntelUpdatedAt.IsZero() && (at.Before(in.Intel.IntelUpdatedAt) || at.Sub(in.Intel.IntelUpdatedAt) >= time.Duration(maxAgeDays)*24*time.Hour) {
 		rpi.Applicability = ApplicabilityStaleIntel
-		rpi.Rationale = append(rpi.Rationale, "offline vulnerability intelligence exceeds freshness threshold")
+		rpi.Rationale = append(rpi.Rationale, "offline vulnerability intelligence is outside the freshness window")
 	} else if in.BackportFixed || in.PatchSuperseded {
 		rpi.Applicability = ApplicabilityConfirmedNotAffected
 		rpi.Rationale = append(rpi.Rationale, "distribution backport or superseding patch addresses advisory")
@@ -136,11 +136,7 @@ func AssessApplicabilityAndRPI(in ApplicabilityInput) RiskPrioritizationIndex {
 		score += clamp01(in.TrustImpactFactor) * 10
 	}
 
-	if rpi.Applicability == ApplicabilityStaleIntel {
-		score *= 0.8
-	} else if rpi.Applicability == ApplicabilityUnknown {
-		score = math.Min(score, 50)
-	}
+	// A visibility gap does not establish risk reduction.
 
 	if score < 0 {
 		score = 0
@@ -205,7 +201,7 @@ func criticalityBonus(c string) float64 {
 }
 
 func clamp01(v float64) float64 {
-	if v < 0 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
 		return 0
 	}
 	if v > 1 {
