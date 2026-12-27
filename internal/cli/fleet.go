@@ -33,6 +33,8 @@ func fleetCommand() *cobra.Command {
 		Long:  "Manages explicitly enrolled devices and read-only authorized integrations. Never auto-enrolls discovered neighbors, never stores plaintext tokens, and never deploys remotely.",
 	}
 	var statePath, format string
+	var includeTopology bool
+	root.PersistentFlags().BoolVar(&includeTopology, "include-topology", false, "include enrolled asset IDs in local fleet views")
 	root.PersistentFlags().StringVar(&statePath, "state", defaultFleetStatePath(), "path to private (0600) fleet state JSON")
 	root.PersistentFlags().StringVar(&format, "format", "terminal", "terminal or json")
 
@@ -55,8 +57,9 @@ func fleetCommand() *cobra.Command {
 			if err != nil {
 				return failure("CONFIG_INVALID", "fleet status", statePath, err)
 			}
+			view := fleetStatus(st, fleetDetail(c, format, includeTopology), time.Now().UTC())
 			if format == "json" {
-				raw, err := json.MarshalIndent(st, "", "  ")
+				raw, err := json.MarshalIndent(view, "", "  ")
 				if err != nil {
 					return err
 				}
@@ -64,14 +67,14 @@ func fleetCommand() *cobra.Command {
 			}
 			var sb strings.Builder
 			fmt.Fprintf(&sb, "Fleet devices: %d | Drift events: %d | Sync enabled: %t\n", len(st.Devices), len(st.Drift), st.SyncEnabled)
-			for _, d := range st.Devices {
-				fmt.Fprintf(&sb, "  %-24s class=%-18s status=%-9s scope=%s verdict=%s\n", report.Safe(d.AssetID), d.Class, d.Status, report.Safe(d.Scope), d.LastVerdict)
+			for _, d := range view.Devices {
+				fmt.Fprintf(&sb, "  %-24s class=%-18s status=%-9s provider=%s verdict=%s\n", report.Safe(d.AssetID), d.Class, d.Status, d.ProviderID, d.LastVerdict)
 			}
 			return write(c, []byte(sb.String()), "")
 		},
 	}
 
-	var assetID, classStr, scope, tokenEnv, schedule, identityKey, providerID, origin, credentialEnv, usernameEnv, importPath string
+	var assetID, classStr, scope, tokenEnv, schedule, identityKey, providerID, origin, credentialEnv, usernameEnv, privacyEnv, siteID, importPath string
 	var cidrs []string
 	var ttlHours int
 	enrollCmd := &cobra.Command{
@@ -106,8 +109,8 @@ func fleetCommand() *cobra.Command {
 				} else if class == netsec.AssetLinuxServer || class == netsec.AssetLinuxWorkstation || class == netsec.AssetWindowsServer || class == netsec.AssetWindowsWorkstation || class == netsec.AssetMacOSWorkstation {
 					return fmt.Errorf("host enrollment requires --identity-key with the host Ed25519 public key")
 				}
-				if providerID != "" || origin != "" || importPath != "" {
-					return st.BindIntegration(assetID, providerID, origin, credentialEnv, usernameEnv, importPath, cidrs)
+				if providerID != "" || origin != "" || importPath != "" || privacyEnv != "" || siteID != "" || credentialEnv != "" || usernameEnv != "" || len(cidrs) > 0 {
+					return st.BindProvider(assetID, providerID, deviceprovider.Target{Origin: origin, CredentialEnv: credentialEnv, UsernameEnv: usernameEnv, PrivacyEnv: privacyEnv, ImportPath: importPath, AllowedCIDRs: cidrs, SiteID: siteID})
 				}
 				return nil
 			}); err != nil {
@@ -128,6 +131,8 @@ func fleetCommand() *cobra.Command {
 	enrollCmd.Flags().StringSliceVar(&cidrs, "cidr", nil, "authorized destination CIDR")
 	enrollCmd.Flags().StringVar(&credentialEnv, "credential-env", "", "environment variable containing the provider credential")
 	enrollCmd.Flags().StringVar(&usernameEnv, "username-env", "", "environment variable containing the provider username")
+	enrollCmd.Flags().StringVar(&siteID, "unifi-site", "", "authorize configuration reads for one UniFi site UUID")
+	enrollCmd.Flags().StringVar(&privacyEnv, "privacy-env", "", "environment variable for the SNMPv3 privacy passphrase")
 	enrollCmd.Flags().StringVar(&importPath, "import", "", "authorized offline evidence path")
 
 	revokeCmd := &cobra.Command{
@@ -442,39 +447,9 @@ func fleetDevice(st fleet.State, assetID string) *fleet.EnrolledDevice {
 }
 
 func collectEnrolledDevice(ctx context.Context, dev fleet.EnrolledDevice) (string, error) {
-	if strings.TrimSpace(dev.ProviderID) == "" {
-		return "", fmt.Errorf("no authorized provider configured")
-	}
-	var provider deviceprovider.Provider
-	for _, p := range deviceprovider.Registry() {
-		if p.ID() == dev.ProviderID {
-			provider = p
-			break
-		}
-	}
-	if provider == nil {
-		return "", fmt.Errorf("unknown provider %q", dev.ProviderID)
-	}
-	target := deviceprovider.Target{
-		AssetID:       dev.AssetID,
-		Class:         dev.Class,
-		Scope:         dev.Scope,
-		Origin:        dev.Origin,
-		AllowedCIDRs:  dev.AllowedCIDRs,
-		CredentialEnv: dev.CredentialEnv,
-		UsernameEnv:   dev.UsernameEnv,
-		ImportPath:    dev.ImportPath,
-		Authorized:    true,
-		ExpiresAt:     dev.ExpiresAt,
-	}
-	res, err := provider.Collect(ctx, target)
+	res, err := deviceprovider.Assess(ctx, dev.ProviderID, dev.Target())
 	if err != nil {
 		return "", err
 	}
-	if _, err := provider.Normalize(res); err != nil {
-		return "", err
-	}
-	// Provider evidence remains unverified, so the fleet verdict stays inconclusive
-	// until independently authenticated receipts are supplied.
-	return "INCONCLUSIVE", nil
+	return string(res.Verdict), nil
 }

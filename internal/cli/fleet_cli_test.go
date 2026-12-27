@@ -55,7 +55,7 @@ func TestFleetCommandsRejectUnsupportedFormatAndEnrollHostsOnlyWithIdentity(t *t
 		t.Fatal(err)
 	}
 
-	out, _, err := runFleetCLI(t, "fleet", "status", "--state", state, "--format", "json")
+	out, _, err := runFleetCLI(t, "fleet", "status", "--state", state, "--format", "json", "--include-topology")
 	if err != nil {
 		t.Fatal(err)
 	}

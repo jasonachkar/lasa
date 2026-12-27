@@ -3,6 +3,7 @@ package fleet
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/deviceprovider"
+	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/storage"
 )
@@ -31,6 +34,7 @@ func validateState(st State) error {
 		return errors.New("invalid fleet schema, timestamp or record budget")
 	}
 	seen := make(map[string]bool, len(st.Devices))
+	keyIDs := map[string]bool{}
 	for _, d := range st.Devices {
 		if !validFleetID.MatchString(d.AssetID) || seen[d.AssetID] || !slices.Contains(netsec.AllAssetClasses, d.Class) || !validFleetID.MatchString(d.Scope) || !validFingerprint.MatchString(d.AuthFingerprint) {
 			return errors.New("invalid or duplicate fleet enrollment")
@@ -50,13 +54,20 @@ func validateState(st State) error {
 				return errors.New("assessment interval must be between 15m and 720h")
 			}
 		}
-		if d.IdentityPublicKey != "" {
-			if len(d.IdentityPublicKey) != 64 || len(d.IdentityKeyID) > 80 || d.IdentityKeyID == "" {
-				return errors.New("invalid enrolled identity key")
+		if d.IdentityPublicKey != "" || d.IdentityKeyID != "" {
+			pub, err := hex.DecodeString(d.IdentityPublicKey)
+			if !hostClass(d.Class) || err != nil || len(pub) != 32 || evidence.FingerprintPublicKey(pub) != d.IdentityKeyID || keyIDs[d.IdentityKeyID] {
+				return errors.New("invalid or duplicate enrolled identity key")
 			}
+			keyIDs[d.IdentityKeyID] = true
 		}
-		if len(d.ProviderID) > 64 || len(d.Origin) > 512 || len(d.CredentialEnv) > 128 || len(d.UsernameEnv) > 128 || len(d.ImportPath) > 4096 || len(d.AllowedCIDRs) > 16 {
+		if len(d.ProviderID) > 64 || len(d.Origin) > 512 || len(d.ImportPath) > 4096 || len(d.AllowedCIDRs) > 16 {
 			return errors.New("invalid enrolled integration configuration")
+		}
+		if d.ProviderID != "" || d.Origin != "" || d.ImportPath != "" || d.SiteID != "" || d.CredentialEnv != "" || d.UsernameEnv != "" || d.PrivacyEnv != "" || len(d.AllowedCIDRs) > 0 {
+			if err := deviceprovider.ValidateBinding(d.ProviderID, d.Target()); err != nil {
+				return errors.New("invalid provider scope in fleet state")
+			}
 		}
 	}
 	for _, e := range st.Drift {

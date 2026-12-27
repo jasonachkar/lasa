@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/assessment"
+	"github.com/jasonachkar/lasa/internal/deviceprovider"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/netsec"
@@ -23,7 +24,10 @@ func (st *State) BindIdentity(assetID string, rec evidence.PublicKeyRecord) erro
 	if dev.Status != "enrolled" {
 		return fmt.Errorf("cannot bind identity for revoked device %q", assetID)
 	}
-	if rec.Revoked {
+	if !hostClass(dev.Class) {
+		return fmt.Errorf("only an enrolled host may register a report signing identity")
+	}
+	if rec.Revoked || !rec.RevokedAt.IsZero() {
 		return fmt.Errorf("revoked identity key rejected")
 	}
 	if rec.Algorithm != "" && rec.Algorithm != evidence.AlgEd25519 {
@@ -37,6 +41,11 @@ func (st *State) BindIdentity(assetID string, rec evidence.PublicKeyRecord) erro
 	if rec.KeyID != "" && rec.KeyID != wantID {
 		return fmt.Errorf("identity key_id does not match public key")
 	}
+	for _, other := range st.Devices {
+		if other.AssetID != assetID && other.IdentityKeyID == wantID {
+			return fmt.Errorf("signing key already belongs to another enrollment")
+		}
+	}
 	dev.IdentityKeyID = wantID
 	dev.IdentityPublicKey = hex.EncodeToString(pub)
 	return nil
@@ -45,20 +54,39 @@ func (st *State) BindIdentity(assetID string, rec evidence.PublicKeyRecord) erro
 // BindIntegration records an authorized read-only provider configuration.
 // Secrets are never stored; only environment variable names are retained.
 func (st *State) BindIntegration(assetID, providerID, origin, credentialEnv, usernameEnv, importPath string, cidrs []string) error {
+	return st.BindProvider(assetID, providerID, deviceprovider.Target{Origin: origin, CredentialEnv: credentialEnv, UsernameEnv: usernameEnv, ImportPath: importPath, AllowedCIDRs: cidrs})
+}
+
+// BindProvider validates all operation and credential references before making
+// a binding visible. The enrolled identity and authorization take precedence
+// over caller data. Resolver, trust root and loopback overrides cannot persist.
+func (st *State) BindProvider(assetID, id string, config deviceprovider.Target) error {
 	dev := st.device(assetID)
-	if dev == nil {
-		return fmt.Errorf("device %q not enrolled", assetID)
+	if dev == nil || dev.Status != "enrolled" || dev.ExpiresAt.IsZero() {
+		return fmt.Errorf("an active, expiring enrollment is required")
 	}
-	if dev.Status != "enrolled" {
-		return fmt.Errorf("cannot bind integration for revoked device %q", assetID)
+	candidate := *dev
+	candidate.ProviderID = id
+	candidate.Origin = config.Origin
+	candidate.CredentialEnv = config.CredentialEnv
+	candidate.UsernameEnv = config.UsernameEnv
+	candidate.PrivacyEnv = config.PrivacyEnv
+	candidate.SiteID = config.SiteID
+	candidate.ImportPath = config.ImportPath
+	candidate.AllowedCIDRs = append([]string(nil), config.AllowedCIDRs...)
+	if err := deviceprovider.ValidateBinding(id, candidate.Target()); err != nil {
+		return err
 	}
-	dev.ProviderID = strings.TrimSpace(providerID)
-	dev.Origin = strings.TrimSpace(origin)
-	dev.CredentialEnv = strings.TrimSpace(credentialEnv)
-	dev.UsernameEnv = strings.TrimSpace(usernameEnv)
-	dev.ImportPath = strings.TrimSpace(importPath)
-	dev.AllowedCIDRs = append([]string(nil), cidrs...)
+	*dev = candidate
 	return nil
+}
+
+func (d EnrolledDevice) Target() deviceprovider.Target {
+	return deviceprovider.Target{
+		AssetID: d.AssetID, Class: d.Class, Scope: d.Scope, Origin: d.Origin, AllowedCIDRs: append([]string(nil), d.AllowedCIDRs...),
+		CredentialEnv: d.CredentialEnv, UsernameEnv: d.UsernameEnv, PrivacyEnv: d.PrivacyEnv, SiteID: d.SiteID, ImportPath: d.ImportPath,
+		Authorized: d.Status == "enrolled" && d.RevokedAt.IsZero(), ExpiresAt: d.ExpiresAt,
+	}
 }
 
 func hostClass(class netsec.AssetClass) bool {

@@ -200,7 +200,9 @@ func beginRead(parent context.Context, t Target) (context.Context, context.Cance
 		end = t.ExpiresAt
 	}
 	ctx, cancel := context.WithDeadline(parent, end)
-	t.session = &readSession{client: apiClient(t)}
+	if t.session == nil {
+		t.session = &readSession{client: apiClient(t)}
+	}
 	return ctx, cancel, t
 }
 

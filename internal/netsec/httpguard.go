@@ -14,6 +14,7 @@ import (
 
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,10 +50,11 @@ type SafeAPIClient struct {
 	TLSRootCAs     *x509.CertPool
 	Client         *http.Client // ignored for destination binding; retained so callers cannot inject an unbound transport
 
-	once    sync.Once
-	sem     chan struct{}
-	limiter sync.Mutex
-	last    time.Time
+	authenticated atomic.Uint32
+	once          sync.Once
+	sem           chan struct{}
+	limiter       sync.Mutex
+	last          time.Time
 }
 
 // FetchReadOnly issues a bounded HTTP GET strictly to an explicitly allowlisted
@@ -129,6 +131,9 @@ func (c *SafeAPIClient) doReadOnly(ctx context.Context, method, rawURL string, h
 	}
 	if int64(len(raw)) > limit {
 		return nil, errors.New("management response exceeds size limit")
+	}
+	if len(header) > 0 && len(raw) > 0 {
+		c.authenticated.Add(1)
 	}
 	return raw, nil
 }

@@ -42,6 +42,8 @@ type EnrolledDevice struct {
 	HealthNote           string            `json:"health_note,omitempty"`
 	IdentityKeyID        string            `json:"identity_key_id,omitempty"`
 	IdentityPublicKey    string            `json:"identity_public_key,omitempty"`
+	SiteID               string            `json:"site_id,omitempty"`
+	PrivacyEnv           string            `json:"privacy_env,omitempty"`
 	ProviderID           string            `json:"provider_id,omitempty"`
 	Origin               string            `json:"origin,omitempty"`
 	AllowedCIDRs         []string          `json:"allowed_cidrs,omitempty"`
