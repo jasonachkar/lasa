@@ -962,6 +962,36 @@ func TestDisplaySleepZeroMeansNeverAndDoesNotPass(t *testing.T) {
 	}
 }
 
+func TestScreenSaverIdleTimeZeroMeansNeverAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-V4-MDM-0183" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-V4-MDM-0183 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"mac4.pl.com_apple_screensaver.idletime": {ID: "idle", Key: "mac4.pl.com_apple_screensaver.idletime", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("screensaver idleTime 0 means never and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "900"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("screensaver idleTime %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("901"); out.Status != domain.ControlFail {
+		t.Errorf("screensaver idleTime 901 must fail, got %s %s", out.Status, out.Reason)
+	}
+}
+
 func TestLoginGraceTimeZeroMeansNoLimitAndDoesNotPass(t *testing.T) {
 	var control *ControlSpec
 	catalog := DarwinCatalog()

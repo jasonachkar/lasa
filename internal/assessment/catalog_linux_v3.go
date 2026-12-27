@@ -44,6 +44,9 @@ func buildLinuxCompact(items []linuxCompactSpec) []ControlSpec {
 		case "max":
 			eval = evalIntMax(it.key, it.maxVal)
 			expected = it.key + " <= " + it.want
+		case "range":
+			eval = evalIntRange(it.key, it.minVal, it.maxVal)
+			expected = it.key + " = " + it.want
 		}
 		out = append(out, ControlSpec{
 			ID:           it.id,
@@ -157,12 +160,12 @@ func linuxV3Catalog() []ControlSpec {
 		// --- PAM / Password Quality / Faillock / Login Defs / Limits (16: LASA-AUTH-017..032) ---
 		{"LASA-AUTH-017", "auth", "medium", "PAM pwquality enforces minimum password length >= 14", "auth.pwquality.minlen", "min", "14", 14, 0, serverHardened, false, "Set 'minlen = 14' in /etc/security/pwquality.conf.", refPAM},
 		{"LASA-AUTH-018", "auth", "medium", "PAM pwquality requires at least 3 character classes", "auth.pwquality.minclass", "min", "3", 3, 0, serverHardened, false, "Set 'minclass = 3' or 'minclass = 4' in /etc/security/pwquality.conf.", refPAM},
-		{"LASA-AUTH-019", "auth", "low", "PAM pwquality restricts consecutive repeated characters (<= 3)", "auth.pwquality.maxrepeat", "max", "3", 0, 3, hardenedOnly, false, "Set 'maxrepeat = 3' in /etc/security/pwquality.conf.", refPAM},
-		{"LASA-AUTH-020", "auth", "low", "PAM pwquality restricts monotonic character sequences (<= 3)", "auth.pwquality.maxsequence", "max", "3", 0, 3, hardenedOnly, false, "Set 'maxsequence = 3' in /etc/security/pwquality.conf.", refPAM},
+		{"LASA-AUTH-019", "auth", "low", "PAM pwquality restricts consecutive repeated characters (1 to 3)", "auth.pwquality.maxrepeat", "range", "1..3", 1, 3, hardenedOnly, false, "Set 'maxrepeat = 3' in /etc/security/pwquality.conf. A value of 0 disables the check.", refPAM},
+		{"LASA-AUTH-020", "auth", "low", "PAM pwquality restricts monotonic character sequences (1 to 3)", "auth.pwquality.maxsequence", "range", "1..3", 1, 3, hardenedOnly, false, "Set 'maxsequence = 3' in /etc/security/pwquality.conf. A value of 0 disables the check.", refPAM},
 		{"LASA-AUTH-021", "auth", "medium", "PAM pwquality dictionary check is enabled", "auth.pwquality.dictcheck", "bool1", "1", 0, 0, serverHardened, false, "Set 'dictcheck = 1' in /etc/security/pwquality.conf.", refPAM},
 		{"LASA-AUTH-022", "auth", "medium", "PAM pwquality enforces password checks rather than warn-only mode", "auth.pwquality.enforcing", "bool1", "1", 0, 0, serverHardened, false, "Set 'enforcing = 1' in /etc/security/pwquality.conf.", refPAM},
 		{"LASA-AUTH-023", "auth", "low", "PAM pwquality rejects passwords containing the username", "auth.pwquality.usercheck", "bool1", "1", 0, 0, serverHardened, false, "Set 'usercheck = 1' in /etc/security/pwquality.conf.", refPAM},
-		{"LASA-AUTH-024", "auth", "high", "PAM faillock locks accounts after <= 5 failed attempts", "auth.faillock.deny", "max", "5", 0, 5, serverHardened, false, "Set 'deny = 5' in /etc/security/faillock.conf.", refPAM},
+		{"LASA-AUTH-024", "auth", "high", "PAM faillock locks accounts after 1 to 5 failed attempts", "auth.faillock.deny", "range", "1..5", 1, 5, serverHardened, false, "Set 'deny = 5' in /etc/security/faillock.conf. A value of 0 disables lockout.", refPAM},
 		{"LASA-AUTH-025", "auth", "medium", "PAM faillock unlock interval is at least 600 seconds", "auth.faillock.unlock_time", "min", "600", 600, 0, serverHardened, false, "Set 'unlock_time = 900' in /etc/security/faillock.conf.", refPAM},
 		{"LASA-AUTH-026", "auth", "medium", "PAM faillock enforces lockout policy for root account", "auth.faillock.even_deny_root", "bool1", "1", 0, 0, hardenedOnly, false, "Enable 'even_deny_root' in /etc/security/faillock.conf.", refPAM},
 		{"LASA-AUTH-027", "auth", "low", "login.defs enforces minimum password age >= 1 day", "auth.login_defs.pass_min_days", "min", "1", 1, 0, serverHardened, false, "Set 'PASS_MIN_DAYS 1' in /etc/login.defs.", refPAM},

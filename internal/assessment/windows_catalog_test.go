@@ -784,6 +784,43 @@ func TestWindowsCatalogEvaluationMatrix(t *testing.T) {
 	})
 }
 
+func TestDisabledZeroBoundsDoNotPassWindowsMaximumControls(t *testing.T) {
+	byID := map[string]ControlSpec{}
+	for _, spec := range CatalogForOS("windows") {
+		byID[spec.ID] = spec
+	}
+	cases := []struct {
+		id, key, passLow, passHigh, over string
+	}{
+		{"LASA-WIN-ACCT-031", "win.acct.inactivity_timeout_secs", "1", "900", "901"},
+		{"LASA-WIN-V4-AUTH-0138", "win4.auth.software_microsoft_windows_currentversion_policies_system_inactivitytimeoutsecs", "1", "900", "901"},
+		{"LASA-WIN-V4-REM-0241", "win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxidletime", "1", "900000", "900001"},
+		{"LASA-WIN-V4-REM-0242", "win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxdisconnectiontime", "1", "60000", "60001"},
+	}
+	for _, tc := range cases {
+		spec, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("%s is missing from the Windows catalog", tc.id)
+		}
+		eval := func(value string) evalOutcome {
+			return spec.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+				tc.key: {ID: tc.key, Key: tc.key, Value: value, State: domain.Observed},
+			}})
+		}
+		if out := eval("0"); out.Status != domain.ControlFail {
+			t.Errorf("%s value 0 disables the bound and must not pass: %s %s", tc.id, out.Status, out.Reason)
+		}
+		for _, value := range []string{tc.passLow, tc.passHigh} {
+			if out := eval(value); out.Status != domain.ControlPass {
+				t.Errorf("%s value %s must pass, got %s %s", tc.id, value, out.Status, out.Reason)
+			}
+		}
+		if out := eval(tc.over); out.Status != domain.ControlFail {
+			t.Errorf("%s value %s must fail, got %s %s", tc.id, tc.over, out.Status, out.Reason)
+		}
+	}
+}
+
 func TestWindowsCatalogEvaluatorHelpersEdgeCases(t *testing.T) {
 	obsOf := func(key, val string) *EvalContext {
 		return makeWinEvalCtx(map[string]domain.Observation{

@@ -46,6 +46,44 @@ func TestOpenSSHZeroTimersDoNotPassBoundedControls(t *testing.T) {
 	}
 }
 
+func TestDisabledZeroBoundsDoNotPassLinuxMaximumControls(t *testing.T) {
+	byID := map[string]ControlSpec{}
+	for _, spec := range CatalogForOS("linux") {
+		byID[spec.ID] = spec
+	}
+	cases := []struct {
+		id, key, passLow, passHigh, over string
+	}{
+		{"LASA-AUTH-019", "auth.pwquality.maxrepeat", "1", "3", "4"},
+		{"LASA-AUTH-020", "auth.pwquality.maxsequence", "1", "3", "4"},
+		{"LASA-AUTH-024", "auth.faillock.deny", "1", "5", "6"},
+		{"LASA-LNX-CFG-0366", "lnx4.cfg.pwquality_conf.maxclassrepeat", "1", "4", "5"},
+		{"LASA-LNX-CFG-0377", "lnx4.cfg.faillock_conf.fail_interval", "1", "900", "901"},
+	}
+	for _, tc := range cases {
+		spec, ok := byID[tc.id]
+		if !ok {
+			t.Fatalf("%s is missing from the Linux catalog", tc.id)
+		}
+		eval := func(value string) evalOutcome {
+			return spec.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+				tc.key: {ID: tc.key, Key: tc.key, Value: value, State: domain.Observed},
+			}})
+		}
+		if out := eval("0"); out.Status != domain.ControlFail {
+			t.Errorf("%s value 0 disables the bound and must not pass: %s %s", tc.id, out.Status, out.Reason)
+		}
+		for _, value := range []string{tc.passLow, tc.passHigh} {
+			if out := eval(value); out.Status != domain.ControlPass {
+				t.Errorf("%s value %s must pass, got %s %s", tc.id, value, out.Status, out.Reason)
+			}
+		}
+		if out := eval(tc.over); out.Status != domain.ControlFail {
+			t.Errorf("%s value %s must fail, got %s %s", tc.id, tc.over, out.Status, out.Reason)
+		}
+	}
+}
+
 func TestLinuxV4ApplicabilityRequiresPositiveAbsence(t *testing.T) {
 	now := time.Now().UTC()
 	cases := []struct {
