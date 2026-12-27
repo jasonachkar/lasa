@@ -13,6 +13,7 @@ import (
 // Keep the original signed time and only the fields needed for a commit. The
 // parsed report and raw bytes never enter the registry or a pending queue.
 type hostReading struct {
+	updates               []ControlState
 	scanID, path, verdict string
 	started, completed    time.Time
 }
@@ -36,14 +37,18 @@ func readHostReport(dev *EnrolledDevice, path string, now time.Time, age time.Du
 	if err = validateIntake(dev, snap, now, age); err != nil {
 		return hostReading{}, err
 	}
-	return hostReading{scanID: snap.ScanID, path: path, verdict: string(snap.Assessment.Verdict), started: snap.Started, completed: snap.Completed}, nil
+	updates, err := hostUpdates(dev, &snap)
+	if err != nil {
+		return hostReading{}, err
+	}
+	return hostReading{updates: updates, scanID: snap.ScanID, path: path, verdict: string(snap.Assessment.Verdict), started: snap.Started, completed: snap.Completed}, nil
 }
 
 func (st *State) acceptHostReport(d *EnrolledDevice, h hostReading, now time.Time) error {
 	if !d.active(now) || now.Sub(h.started) >= st.freshness() || h.scanID == d.LastScanID || !h.completed.After(d.LastReportCompleted) {
 		return errors.New("report is outside the active grant or already processed")
 	}
-	if err := st.RecordAssessment(d.AssetID, h.verdict, h.completed); err != nil {
+	if err := st.recordControls(d, h.verdict, h.completed, h.updates); err != nil {
 		return err
 	}
 	d.LastScanID = h.scanID

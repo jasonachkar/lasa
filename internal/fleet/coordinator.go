@@ -226,8 +226,8 @@ func (st *State) commitDevice(j *Job, d *EnrolledDevice, a netsec.Asset, now tim
 	} else if passed == len(results) {
 		verdict = domain.VerdictPass
 	}
-	if err := st.RecordAssessment(d.AssetID, string(verdict), a.LastAssessed); err != nil {
-		j.transition(now, "rejected", "assessment outside enrollment window")
+	if err := st.recordControls(d, string(verdict), a.LastAssessed, deviceUpdates(d, results)); err != nil {
+		j.transition(now, "rejected", "assessment rejected by enrollment or history limits")
 		return
 	}
 	j.transition(now, "completed", "authenticated device measurements accepted")

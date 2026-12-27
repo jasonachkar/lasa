@@ -38,6 +38,9 @@ func validateState(st State) error {
 		if !st.validSubject(d.AssetID, d.Class, d.Scope) || seen[d.AssetID] || d.CredentialGeneration < 0 || d.CredentialGeneration > 1<<30 || !validFingerprint.MatchString(d.AuthFingerprint) {
 			return errors.New("invalid or duplicate fleet enrollment")
 		}
+		if !d.validControlState() {
+			return errors.New("invalid fleet control state")
+		}
 		seen[d.AssetID] = true
 		if d.Status != "enrolled" && d.Status != "revoked" || (d.Status == "revoked") != !d.RevokedAt.IsZero() || d.EnrolledAt.IsZero() || !d.ExpiresAt.IsZero() && !d.ExpiresAt.After(d.EnrolledAt) || !d.RevokedAt.IsZero() && d.RevokedAt.Before(d.EnrolledAt) || len(d.HealthNote) > 512 || len(d.ReportPath) > 4096 || len(d.LastScanID) > 128 {
 			return errors.New("inconsistent enrollment state")
@@ -70,7 +73,7 @@ func validateState(st State) error {
 		}
 	}
 	for _, e := range st.Drift {
-		if e.At.IsZero() || !validFleetID.MatchString(e.AssetID) || !validFleetID.MatchString(e.Kind) || len(e.Detail) > 512 {
+		if e.ControlID != "" && !validFleetID.MatchString(e.ControlID) || e.At.IsZero() || !validFleetID.MatchString(e.AssetID) || !validFleetID.MatchString(e.Kind) || len(e.Detail) > 512 {
 			return errors.New("invalid fleet audit event")
 		}
 	}

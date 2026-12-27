@@ -29,7 +29,7 @@ func writeSignedHostReport(t *testing.T, path, hostID, scanID, verdict string, c
 	t.Helper()
 	writeSignedFixture(t, path, hostID, scanID, verdict, completed, kp, remediation.FullReportDigestVersion)
 }
-func writeSignedFixture(t *testing.T, path, hostID, scanID, verdict string, completed time.Time, kp *evidence.KeyPair, digestVersion string) {
+func writeSignedFixture(t *testing.T, path, hostID, scanID, verdict string, completed time.Time, kp *evidence.KeyPair, digestVersion string, options ...func(*domain.Snapshot)) {
 	t.Helper()
 	snap := domain.Snapshot{
 		Schema:    domain.SchemaVersion,
@@ -48,6 +48,12 @@ func writeSignedFixture(t *testing.T, path, hostID, scanID, verdict string, comp
 		snap.Assessment.MandatoryFailed = 1
 	default:
 		t.Fatalf("unexpected fixture verdict %s", verdict)
+	}
+	snap.Observations = []domain.Observation{{ID: "fixture-obs", Key: "fixture.key", Subject: hostID, Collector: "fixture", State: domain.Observed, Value: verdict, At: completed}}
+	snap.Coverage = []domain.Coverage{{Collector: "fixture", Version: "1", Complete: true, Started: snap.Started, Completed: completed}}
+	snap.ControlResults[0].Evidence = []string{"fixture-obs"}
+	for _, configure := range options {
+		configure(&snap)
 	}
 	domain.EmptyCollections(&snap)
 	digest, err := remediation.ComputeReportDigest(&snap)

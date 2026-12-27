@@ -52,16 +52,18 @@ type EnrolledDevice struct {
 	UsernameEnv          string            `json:"username_env,omitempty"`
 	ImportPath           string            `json:"import_path,omitempty"`
 	LastAttemptAt        time.Time         `json:"last_attempt_at,omitzero"`
+	ControlHistory       []ControlState    `json:"control_history,omitempty"`
 	CriticalControls     []string          `json:"critical_controls,omitempty"`
 	LastHealthAt         time.Time         `json:"last_health_at,omitempty"`
 }
 
 // DriftEvent captures a posture or enrollment transition across scheduled assessments.
 type DriftEvent struct {
-	At      time.Time `json:"at"`
-	AssetID string    `json:"asset_id"`
-	Kind    string    `json:"kind"` // enrolled, revoked, verdict_changed, stale
-	Detail  string    `json:"detail"`
+	At        time.Time `json:"at"`
+	AssetID   string    `json:"asset_id"`
+	Kind      string    `json:"kind"` // enrolled, revoked, verdict_changed, stale
+	ControlID string    `json:"control_id,omitempty"`
+	Detail    string    `json:"detail"`
 }
 
 // State holds the bounded, strictly private (0600) local fleet registry.
@@ -160,6 +162,7 @@ func (st *State) enroll(assetID string, class netsec.AssetClass, scope, authToke
 		dev.LastReportCompleted = old.LastReportCompleted
 		dev.LastScanID = old.LastScanID
 		dev.CriticalControls = old.CriticalControls
+		dev.ControlHistory = old.ControlHistory
 		dev.Unavailable = true
 		*old = dev
 	} else {
