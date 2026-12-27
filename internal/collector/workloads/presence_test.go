@@ -35,7 +35,7 @@ func (f permFS) Names(dir string, _ int) ([]string, bool, error) {
 }
 
 func TestWorkloadCollectorEmitsProvenAbsenceAndKeepsPermissionUnknown(t *testing.T) {
-	absent := Collector{Root: permFS{files: map[string][]byte{}}, HostID: "h-wkl"}
+	absent := Collector{Inventory: completeInventoryFixture(), Root: permFS{files: map[string][]byte{}}, HostID: "h-wkl"}
 	got := map[string]domain.Observation{}
 	for _, o := range absent.Collect(context.Background()).Observations {
 		got[o.Key] = o
@@ -98,7 +98,7 @@ func TestWorkloadCollectorTreatsMissingRuntimeSocketsAsAbsentDespiteVarRunSymlin
 	if err := os.Symlink("/run", root+"/var/run"); err != nil {
 		t.Fatal(err)
 	}
-	c := Collector{Root: linux.FS{Root: root, Limit: 1 << 20}, HostID: "h-wkl"}
+	c := Collector{Inventory: completeInventoryFixture(), Root: linux.FS{Root: root, Limit: 1 << 20}, HostID: "h-wkl"}
 	got := map[string]domain.Observation{}
 	for _, o := range c.Collect(context.Background()).Observations {
 		got[o.Key] = o
@@ -136,6 +136,47 @@ func TestWorkloadCollectorDetectsUnixRuntimeSocketsAsPresent(t *testing.T) {
 		o, ok := got[key]
 		if !ok || o.State != domain.Observed || o.Value != "1" {
 			t.Fatalf("unix runtime socket must emit %s=1, got %+v", key, o)
+		}
+	}
+}
+
+func TestMissingConfigurationAloneCannotProveWorkloadAbsence(t *testing.T) {
+	c := Collector{Root: permFS{files: map[string][]byte{}}, HostID: "fixture"}
+	check := map[string]bool{"workload.nginx.present": true, "workload.redis.present": true, "workload.docker.present": true, "workload.containerd.present": true}
+	for _, o := range c.Collect(t.Context()).Observations {
+		if check[o.Key] {
+			delete(check, o.Key)
+			if o.State != domain.Unknown || o.ReasonCode != domain.ReasonIncomplete {
+				t.Errorf("%s concluded absence with no inventory", o.Key)
+			}
+		}
+	}
+	if len(check) > 0 {
+		t.Error("missing visibility observations")
+	}
+}
+
+func completeInventoryFixture() *PresenceInventory {
+	return NewPresenceInventory(&domain.Snapshot{Coverage: []domain.Coverage{{Collector: "packages", Complete: true}, {Collector: "services", Complete: true}, {Collector: "process", Complete: true}}})
+}
+func TestInstalledOrPartiallyVisibleWorkloadsNeverDeemedAbsent(t *testing.T) {
+	for _, key := range []string{"nginx", "redis", "docker", "containerd", "mysql"} {
+		for _, source := range []string{"package", "unit", "missing-stage"} {
+			snap := domain.Snapshot{Coverage: []domain.Coverage{{Collector: "packages", Complete: true}, {Collector: "services", Complete: true}, {Collector: "process", Complete: true}}}
+			switch source {
+			case "package":
+				snap.Packages = []domain.Package{{Name: key + "-server"}}
+			case "unit":
+				snap.Services = []domain.Service{{Name: key + ".service"}}
+			case "missing-stage":
+				snap.Coverage[2].Skipped = 1
+			}
+			c := Collector{Inventory: NewPresenceInventory(&snap), Root: permFS{files: map[string][]byte{}}, HostID: "fixture"}
+			for _, o := range c.Collect(t.Context()).Observations {
+				if o.Key == "workload."+key+".present" && o.State != domain.Unknown {
+					t.Fatalf("%s incorrectly absent for %s", key, source)
+				}
+			}
 		}
 	}
 }

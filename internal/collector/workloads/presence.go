@@ -14,6 +14,67 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// PresenceInventory is built once from completed earlier collection stages.
+// A package or unit name can rule out an absence inference. It cannot by
+// itself establish service activation or a secure runtime configuration.
+type PresenceInventory struct {
+	complete   bool
+	candidates map[string]bool
+}
+
+func NewPresenceInventory(s *domain.Snapshot) *PresenceInventory {
+	idx := &PresenceInventory{candidates: map[string]bool{}}
+	if s == nil {
+		return idx
+	}
+	completed := map[string]bool{}
+	for _, c := range s.Coverage {
+		_, duplicate := completed[c.Collector]
+		completed[c.Collector] = !duplicate && c.Complete && c.Skipped == 0 && c.Inconclusive == 0 && c.Unsupported == 0
+	}
+	idx.complete = completed["process"] && completed["packages"] && completed["services"]
+	add := func(name string) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		name, _, _ = strings.Cut(name, "@")
+		name = strings.TrimSuffix(name, ".service")
+		idx.candidates[name] = true
+		if first, _, ok := strings.Cut(name, "-"); ok {
+			idx.candidates[first] = true
+		}
+	}
+	for _, p := range s.Packages {
+		add(p.Name)
+	}
+	for _, u := range s.Services {
+		add(u.Name)
+	}
+	return idx
+}
+
+func (c Collector) absence(key string, at time.Time, tokens []string) domain.Observation {
+	name := strings.TrimSuffix(strings.TrimPrefix(key, "workload."), ".present")
+	known := c.Inventory != nil && c.Inventory.complete
+	if known {
+		for _, t := range append([]string{name}, tokens...) {
+			if c.Inventory.candidates[t] {
+				known = false
+				break
+			}
+		}
+		if name == "mysql" && c.Inventory.candidates["mariadb"] {
+			known = false
+		}
+	}
+	const source = "config, service, package and process inventory"
+	if known {
+		return domain.Fact(c.HostID, key, "0", source, "workloads", domain.Observed, at)
+	}
+	o := domain.Fact(c.HostID, key, "", source, "workloads", domain.Unknown, at)
+	o.ReasonCode = domain.ReasonIncomplete
+	o.Limitations = []string{"A missing default configuration cannot establish absence. Check installation paths and package, service and process inventory coverage."}
+	return o
+}
+
 func (c Collector) emitProvenWorkloadAbsence(b *domain.Batch, at time.Time) {
 	seen := map[string]domain.Observation{}
 	for _, o := range b.Observations {
@@ -44,7 +105,7 @@ func (c Collector) emitProvenWorkloadAbsence(b *domain.Batch, at time.Time) {
 			}
 			b.Observations = append(b.Observations, o)
 		default:
-			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "0", "config", "workloads", domain.Observed, at))
+			b.Observations = append(b.Observations, c.absence(key, at, ad.ProcessTokens))
 		}
 	}
 	c.emitRuntimePresence(b, at, "workload.docker.present", c.runtimePresencePaths("etc/docker/daemon.json", "etc/docker", "docker.sock"), []string{"dockerd", "docker-proxy"})
@@ -103,7 +164,7 @@ func (c Collector) emitRuntimePresence(b *domain.Batch, at time.Time, key string
 		}
 		b.Observations = append(b.Observations, o)
 	default:
-		b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "0", "config", "workloads", domain.Observed, at))
+		b.Observations = append(b.Observations, c.absence(key, at, tokens))
 	}
 }
 

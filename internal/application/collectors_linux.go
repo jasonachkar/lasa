@@ -118,7 +118,7 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 			filesystem.Collector{Config: c, HostID: host.ID},
 			firewall.Collector{Root: root, Proc: proc, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
 			mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
-			workloads.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
+			workloads.Collector{Root: root, Inventory: workloads.NewPresenceInventory(s), Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
 			desktop.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
 			anomalies.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
 		}

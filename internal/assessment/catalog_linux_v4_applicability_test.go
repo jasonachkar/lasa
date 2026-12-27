@@ -224,7 +224,7 @@ func TestLinuxV4CollectorsIncludePresenceSources(t *testing.T) {
 	want := map[string][]string{
 		"LASA-LNX-SSH-0327":  {"hardening-v4", "platform", "process", "ssh"},
 		"LASA-LNX-SUDO-0659": {"hardening-v4", "platform", "sudo"},
-		"LASA-LNX-CFG-0498":  {"hardening-v4", "network", "platform", "process", "workloads"},
+		"LASA-LNX-CFG-0498":  {"hardening-v4", "network", "packages", "platform", "process", "services", "workloads"},
 		"LASA-LNX-CFG-0460":  {"hardening-v4", "packages", "platform"},
 		"LASA-LNX-FS-0583":   {"hardening-v4", "platform", "storage"},
 		"LASA-LNX-CFG-0452":  {"hardening-v4", "logging", "platform"},
@@ -232,7 +232,7 @@ func TestLinuxV4CollectorsIncludePresenceSources(t *testing.T) {
 		"LASA-LNX-CFG-0465":  {"auth", "hardening-v4", "platform"},
 		"LASA-LNX-CFG-0470":  {"auth", "hardening-v4", "platform"},
 		"LASA-LNX-CFG-0502":  {"hardening-v4", "logging", "platform", "process"},
-		"LASA-LNX-FS-0605":   {"hardening-v4", "platform", "process", "workloads"},
+		"LASA-LNX-FS-0605":   {"hardening-v4", "packages", "platform", "process", "services", "workloads"},
 		"LASA-LNX-CFG-0361":  {"auth", "hardening-v4", "platform"},
 		"LASA-LNX-CFG-0377":  {"auth", "hardening-v4", "platform"},
 		"LASA-AUTH-017":      {"auth", "hardening", "platform"},

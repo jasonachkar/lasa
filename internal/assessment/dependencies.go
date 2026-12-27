@@ -154,7 +154,9 @@ func (s ControlSpec) Collectors() []string {
 		// These collectors consume the preceding stage's process and socket
 		// inventories. Running them alone can turn missing visibility into zero.
 		switch name {
-		case "firewall", "mac", "workloads":
+		case "workloads":
+			plan = append(plan, "network", "packages", "process", "services")
+		case "firewall", "mac":
 			plan = append(plan, "network", "process")
 		case "ssh", "logging", "desktop", "anomalies":
 			plan = append(plan, "process")
@@ -180,7 +182,7 @@ func linuxV4PresenceCollectors(id string) []string {
 		case "etc/default/grub":
 			return []string{"storage"}
 		case "etc/nginx/nginx.conf", "etc/redis/redis.conf", "etc/samba/smb.conf", "etc/postfix/main.cf", "etc/mysql/my.cnf":
-			return []string{"network", "process", "workloads"}
+			return []string{"network", "packages", "process", "services", "workloads"}
 		case "etc/gdm3/custom.conf":
 			return []string{"desktop", "process"}
 		case "etc/cloud/cloud.cfg":
@@ -194,7 +196,7 @@ func linuxV4PresenceCollectors(id string) []string {
 		case "etc/chrony/chrony.conf":
 			return []string{"logging", "process"}
 		case "etc/docker/daemon.json", "etc/containerd/config.toml":
-			return []string{"process", "workloads"}
+			return []string{"packages", "process", "services", "workloads"}
 		default:
 			return nil
 		}

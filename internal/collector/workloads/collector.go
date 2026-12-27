@@ -32,6 +32,7 @@ import (
 
 type Collector struct {
 	Root      linux.Reader
+	Inventory *PresenceInventory
 	Processes []domain.Process
 	Sockets   []domain.Socket
 	HostID    string
@@ -41,7 +42,7 @@ type Collector struct {
 func (c Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{
 		ID:       "workloads",
-		Version:  "2",
+		Version:  "3",
 		Features: []string{"tls", "web", "proxies", "databases", "caches", "search", "brokers", "filesharing", "dns", "mail", "observability", "cicd", "virtualization"},
 	}
 }
