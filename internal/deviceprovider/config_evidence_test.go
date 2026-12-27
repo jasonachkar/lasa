@@ -21,6 +21,7 @@ func TestMikroTikCollectsServiceEvidenceWithoutRetainingSecrets(t *testing.T) {
 			_, _ = w.Write([]byte(`[
 				{"name":"telnet","disabled":"true","port":"23"},
 				{"name":"ftp","disabled":"true","port":"21"},
+    {"name":"api","disabled":"true"},
 				{"name":"www","disabled":"true","port":"80"},
 				{"name":"www-ssl","disabled":"false","port":"443"},
 				{"name":"ssh","disabled":"false","port":"22"}
@@ -31,6 +32,8 @@ func TestMikroTikCollectsServiceEvidenceWithoutRetainingSecrets(t *testing.T) {
 			_, _ = w.Write([]byte(`[]`))
 		case "/rest/ip/dns":
 			_, _ = w.Write([]byte(`{"allow-remote-requests":"false","servers":"1.1.1.1"}`))
+		case "/rest/system/logging":
+			_, _ = w.Write([]byte(`[{"action":"remote","topics":"account","disabled":"false"}]`))
 		case "/rest/system/logging/action":
 			_, _ = w.Write([]byte(`[{"name":"remote","target":"remote","remote":"10.0.0.8"}]`))
 		default:
@@ -180,7 +183,7 @@ func TestPrinterHTTPSCollectsLegacyProtocolEvidenceFromStatusXML(t *testing.T) {
 	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/DevMgmt/ProductStatusDyn.xml", "/DevMgmt/ProductConfigDyn.xml":
-			_, _ = w.Write([]byte(`<ProductConfigDyn><NetworkServices><Telnet enabled="false"/><FTP enabled="false"/><HTTP enabled="false"/><HTTPS enabled="true"/></NetworkServices></ProductConfigDyn>`))
+			_, _ = w.Write([]byte(`<ProductConfigDyn><NetworkServices><Telnet enabled="false"/><FTP enabled="false"/><HTTP enabled="false"/><HTTPS enabled="true"/><SNMPv1 enabled="false"/><SNMPv2c enabled="false"/></NetworkServices></ProductConfigDyn>`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -223,7 +226,7 @@ func TestHTTPSReachabilityDoesNotClaimEncryptedOnlyManagement(t *testing.T) {
 	})
 	check(t, "https-readonly", res, err)
 
-	unifiSrv, unifiPool, unifiOrigin := vendorServer(t, "/proxy/network/integration/v1/sites", `{"data":[]}`)
+	unifiSrv, unifiPool, unifiOrigin := vendorServer(t, "/proxy/network/integration/v1/info", `{"applicationVersion":"10.6.109"}`)
 	defer unifiSrv.Close()
 	t.Setenv("UNIFI_KEY", "fixture-unifi")
 	res, err = (UniFi{}).Collect(context.Background(), Target{
@@ -281,10 +284,12 @@ func TestUniFiCollectsWirelessAndGuestEvidenceWithoutRetainingSecrets(t *testing
 			t.Errorf("UniFi used %s", r.Method)
 		}
 		switch r.URL.Path {
+		case "/proxy/network/integration/v1/info":
+			_, _ = w.Write([]byte(`{"applicationVersion":"10.6.109"}`))
 		case "/proxy/network/integration/v1/sites":
 			_, _ = w.Write([]byte(`{"data":[{"id":"` + siteID + `","name":"Lab Site","internalReference":"default"}]}`))
 		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts":
-			_, _ = w.Write([]byte(`{"data":[
+			_, _ = w.Write([]byte(`{"count":2,"totalCount":2,"offset":0,"data":[
 				{"id":"` + corpID + `","name":"Corp-SSID","enabled":true,"securityConfiguration":{"type":"WPA3_ENTERPRISE"},"network":{"type":"SPECIFIC","networkId":"cccccccc-dddd-eeee-ffff-000000000001"}},
 				{"id":"` + guestID + `","name":"Guest-SSID","enabled":true,"securityConfiguration":{"type":"WPA3_PERSONAL"},"network":{"type":"SPECIFIC","networkId":"` + guestNet + `"}}
 			]}`))
@@ -292,8 +297,10 @@ func TestUniFiCollectsWirelessAndGuestEvidenceWithoutRetainingSecrets(t *testing
 			_, _ = w.Write([]byte(`{"id":"` + corpID + `","name":"Corp-SSID","enabled":true,"clientIsolationEnabled":false,"securityConfiguration":{"type":"WPA3_ENTERPRISE","passphrase":"CANARY-UNIFI-PSK"},"network":{"type":"SPECIFIC","networkId":"cccccccc-dddd-eeee-ffff-000000000001"}}`))
 		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts/" + guestID:
 			_, _ = w.Write([]byte(`{"id":"` + guestID + `","name":"Guest-SSID","enabled":true,"clientIsolationEnabled":true,"hotspotConfiguration":{"type":"CAPTIVE_PORTAL"},"securityConfiguration":{"type":"WPA3_PERSONAL","passphrase":"CANARY-UNIFI-GUEST"},"network":{"type":"SPECIFIC","networkId":"` + guestNet + `"}}`))
+		case "/proxy/network/integration/v1/sites/" + siteID + "/networks/" + guestNet:
+			_, _ = w.Write([]byte(`{"id":"` + guestNet + `","enabled":true,"isolationEnabled":true}`))
 		case "/proxy/network/integration/v1/sites/" + siteID + "/networks":
-			_, _ = w.Write([]byte(`{"data":[
+			_, _ = w.Write([]byte(`{"count":2,"totalCount":2,"offset":0,"data":[
 				{"id":"cccccccc-dddd-eeee-ffff-000000000001","name":"Corporate","enabled":true,"isolationEnabled":false,"management":"GATEWAY"},
 				{"id":"` + guestNet + `","name":"Guest","enabled":true,"isolationEnabled":true,"management":"GATEWAY"}
 			]}`))
@@ -306,7 +313,7 @@ func TestUniFiCollectsWirelessAndGuestEvidenceWithoutRetainingSecrets(t *testing
 	defer srv.Close()
 	t.Setenv("UNIFI_KEY", "fixture-unifi")
 	res, err := (UniFi{}).Collect(context.Background(), Target{
-		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
+		AssetID: "ap-1", SiteID: siteID, Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
 		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
 	})
 	if err != nil {
@@ -340,10 +347,12 @@ func TestUniFiOpenWirelessAndUnisolatedGuestFailClosed(t *testing.T) {
 	const guestID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 	srv, pool, origin := vendorServerFunc(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/proxy/network/integration/v1/info":
+			_, _ = w.Write([]byte(`{"applicationVersion":"10.6.109"}`))
 		case "/proxy/network/integration/v1/sites":
 			_, _ = w.Write([]byte(`{"data":[{"id":"` + siteID + `","name":"Lab","internalReference":"default"}]}`))
 		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts":
-			_, _ = w.Write([]byte(`{"data":[{"id":"` + guestID + `","name":"Open-Guest","enabled":true,"securityConfiguration":{"type":"OPEN"},"network":{"type":"NATIVE"}}]}`))
+			_, _ = w.Write([]byte(`{"count":1,"totalCount":1,"offset":0,"data":[{"id":"` + guestID + `","name":"Open-Guest","enabled":true,"securityConfiguration":{"type":"OPEN"},"network":{"type":"NATIVE"}}]}`))
 		case "/proxy/network/integration/v1/sites/" + siteID + "/wifi/broadcasts/" + guestID:
 			_, _ = w.Write([]byte(`{"id":"` + guestID + `","enabled":true,"clientIsolationEnabled":false,"hotspotConfiguration":{"type":"CAPTIVE_PORTAL"},"securityConfiguration":{"type":"OPEN"}}`))
 		default:
@@ -353,7 +362,7 @@ func TestUniFiOpenWirelessAndUnisolatedGuestFailClosed(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("UNIFI_KEY", "fixture-unifi")
 	res, err := (UniFi{}).Collect(context.Background(), Target{
-		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
+		AssetID: "ap-1", SiteID: siteID, Class: netsec.AssetWirelessAP, Scope: "lab", Origin: origin,
 		CredentialEnv: "UNIFI_KEY", Authorized: true, AllowLoopback: true, TLSRootCAs: pool, AllowedCIDRs: []string{"127.0.0.1/32"},
 	})
 	if err != nil {
@@ -369,7 +378,7 @@ func TestUniFiOpenWirelessAndUnisolatedGuestFailClosed(t *testing.T) {
 }
 
 func TestUniFiSitesOnlyFixtureRemainsReachableWithoutInventedConfig(t *testing.T) {
-	srv, pool, origin := vendorServer(t, "/proxy/network/integration/v1/sites", `{"data":[]}`)
+	srv, pool, origin := vendorServer(t, "/proxy/network/integration/v1/info", `{"applicationVersion":"10.6.109"}`)
 	defer srv.Close()
 	t.Setenv("UNIFI_KEY", "fixture-unifi")
 	res, err := (UniFi{}).Collect(context.Background(), Target{

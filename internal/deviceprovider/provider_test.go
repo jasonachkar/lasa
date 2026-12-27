@@ -96,7 +96,7 @@ func TestStructuredImportRejectsCrossAssetEvidence(t *testing.T) {
 }
 
 func TestOPNsenseCollectsAuthorizedFixture(t *testing.T) {
-	srv, pool, origin := vendorServer(t, "/api/core/firmware/status", `{"status":"ok"}`)
+	srv, pool, origin := vendorServer(t, "/api/core/firmware/running", `{"status":"ok"}`)
 	defer srv.Close()
 	t.Setenv("OPN_USER", "ro")
 	t.Setenv("OPN_KEY", "fixture-secret")

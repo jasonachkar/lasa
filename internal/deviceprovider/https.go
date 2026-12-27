@@ -2,7 +2,7 @@ package deviceprovider
 
 import (
 	"context"
-	"encoding/json"
+
 	"fmt"
 	"net/http"
 	"time"
@@ -64,7 +64,9 @@ func (p HTTPSInventory) Collect(ctx context.Context, t Target) (Result, error) {
 		},
 		Limitations: []string{"HTTPS reachability does not prove that plaintext management protocols are disabled."},
 	}
-	_ = json.Unmarshal(raw, &map[string]any{})
+	if singleObject(raw) == nil {
+		return Result{}, fmt.Errorf("management endpoint did not return an inventory object")
+	}
 	return res, nil
 }
 func (p HTTPSInventory) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
@@ -146,6 +148,9 @@ func (UniFi) SupportedEvidence() []string {
 	return []string{"dev.inventory.api_reachable", "dev.wifi.strong_security", "dev.guest.isolated"}
 }
 func (p UniFi) Authorize(t Target) error {
+	if t.SiteID != "" && !unifiUUID(t.SiteID) {
+		return fmt.Errorf("UniFi site ID must be a UUID")
+	}
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
 }
 func (p UniFi) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
@@ -232,28 +237,6 @@ func (p PrinterHTTPS) Health(_ context.Context, t Target) Health {
 }
 func (PrinterHTTPS) Unsupported(op string) error {
 	return fmt.Errorf("printer-https does not support %s", op)
-}
-
-func observeInventory(raw []byte) map[string]string {
-	out := map[string]string{}
-	var payload map[string]any
-	if json.Unmarshal(raw, &payload) != nil {
-		if len(raw) > 0 {
-			out["response_bytes"] = fmt.Sprintf("%d", len(raw))
-		}
-		return out
-	}
-	for _, key := range []string{"version", "Version", "product_version", "firmware", "board-name", "architecture"} {
-		if v, ok := payload[key]; ok {
-			out[key] = fmt.Sprint(v)
-		}
-	}
-	if data, ok := payload["data"].(map[string]any); ok {
-		if v, ok := data["version"]; ok {
-			out["version"] = fmt.Sprint(v)
-		}
-	}
-	return out
 }
 
 func basicAuthHeader(user, secret string) string {

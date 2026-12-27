@@ -36,6 +36,7 @@ type Target struct {
 	AssetID       string
 	Class         netsec.AssetClass
 	Scope         string
+	SiteID        string
 	Origin        string
 	AllowedCIDRs  []string
 	CredentialEnv string

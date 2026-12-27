@@ -57,7 +57,7 @@ func TestHTTPSInventoryUniFiAndVSphereCollectAuthorizedFixtures(t *testing.T) {
 	}
 
 	t.Setenv("UNIFI_KEY", "fixture-unifi")
-	unifiSrv, unifiPool, unifiOrigin := vendorServer(t, "/proxy/network/integration/v1/sites", `{"data":[]}`)
+	unifiSrv, unifiPool, unifiOrigin := vendorServer(t, "/proxy/network/integration/v1/info", `{"applicationVersion":"10.6.109"}`)
 	defer unifiSrv.Close()
 	if _, err := (UniFi{}).Collect(context.Background(), Target{
 		AssetID: "ap-1", Class: netsec.AssetWirelessAP, Scope: "lab", Origin: unifiOrigin,
