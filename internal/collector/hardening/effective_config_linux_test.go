@@ -1,0 +1,96 @@
+//go:build linux
+
+package hardening
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/jasonachkar/lasa/internal/platform/linux"
+)
+
+func configTree(t *testing.T, files map[string]string) linux.FS {
+	t.Helper()
+	root := t.TempDir()
+	for name, body := range files {
+		p := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return linux.FS{Root: root}
+}
+
+// sshd, sudo and nginx read a drop-in directory only when told to.
+func TestDropInsNeedAnIncludeWhereTheApplicationDoes(t *testing.T) {
+	for main, dropIn := range map[string]string{
+		"etc/ssh/sshd_config":  "etc/ssh/sshd_config.d/10.conf",
+		"etc/nginx/nginx.conf": "etc/nginx/conf.d/10.conf",
+	} {
+		root := configTree(t, map[string]string{main: "Port 22\n", dropIn: "passwordauthentication no\n"})
+		got, _, err := resolveEffectiveConfig(root, main)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if v, ok := got["passwordauthentication"]; ok {
+			t.Errorf("%s: applied an unincluded drop-in: %q", main, v)
+		}
+	}
+}
+
+func TestUnreadDropInLeavesTheConfigurationUnknown(t *testing.T) {
+	const main = "etc/systemd/logind.conf"
+	root := configTree(t, map[string]string{main: "KillUserProcesses=yes\n", "srv/weak.conf": "KillUserProcesses=no\n"})
+	dir := filepath.Join(root.Root, "etc/systemd/logind.conf.d")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "10-weak.conf")
+	if err := os.Symlink("../../../srv/weak.conf", link); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, err := resolveEffectiveConfig(root, main); err == nil {
+		t.Fatalf("reported %v although a drop-in was not read", got)
+	}
+
+	// A link to /dev/null masks a drop-in, so there is nothing to read.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/dev/null", link); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := resolveEffectiveConfig(root, main)
+	if err != nil || got["killuserprocesses"] != "yes" {
+		t.Fatalf("masked drop-in: %v %v", got, err)
+	}
+}
+
+// "#includedir" is a directive to sudo, not a comment, and sudo ignores names
+// containing a dot.
+func TestSudoHashIncludeDir(t *testing.T) {
+	root := configTree(t, map[string]string{
+		"etc/sudoers":                 "#includedir /etc/sudoers.d\n",
+		"etc/sudoers.d/10-pty":        "Defaults use_pty\n",
+		"etc/sudoers.d/20-old.rpmnew": "Defaults !use_pty\n",
+	})
+	got, _, err := resolveEffectiveConfig(root, "etc/sudoers")
+	if err != nil || got["use_pty"] != "1" {
+		t.Fatalf("got %v %v", got, err)
+	}
+}
+
+func TestIncludeBudgetLeavesTheConfigurationUnknown(t *testing.T) {
+	files := map[string]string{"etc/ssh/sshd_config": "Include /etc/ssh/sshd_config.d/*.conf\n"}
+	for i := range 200 {
+		files[fmt.Sprintf("etc/ssh/sshd_config.d/%03d.conf", i)] = "Port 22\n"
+	}
+	if got, _, err := resolveEffectiveConfig(configTree(t, files), "etc/ssh/sshd_config"); err == nil {
+		t.Fatalf("reported %v from a partial read", got)
+	}
+}

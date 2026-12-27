@@ -60,11 +60,15 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 
 	var parseFile func(curRel, text string, depth int)
 	parseFile = func(curRel, text string, depth int) {
-		if includeErr != nil || depth > maxIncludeDepth || filesRead >= maxIncludeFiles {
+		if includeErr != nil {
 			return
 		}
 		curRel = strings.TrimPrefix(path.Clean(curRel), "/")
 		if visited[curRel] {
+			return
+		}
+		if depth > maxIncludeDepth || filesRead >= maxIncludeFiles {
+			includeErr = workloads.ErrIncludeBudget
 			return
 		}
 		visited[curRel] = true
@@ -72,6 +76,9 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 
 		inMatchBlock := false
 		for _, rawLine := range strings.Split(text, "\n") {
+			if trimmed := strings.TrimSpace(rawLine); isSudo && (strings.HasPrefix(trimmed, "#include ") || strings.HasPrefix(trimmed, "#includedir ")) {
+				rawLine = "@" + trimmed[1:] // sudo reads these as directives
+			}
 			line := strings.TrimSpace(strings.SplitN(rawLine, "#", 2)[0])
 			if line == "" {
 				continue
@@ -138,27 +145,40 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 		return nil, "/" + relPath, includeErr
 	}
 
-	// Also apply standard vendor drop-in directories in lexical order when present.
+	// Apply the drop-in directories the application reads on its own. A file
+	// there that cannot be read may override anything, so it ends resolution.
 	for _, dropDir := range defaultDropInDirs(rel) {
-		if filesRead >= maxIncludeFiles {
-			break
-		}
-		names, _, derr := root.Names(dropDir, 128)
-		if derr != nil {
+		names, truncated, derr := root.Names(dropDir, 128)
+		if errors.Is(derr, os.ErrNotExist) {
 			continue
+		}
+		if derr != nil {
+			return nil, "/" + relPath, derr
+		}
+		if truncated {
+			return nil, "/" + relPath, workloads.ErrIncludeBudget
 		}
 		sort.Strings(names)
 		for _, n := range names {
-			if strings.HasPrefix(n, ".") || (!strings.HasSuffix(n, ".conf") && !isSudo) {
+			if strings.HasPrefix(n, ".") || !strings.HasSuffix(n, ".conf") {
 				continue
 			}
 			child := path.Join(dropDir, n)
 			if visited[child] {
 				continue
 			}
-			if childRaw, rerr := root.Read(child); rerr == nil {
-				parseFile(child, string(childRaw), 1)
+			childRaw, rerr := root.Read(child)
+			if rerr != nil {
+				// A link to /dev/null masks the drop-in: there is nothing to read.
+				if target, lerr := root.Readlink(child); lerr == nil && target == os.DevNull {
+					continue
+				}
+				return nil, "/" + relPath, rerr
 			}
+			parseFile(child, string(childRaw), 1)
+		}
+		if includeErr != nil {
+			return nil, "/" + relPath, includeErr
 		}
 	}
 
@@ -176,10 +196,6 @@ func setDirective(out map[string]string, key, val string, style effectiveConfigS
 
 func defaultDropInDirs(rel string) []string {
 	switch rel {
-	case "etc/ssh/sshd_config":
-		return []string{"etc/ssh/sshd_config.d"}
-	case "etc/sudoers":
-		return []string{"etc/sudoers.d"}
 	case "etc/systemd/journald.conf":
 		return []string{"etc/systemd/journald.conf.d"}
 	case "etc/systemd/logind.conf":
@@ -190,16 +206,17 @@ func defaultDropInDirs(rel string) []string {
 		return []string{"etc/security/limits.d"}
 	case "etc/security/pwquality.conf":
 		return []string{"etc/security/pwquality.conf.d"}
-	case "etc/nginx/nginx.conf":
-		return []string{"etc/nginx/conf.d"}
 	default:
 		return nil
 	}
 }
 
 func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesRead *int, visited map[string]bool, parseFile func(string, string, int)) error {
-	if depth > maxIncludeDepth || *filesRead >= maxIncludeFiles || pattern == "" {
+	if pattern == "" {
 		return nil
+	}
+	if depth > maxIncludeDepth {
+		return workloads.ErrIncludeBudget
 	}
 	target := strings.TrimPrefix(pattern, "/")
 	if !strings.HasPrefix(pattern, "/") && baseDir != "." && baseDir != "" {
@@ -213,14 +230,17 @@ func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesR
 	if strings.ContainsAny(target, "*?[") {
 		dir := path.Dir(target)
 		glob := path.Base(target)
-		names, _, err := root.Names(dir, 128)
+		names, truncated, err := root.Names(dir, 128)
 		if err != nil {
 			return err
+		}
+		if truncated {
+			return workloads.ErrIncludeBudget
 		}
 		sort.Strings(names)
 		for _, n := range names {
 			if *filesRead >= maxIncludeFiles {
-				return nil
+				return workloads.ErrIncludeBudget
 			}
 			if ok, _ := path.Match(glob, n); !ok {
 				continue
@@ -240,35 +260,38 @@ func expandInclude(root linux.Reader, baseDir, pattern string, depth int, filesR
 		}
 		return nil
 	}
-	// Try direct file first, then directory.
-	if raw, err := root.Read(target); err == nil {
+	// An include names either a directory or a single file.
+	names, truncated, err := root.Names(target, 128)
+	if err != nil {
+		raw, rerr := root.Read(target)
+		if rerr != nil {
+			return rerr
+		}
 		parseFile(target, string(raw), depth)
 		return nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
 	}
-	if names, _, err := root.Names(target, 128); err == nil {
-		sort.Strings(names)
-		for _, n := range names {
-			if *filesRead >= maxIncludeFiles {
-				return nil
-			}
-			if strings.HasPrefix(n, ".") || strings.HasSuffix(n, ".disabled") {
-				continue
-			}
-			child := path.Join(target, n)
-			if visited[child] {
-				continue
-			}
-			raw, rerr := root.Read(child)
-			if rerr != nil {
-				return rerr
-			}
-			parseFile(child, string(raw), depth)
+	if truncated {
+		return workloads.ErrIncludeBudget
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		if *filesRead >= maxIncludeFiles {
+			return workloads.ErrIncludeBudget
 		}
-		return nil
+		if strings.HasPrefix(n, ".") || strings.HasSuffix(n, ".disabled") || sudoIgnores(target, n) {
+			continue
+		}
+		child := path.Join(target, n)
+		if visited[child] {
+			continue
+		}
+		raw, rerr := root.Read(child)
+		if rerr != nil {
+			return rerr
+		}
+		parseFile(child, string(raw), depth)
 	}
-	return os.ErrNotExist
+	return nil
 }
 
 // moduleEffectiveState evaluates kernel module disablement rigorously:
@@ -371,4 +394,9 @@ func evaluateModuleEffective(text, mod string, loaded map[string]bool, loadedKno
 		st.blacklistedOnly = true
 	}
 	return st
+}
+
+// sudo skips names containing a dot or ending in "~" in an included directory.
+func sudoIgnores(dir, name string) bool {
+	return strings.HasSuffix(dir, "sudoers.d") && (strings.Contains(name, ".") || strings.HasSuffix(name, "~"))
 }

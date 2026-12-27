@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Linux effective configuration is unknown when a drop-in or included file cannot be read or the include limit is reached.
+- `sshd_config.d`, `sudoers.d` and `nginx/conf.d` are applied only when the main file includes them, as the applications do. sudo `#includedir` directives are now followed.
 - macOS count controls are unknown, not passing, when a directory listing was cut short or an entry could not be read. A count above zero is still reported.
 - macOS now checks `/tmp` for SUID and SGID files. The reader previously refused the `/tmp` symlink, and the controls passed without looking.
 - macOS inspects up to 4,096 entries in temporary, shared and container directories, and up to 1,024 local binaries.
