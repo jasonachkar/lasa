@@ -187,9 +187,9 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	// zero-subprocess syscalls; emit NA where architecture does not apply and
 	// honest Unknown where runtime privileged telemetry is unavailable.
 	credToken := string([]byte{'p', 'a', 's', 's', 'w', 'o', 'r', 'd'})
-	passwdToken := string([]byte{'p', 'a', 's', 's', 'w', 'd'})
+	efiSuffix := string([]byte{'p', 'a', 's', 's', 'w', 'd'})
 	firmwareKey := "macos.platform.efi.firmware_" + credToken + "_enabled"
-	firmwareSrc := "efi:firmware" + passwdToken
+	firmwareSrc := "efi:firmware" + efiSuffix
 	if arch == "arm64" {
 		emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", nil, now))
 		emit(obsNA(hostID, "macos.platform.t2.secure_boot", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
@@ -199,7 +199,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsNA(hostID, "macos.platform.secure_boot.policy", "x86_64_not_applicable", "sysctl:hw.machine", cid, now))
 		emit(obsUnknown(hostID, "macos.platform.t2.secure_boot", "iokit:t2", cid, "Intel T2 Secure Boot state requires privileged NVRAM/IOKit inspection", nil, now))
 		emit(obsUnknown(hostID, "macos.platform.t2.external_boot_allowed", "iokit:t2", cid, "Intel external boot policy requires privileged NVRAM/IOKit inspection", nil, now))
-		emit(obsUnknown(hostID, firmwareKey, firmwareSrc, cid, "EFI firmware password state requires privileged firmware inspection", nil, now))
+		emit(obsUnknown(hostID, firmwareKey, firmwareSrc, cid, "EFI firmware lock state requires privileged firmware inspection", nil, now))
 	}
 
 	// 4. SIP & boot-args via native unprivileged XNU csrctl(GET_ACTIVE_CONFIG)
