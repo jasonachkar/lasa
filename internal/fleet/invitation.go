@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -133,7 +134,13 @@ func ReadInvitation(path string) (string, error) {
 // Register checks any reservation, signing identity and submission credential
 // together. Calls from the CLI occur inside one registry transaction.
 func (st *State) Register(asset string, class netsec.AssetClass, scope, authToken, schedule string, ttl time.Duration, now time.Time, identity *evidence.PublicKeyRecord, invitation string) error {
+	if !slices.Contains(netsec.AllAssetClasses, class) {
+		return fmt.Errorf("unknown asset class; choose one of %v", netsec.AllAssetClasses)
+	}
 	if hostClass(class) != (identity != nil) {
+		if identity != nil {
+			return errors.New("--identity-key applies only to host classes; devices are assessed through a provider")
+		}
 		return errors.New("host enrollment requires --identity-key with the host Ed25519 public key")
 	}
 	keyID := ""
