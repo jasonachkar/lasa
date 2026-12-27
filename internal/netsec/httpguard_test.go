@@ -217,9 +217,10 @@ func TestSafeAPIClientRequiresExplicitPrivateScope(t *testing.T) {
 		t.Fatalf("AllowPrivate with a non-matching CIDR opened private access: %v", err)
 	}
 	client.AllowedCIDRs = []string{"10.1.2.0/24"}
-	_, err := client.FetchReadOnly(context.Background(), "https://fw.internal/api")
-	if err != nil && strings.Contains(err.Error(), "SSRF") {
-		t.Fatalf("authorized private CIDR was still blocked: %v", err)
+	// Verify the actual authorized literal without contacting a real private address.
+	addr, err := client.PinManagementAddress(t.Context(), "fw.internal")
+	if err != nil || addr.String() != "10.1.2.3" {
+		t.Fatalf("incorrect private address pin %s (%v)", addr, err)
 	}
 }
 

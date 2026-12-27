@@ -155,11 +155,11 @@ func TestSNMPTargetRejectsInvalidPorts(t *testing.T) {
 
 func TestSNMPv3RejectsUnauthorizedDestinations(t *testing.T) {
 	called := false
-	snmpGet = func(context.Context, string, uint16, string, string) (string, error) {
+	get := func(context.Context, string, uint16, string, string, string) (snmpInventory, error) {
 		called = true
-		return "should-not-run", nil
+		return snmpInventory{Present: true}, nil
 	}
-	t.Cleanup(func() { snmpGet = liveSNMPGet })
+
 	t.Setenv("SNMP_USER", "monitor")
 	t.Setenv("SNMP_AUTH", "fixture-auth")
 	base := Target{AssetID: "r1", Class: netsec.AssetRouter, Scope: "lab", UsernameEnv: "SNMP_USER", CredentialEnv: "SNMP_AUTH", Authorized: true}
@@ -167,7 +167,7 @@ func TestSNMPv3RejectsUnauthorizedDestinations(t *testing.T) {
 		called = false
 		target := base
 		target.Origin = origin
-		if _, err := (SNMPv3{}).Collect(context.Background(), target); err == nil {
+		if _, err := (SNMPv3{get: get}).Collect(context.Background(), target); err == nil {
 			t.Fatalf("SNMPv3 contacted unauthorized destination %s", origin)
 		}
 		if called {
@@ -177,16 +177,16 @@ func TestSNMPv3RejectsUnauthorizedDestinations(t *testing.T) {
 }
 
 func TestSNMPv3RequiresAuthorizationAndRefusesWrites(t *testing.T) {
-	snmpGet = func(context.Context, string, uint16, string, string) (string, error) {
-		return "fixture-router", nil
+	get := func(context.Context, string, uint16, string, string, string) (snmpInventory, error) {
+		return snmpInventory{Present: true}, nil
 	}
-	t.Cleanup(func() { snmpGet = liveSNMPGet })
+
 	t.Setenv("SNMP_USER", "monitor")
 	t.Setenv("SNMP_AUTH", "fixture-auth")
-	if _, err := (SNMPv3{}).Collect(context.Background(), Target{AssetID: "r1", Class: netsec.AssetRouter, Scope: "lab", Origin: "127.0.0.1:161", UsernameEnv: "SNMP_USER", CredentialEnv: "SNMP_AUTH"}); err == nil {
+	if _, err := (SNMPv3{get: get}).Collect(context.Background(), Target{AssetID: "r1", Class: netsec.AssetRouter, Scope: "lab", Origin: "127.0.0.1:161", UsernameEnv: "SNMP_USER", CredentialEnv: "SNMP_AUTH"}); err == nil {
 		t.Fatal("unauthorized SNMP collection succeeded")
 	}
-	res, err := SNMPv3{}.Collect(context.Background(), Target{AssetID: "r1", Class: netsec.AssetRouter, Scope: "lab", Origin: "127.0.0.1:161", UsernameEnv: "SNMP_USER", CredentialEnv: "SNMP_AUTH", Authorized: true, AllowLoopback: true, AllowedCIDRs: []string{"127.0.0.1/32"}})
+	res, err := SNMPv3{get: get}.Collect(context.Background(), Target{AssetID: "r1", Class: netsec.AssetRouter, Scope: "lab", Origin: "127.0.0.1:161", UsernameEnv: "SNMP_USER", CredentialEnv: "SNMP_AUTH", Authorized: true, AllowLoopback: true, AllowedCIDRs: []string{"127.0.0.1/32"}})
 	if err != nil {
 		t.Fatal(err)
 	}

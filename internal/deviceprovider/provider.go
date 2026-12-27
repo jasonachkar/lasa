@@ -33,6 +33,7 @@ type Capability struct {
 
 // Target is an explicitly authorized device endpoint or offline evidence source.
 type Target struct {
+	session       *readSession
 	AssetID       string
 	Class         netsec.AssetClass
 	Scope         string
@@ -41,6 +42,8 @@ type Target struct {
 	AllowedCIDRs  []string
 	CredentialEnv string
 	UsernameEnv   string
+	PrivacyEnv    string
+	Resolver      netsec.Resolver
 	ImportPath    string
 	Authorized    bool
 	AllowLoopback bool
@@ -103,7 +106,7 @@ func authorizeTarget(t Target, classes []netsec.AssetClass, now time.Time) error
 	if strings.TrimSpace(t.AssetID) == "" || strings.TrimSpace(t.Scope) == "" {
 		return fmt.Errorf("authorization requires asset_id and scope")
 	}
-	if !t.ExpiresAt.IsZero() && now.After(t.ExpiresAt) {
+	if !t.ExpiresAt.IsZero() && !now.Before(t.ExpiresAt) {
 		return fmt.Errorf("authorization for %q expired", t.AssetID)
 	}
 	ok := false
@@ -158,7 +161,7 @@ func evidenceRecord(assetID, collector, scope, key string, value bool, now time.
 
 func apiClient(t Target) *netsec.SafeAPIClient {
 	origins := map[string]bool{}
-	hosts := map[string]bool{}
+
 	if t.Origin != "" {
 		if u, err := url.Parse(t.Origin); err == nil && u.Hostname() != "" {
 			port := u.Port()
@@ -166,25 +169,69 @@ func apiClient(t Target) *netsec.SafeAPIClient {
 				port = "443"
 			}
 			origins["https://"+net.JoinHostPort(strings.ToLower(u.Hostname()), port)] = true
-			hosts[strings.ToLower(u.Hostname())] = true
+
 		}
 	}
 	return &netsec.SafeAPIClient{
 		AllowedOrigins: origins,
-		AllowedHosts:   hosts,
+		Resolver:       t.Resolver,
 		AllowedCIDRs:   t.AllowedCIDRs,
 		AllowPrivate:   len(t.AllowedCIDRs) > 0,
 		AllowLoopback:  t.AllowLoopback,
 		TLSRootCAs:     t.TLSRootCAs,
 		Timeout:        10 * time.Second,
-		MinInterval:    time.Millisecond,
+		MaxResponse:    maxProviderBytes,
+		MinInterval:    100 * time.Millisecond,
 	}
 }
 
-func getJSON(ctx context.Context, t Target, path string, header http.Header) ([]byte, error) {
-	if t.Origin == "" {
-		return nil, fmt.Errorf("authorized origin is required")
+// One collection shares a destination policy, rate budget, byte budget,
+// and deadline across every request. The caller always supplies the origin,
+// and the provider always supplies the operation.
+type readSession struct {
+	client *netsec.SafeAPIClient
+	calls  int
+	bytes  int
+}
+
+func beginRead(parent context.Context, t Target) (context.Context, context.CancelFunc, Target) {
+	end := time.Now().Add(30 * time.Second)
+	if !t.ExpiresAt.IsZero() && t.ExpiresAt.Before(end) {
+		end = t.ExpiresAt
 	}
-	url := strings.TrimRight(t.Origin, "/") + path
-	return apiClient(t).FetchAuthorized(ctx, http.MethodGet, url, header, nil)
+	ctx, cancel := context.WithDeadline(parent, end)
+	t.session = &readSession{client: apiClient(t)}
+	return ctx, cancel, t
+}
+
+func finishRead(ctx context.Context, res Result) (Result, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	return res, nil
+}
+
+func getJSON(ctx context.Context, t Target, path string, header http.Header) ([]byte, error) {
+	const maxSessionBytes = 8 << 20
+	s := t.session
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if s == nil || s.calls >= 80 || s.bytes >= maxSessionBytes {
+		return nil, fmt.Errorf("management request budget exhausted")
+	}
+	if err := s.client.CheckManagementOrigin(t.Origin); err != nil {
+		return nil, err
+	}
+	s.calls++
+	s.client.MaxResponse = int64(min(maxProviderBytes, maxSessionBytes-s.bytes))
+	url := strings.TrimSuffix(t.Origin, "/") + path
+	raw, err := s.client.FetchAuthorized(ctx, http.MethodGet, url, header, nil)
+	if err != nil {
+		// An incomplete or oversized read may have consumed its entire allowance.
+		s.bytes += int(s.client.MaxResponse)
+		return nil, err
+	}
+	s.bytes += len(raw)
+	return raw, nil
 }

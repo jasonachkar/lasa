@@ -12,6 +12,8 @@ import (
 )
 
 func (p MikroTik) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -79,10 +81,12 @@ func (p MikroTik) Collect(ctx context.Context, t Target) (Result, error) {
 			}
 		}
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func (p OPNsense) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -126,10 +130,12 @@ func (p OPNsense) Collect(ctx context.Context, t Target) (Result, error) {
 	} else if disabled, ok := opnsenseResolverRestricted(unboundRaw); ok {
 		res.Evidence = append(res.Evidence, evidenceRecord(t.AssetID, p.ID(), t.Scope, "dev.dns.open_resolver_disabled", disabled, now, domain.SourceIntegration))
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func (p Proxmox) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -165,10 +171,12 @@ func (p Proxmox) Collect(ctx context.Context, t Target) (Result, error) {
 			res.Observations["cluster_firewall_policy_in"] = policy
 		}
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func (p PrinterHTTPS) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := authorizeTarget(t, p.SupportedClasses(), time.Now().UTC()); err != nil {
 		return Result{}, err
 	}
@@ -195,10 +203,12 @@ func (p PrinterHTTPS) Collect(ctx context.Context, t Target) (Result, error) {
 	} else {
 		res.Limitations = append(res.Limitations, "Printer protocol configuration was not present in the management document.")
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func (p VSphere) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -245,7 +255,7 @@ func (p VSphere) Collect(ctx context.Context, t Target) (Result, error) {
 	} else {
 		res.Limitations = append(res.Limitations, "vSphere NTP response was malformed; time-source count remains unknown.")
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func vendorAuthHeader(t Target) (http.Header, error) {

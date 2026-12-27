@@ -40,6 +40,8 @@ type broadcastsPage struct {
 }
 
 func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -66,7 +68,7 @@ func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
 	}
 	if t.SiteID == "" {
 		res.Limitations = append(res.Limitations, "Only controller information was authorized. Specify a site to read its wireless policy.")
-		return res, nil
+		return finishRead(ctx, res)
 	}
 	base := prefix + "/sites/" + t.SiteID
 	networks := map[string]bool{}
@@ -76,7 +78,7 @@ func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
 	}
 	if !ok {
 		res.Limitations = append(res.Limitations, "Wireless inventory exceeded the site limit or returned incomplete or conflicting data.")
-		return res, nil
+		return finishRead(ctx, res)
 	}
 	res.Observations["broadcast_count"] = strconv.Itoa(len(broadcasts))
 	active, weak, securityGap := false, false, false
@@ -146,7 +148,7 @@ func (p UniFi) Collect(ctx context.Context, t Target) (Result, error) {
 	} else {
 		res.Limitations = append(res.Limitations, "Guest network isolation could not be determined.")
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 
 func readUniFiBroadcasts(ctx context.Context, t Target, h http.Header, base string) ([]broadcast, bool) {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/netip"
-	"net/url"
+	"slices"
+
 	"strings"
 	"sync"
 	"time"
@@ -64,227 +66,170 @@ func (c *SafeAPIClient) FetchAuthorized(ctx context.Context, method, rawURL stri
 	return c.doReadOnly(ctx, method, rawURL, header, body)
 }
 
+func (c *SafeAPIClient) timeout() time.Duration {
+	if c.Timeout <= 0 {
+		return defaultAPITimeout
+	}
+	return min(c.Timeout, 30*time.Second)
+}
+
 func (c *SafeAPIClient) doReadOnly(ctx context.Context, method, rawURL string, header http.Header, body []byte) ([]byte, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	method = strings.ToUpper(strings.TrimSpace(method))
-	if method != http.MethodGet && method != http.MethodHead {
-		return nil, fmt.Errorf("refusing non-read-only HTTP method %q", method)
-	}
-	if len(body) > maxAPIRequestLen {
-		return nil, fmt.Errorf("API request exceeded %d-byte limit", maxAPIRequestLen)
+	if method != http.MethodGet && method != http.MethodHead || len(body) != 0 {
+		return nil, errors.New("only bodyless management GET and HEAD requests are permitted")
 	}
 	u, origin, host, port, err := parseAuthorizedURL(rawURL)
 	if err != nil {
 		return nil, err
 	}
 	if !c.originAllowed(origin, host, port) {
-		return nil, fmt.Errorf("origin %q is not in the explicitly authorized scope allowlist", origin)
+		return nil, errors.New("management origin or port is outside the authorization")
 	}
-	if err := c.validateResolved(ctx, host); err != nil {
+	timeout := c.timeout()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	if err != nil {
+		return nil, errors.New("invalid management request")
+	}
+	if err = addManagementHeaders(req, header); err != nil {
 		return nil, err
 	}
-	if err := c.acquire(ctx); err != nil {
+	if err = c.acquire(ctx); err != nil {
 		return nil, err
 	}
 	defer c.release()
-
-	timeout := c.Timeout
-	if timeout <= 0 {
-		timeout = defaultAPITimeout
-	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), nil)
+	pins, err := c.resolve(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	for k, values := range header {
-		if strings.EqualFold(k, "Authorization") || strings.EqualFold(k, "Cookie") || strings.EqualFold(k, "X-API-Key") {
-			for _, v := range values {
-				req.Header.Add(k, v)
-			}
-			continue
-		}
-		if strings.Contains(strings.ToLower(k), "auth") || strings.Contains(strings.ToLower(k), "token") || strings.Contains(strings.ToLower(k), "secret") {
-			continue
-		}
-		for _, v := range values {
-			req.Header.Add(k, v)
-		}
-	}
-	req.Header.Set("Accept", "application/json, text/plain;q=0.8")
-
-	resp, err := c.httpClient(timeout, host).Do(req)
+	client := c.httpClient(timeout, host)
+	transport := client.Transport.(*http.Transport)
+	transport.DialContext = c.pinnedDial(ctx, host, port, pins)
+	resp, err := client.Do(req)
 	if err != nil {
-		return nil, sanitizeHTTPError(err)
+		return nil, managementError(ctx, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("read-only API returned HTTP %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Range") != "" || resp.Header.Get("Content-Encoding") != "" {
+		return nil, fmt.Errorf("expected a complete management response (HTTP %d)", resp.StatusCode)
 	}
 	limit := c.MaxResponse
-	if limit <= 0 {
+	if limit <= 0 || limit > maxAPIResponseLen {
 		limit = maxAPIResponseLen
+	}
+	if resp.ContentLength > limit {
+		return nil, errors.New("management response exceeds size limit")
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, managementError(ctx, err)
 	}
 	if int64(len(raw)) > limit {
-		return nil, fmt.Errorf("API response exceeded %d-byte limit", limit)
+		return nil, errors.New("management response exceeds size limit")
 	}
 	return raw, nil
 }
 
+func addManagementHeaders(req *http.Request, h http.Header) error {
+	// An approved read operation cannot carry an override, a second credential
+	// or a forwarded host. Bound the entire request, including header values.
+	if len(h) > 1 {
+		return errors.New("multiple authentication headers")
+	}
+	for k, v := range h {
+		switch http.CanonicalHeaderKey(k) {
+		case "Authorization", "X-Api-Key", "Vmware-Api-Session-Id":
+		default:
+			return errors.New("unapproved management header")
+		}
+		if len(v) != 1 || v[0] == "" || len(v[0]) > maxAPIRequestLen-8192 {
+			return errors.New("invalid credential header length")
+		}
+		for _, ch := range v[0] {
+			if ch < 0x20 || ch > 0x7e {
+				return errors.New("invalid credential header encoding")
+			}
+		}
+		req.Header.Set(k, v[0])
+	}
+	req.Header.Set("Accept", "application/json, application/xml;q=0.9, text/plain;q=0.8")
+	return nil
+}
+
+func managementError(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(err, errDestination) {
+		return errDestination
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	if errors.Is(err, context.Canceled) {
+		return context.Canceled
+	}
+	var certErr *tls.CertificateVerificationError
+	if errors.As(err, &certErr) {
+		return errors.New("management TLS certificate verification failed")
+	}
+	return errors.New("management request failed")
+}
+
 func (c *SafeAPIClient) httpClient(timeout time.Duration, serverName string) *http.Client {
-	transport := &http.Transport{
-		Proxy:                 nil,
-		DisableKeepAlives:     true,
-		ForceAttemptHTTP2:     false,
-		TLSHandshakeTimeout:   timeout,
-		ResponseHeaderTimeout: timeout,
-		IdleConnTimeout:       timeout,
-		DialContext:           c.dialContext,
-		TLSClientConfig: &tls.Config{
-			MinVersion: tls.VersionTLS12,
-			ServerName: serverName,
-			RootCAs:    c.TLSRootCAs,
-		},
+	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, DisableCompression: true,
+		TLSHandshakeTimeout: timeout, ResponseHeaderTimeout: timeout, MaxResponseHeaderBytes: 64 << 10,
+		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverName, RootCAs: c.TLSRootCAs},
+		// A transport without the request-specific pins must never dial.
+		DialContext: func(context.Context, string, string) (net.Conn, error) { return nil, errDestination },
 	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: transport,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 3 {
-				return fmt.Errorf("too many redirects")
-			}
-			if req.URL.User != nil {
-				return fmt.Errorf("refusing redirect containing credentials")
-			}
-			if req.URL.Scheme != "https" {
-				return fmt.Errorf("refusing cross-origin or downgrade redirect to %s", req.URL.Host)
-			}
-			origin := authorizedOrigin(req.URL)
-			host := strings.ToLower(req.URL.Hostname())
-			port := req.URL.Port()
-			if port == "" {
-				port = "443"
-			}
-			if !c.originAllowed(origin, host, port) {
-				return fmt.Errorf("refusing cross-origin or downgrade redirect to %s", req.URL.Host)
-			}
-			prev := via[0].URL
-			if !strings.EqualFold(prev.Hostname(), req.URL.Hostname()) || originPort(prev) != originPort(req.URL) {
-				return fmt.Errorf("refusing cross-origin or downgrade redirect to %s", req.URL.Host)
-			}
-			return c.validateResolved(req.Context(), host)
-		},
+	return &http.Client{Timeout: timeout, Transport: transport,
+		// Even a redirect to the same origin could select an unauthorized API operation.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 }
 
-func (c *SafeAPIClient) dialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	ips, err := c.lookup(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-	}
-	var last error
-	for _, ip := range ips {
-		if err := c.validateIP(ip.IP); err != nil {
-			last = err
-			continue
+func (c *SafeAPIClient) pinnedDial(parent context.Context, host, port string, pins []netip.Addr) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, address string) (net.Conn, error) {
+		actual, p, err := net.SplitHostPort(address)
+		if err != nil || !strings.EqualFold(actual, host) || p != port {
+			return nil, errDestination
 		}
-		d := net.Dialer{Timeout: defaultAPITimeout}
-		conn, derr := d.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
-		if derr == nil {
-			return conn, nil
-		}
-		last = derr
-	}
-	if last == nil {
-		last = fmt.Errorf("no authorized destination address for %q", host)
-	}
-	return nil, last
-}
-
-func (c *SafeAPIClient) validateResolved(ctx context.Context, host string) error {
-	ips, err := c.lookup(ctx, host)
-	if err != nil {
-		return fmt.Errorf("DNS resolution failed for %q: %w", host, err)
-	}
-	if len(ips) == 0 {
-		return fmt.Errorf("DNS resolution returned no addresses for %q", host)
-	}
-	for _, ip := range ips {
-		if err := c.validateIP(ip.IP); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (c *SafeAPIClient) lookup(ctx context.Context, host string) ([]net.IPAddr, error) {
-	if ip := net.ParseIP(host); ip != nil {
-		return []net.IPAddr{{IP: ip}}, nil
-	}
-	resolver := c.Resolver
-	if resolver == nil {
-		resolver = net.DefaultResolver
-	}
-	return resolver.LookupIPAddr(ctx, host)
-}
-
-func (c *SafeAPIClient) validateIP(ip net.IP) error {
-	if isBlockedIP(ip, c.privateAllowed(ip)) {
-		return fmt.Errorf("SSRF protection blocked target IP %s", ip.String())
-	}
-	if ip.IsLoopback() && !c.AllowLoopback {
-		return fmt.Errorf("SSRF protection blocked loopback IP %s", ip.String())
-	}
-	return nil
-}
-
-func (c *SafeAPIClient) privateAllowed(ip net.IP) bool {
-	if !ip.IsPrivate() {
-		return true
-	}
-	addr, ok := netip.AddrFromSlice(ip)
-	if !ok {
-		return false
-	}
-	addr = addr.Unmap()
-	for _, cidr := range c.AllowedCIDRs {
-		prefix, err := netip.ParsePrefix(cidr)
+		// net/http can detach dialing from a canceled request. Tie work to both.
+		ctx, cancel := context.WithCancel(ctx)
+		stop := context.AfterFunc(parent, cancel)
+		defer stop()
+		defer cancel()
+		ips, err := c.resolve(ctx, host)
 		if err != nil {
-			continue
+			return nil, err
 		}
-		if prefix.Contains(addr) {
-			return true
+		for _, ip := range ips {
+			if !slices.Contains(pins, ip) {
+				return nil, errDestination
+			}
 		}
+		for _, ip := range ips {
+			if parent.Err() != nil {
+				return nil, parent.Err()
+			}
+			d := net.Dialer{Timeout: c.timeout()}
+			conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+			if err == nil {
+				return conn, nil
+			}
+		}
+		return nil, errors.New("connection to authorized management endpoint failed")
 	}
-	return false
-}
-
-func (c *SafeAPIClient) originAllowed(origin, host, port string) bool {
-	if c.AllowedOrigins[origin] || c.AllowedOrigins[strings.ToLower(origin)] {
-		return true
-	}
-	if c.AllowedHosts[host] && (port == "443" || port == "") {
-		return true
-	}
-	return false
 }
 
 func (c *SafeAPIClient) acquire(ctx context.Context) error {
 	c.once.Do(func() {
 		n := c.MaxConcurrent
-		if n <= 0 {
+		if n <= 0 || n > defaultAPIConcurrency {
 			n = defaultAPIConcurrency
 		}
 		c.sem = make(chan struct{}, n)
@@ -298,108 +243,29 @@ func (c *SafeAPIClient) acquire(ctx context.Context) error {
 	if interval <= 0 {
 		interval = defaultAPIMinInterval
 	}
-	c.limiter.Lock()
-	wait := interval - time.Since(c.last)
-	if wait > 0 {
-		c.limiter.Unlock()
-		timer := time.NewTimer(wait)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			<-c.sem
-			return ctx.Err()
+	for {
+		if err := ctx.Err(); err != nil {
+			c.release()
+			return err
 		}
 		c.limiter.Lock()
+		wait := interval - time.Since(c.last)
+		if wait <= 0 {
+			c.last = time.Now()
+			c.limiter.Unlock()
+			return nil
+		}
+		c.limiter.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-timer.C:
+			// All waiters may wake together. Only one may claim the next slot.
+		case <-ctx.Done():
+			timer.Stop()
+			c.release()
+			return ctx.Err()
+		}
 	}
-	c.last = time.Now()
-	c.limiter.Unlock()
-	return nil
 }
 
-func (c *SafeAPIClient) release() {
-	if c.sem != nil {
-		<-c.sem
-	}
-}
-
-func parseAuthorizedURL(rawURL string) (*url.URL, string, string, string, error) {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil {
-		return nil, "", "", "", fmt.Errorf("invalid API URL: %w", err)
-	}
-	if u.Scheme != "https" {
-		return nil, "", "", "", fmt.Errorf("refusing non-HTTPS management API scheme %q", u.Scheme)
-	}
-	if u.User != nil {
-		return nil, "", "", "", fmt.Errorf("refusing management API URL containing credentials")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host == "" {
-		return nil, "", "", "", fmt.Errorf("management API URL is missing a host")
-	}
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return u, authorizedOrigin(u), host, port, nil
-}
-
-func authorizedOrigin(u *url.URL) string {
-	host := strings.ToLower(u.Hostname())
-	port := u.Port()
-	if port == "" {
-		port = "443"
-	}
-	return "https://" + net.JoinHostPort(host, port)
-}
-
-func originPort(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		return p
-	}
-	return "443"
-}
-
-// ValidateManagementDestination resolves a management host and rejects
-// destinations outside the authorized network scope. SNMP and HTTPS collectors
-// share this check so a later connection cannot bypass earlier allowlisting.
-func ValidateManagementDestination(ctx context.Context, host string, allowedCIDRs []string, allowLoopback bool) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	host = strings.TrimSpace(host)
-	if host == "" {
-		return fmt.Errorf("management destination is required")
-	}
-	client := &SafeAPIClient{AllowedCIDRs: allowedCIDRs, AllowLoopback: allowLoopback}
-	return client.validateResolved(ctx, host)
-}
-
-func isBlockedIP(ip net.IP, allowPrivate bool) bool {
-	if ip == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
-		return true
-	}
-	if ip.Equal(net.ParseIP("169.254.169.254")) || ip.Equal(net.ParseIP("fd00:ec2::254")) {
-		return true
-	}
-	if ip.IsLoopback() {
-		return false
-	}
-	if !allowPrivate && ip.IsPrivate() {
-		return true
-	}
-	return false
-}
-
-func sanitizeHTTPError(err error) error {
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	lower := strings.ToLower(msg)
-	if strings.Contains(lower, "authorization") || strings.Contains(lower, "bearer ") || strings.Contains(lower, "password") {
-		return fmt.Errorf("management API request failed")
-	}
-	return err
-}
+func (c *SafeAPIClient) release() { <-c.sem }

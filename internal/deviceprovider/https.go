@@ -15,7 +15,6 @@ import (
 type HTTPSInventory struct {
 	id      string
 	classes []netsec.AssetClass
-	path    string
 }
 
 func (p HTTPSInventory) ID() string {
@@ -35,6 +34,8 @@ func (p HTTPSInventory) Authorize(t Target) error {
 	return authorizeTarget(t, p.SupportedClasses(), time.Now().UTC())
 }
 func (p HTTPSInventory) Collect(ctx context.Context, t Target) (Result, error) {
+	ctx, cancel, t := beginRead(ctx, t)
+	defer cancel()
 	if err := p.Authorize(t); err != nil {
 		return Result{}, err
 	}
@@ -42,10 +43,7 @@ func (p HTTPSInventory) Collect(ctx context.Context, t Target) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	path := p.path
-	if path == "" {
-		path = "/"
-	}
+	const path = "/"
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+token)
 	raw, err := getJSON(ctx, t, path, header)
@@ -67,7 +65,7 @@ func (p HTTPSInventory) Collect(ctx context.Context, t Target) (Result, error) {
 	if singleObject(raw) == nil {
 		return Result{}, fmt.Errorf("management endpoint did not return an inventory object")
 	}
-	return res, nil
+	return finishRead(ctx, res)
 }
 func (p HTTPSInventory) Normalize(r Result) ([]domain.EvidenceRecord, error) { return r.Evidence, nil }
 func (p HTTPSInventory) Health(_ context.Context, t Target) Health {
