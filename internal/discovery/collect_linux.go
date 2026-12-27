@@ -10,31 +10,18 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"golang.org/x/sys/unix"
 )
 
 func platformCollect(ctx context.Context, snap *Snapshot) {
-	for i := range snap.Interfaces {
-		name := snap.Interfaces[i].Name
-		if _, err := os.Stat("/sys/class/net/" + name + "/bridge"); err == nil {
-			snap.Interfaces[i].Bridge = true
-		}
-		if _, err := os.Stat("/sys/class/net/" + name + "/tun_flags"); err == nil {
-			snap.Interfaces[i].VPN = true
-		}
-		if members, err := os.Open("/sys/class/net/" + name + "/brif"); err == nil {
-			snap.Interfaces[i].Bridge = true
-			names, _ := members.Readdirnames(1)
-			members.Close()
-			if len(names) > 0 {
-				snap.Limitations = append(snap.Limitations, "Bridge member interfaces were observed locally; those members are not automatically authorized.")
-			}
-		}
-	}
+	markLinuxSysfsKinds(snap)
 	if raw, err := readBounded("/proc/net/arp", 1<<20); err == nil {
 		if neigh, perr := ParseLinuxARP(raw); perr == nil {
 			snap.Neighbors = append(snap.Neighbors, neigh...)
@@ -93,6 +80,54 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 		snap.Limitations = append(snap.Limitations, "Docker network metadata is present locally; container peers are inventoried only from local interface and neighbor state.")
 	} else if _, err := os.Stat("/run/cni"); err == nil {
 		snap.Limitations = append(snap.Limitations, "CNI network metadata is present locally; container peers are inventoried only from local interface and neighbor state.")
+	}
+}
+
+// Linux rejects interface names that are empty, longer than IFNAMSIZ-1, ".",
+// "..", or that contain '/', ':' or whitespace. Discovery applies the same
+// bound before reading sysfs attributes.
+func safeLinuxInterfaceName(name string) bool {
+	if name == "" || name == "." || name == ".." || len(name) >= 16 {
+		return false
+	}
+	if filepath.Base(name) != name || strings.ContainsAny(name, `/\`+":") {
+		return false
+	}
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f || unicode.IsSpace(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func markLinuxSysfsKinds(snap *Snapshot) {
+	root, err := os.OpenRoot("/sys")
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for i := range snap.Interfaces {
+		name := snap.Interfaces[i].Name
+		if !safeLinuxInterfaceName(name) {
+			continue
+		}
+		if _, err := root.Stat(filepath.Join("class", "net", name, "bridge")); err == nil {
+			snap.Interfaces[i].Bridge = true
+		}
+		if _, err := root.Stat(filepath.Join("class", "net", name, "tun_flags")); err == nil {
+			snap.Interfaces[i].VPN = true
+		}
+		members, err := root.Open(filepath.Join("class", "net", name, "brif"))
+		if err != nil {
+			continue
+		}
+		snap.Interfaces[i].Bridge = true
+		names, _ := members.Readdirnames(1)
+		members.Close()
+		if len(names) > 0 {
+			snap.Limitations = append(snap.Limitations, "Bridge member interfaces were observed locally; those members are not automatically authorized.")
+		}
 	}
 }
 

@@ -4,6 +4,7 @@ package discovery
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,5 +69,76 @@ func TestDumpLinuxNeighborsHonorsCanceledContext(t *testing.T) {
 	cancel()
 	if _, err := dumpLinuxNeighbors(ctx, nil); err == nil {
 		t.Fatal("canceled neighbor dump continued")
+	}
+}
+
+func TestLinuxInterfaceNameRejectsPathTraversal(t *testing.T) {
+	for _, name := range []string{
+		"", ".", "..", "../lo", "lo/../eth0", "lo/brif", `lo\eth0`,
+		"lo:0", "has space", "tab\tname", "nul\x00name", "sixteencharsxxxx",
+	} {
+		if safeLinuxInterfaceName(name) {
+			t.Errorf("accepted unsafe interface name %q", name)
+		}
+	}
+	for _, name := range []string{"lo", "eth0", "eth0.100", "br-abc123", "veth1a2b", "wlan0"} {
+		if !safeLinuxInterfaceName(name) {
+			t.Errorf("rejected kernel interface name %q", name)
+		}
+	}
+}
+
+func TestLinuxSysfsLookupIgnoresUnsafeInterfaceNames(t *testing.T) {
+	snap := Snapshot{Interfaces: []Interface{
+		{Name: "../lo"},
+		{Name: "lo/../../class/net/lo"},
+		{Name: "lo"},
+	}}
+	markLinuxSysfsKinds(&snap)
+	for _, iface := range snap.Interfaces[:2] {
+		if iface.Bridge || iface.VPN {
+			t.Fatalf("unsafe interface name %q changed sysfs classification", iface.Name)
+		}
+	}
+	if snap.Interfaces[2].Name != "lo" {
+		t.Fatal("valid interface was dropped")
+	}
+}
+
+func TestLinuxSysfsMarksObservedBridgeAndTunnelAttributes(t *testing.T) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := Snapshot{}
+	wantBridge := map[string]bool{}
+	wantVPN := map[string]bool{}
+	for _, iface := range ifaces {
+		if !safeLinuxInterfaceName(iface.Name) {
+			t.Fatalf("kernel interface name %q failed validation", iface.Name)
+		}
+		snap.Interfaces = append(snap.Interfaces, Interface{Name: iface.Name})
+		base := filepath.Join("/sys/class/net", iface.Name)
+		if _, err := os.Stat(filepath.Join(base, "bridge")); err == nil {
+			wantBridge[iface.Name] = true
+		}
+		if _, err := os.Stat(filepath.Join(base, "brif")); err == nil {
+			wantBridge[iface.Name] = true
+		}
+		if _, err := os.Stat(filepath.Join(base, "tun_flags")); err == nil {
+			wantVPN[iface.Name] = true
+		}
+	}
+	if len(snap.Interfaces) == 0 {
+		t.Fatal("expected local interfaces")
+	}
+	markLinuxSysfsKinds(&snap)
+	for _, iface := range snap.Interfaces {
+		if iface.Bridge != wantBridge[iface.Name] {
+			t.Errorf("%s bridge=%t want %t", iface.Name, iface.Bridge, wantBridge[iface.Name])
+		}
+		if iface.VPN != wantVPN[iface.Name] {
+			t.Errorf("%s vpn=%t want %t", iface.Name, iface.VPN, wantVPN[iface.Name])
+		}
 	}
 }

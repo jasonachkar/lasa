@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Linux discovery reads bridge and tunnel attributes only for a validated interface name under `/sys`. Unsafe names are ignored.
 - `lasa diff` resolves a disappeared catalog finding when the current control result is `PASS` or `NOT_APPLICABLE` and the collectors that supplied that control's evidence completed. Incomplete evidence, `UNKNOWN`, and `FAIL` stay unknown.
 - Windows private state rejects reserved device names, including names with an extension such as `AUX.txt`.
 - The daemon does not retain a snapshot from a scan interrupted by SIGINT or SIGTERM. Restart comparison continues from the last completed snapshot.
