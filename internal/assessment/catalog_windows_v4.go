@@ -5,7 +5,7 @@ import "github.com/jasonachkar/lasa/internal/controlspec"
 func windowsCatalogPart4() []ControlSpec {
 	out := make([]ControlSpec, 0, len(controlspec.WindowsV4))
 	for _, it := range controlspec.WindowsV4 {
-		eval, expected := buildV4Eval(it, winEvalEq, winEvalNotEq, winEvalMinInt, winEvalMaxInt, winEvalBool)
+		eval, expected := buildV4Eval(it, winEvalEq, winEvalNotEq, winEvalMinInt, winEvalMaxInt, winEvalRangeInt, winEvalBool)
 		out = append(out, ControlSpec{
 			ID:           it.ID,
 			Version:      "1",

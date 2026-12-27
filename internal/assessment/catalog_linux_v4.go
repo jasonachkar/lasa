@@ -1,6 +1,7 @@
 package assessment
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/controlspec"
@@ -11,7 +12,7 @@ func linuxV4Catalog() []ControlSpec {
 	out := make([]ControlSpec, 0, len(controlspec.LinuxV4))
 	for _, it := range controlspec.LinuxV4 {
 		app := linuxV4Applicable(it)
-		eval, expected := buildV4Eval(it, evalEq, evalNotEq, evalIntMin, evalIntMax, evalBoolIs)
+		eval, expected := buildV4Eval(it, evalEq, evalNotEq, evalIntMin, evalIntMax, evalIntRange, evalBoolIs)
 		spec := ControlSpec{
 			ID:           it.ID,
 			Version:      "1",
@@ -51,6 +52,7 @@ func buildV4Eval(
 	neqFn func(string, string) func(*EvalContext) evalOutcome,
 	minFn func(string, int) func(*EvalContext) evalOutcome,
 	maxFn func(string, int) func(*EvalContext) evalOutcome,
+	rangeFn func(string, int, int) func(*EvalContext) evalOutcome,
 	boolFn func(string, bool) func(*EvalContext) evalOutcome,
 ) (func(*EvalContext) evalOutcome, string) {
 	switch it.Eval {
@@ -63,9 +65,30 @@ func buildV4Eval(
 		return minFn(it.Key, it.Num), it.Key + " >= " + it.Want
 	case controlspec.EvalMax:
 		return maxFn(it.Key, it.Num), it.Key + " <= " + it.Want
+	case controlspec.EvalRange:
+		minVal, maxVal, ok := parseV4Range(it.Want)
+		if !ok {
+			return func(*EvalContext) evalOutcome {
+				return evalOutcome{Status: domain.ControlUnknown, Reason: "invalid range specification", ReasonCode: domain.ReasonParseError, Confidence: "low"}
+			}, it.Key + " = " + it.Want
+		}
+		return rangeFn(it.Key, minVal, maxVal), it.Key + " = " + it.Want
 	default:
 		return eqFn(it.Key, it.Want), it.Key + " = " + it.Want
 	}
+}
+
+func parseV4Range(want string) (int, int, bool) {
+	minText, maxText, ok := strings.Cut(want, "..")
+	if !ok {
+		return 0, 0, false
+	}
+	minVal, errMin := strconv.Atoi(minText)
+	maxVal, errMax := strconv.Atoi(maxText)
+	if errMin != nil || errMax != nil || minVal > maxVal {
+		return 0, 0, false
+	}
+	return minVal, maxVal, true
 }
 
 func linuxV4Applicable(it controlspec.V4Item) func(*EvalContext) (bool, string) {

@@ -34,6 +34,7 @@ const (
 	EvalNotEq EvalKind = "neq"
 	EvalMin   EvalKind = "min"
 	EvalMax   EvalKind = "max"
+	EvalRange EvalKind = "range"
 	EvalBool  EvalKind = "bool"
 )
 

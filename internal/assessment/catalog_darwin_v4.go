@@ -5,7 +5,7 @@ import "github.com/jasonachkar/lasa/internal/controlspec"
 func darwinCatalogPart4() []ControlSpec {
 	out := make([]ControlSpec, 0, len(controlspec.DarwinV4))
 	for _, it := range controlspec.DarwinV4 {
-		eval, expected := buildV4Eval(it, macEvalEq, macEvalNotEq, macEvalMinInt, macEvalMaxInt, macEvalBool)
+		eval, expected := buildV4Eval(it, macEvalEq, macEvalNotEq, macEvalMinInt, macEvalMaxInt, macEvalRangeInt, macEvalBool)
 		out = append(out, ControlSpec{
 			ID:           it.ID,
 			Version:      "1",

@@ -288,6 +288,8 @@ func hardenedLinuxKV() map[string]string {
 			m[it.Key] = strconv.Itoa(it.Num + 1)
 		case controlspec.EvalMax:
 			m[it.Key] = strconv.Itoa(it.Num)
+		case controlspec.EvalRange:
+			m[it.Key] = strconv.Itoa(it.Num)
 		default:
 			if it.Want == "" {
 				m[it.Key] = "configured"

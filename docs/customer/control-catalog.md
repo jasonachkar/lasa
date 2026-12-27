@@ -1409,7 +1409,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-SSH-023` | `medium` | `macos-high-security`, `hardened` | OpenSSH globally disables forwarding (DisableForwarding yes) | `macos.ssh.disable_forwarding_yes = true` |
 | `LASA-MACOS-SSH-024` | `low` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH configures a legal warning Banner | `macos.ssh.banner_configured = true` |
 | `LASA-MACOS-SSH-025` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH limits multiplexed sessions (MaxSessions <= 4) | `macos.ssh.max_sessions <= 4` |
-| `LASA-MACOS-SSH-026` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime <= 60s) | `macos.ssh.login_grace_time <= 60` |
+| `LASA-MACOS-SSH-026` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime 1 to 60s) | `macos.ssh.login_grace_time = 1..60` |
 | `LASA-MACOS-SSH-027` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/ssh/sshd_config is owned by root and non-group/world-writable | `macos.ssh.sshd_config_perm_valid = true` |
 | `LASA-MACOS-SSH-028` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | OpenSSH LogLevel is INFO or VERBOSE for auditability | `macos.ssh.log_level_info_or_verbose = true` |
 | `LASA-MACOS-V4-FS-0257` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/ssh/sshd_config is root-owned without group/world write | `mac4.fmode.etc_ssh_sshd_config = true` |
@@ -1784,9 +1784,9 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-SSH-0327` | `critical` | `server`, `hardened` | OpenSSH explicitly rejects empty passwords | `lnx4.ssh.permitemptypasswords = no` |
 | `LASA-LNX-SSH-0328` | `low` | `hardened` | OpenSSH ignores user known_hosts for host-based auth | `lnx4.ssh.ignoreuserknownhosts = yes` |
 | `LASA-LNX-SSH-0329` | `low` | `hardened` | OpenSSH logs authentication events to AUTH syslog facility | `lnx4.ssh.syslogfacility = AUTH` |
-| `LASA-LNX-SSH-0330` | `medium` | `server`, `hardened` | OpenSSH LoginGraceTime is <= 60 seconds | `lnx4.ssh.logingracetime <= 60` |
+| `LASA-LNX-SSH-0330` | `medium` | `server`, `hardened` | OpenSSH LoginGraceTime is 1 to 60 seconds | `lnx4.ssh.logingracetime = 1..60` |
 | `LASA-LNX-SSH-0331` | `medium` | `server`, `hardened` | OpenSSH MaxAuthTries is <= 4 | `lnx4.ssh.maxauthtries <= 4` |
-| `LASA-LNX-SSH-0332` | `medium` | `server`, `hardened` | OpenSSH ClientAliveInterval is <= 300 seconds | `lnx4.ssh.clientaliveinterval <= 300` |
+| `LASA-LNX-SSH-0332` | `medium` | `server`, `hardened` | OpenSSH ClientAliveInterval is 1 to 300 seconds | `lnx4.ssh.clientaliveinterval = 1..300` |
 | `LASA-LNX-SSH-0333` | `medium` | `server`, `hardened` | OpenSSH ClientAliveCountMax is <= 3 | `lnx4.ssh.clientalivecountmax <= 3` |
 | `LASA-LNX-SSH-0334` | `low` | `hardened` | OpenSSH MaxSessions is <= 10 | `lnx4.ssh.maxsessions <= 10` |
 | `LASA-LNX-SSH-0335` | `medium` | `server`, `hardened` | OpenSSH binds any X11 forwarding strictly to localhost | `lnx4.ssh.x11uselocalhost = yes` |

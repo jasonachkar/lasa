@@ -961,3 +961,36 @@ func TestDisplaySleepZeroMeansNeverAndDoesNotPass(t *testing.T) {
 		t.Errorf("non-integer display sleep must stay unknown, got %s", out.Status)
 	}
 }
+
+func TestLoginGraceTimeZeroMeansNoLimitAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-SSH-026" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-SSH-026 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"macos.ssh.login_grace_time": {ID: "grace", Key: "macos.ssh.login_grace_time", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("LoginGraceTime 0 means no time limit and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "60"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("LoginGraceTime %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("61"); out.Status != domain.ControlFail {
+		t.Errorf("LoginGraceTime 61 must fail, got %s %s", out.Status, out.Reason)
+	}
+	if out := eval("missing"); out.Status != domain.ControlUnknown {
+		t.Errorf("non-integer LoginGraceTime must stay unknown, got %s", out.Status)
+	}
+}

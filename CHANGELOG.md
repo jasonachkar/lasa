@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `LASA-MACOS-SSH-026` and `LASA-LNX-SSH-0330` fail when LoginGraceTime is 0. OpenSSH uses 0 to mean there is no authentication time limit, so that value is outside the 1 to 60 second range.
+- `LASA-LNX-SSH-0332` fails when ClientAliveInterval is 0. OpenSSH uses 0 to disable keepalive messages, so that value is outside the 1 to 300 second range.
 - The security-exception registry no longer lists G304 suppressions for `internal/vuln/enrich.go`. KEV and EPSS sidecars are read through the bounded storage reader.
 - `LASA-MACOS-STOR-013` fails when the display-sleep timer is 0. macOS uses 0 to mean the display never sleeps, so that value is outside the 1 to 15 minute range.
 - Linux discovery reads bridge and tunnel attributes only for a validated interface name under `/sys`. Unsafe names are ignored.

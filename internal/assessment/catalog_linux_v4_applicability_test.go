@@ -7,6 +7,45 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
+func TestOpenSSHZeroTimersDoNotPassBoundedControls(t *testing.T) {
+	byID := map[string]ControlSpec{}
+	for _, spec := range CatalogForOS("linux") {
+		byID[spec.ID] = spec
+	}
+	eval := func(id, key, value string) evalOutcome {
+		spec, ok := byID[id]
+		if !ok {
+			t.Fatalf("%s is missing from the Linux catalog", id)
+		}
+		return spec.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			key:             {ID: key, Key: key, Value: value, State: domain.Observed},
+			"ssh.installed": {ID: "ssh", Key: "ssh.installed", Value: "true", State: domain.Observed},
+		}})
+	}
+	if out := eval("LASA-LNX-SSH-0330", "lnx4.ssh.logingracetime", "0"); out.Status != domain.ControlFail {
+		t.Fatalf("LoginGraceTime 0 means no time limit and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "60"} {
+		if out := eval("LASA-LNX-SSH-0330", "lnx4.ssh.logingracetime", value); out.Status != domain.ControlPass {
+			t.Errorf("LoginGraceTime %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("LASA-LNX-SSH-0330", "lnx4.ssh.logingracetime", "61"); out.Status != domain.ControlFail {
+		t.Errorf("LoginGraceTime 61 must fail, got %s %s", out.Status, out.Reason)
+	}
+	if out := eval("LASA-LNX-SSH-0332", "lnx4.ssh.clientaliveinterval", "0"); out.Status != domain.ControlFail {
+		t.Fatalf("ClientAliveInterval 0 disables keepalives and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "300"} {
+		if out := eval("LASA-LNX-SSH-0332", "lnx4.ssh.clientaliveinterval", value); out.Status != domain.ControlPass {
+			t.Errorf("ClientAliveInterval %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("LASA-LNX-SSH-0332", "lnx4.ssh.clientaliveinterval", "301"); out.Status != domain.ControlFail {
+		t.Errorf("ClientAliveInterval 301 must fail, got %s %s", out.Status, out.Reason)
+	}
+}
+
 func TestLinuxV4ApplicabilityRequiresPositiveAbsence(t *testing.T) {
 	now := time.Now().UTC()
 	cases := []struct {
