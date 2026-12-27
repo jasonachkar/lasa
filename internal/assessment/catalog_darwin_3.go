@@ -28,6 +28,9 @@ func buildDarwinCompact(items []darwinCompactSpec) []ControlSpec {
 		case "max":
 			eval = macEvalMaxInt(it.key, it.maxVal)
 			expected = it.key + " <= " + it.want
+		case "range":
+			eval = macEvalRangeInt(it.key, it.minVal, it.maxVal)
+			expected = it.key + " = " + it.want
 		}
 		out = append(out, ControlSpec{
 			ID:           it.id,
@@ -132,7 +135,7 @@ func darwinCatalogPart3() []ControlSpec {
 		{"LASA-MACOS-ACCT-032", "macos-accounts", "high", "/etc/sudoers.d is owned by root and mode 0750 or stricter", "macos.accounts.sudoers_d_perm_valid", "bool", "true", 0, 0, macAllBaselines, "Ensure /etc/sudoers.d is owned by root:wheel mode 0750.", refApple},
 
 		// --- Storage PowerManagement, Mounts & Sticky Bits (10: LASA-MACOS-STOR-013..022) ---
-		{"LASA-MACOS-STOR-013", "macos-storage", "medium", "Display sleep timer activates within <= 15 minutes", "macos.storage.pmset.display_sleep_min", "max", "15", 0, 15, macEnterpriseHardened, "Set display sleep <= 15 minutes via System Settings or 'pmset -a displaysleep 10'.", refApple},
+		{"LASA-MACOS-STOR-013", "macos-storage", "medium", "Display sleep timer activates within 1 to 15 minutes", "macos.storage.pmset.display_sleep_min", "range", "1..15", 1, 15, macEnterpriseHardened, "Set display sleep between 1 and 15 minutes via System Settings or 'pmset -a displaysleep 10'. A value of 0 means the display never sleeps.", refApple},
 		{"LASA-MACOS-STOR-014", "macos-storage", "low", "Automatic system sleep timer is enabled", "macos.storage.pmset.system_sleep_configured", "bool", "true", 0, 0, macWorkstationBaselines, "Configure automatic system sleep via System Settings or pmset.", refApple},
 		{"LASA-MACOS-STOR-015", "macos-storage", "low", "Deep standby power-saving mode is enabled", "macos.storage.pmset.standby_enabled", "bool", "true", 0, 0, macWorkstationBaselines, "Ensure Standby Enabled = 1 via pmset.", refApple},
 		{"LASA-MACOS-STOR-016", "macos-storage", "low", "TCP KeepAlive during sleep is disabled on high-security hosts", "macos.storage.pmset.tcp_keepalive_off", "bool", "true", 0, 0, macHighSecurityOnly, "Disable TCP keepalive during sleep via 'pmset -a tcpkeepalive 0'.", refApple},

@@ -928,3 +928,36 @@ func TestDarwinCatalogEvaluatorEdgeCases(t *testing.T) {
 		t.Errorf("macEvalOneOf case-insensitive expected PASS, got %s", out.Status)
 	}
 }
+
+func TestDisplaySleepZeroMeansNeverAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-STOR-013" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-STOR-013 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"macos.storage.pmset.display_sleep_min": {ID: "sleep", Key: "macos.storage.pmset.display_sleep_min", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("display sleep 0 means never on macOS and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "15"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("display sleep %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("16"); out.Status != domain.ControlFail {
+		t.Errorf("display sleep 16 must fail, got %s %s", out.Status, out.Reason)
+	}
+	if out := eval("missing"); out.Status != domain.ControlUnknown {
+		t.Errorf("non-integer display sleep must stay unknown, got %s", out.Status)
+	}
+}

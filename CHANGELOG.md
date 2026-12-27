@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The security-exception registry no longer lists G304 suppressions for `internal/vuln/enrich.go`. KEV and EPSS sidecars are read through the bounded storage reader.
+- `LASA-MACOS-STOR-013` fails when the display-sleep timer is 0. macOS uses 0 to mean the display never sleeps, so that value is outside the 1 to 15 minute range.
 - Linux discovery reads bridge and tunnel attributes only for a validated interface name under `/sys`. Unsafe names are ignored.
 - `lasa diff` resolves a disappeared catalog finding when the current control result is `PASS` or `NOT_APPLICABLE` and the collectors that supplied that control's evidence completed. Incomplete evidence, `UNKNOWN`, and `FAIL` stay unknown.
 - Windows private state rejects reserved device names, including names with an extension such as `AUX.txt`.
