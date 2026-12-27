@@ -50,6 +50,8 @@ type EnrolledDevice struct {
 	CredentialEnv        string            `json:"credential_env,omitempty"`
 	UsernameEnv          string            `json:"username_env,omitempty"`
 	ImportPath           string            `json:"import_path,omitempty"`
+	LastAttemptAt        time.Time         `json:"last_attempt_at,omitzero"`
+	CriticalControls     []string          `json:"critical_controls,omitempty"`
 	LastHealthAt         time.Time         `json:"last_health_at,omitempty"`
 }
 
@@ -69,6 +71,8 @@ type State struct {
 	SyncEnabled       bool             `json:"sync_enabled"`
 	Devices           []EnrolledDevice `json:"devices"`
 	Drift             []DriftEvent     `json:"drift,omitempty"`
+	ScheduleCursor    int              `json:"schedule_cursor,omitempty"`
+	History           []Job            `json:"history,omitempty"`
 	Jobs              []Job            `json:"jobs,omitempty"`
 	UsedNonces        []string         `json:"used_nonces,omitempty"`
 	Settings          Settings         `json:"settings,omitempty"`
@@ -88,14 +92,16 @@ type Settings struct {
 
 // Job is one persisted assessment or health task.
 type Job struct {
-	ID        string    `json:"id"`
-	AssetID   string    `json:"asset_id"`
-	Kind      string    `json:"kind"`
-	Status    string    `json:"status"`
-	Attempts  int       `json:"attempts"`
-	DueAt     time.Time `json:"due_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-	Detail    string    `json:"detail,omitempty"`
+	LeaseID    string    `json:"lease_id,omitempty"`
+	LeaseUntil time.Time `json:"lease_until,omitzero"`
+	ID         string    `json:"id"`
+	AssetID    string    `json:"asset_id"`
+	Kind       string    `json:"kind"`
+	Status     string    `json:"status"`
+	Attempts   int       `json:"attempts"`
+	DueAt      time.Time `json:"due_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+	Detail     string    `json:"detail,omitempty"`
 }
 
 // FingerprintCredential hashes a caller-supplied enrollment token solely for
@@ -174,7 +180,10 @@ func (st *State) RecordAssessment(assetID, verdict string, at time.Time) error {
 		if d.Status == "revoked" {
 			return fmt.Errorf("cannot accept assessment for revoked device %q", assetID)
 		}
-		if !d.ExpiresAt.IsZero() && at.After(d.ExpiresAt) {
+		if !at.After(d.LastAssessedAt) || at.Before(d.EnrolledAt) || verdict != "PASS" && verdict != "FAIL" && verdict != "INCONCLUSIVE" {
+			return fmt.Errorf("assessment requires a supported verdict and a newer collection time")
+		}
+		if !at.Before(d.ExpiresAt) {
 			d.IntegrationOK = false
 			d.HealthNote = "enrollment credential expired"
 			return fmt.Errorf("enrollment credential expired for %q", assetID)

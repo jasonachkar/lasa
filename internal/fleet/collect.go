@@ -33,25 +33,27 @@ func (st *State) RunQueuedCollect(ctx context.Context, now time.Time, collect De
 			continue
 		}
 		dev := st.device(job.AssetID)
-		if dev == nil || dev.Status != "enrolled" {
+		if dev == nil || !dev.active(now) || hostClass(dev.Class) {
 			job.Status = "rejected"
 			job.Detail = "enrollment missing or revoked"
 			continue
 		}
 		verdict, err := collect(ctx, *dev)
 		if err != nil {
-			job.Attempts++
-			job.Status = "queued"
-			job.DueAt = now.Add(retryBackoff(job.Attempts))
-			job.UpdatedAt = now
-			job.Detail = "authorized collection failed; previous verdict retained"
-			_ = st.MarkUnavailable(dev.AssetID, "authorized collection failed", now)
+			st.retry(job, dev, now)
 			continue
 		}
 		if verdict == "" {
 			verdict = "INCONCLUSIVE"
 		}
-		_ = st.RecordAssessment(dev.AssetID, verdict, now)
+		if ctx.Err() != nil {
+			job.transition(now, "canceled", "assessment canceled")
+			continue
+		}
+		if err := st.RecordAssessment(dev.AssetID, verdict, now); err != nil {
+			job.transition(now, "rejected", "invalid assessment")
+			continue
+		}
 		job.Status = "completed"
 		job.Detail = "assessed through authorized read-only provider"
 		job.UpdatedAt = now
@@ -85,9 +87,8 @@ func (st *State) CompleteAwaiting(assetID string) {
 func (st *State) completeAwaiting(assetID string) {
 	for i := range st.Jobs {
 		job := &st.Jobs[i]
-		if job.AssetID == assetID && (job.Status == "awaiting_report" || job.Status == "awaiting_collection" || job.Status == "offline") {
-			job.Status = "completed"
-			job.Detail = "fresh authenticated assessment accepted"
+		if job.AssetID == assetID && job.Kind != "health" && (job.active() || job.Status == "awaiting_report" || job.Status == "offline") {
+			job.transition(time.Now().UTC(), "completed", "fresh authenticated assessment accepted")
 		}
 	}
 }

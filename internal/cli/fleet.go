@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -123,7 +122,7 @@ func fleetCommand() *cobra.Command {
 	enrollCmd.Flags().StringVar(&classStr, "class", string(netsec.AssetLinuxServer), "asset class")
 	enrollCmd.Flags().StringVar(&scope, "scope", "", "explicit organizational authorization scope")
 	enrollCmd.Flags().StringVar(&tokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing enrollment token (never passed on CLI argv)")
-	enrollCmd.Flags().StringVar(&schedule, "schedule", "24h", "desired assessment schedule hint")
+	enrollCmd.Flags().StringVar(&schedule, "schedule", "", "per-device assessment interval (inherits the fleet schedule by default)")
 	enrollCmd.Flags().IntVar(&ttlHours, "ttl-hours", 720, "credential expiration window in hours")
 	enrollCmd.Flags().StringVar(&identityKey, "identity-key", "", "path to the enrolled host Ed25519 public key record")
 	enrollCmd.Flags().StringVar(&providerID, "provider", "", "authorized read-only provider ID")
@@ -201,9 +200,7 @@ func fleetCommand() *cobra.Command {
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			tok := os.Getenv(submitTokenEnv)
-			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
-				return st.SubmitReport(assetID, tok, nonce, reportPath, time.Now().UTC())
-			}); err != nil {
+			if err := fleet.AcceptReport(c.Context(), statePath, assetID, tok, nonce, reportPath); err != nil {
 				return failure("CONFIG_INVALID", "fleet assess", "--report", err)
 			}
 			return write(c, []byte(fmt.Sprintf("Accepted authenticated report for %s.\n", report.Safe(assetID))), "")
@@ -214,10 +211,7 @@ func fleetCommand() *cobra.Command {
 	assessCmd.Flags().StringVar(&nonce, "nonce", "", "one-time report nonce")
 	assessCmd.Flags().StringVar(&submitTokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing enrollment token")
 
-	scheduleCmd := simpleFleetCmd("schedule", "Queue due fleet assessments", &statePath, func(c *cobra.Command, st *fleet.State) error {
-		st.ScheduleDue(time.Now().UTC())
-		return nil
-	})
+	scheduleCmd := fleetScheduleCommand(&statePath)
 	var loop bool
 	var loopInterval time.Duration
 	runCmd := &cobra.Command{
@@ -225,77 +219,33 @@ func fleetCommand() *cobra.Command {
 		Short: "Run queued fleet assessments without resolving offline findings",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			runOnce := func() error {
-				now := time.Now().UTC()
-				if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
-					st.ScheduleDue(now)
-					st.RunQueued(c.Context(), now)
-					return nil
-				}); err != nil {
-					return err
+			if loop && (loopInterval < time.Minute || loopInterval > 24*time.Hour) {
+				return failure("CONFIG_INVALID", "fleet run", "--interval", fmt.Errorf("choose an interval between 1m and 24h"))
+			}
+			for {
+				if err := fleet.RunCycle(c.Context(), statePath); err != nil {
+					return failure("CONFIG_INVALID", "fleet run", "--state", err)
+				}
+				if !loop {
+					return write(c, []byte("Fleet run completed. Check fleet history and fleet doctor for evidence gaps.\n"), "")
 				}
 				st, err := fleet.Load(statePath)
 				if err != nil {
-					return err
+					return failure("CONFIG_INVALID", "fleet run", "--state", err)
 				}
-				type outcome struct {
-					id      string
-					verdict string
-					err     error
-				}
-				var results []outcome
-				for _, job := range st.Jobs {
-					if job.Status != "awaiting_collection" {
-						continue
-					}
-					dev := fleetDevice(st, job.AssetID)
-					if dev == nil {
-						continue
-					}
-					verdict, collectErr := collectEnrolledDevice(c.Context(), *dev)
-					results = append(results, outcome{id: dev.AssetID, verdict: verdict, err: collectErr})
-				}
-				return fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
-					for _, res := range results {
-						if res.err != nil {
-							_ = st.MarkUnavailable(res.id, "authorized collection failed", time.Now().UTC())
-							continue
-						}
-						verdict := res.verdict
-						if verdict == "" {
-							verdict = "INCONCLUSIVE"
-						}
-						_ = st.RecordAssessment(res.id, verdict, time.Now().UTC())
-						st.CompleteAwaiting(res.id)
-					}
-					return nil
-				})
-			}
-			if err := runOnce(); err != nil {
-				return failure("CONFIG_INVALID", "fleet run", "--state", err)
-			}
-			if !loop {
-				return write(c, []byte("Fleet run completed.\n"), "")
-			}
-			if loopInterval < time.Minute {
-				return failure("CONFIG_INVALID", "fleet run", "--interval", fmt.Errorf("loop interval must be at least 1m"))
-			}
-			ticker := time.NewTicker(loopInterval)
-			defer ticker.Stop()
-			for {
+				delay := st.NextDelay(time.Now().UTC(), loopInterval)
+				timer := time.NewTimer(delay)
 				select {
 				case <-c.Context().Done():
+					timer.Stop()
 					return c.Context().Err()
-				case <-ticker.C:
-					if err := runOnce(); err != nil {
-						return failure("CONFIG_INVALID", "fleet run", "--state", err)
-					}
+				case <-timer.C:
 				}
 			}
 		},
 	}
 	runCmd.Flags().BoolVar(&loop, "loop", false, "keep scheduling and running assessments until canceled")
-	runCmd.Flags().DurationVar(&loopInterval, "interval", 15*time.Minute, "delay between looped fleet runs")
+	runCmd.Flags().DurationVar(&loopInterval, "interval", 15*time.Minute, "maximum idle delay between fleet checks (1m to 24h)")
 
 	historyCmd := &cobra.Command{
 		Use:   "history",
@@ -435,21 +385,4 @@ func fleetEnvironment(st fleet.State, now time.Time) netsec.Environment {
 	}
 	env.InventorySummary = netsec.SummarizeInventory(env.Assets, 72*time.Hour, now)
 	return env
-}
-
-func fleetDevice(st fleet.State, assetID string) *fleet.EnrolledDevice {
-	for i := range st.Devices {
-		if st.Devices[i].AssetID == assetID {
-			return &st.Devices[i]
-		}
-	}
-	return nil
-}
-
-func collectEnrolledDevice(ctx context.Context, dev fleet.EnrolledDevice) (string, error) {
-	res, err := deviceprovider.Assess(ctx, dev.ProviderID, dev.Target())
-	if err != nil {
-		return "", err
-	}
-	return string(res.Verdict), nil
 }

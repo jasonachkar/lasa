@@ -75,10 +75,11 @@ func validateState(st State) error {
 			return errors.New("invalid fleet audit event")
 		}
 	}
-	for _, j := range st.Jobs {
-		if j.ID == "" || !validFleetID.MatchString(j.AssetID) || j.Kind == "" || j.Status == "" || j.DueAt.IsZero() || j.UpdatedAt.IsZero() || len(j.Detail) > 512 || len(j.ID) > 256 {
-			return errors.New("invalid fleet job")
-		}
+	if err := st.Settings.Validate(); err != nil {
+		return err
+	}
+	if err := st.validateJobs(seen); err != nil {
+		return err
 	}
 	for _, n := range st.UsedNonces {
 		if n == "" || len(n) > 128 {
