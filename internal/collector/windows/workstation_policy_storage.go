@@ -669,11 +669,13 @@ func (c WorkstationPolicyStorageCollector) collectPolicyGPOAndMDM(ctx context.Co
 		enrolled := false
 		compliant := false
 		complianceObserved := false
+		var denied refusals
 		for _, sub := range subs {
 			if cancelled(ctx) {
 				break
 			}
 			prov, _, perr := readRegString(c.Provider, [][3]string{{winplat.HKLM, enrollKey + `\` + sub, "ProviderID"}})
+			denied.note(perr)
 			if perr != nil || strings.TrimSpace(prov) == "" {
 				continue
 			}
@@ -685,8 +687,14 @@ func (c WorkstationPolicyStorageCollector) collectPolicyGPOAndMDM(ctx context.Co
 				}
 			}
 		}
-		recordObs(b, obsBool(host, "win.pol.mdm_enrolled", enrolled, regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))
-		if !enrolled {
+		if !enrolled && denied.err != nil {
+			recordObs(b, denied.unknown(host, "win.pol.mdm_enrolled", regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))
+		} else {
+			recordObs(b, obsBool(host, "win.pol.mdm_enrolled", enrolled, regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))
+		}
+		if !enrolled && denied.err != nil {
+			recordObs(b, denied.unknown(host, "win.pol.mdm_compliant", regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))
+		} else if !enrolled {
 			recordObs(b, obsNA(host, "win.pol.mdm_compliant", "mdm_not_enrolled", regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))
 		} else if complianceObserved {
 			recordObs(b, obsBool(host, "win.pol.mdm_compliant", compliant, regSource(winplat.HKLM, enrollKey, ""), c.ID(), now))

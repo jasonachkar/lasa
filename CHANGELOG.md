@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows counts of hijacks, suspicious recovery commands and writable shares are unknown, not zero, when access to some entries was denied.
 - Linux scans run without elevated privileges no longer pass controls whose configuration they could not read. Unreadable or oversized directories now leave those controls UNKNOWN; findings from readable files still fail.
 - Linux effective configuration is unknown when a drop-in or included file cannot be read or the include limit is reached.
 - `sshd_config.d`, `sudoers.d` and `nginx/conf.d` are applied only when the main file includes them, as the applications do. sudo `#includedir` directives are now followed.

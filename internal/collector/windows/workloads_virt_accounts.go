@@ -3,6 +3,8 @@ package windows
 import (
 	"context"
 	"encoding/binary"
+	"errors"
+	"io/fs"
 	"strconv"
 	"strings"
 	"time"
@@ -155,6 +157,7 @@ func (c WorkloadsVirtAccountsCollector) collectSMBShareACLs(ctx context.Context,
 		return
 	}
 	insecure := 0
+	var denied refusals
 	for _, sh := range shares {
 		if cancelled(ctx) {
 			break
@@ -164,6 +167,7 @@ func (c WorkloadsVirtAccountsCollector) collectSMBShareACLs(ctx context.Context,
 			continue // administrative/hidden default shares (ADMIN$, IPC$, C$)
 		}
 		secVal, serr := c.Provider.ReadValue(winplat.HKLM, shareSecKey, name)
+		denied.note(serr)
 		if serr != nil || len(secVal.Bytes) == 0 {
 			continue
 		}
@@ -175,7 +179,7 @@ func (c WorkloadsVirtAccountsCollector) collectSMBShareACLs(ctx context.Context,
 			insecure++
 		}
 	}
-	recordObs(b, obsInt(host, "win.smb.insecure_writable_shares_count", insecure, src, c.ID(), now))
+	recordObs(b, denied.count(host, "win.smb.insecure_writable_shares_count", insecure, src, c.ID(), now))
 }
 
 func (c WorkloadsVirtAccountsCollector) collectServicePathsAndRecovery(ctx context.Context, b *domain.Batch, host, sysRoot string, svcs []winplat.ServiceInfo, svcErr error, now time.Time) {
@@ -190,6 +194,7 @@ func (c WorkloadsVirtAccountsCollector) collectServicePathsAndRecovery(ctx conte
 	}
 	nonStandard := 0
 	suspRecovery := 0
+	var denied refusals
 	for _, svc := range svcs[:limit] {
 		if cancelled(ctx) {
 			break
@@ -200,9 +205,11 @@ func (c WorkloadsVirtAccountsCollector) collectServicePathsAndRecovery(ctx conte
 				nonStandard++
 			}
 		}
-		if fcmd, _, ferr := readRegString(c.Provider, [][3]string{
+		fcmd, _, ferr := readRegString(c.Provider, [][3]string{
 			{winplat.HKLM, `SYSTEM\CurrentControlSet\Services\` + svc.Name, "FailureCommand"},
-		}); ferr == nil && strings.TrimSpace(fcmd) != "" {
+		})
+		denied.note(ferr)
+		if ferr == nil && strings.TrimSpace(fcmd) != "" {
 			exe := expandWindowsEnv(winplat.ExtractServiceBinaryPath(fcmd), sysRoot)
 			if isSuspiciousCommandLine(fcmd) || (exe != "" && !isStandardWindowsBinaryDir(exe)) {
 				suspRecovery++
@@ -214,7 +221,7 @@ func (c WorkloadsVirtAccountsCollector) collectServicePathsAndRecovery(ctx conte
 		}
 	}
 	recordObs(b, obsInt(host, "win.svc.system_nonstandard_paths_count", nonStandard, `SCM`, c.ID(), now))
-	recordObs(b, obsInt(host, "win.svc.suspicious_recovery_cmds_count", suspRecovery, `HKLM\SYSTEM\CurrentControlSet\Services\*\FailureCommand`, c.ID(), now))
+	recordObs(b, denied.count(host, "win.svc.suspicious_recovery_cmds_count", suspRecovery, `HKLM\SYSTEM\CurrentControlSet\Services\*\FailureCommand`, c.ID(), now))
 }
 
 func (c WorkloadsVirtAccountsCollector) collectAuditSubcategories(b *domain.Batch, host, sysRoot string, now time.Time) {
@@ -767,6 +774,8 @@ func (c WorkloadsVirtAccountsCollector) collectVirtualization(b *domain.Batch, h
 		} else {
 			recordObs(b, obsUnknown(host, "win.virt.sandbox_policy_hardened", src, c.ID(), "Windows Sandbox hardening policies not set", err1, now))
 		}
+	} else if errors.Is(serr, fs.ErrPermission) {
+		recordObs(b, obsUnknown(host, "win.virt.sandbox_present", sbExe, c.ID(), "access to the Windows Sandbox binary was denied", serr, now))
 	} else if svcErr == nil {
 		recordObs(b, obsBool(host, "win.virt.sandbox_present", false, sbExe, c.ID(), now))
 		recordObs(b, obsNA(host, "win.virt.sandbox_policy_hardened", "sandbox_absent", sbExe, c.ID(), now))

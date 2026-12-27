@@ -170,15 +170,18 @@ func (c HardeningStorageServicesCollector) collectPersistence(ctx context.Contex
 	// IFEO Debugger hijacks.
 	if subs, err := p.EnumSubkeys(winplat.HKLM, ifeoKey); err == nil {
 		hijacks := 0
+		var denied refusals
 		for i, sub := range subs {
 			if i >= MaxIFEOKeys || cancelled(ctx) {
 				break
 			}
-			if dbg, _, derr := readRegString(p, [][3]string{{winplat.HKLM, ifeoKey + `\` + sub, "Debugger"}}); derr == nil && strings.TrimSpace(dbg) != "" {
+			dbg, _, derr := readRegString(p, [][3]string{{winplat.HKLM, ifeoKey + `\` + sub, "Debugger"}})
+			denied.note(derr)
+			if derr == nil && strings.TrimSpace(dbg) != "" {
 				hijacks++
 			}
 		}
-		recordObs(b, obsInt(hostID, "win.pers.ifeo_debugger_hijacks_count", hijacks, regSource(winplat.HKLM, ifeoKey, ""), cid, at))
+		recordObs(b, denied.count(hostID, "win.pers.ifeo_debugger_hijacks_count", hijacks, regSource(winplat.HKLM, ifeoKey, ""), cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.pers.ifeo_debugger_hijacks_count", regSource(winplat.HKLM, ifeoKey, ""), cid, "IFEO subkeys unavailable", err, at))
 	}
@@ -186,15 +189,18 @@ func (c HardeningStorageServicesCollector) collectPersistence(ctx context.Contex
 	// SilentProcessExit monitors.
 	if subs, err := p.EnumSubkeys(winplat.HKLM, speKey); err == nil {
 		monitors := 0
+		var denied refusals
 		for i, sub := range subs {
 			if i >= MaxIFEOKeys || cancelled(ctx) {
 				break
 			}
-			if mon, _, merr := readRegString(p, [][3]string{{winplat.HKLM, speKey + `\` + sub, "MonitorProcess"}}); merr == nil && strings.TrimSpace(mon) != "" {
+			mon, _, merr := readRegString(p, [][3]string{{winplat.HKLM, speKey + `\` + sub, "MonitorProcess"}})
+			denied.note(merr)
+			if merr == nil && strings.TrimSpace(mon) != "" {
 				monitors++
 			}
 		}
-		recordObs(b, obsInt(hostID, "win.pers.silent_process_exit_monitors_count", monitors, regSource(winplat.HKLM, speKey, ""), cid, at))
+		recordObs(b, denied.count(hostID, "win.pers.silent_process_exit_monitors_count", monitors, regSource(winplat.HKLM, speKey, ""), cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.pers.silent_process_exit_monitors_count", regSource(winplat.HKLM, speKey, ""), cid, "SilentProcessExit subkeys unavailable", err, at))
 	}

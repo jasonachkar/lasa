@@ -166,6 +166,7 @@ func (c PersistenceIntegritySSHCollector) collectWinlogonAndGPE(ctx context.Cont
 			}
 		}
 	}
+	var denied refusals
 	if notifySubs, err := c.Provider.EnumSubkeys(winplat.HKLM, notifyKey); err == nil {
 		readable = true
 		for _, sub := range notifySubs {
@@ -173,6 +174,7 @@ func (c PersistenceIntegritySSHCollector) collectWinlogonAndGPE(ctx context.Cont
 				break
 			}
 			dll, _, derr := readRegString(c.Provider, [][3]string{{winplat.HKLM, notifyKey + `\` + sub, "DllName"}})
+			denied.note(derr)
 			if derr == nil && strings.TrimSpace(dll) != "" && !isStandardSystemDLLRef(dll) {
 				suspicious++
 			}
@@ -185,6 +187,7 @@ func (c PersistenceIntegritySSHCollector) collectWinlogonAndGPE(ctx context.Cont
 				break
 			}
 			dll, _, derr := readRegString(c.Provider, [][3]string{{winplat.HKLM, gpeKey + `\` + sub, "DllName"}})
+			denied.note(derr)
 			if derr == nil && strings.TrimSpace(dll) != "" && !isStandardSystemDLLRef(dll) {
 				suspicious++
 			}
@@ -196,7 +199,7 @@ func (c PersistenceIntegritySSHCollector) collectWinlogonAndGPE(ctx context.Cont
 		recordObs(b, obsUnknown(host, "win.pers.winlogon_notify_suspicious_count", src, c.ID(), "Winlogon registry keys unreadable", lastErr, now))
 		return
 	}
-	recordObs(b, obsInt(host, "win.pers.winlogon_notify_suspicious_count", suspicious, src, c.ID(), now))
+	recordObs(b, denied.count(host, "win.pers.winlogon_notify_suspicious_count", suspicious, src, c.ID(), now))
 }
 
 func isStandardSystemDLLRef(dll string) bool {
@@ -314,12 +317,14 @@ func (c PersistenceIntegritySSHCollector) collectCOMOverrides(ctx context.Contex
 		limit = MaxCOMKeys
 	}
 	hijacks := 0
+	var denied refusals
 	for _, clsid := range subs[:limit] {
 		if cancelled(ctx) {
 			break
 		}
 		for _, srvType := range []string{"InprocServer32", "LocalServer32"} {
 			val, _, verr := readRegString(c.Provider, [][3]string{{winplat.HKCU, clsidKey + `\` + clsid + `\` + srvType, ""}})
+			denied.note(verr)
 			if verr != nil || strings.TrimSpace(val) == "" {
 				continue
 			}
@@ -330,7 +335,7 @@ func (c PersistenceIntegritySSHCollector) collectCOMOverrides(ctx context.Contex
 			}
 		}
 	}
-	recordObs(b, obsInt(host, "win.pers.com_hijack_overrides_count", hijacks, src, c.ID(), now))
+	recordObs(b, denied.count(host, "win.pers.com_hijack_overrides_count", hijacks, src, c.ID(), now))
 }
 
 func (c PersistenceIntegritySSHCollector) collectPrintAndNetsh(ctx context.Context, b *domain.Batch, host string, now time.Time) {
