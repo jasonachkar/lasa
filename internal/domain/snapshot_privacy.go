@@ -9,7 +9,7 @@ import (
 // Legacy reports included a credential in both the observation and its
 // evaluated result. Fact also included the raw value in its ID. Removing just
 // the text leaves an offline verifier for that value in every referring edge.
-const redisAuthenticationControl = "LASA-LNX-CFG-0498"
+const redisRequirepassControl = "LASA-LNX-CFG-0498"
 
 type evidenceReplacements map[string]string
 
@@ -77,7 +77,7 @@ func legacyCredential(c *ControlResult) bool {
 		return false
 	}
 	switch c.ID {
-	case redisAuthenticationControl:
+	case redisRequirepassControl:
 		return c.Actual != PresenceConfigured && c.Actual != PresenceAbsent
 	case "LASA-MACOS-WKL-009":
 		return !IsGitHelperClass(c.Actual)
