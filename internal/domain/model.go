@@ -304,11 +304,12 @@ type Finding struct {
 	SuppressionReason string     `json:"suppression_reason,omitempty"`
 }
 type Evaluation struct {
-	RuleID   string   `json:"rule_id"`
-	Subject  string   `json:"subject"`
-	State    State    `json:"state"`
-	Evidence []string `json:"evidence"`
-	Reason   string   `json:"reason,omitempty"`
+	RuleVersion string   `json:"rule_version,omitempty"`
+	RuleID      string   `json:"rule_id"`
+	Subject     string   `json:"subject"`
+	State       State    `json:"state"`
+	Evidence    []string `json:"evidence"`
+	Reason      string   `json:"reason,omitempty"`
 }
 type RuntimeEvent struct {
 	Schema          string `json:"schema"`

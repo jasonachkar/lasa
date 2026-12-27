@@ -20,6 +20,13 @@ func TestIncompleteNeverResolves(t *testing.T) {
 	current.Graph.Nodes = []domain.Node{{ID: "new", StableID: "stable"}}
 	current.Evaluations = []domain.Evaluation{{Subject: "new", RuleID: "R", State: domain.NotObserved}}
 	d, e = Diff(old, current)
+	if e != nil || len(d.Unknown) != 1 || len(d.Resolved) != 0 {
+		t.Fatal("complete flag resolved missing evidence")
+	}
+	current.Observations = []domain.Observation{{ID: "obs", Key: "rule.input", Subject: "new", State: domain.Observed, Collector: "fixture"}}
+	current.Coverage = []domain.Coverage{{Collector: "fixture", Complete: true}}
+	current.Evaluations[0].Evidence = []string{"obs"}
+	d, e = Diff(old, current)
 	if e != nil || len(d.Resolved) != 1 {
 		t.Fatalf("%+v %v", d, e)
 	}

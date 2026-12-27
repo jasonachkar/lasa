@@ -34,7 +34,7 @@ func Evaluate(s *domain.Snapshot, pack []rules.Rule) {
 				result.State = domain.Unknown
 				result.Reason = "required evidence missing or conflicting"
 			}
-			s.Evaluations = append(s.Evaluations, domain.Evaluation{RuleID: r.ID, Subject: n.ID, State: result.State, Evidence: result.Evidence, Reason: result.Reason})
+			s.Evaluations = append(s.Evaluations, domain.Evaluation{RuleID: r.ID, RuleVersion: r.Version, Subject: n.ID, State: result.State, Evidence: result.Evidence, Reason: result.Reason})
 			if result.State != domain.Observed {
 				continue
 			}
