@@ -33,7 +33,7 @@ const (
 	// MaxHomebrewPkgs bounds Homebrew Cellar/Caskroom package enumeration.
 	MaxHomebrewPkgs = 2048
 	// MaxLocalBinInspect bounds Mach-O signature inspection in local bin dirs.
-	MaxLocalBinInspect = 64
+	MaxLocalBinInspect = 1024
 	// MaxProcesses bounds KERN_PROC_ALL process enumeration.
 	MaxProcesses = 2048
 	// MaxSockets bounds XNU pcblist_n socket enumeration.

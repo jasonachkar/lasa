@@ -1147,7 +1147,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 	suspicious := 0
 	checked := 0
 	for _, d := range []string{"/Users/Shared", "/private/tmp"} {
-		entries, _, err := c.Host.ReadDir(d, 256)
+		entries, _, err := c.Host.ReadDir(d, darwinplat.DefaultMaxDirEntries)
 		if err != nil {
 			continue
 		}

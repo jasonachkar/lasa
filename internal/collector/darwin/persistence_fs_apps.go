@@ -695,7 +695,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 	sgidCount := 0
 	suidChecked := 0
 	for _, d := range suidDirs {
-		entries, _, err := c.Host.ReadDir(d, 256)
+		entries, _, err := c.Host.ReadDir(d, darwinplat.DefaultMaxDirEntries)
 		if err != nil {
 			continue
 		}
@@ -1131,7 +1131,7 @@ func (c PersistenceFSAppsCollector) collectSandboxContainers(hostID, cid string,
 		checked := 0
 		for _, h := range homes {
 			dir := path.Join(h, "Library", sub)
-			entries, _, derr := c.Host.ReadDir(dir, 256)
+			entries, _, derr := c.Host.ReadDir(dir, darwinplat.DefaultMaxDirEntries)
 			if derr != nil {
 				continue
 			}
