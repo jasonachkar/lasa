@@ -593,21 +593,22 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 			emit(obsUnknown(hostID, "macos.software.homebrew.untrusted_taps_count", tapsDir, cid, "Homebrew Taps directory unreadable", err, now))
 		}
 		// Inspect Homebrew analytics & auto-update configuration from git config and environment.
-		// Only read process environment variables on live hosts so MemoryHost fixtures are
-		// never polluted by ambient CI runner env vars (e.g., HOMEBREW_NO_AUTO_UPDATE=1).
-		_, isMemory := c.Host.(*darwinplat.MemoryHost)
+		// Only read process environment variables on live hosts so MemoryHost fixtures,
+		// including collector wrappers, are never polluted by ambient CI runner env vars
+		// (e.g., HOMEBREW_NO_AUTO_UPDATE=1).
+		fixture := memoryFixtureHost(c.Host)
 		brewGitCfgPath := path.Join(brewPrefix, ".git", "config")
 		if brewPrefix == "/usr/local" {
 			brewGitCfgPath = "/usr/local/Homebrew/.git/config"
 		}
 		brewGitRaw, brewGitErr := c.Host.ReadFile(brewGitCfgPath, MaxConfigBytes)
-		analyticsDisabled, analyticsKnown := parseHomebrewAnalytics(string(brewGitRaw), brewGitErr == nil, !isMemory)
+		analyticsDisabled, analyticsKnown := parseHomebrewAnalytics(string(brewGitRaw), brewGitErr == nil, !fixture)
 		if analyticsKnown {
 			emit(obsBool(hostID, "macos.software.homebrew.analytics_disabled", analyticsDisabled, brewGitCfgPath, cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.software.homebrew.analytics_disabled", brewGitCfgPath, cid, "Homebrew analytics setting not observable", brewGitErr, now))
 		}
-		if !isMemory && os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "" {
+		if !fixture && os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "" {
 			emit(obsBool(hostID, "macos.software.homebrew.autoupdate_enabled", false, "env:HOMEBREW_NO_AUTO_UPDATE", cid, now))
 		} else if brewGitErr == nil {
 			// Homebrew enables auto-update by default unless HOMEBREW_NO_AUTO_UPDATE is set.

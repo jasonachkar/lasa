@@ -68,6 +68,25 @@ func resetGaps(h darwinplat.HostReader) {
 	}
 }
 
+// memoryFixtureHost reports whether h is an in-memory fixture, including the
+// gap and scan wrappers that collectors place around that fixture. Process
+// environment evidence belongs only to a live host.
+func memoryFixtureHost(h darwinplat.HostReader) bool {
+	for h != nil {
+		switch host := h.(type) {
+		case *darwinplat.MemoryHost:
+			return true
+		case *gapHost:
+			h = host.HostReader
+		case *readSet:
+			h = host.HostReader
+		default:
+			return false
+		}
+	}
+	return false
+}
+
 func (g *gapHost) guard(o domain.Observation) domain.Observation {
 	if g.cause == nil || o.State != domain.Observed {
 		return o
