@@ -793,6 +793,8 @@ func TestDisabledZeroBoundsDoNotPassWindowsMaximumControls(t *testing.T) {
 		id, key, passLow, passHigh, over string
 	}{
 		{"LASA-WIN-ACCT-031", "win.acct.inactivity_timeout_secs", "1", "900", "901"},
+		{"LASA-WIN-AUTH-025", "win.auth.netlogon_max_pwd_age_days", "1", "30", "31"},
+		{"LASA-WIN-V4-POL-0712", "win4.pol.software_policies_microsoft_windows_netlogon_parameters_maximumpasswordage", "1", "30", "31"},
 		{"LASA-WIN-V4-AUTH-0138", "win4.auth.software_microsoft_windows_currentversion_policies_system_inactivitytimeoutsecs", "1", "900", "901"},
 		{"LASA-WIN-V4-REM-0241", "win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxidletime", "1", "900000", "900001"},
 		{"LASA-WIN-V4-REM-0242", "win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxdisconnectiontime", "1", "60000", "60001"},

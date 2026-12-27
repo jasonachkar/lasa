@@ -4,6 +4,7 @@
 
 - `LASA-AUTH-019`, `LASA-AUTH-020`, `LASA-AUTH-024`, `LASA-LNX-CFG-0366` and `LASA-LNX-CFG-0377` fail when the observed value is 0. pwquality uses 0 to disable the matching character check, faillock uses `deny = 0` to disable lockout, and `fail_interval = 0` prevents failed attempts from counting toward lockout.
 - `LASA-WIN-ACCT-031` and `LASA-WIN-V4-AUTH-0138` fail when `InactivityTimeoutSecs` is 0. Windows uses 0 to disable the machine inactivity lock.
+- `LASA-WIN-AUTH-025` and `LASA-WIN-V4-POL-0712` fail when the computer account maximum password age is 0. Windows uses 0 to stop computer account password changes.
 - `LASA-WIN-V4-REM-0241` and `LASA-WIN-V4-REM-0242` fail when the RDP idle or disconnected session limit is 0. Windows uses 0 to mean the session never expires.
 - `LASA-MACOS-V4-MDM-0183` fails when screensaver `idleTime` is 0. macOS uses 0 to mean the screen saver never activates.
 - `LASA-MACOS-SSH-026` and `LASA-LNX-SSH-0330` fail when LoginGraceTime is 0. OpenSSH uses 0 to mean there is no authentication time limit, so that value is outside the 1 to 60 second range.
