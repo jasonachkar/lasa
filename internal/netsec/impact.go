@@ -282,16 +282,16 @@ func buildImpactGraph(ctx context.Context, env Environment, now time.Time) map[s
 			e.contain = "imported mitigated flag is not verified protection"
 			e.action = "Collect verified boundary-control evidence; do not treat a manual mitigated flag as protection."
 		default:
-			switch r.Type {
-			case "managed_by", "authorized_to_access", "runs_as", "admin_trust", "identity_provider":
+			switch {
+			case adminRelationship(r.Type):
 				e.tier = ImpactStrongTrustDependency
 				e.contain = "no verified boundary restricting cross-asset trust"
 				e.action = "Review cross-asset trust scope; require phishing-resistant MFA and per-resource authorization."
-			case "depends_on", "hosted_by", "backup_target", "shared_storage", "hypervisor", "container_host", "vpn", "shared_management":
+			case slices.Contains([]string{"depends_on", "hosted_by", "backup_target", "shared_storage", "hypervisor", "container_host", "vpn", "shared_management"}, r.Type):
 				e.tier = ImpactConditionalExposure
 				e.contain = "dependent on upstream access controls"
 				e.action = "Enforce network segmentation and immutable/isolated backup controls."
-			case "protected_by", "restricted_by":
+			case r.Type == "protected_by" || r.Type == "restricted_by":
 				e.tier = ImpactInsufficientEvidence
 				e.contain = "boundary control is declared without verified enforcement evidence"
 				e.action = "Verify the declared boundary control with authorized policy evidence."
@@ -397,4 +397,12 @@ func pathImpact(parent, edgeTier ImpactTier) ImpactTier {
 		return parent
 	}
 	return edgeTier
+}
+
+func adminRelationship(kind string) bool {
+	switch kind {
+	case "managed_by", "authorized_to_access", "runs_as", "admin_trust", "identity_provider":
+		return true
+	}
+	return false
 }

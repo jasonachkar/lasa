@@ -3,6 +3,7 @@ package netsec
 import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 	"time"
@@ -122,7 +123,9 @@ func BuildLocalPassiveEnvironment(snap domain.Snapshot, now time.Time) Environme
 	// Never infer remote peer identities or internet reachability from wildcard binds.
 	seen := map[string]bool{}
 	for _, sock := range snap.Sockets {
-		if sock.Address == "" || strings.EqualFold(sock.State, "CLOSE") {
+		ip, parseErr := netip.ParseAddr(strings.Trim(sock.Address, "[]"))
+		loopback := parseErr == nil && ip.Unmap().IsLoopback()
+		if sock.Address == "" || loopback || strings.EqualFold(sock.State, "CLOSE") {
 			continue
 		}
 		key := fmt.Sprintf("%s|%s:%d|%s", sock.Protocol, sock.Address, sock.Port, sock.State)

@@ -1,6 +1,9 @@
 package netsec
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 // ChangeKind enumerates read-only counterfactual defensive improvements.
 type ChangeKind string
@@ -46,55 +49,7 @@ func SimulateCounterfactual(env Environment, sourceAssetID string, changes []Cou
 		}
 	}
 
-	afterEnv := cloneEnvironment(env)
-	for _, ch := range changes {
-		switch ch.Kind {
-		case ChangeSegmentZone:
-			// Block cross-zone traffic involving SegmentID or AssetID.
-			for i := range afterEnv.Connections {
-				c := &afterEnv.Connections[i]
-				if c.SourceAssetID == ch.AssetID || c.DestAssetID == ch.AssetID {
-					c.State = ConnBlockedByPolicy
-					c.Isolation = EvVerifiedStrong
-				}
-			}
-			if ch.AssetID != "" {
-				for i := range afterEnv.Assets {
-					if afterEnv.Assets[i].ID == ch.AssetID {
-						afterEnv.Assets[i].Segments = []string{"isolated-vlan"}
-					}
-				}
-			}
-		case ChangeRestrictAdminTrust:
-			for i := range afterEnv.Relationships {
-				r := &afterEnv.Relationships[i]
-				if (ch.AssetID == "" || r.FromAssetID == ch.AssetID) && (ch.TargetID == "" || r.ToAssetID == ch.TargetID) {
-					r.Mitigated = true
-					r.MitigationNote = "counterfactual: restricted admin trust boundary"
-				}
-			}
-			for i := range afterEnv.Connections {
-				c := &afterEnv.Connections[i]
-				if c.IsAdminPlane && (ch.AssetID == "" || c.SourceAssetID == ch.AssetID) && (ch.TargetID == "" || c.DestAssetID == ch.TargetID) {
-					c.State = ConnBlockedByPolicy
-				}
-			}
-		case ChangeIsolateUnmanaged:
-			for i := range afterEnv.Assets {
-				if afterEnv.Assets[i].Enrollment == EnrollmentUnverified || afterEnv.Assets[i].Class == AssetUnmanaged || afterEnv.Assets[i].Class == AssetIoTDevice {
-					afterEnv.Assets[i].Segments = []string{"isolated-iot"}
-				}
-			}
-		case ChangeRequireStrongCrypto:
-			for i := range afterEnv.Connections {
-				c := &afterEnv.Connections[i]
-				if ch.AssetID == "" || c.SourceAssetID == ch.AssetID || c.DestAssetID == ch.TargetID {
-					c.TransportSecurity = EvVerifiedStrong
-					c.EndpointAuth = EvVerifiedStrong
-				}
-			}
-		}
-	}
+	afterEnv := applyChanges(cloneEnvironment(env), changes)
 
 	afterFindings := AnalyzeSegmentation(&afterEnv)
 	afterStrong := 0
@@ -121,4 +76,61 @@ func SimulateCounterfactual(env Environment, sourceAssetID string, changes []Cou
 			len(changes), len(beforeFindings), len(afterFindings), reduced, beforeStrong, afterStrong,
 		),
 	}
+}
+
+// applyChanges edits the supplied clone and returns it.
+func applyChanges(afterEnv Environment, changes []CounterfactualChange) Environment {
+	for _, ch := range changes {
+		switch ch.Kind {
+		case ChangeSegmentZone:
+			// Block traffic involving the asset, or every asset in the segment.
+			moved := map[string]bool{}
+			for _, a := range afterEnv.Assets {
+				if a.ID == ch.AssetID || ch.SegmentID != "" && slices.Contains(a.Segments, ch.SegmentID) {
+					moved[a.ID] = true
+				}
+			}
+			for i := range afterEnv.Connections {
+				c := &afterEnv.Connections[i]
+				if moved[c.SourceAssetID] || moved[c.DestAssetID] {
+					c.State = ConnBlockedByPolicy
+					c.Isolation = EvVerifiedStrong
+				}
+			}
+			for i := range afterEnv.Assets {
+				if moved[afterEnv.Assets[i].ID] {
+					afterEnv.Assets[i].Segments = []string{"isolated-vlan"}
+				}
+			}
+		case ChangeRestrictAdminTrust:
+			for i := range afterEnv.Relationships {
+				r := &afterEnv.Relationships[i]
+				if adminRelationship(r.Type) && (ch.AssetID == "" || r.FromAssetID == ch.AssetID) && (ch.TargetID == "" || r.ToAssetID == ch.TargetID) {
+					r.Mitigated = true
+					r.MitigationNote = "counterfactual: restricted admin trust boundary"
+				}
+			}
+			for i := range afterEnv.Connections {
+				c := &afterEnv.Connections[i]
+				if c.IsAdminPlane && (ch.AssetID == "" || c.SourceAssetID == ch.AssetID) && (ch.TargetID == "" || c.DestAssetID == ch.TargetID) {
+					c.State = ConnBlockedByPolicy
+				}
+			}
+		case ChangeIsolateUnmanaged:
+			for i := range afterEnv.Assets {
+				if afterEnv.Assets[i].Enrollment == EnrollmentUnverified || afterEnv.Assets[i].Class == AssetUnmanaged || afterEnv.Assets[i].Class == AssetIoTDevice {
+					afterEnv.Assets[i].Segments = []string{"isolated-iot"}
+				}
+			}
+		case ChangeRequireStrongCrypto:
+			for i := range afterEnv.Connections {
+				c := &afterEnv.Connections[i]
+				if (ch.AssetID == "" || c.SourceAssetID == ch.AssetID) && (ch.TargetID == "" || c.DestAssetID == ch.TargetID) {
+					c.TransportSecurity = EvVerifiedStrong
+					c.EndpointAuth = EvVerifiedStrong
+				}
+			}
+		}
+	}
+	return afterEnv
 }

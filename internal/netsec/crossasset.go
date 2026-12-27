@@ -80,7 +80,8 @@ func identityControl(r CrossAssetResult, assets []Asset) CrossAssetResult {
 	missing := false
 	for _, a := range assets {
 		if a.StableHostID == "" {
-			missing = true
+			// Network and embedded devices have no host identity to collide.
+			missing = missing || carriesHostIdentity(a.Class)
 			continue
 		}
 		if other, ok := seen[a.StableHostID]; ok {
@@ -95,11 +96,24 @@ func identityControl(r CrossAssetResult, assets []Asset) CrossAssetResult {
 		r.Reason = "A stable identity was missing from the signed inventory."
 		return r
 	}
-	if len(seen) > 1 {
+	switch {
+	case len(seen) > 0:
 		r.Status = domain.ControlPass
 		r.Reason = "All supplied host identities are distinct."
+	case len(assets) > 0:
+		r.Status = domain.ControlNotApplicable
+		r.Reason = "The signed inventory holds no asset with a host identity."
 	}
 	return r
+}
+
+// An unclassified asset could be a cloned host, so it still needs an identity.
+func carriesHostIdentity(class AssetClass) bool {
+	switch class {
+	case AssetRouter, AssetFirewall, AssetNetworkSwitch, AssetWirelessAP, AssetPrinter, AssetNAS, AssetNetworkStorage, AssetSecurityCamera, AssetIoTDevice, AssetMobileDevice:
+		return false
+	}
+	return true
 }
 
 func untrustedZone(a Asset, segments map[string]NetworkSegment) bool {
