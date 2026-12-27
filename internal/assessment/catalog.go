@@ -310,7 +310,8 @@ func evalIntMax(key string, maxVal int) func(*EvalContext) evalOutcome {
 		if !ok {
 			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
-		if n <= maxVal {
+		inRange := n <= maxVal && (maxVal < 0 || n >= 0)
+		if inRange {
 			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (<= %d)", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 		}
 		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected <= %d", key, n, maxVal), Confidence: "high", Evidence: evIDs}

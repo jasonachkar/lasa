@@ -506,6 +506,13 @@ func TestCatalogBaseAndExtendedEvaluators(t *testing.T) {
 	if out := evalIntMax("k.badint", 10)(ctxHelper); out.Status != domain.ControlUnknown || out.ReasonCode != domain.ReasonParseError {
 		t.Fatalf("evalIntMax non-int = %s (%s)", out.Status, out.ReasonCode)
 	}
+	negCtx := &EvalContext{Obs: map[string]domain.Observation{"k.neg": {ID: "neg", Key: "k.neg", Value: "-1", State: domain.Observed}}}
+	if out := evalIntMax("k.neg", 10)(negCtx); out.Status != domain.ControlFail {
+		t.Fatalf("evalIntMax negative against a non-negative maximum expected FAIL, got %s (%s)", out.Status, out.Reason)
+	}
+	if out := evalIntMax("k.neg", -1)(negCtx); out.Status != domain.ControlPass {
+		t.Fatalf("evalIntMax -1 against maximum -1 expected PASS, got %s (%s)", out.Status, out.Reason)
+	}
 	if out := evalIntRange("k.five", 1, 10)(ctxHelper); out.Status != domain.ControlPass {
 		t.Fatalf("evalIntRange pass = %s", out.Status)
 	}
