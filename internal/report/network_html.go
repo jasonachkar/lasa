@@ -14,6 +14,8 @@ import (
 // NetworkHTMLOptions controls offline environment HTML rendering.
 // Detailed topology nodes and edges are redacted unless IncludeTopology is true.
 type NetworkHTMLOptions struct {
+	Impact          *netsec.CompromiseImpactReport
+	Counterfactual  *netsec.CounterfactualResult
 	IncludeTopology bool
 }
 
@@ -37,7 +39,16 @@ type svgEdge struct {
 // environment security report with inline SVG topology visualization, click-to-
 // inspect details, printable executive summary, and strict XSS escaping.
 func RenderNetworkHTML(env netsec.Environment, opts NetworkHTMLOptions) ([]byte, error) {
-	env = netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: opts.IncludeTopology})
+	opt := netsec.ExportOptions{IncludeTopology: opts.IncludeTopology}
+	if opts.Impact != nil {
+		r := netsec.ExportImpact(*opts.Impact, env, opt)
+		opts.Impact = &r
+	}
+	if opts.Counterfactual != nil {
+		r := netsec.ExportCounterfactual(*opts.Counterfactual, env, opt)
+		opts.Counterfactual = &r
+	}
+	env = netsec.ExportEnvironment(env, opt)
 	sum := netsec.SummarizePosture(env, netsec.PostureFilter{})
 
 	var nodes []svgNode
@@ -96,13 +107,15 @@ func RenderNetworkHTML(env netsec.Environment, opts NetworkHTMLOptions) ([]byte,
 	}).Parse(networkReportTemplate))
 
 	data := struct {
+		Impact          *netsec.CompromiseImpactReport
+		Counterfactual  *netsec.CounterfactualResult
 		Env             netsec.Environment
 		Summary         netsec.EnvironmentPostureSummary
 		IncludeTopology bool
 		Nodes           []svgNode
 		Edges           []svgEdge
 	}{
-		Env: env, Summary: sum, IncludeTopology: opts.IncludeTopology, Nodes: nodes, Edges: edges,
+		Impact: opts.Impact, Counterfactual: opts.Counterfactual, Env: env, Summary: sum, IncludeTopology: opts.IncludeTopology, Nodes: nodes, Edges: edges,
 	}
 	var buf bytes.Buffer
 	if err := tmpl.Execute(&buf, data); err != nil {
@@ -153,7 +166,7 @@ const networkReportTemplate = `<!doctype html>
 <p class="muted">Mode: {{safe (printf "%s" .Env.Mode)}} · Scope: {{safe .Env.Scope}} · Offline self-contained report (zero external requests)</p>
 <div class="grid">
   <div class="card"><div class="muted">Total Assets</div><div class="kpi">{{.Summary.TotalAssets}}</div><div class="muted">Enrolled: {{.Summary.EnrolledAssets}} · Unverified: {{.Summary.UnverifiedAssets}}</div></div>
-  <div class="card"><div class="muted">Device Conclusive Coverage</div><div class="kpi">{{printf "%.1f%%" .Summary.ConclusiveCoveragePct}}</div><div class="muted">Pass {{.Summary.DeviceControlsPassed}} / Fail {{.Summary.DeviceControlsFailed}} / Unknown {{.Summary.DeviceControlsUnknown}}</div></div>
+  <div class="card"><div class="muted">Host and device coverage</div><div class="kpi">{{printf "%.1f%%" .Summary.ConclusiveCoveragePct}}</div><div class="muted">Host · Pass {{.Summary.HostControlsPassed}} / Fail {{.Summary.HostControlsFailed}} / Unknown {{.Summary.HostControlsUnknown}}</div><div class="muted">Device · Pass {{.Summary.DeviceControlsPassed}} / Fail {{.Summary.DeviceControlsFailed}} / Unknown {{.Summary.DeviceControlsUnknown}}</div><div class="muted">Errors {{.Summary.Errors}} · Not assessed {{.Summary.NotAssessed}} · Not applicable {{.Summary.NotApplicable}}</div></div>
   <div class="card"><div class="muted">Segmentation Findings</div><div class="kpi">{{.Summary.SegmentationCritical}}C / {{.Summary.SegmentationHigh}}H / {{.Summary.SegmentationMedium}}M</div><div class="muted">Stale assets: {{.Summary.StaleAssets}}</div></div>
   <div class="card"><div class="muted">Risk Prioritization Index</div><div class="kpi">{{.Summary.RiskPrioritizationIdx}}/100</div><div class="muted">Not a compromise probability</div></div>
 </div>
@@ -177,6 +190,20 @@ document.querySelectorAll('.node').forEach(function(n){
 <p class="muted">Detailed topology diagram redacted by default. Re-run with <code>--include-topology</code> to render nodes and connection edges.</p>
 {{end}}
 
+{{if .Env.Truncated}}<p role="alert">{{safe .Env.TruncationReason}}</p>{{end}}
+<p>Host results include {{.Summary.HostControlsPassed}} passed, {{.Summary.HostControlsFailed}} failed and {{.Summary.HostControlsUnknown}} unknown. Across hosts and devices, {{.Summary.Errors}} returned errors, {{.Summary.NotAssessed}} were excluded and {{.Summary.NotApplicable}} did not apply.</p>
+{{with .Impact}}<h2>Hypothetical impact</h2>
+<p>{{safe .Disclaimer}}</p>
+<p>Strong dependencies {{.StrongCount}} · Conditional {{.ConditionalCnt}} · Protected {{.ProtectedCount}} · Unknown {{.UnknownCount}}</p>
+{{if .Truncated}}<p role="alert">{{safe .TruncationReason}}</p>{{end}}
+<table><thead><tr><th>Asset</th><th>Hops</th><th>Assessment</th><th>Action</th></tr></thead><tbody>
+{{range .Affected}}<tr><td>{{safe .AssetID}}</td><td>{{.HopDepth}}</td><td>{{.Tier}}</td><td>{{safe .DefensiveAction}}</td></tr>{{else}}<tr><td colspan="4">No affected assets in this view.</td></tr>{{end}}
+</tbody></table>{{end}}
+{{with .Counterfactual}}<h2>Simulated changes</h2><p>{{safe .Summary}}</p><p>Findings before {{.BeforeFindingsCount}} · Findings after {{.AfterFindingsCount}}</p>{{end}}
+{{if .Env.CrossAssetResults}}<h2>Cross-asset assessments</h2>
+<table><thead><tr><th>Control</th><th>Outcome</th><th>Evidence</th></tr></thead><tbody>
+{{range .Env.CrossAssetResults}}<tr><td><code>{{safe .ControlID}}</code></td><td>{{.Status}}</td><td>{{safe .Reason}}</td></tr>{{end}}
+</tbody></table>{{end}}
 <h2>Segmentation &amp; Trust Findings ({{len .Env.SegmentationFindings}})</h2>
 <table>
 <thead><tr><th>Severity</th><th>Rule</th><th>Title</th><th>Detail</th><th>Remediation</th></tr></thead>

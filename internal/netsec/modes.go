@@ -254,11 +254,13 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
 	if env.hostControlsByAsset == nil {
 		env.hostControlsByAsset = map[string]HostControlTotals{}
+		env.hostOutcomes = map[string][]hostOutcome{}
 	}
 	for _, snap := range snaps {
 		id := "host:" + snap.Host.ID
 		var tot HostControlTotals
-		if snap.Assessment != nil {
+		if snap.Assessment != nil && len(snap.ControlResults) == 0 {
+			tot.NotAssessed = snap.Assessment.NotAssessed
 			tot.Passed = snap.Assessment.Passed
 			tot.Failed = snap.Assessment.Failed
 			tot.Unknown = snap.Assessment.Unknown
@@ -266,6 +268,7 @@ func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
 			tot.Errors = snap.Assessment.Errors
 		} else {
 			for _, r := range snap.ControlResults {
+				env.hostOutcomes[id] = append(env.hostOutcomes[id], hostOutcome{r.Status, r.Severity})
 				switch r.Status {
 				case domain.ControlPass:
 					tot.Passed++
@@ -277,6 +280,8 @@ func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
 					tot.NotApplicable++
 				case domain.ControlError:
 					tot.Errors++
+				default:
+					tot.NotAssessed++
 				}
 			}
 		}
@@ -286,6 +291,7 @@ func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
 		env.HostControls.Unknown += tot.Unknown
 		env.HostControls.NotApplicable += tot.NotApplicable
 		env.HostControls.Errors += tot.Errors
+		env.HostControls.NotAssessed += tot.NotAssessed
 	}
 }
 

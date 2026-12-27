@@ -14,6 +14,10 @@ const SecureObsNetworkSchema = netsec.NetworkReportSchema
 
 // NetworkExport is the shareable JSON envelope used by network commands.
 type NetworkExport struct {
+	CrossAssetResults    []netsec.CrossAssetResult         `json:"cross_asset_results,omitempty"`
+	DeviceResults        []netsec.DeviceControlResult      `json:"device_results,omitempty"`
+	Truncated            bool                              `json:"truncated,omitempty"`
+	TruncationReason     string                            `json:"truncation_reason,omitempty"`
 	Schema               string                            `json:"schema"`
 	Mode                 netsec.OperatingMode              `json:"mode,omitempty"`
 	Scope                string                            `json:"scope,omitempty"`
@@ -40,6 +44,10 @@ func networkOptions(includeTopology, interactive bool) netsec.ExportOptions {
 func RenderNetworkJSON(env netsec.Environment, includeTopology, interactive bool, payload NetworkExport) ([]byte, error) {
 	opt := networkOptions(includeTopology, interactive)
 	exported := netsec.ExportEnvironment(env, opt)
+	payload.CrossAssetResults = exported.CrossAssetResults
+	payload.DeviceResults = exported.DeviceResults
+	payload.Truncated = exported.Truncated
+	payload.TruncationReason = exported.TruncationReason
 	payload.Schema = netsec.NetworkReportSchema
 	payload.Mode = exported.Mode
 	scope := strings.TrimSpace(exported.Scope)
@@ -170,6 +178,9 @@ func redactTerminalIdentifiers(s string) string {
 func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([]byte, error) {
 	exported := netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: includeTopology})
 	sum := netsec.SummarizePosture(exported, netsec.PostureFilter{})
+	// Keep the v1 SecureObs projection closed to newly added local fields.
+	// Coverage has already been calculated with all unresolved outcomes.
+	sum.Errors, sum.NotAssessed, sum.NotApplicable = 0, 0, 0
 	scope := strings.TrimSpace(exported.Scope)
 	if scope == "" {
 		scope = "local"

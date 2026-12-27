@@ -59,6 +59,28 @@ func exportPolicyFor(env Environment, opt ExportOptions) exportPolicy {
 	return p
 }
 
+// ResolveViewAsset accepts an original ID or the disclosure-safe label from
+// this inventory view. Labels are local to a filtered snapshot, never identity
+// evidence. Refuse ambiguity even if a supplied ID exactly matches a label.
+func ResolveViewAsset(env Environment, id string) (string, error) {
+	labels := exportPolicyFor(env, ExportOptions{}).assets
+	detailed := exportPolicyFor(env, ExportOptions{IncludeTopology: true}).assets
+	var match string
+	for _, a := range env.Assets {
+		if id == "" || (id != a.ID && id != labels[a.ID] && id != detailed[a.ID]) {
+			continue
+		}
+		if match != "" {
+			return "", fmt.Errorf("ambiguous asset selection in this inventory")
+		}
+		match = a.ID
+	}
+	if match == "" {
+		return "", fmt.Errorf("source asset not found in this inventory")
+	}
+	return match, nil
+}
+
 func allowed[T ~string](v, fallback T, valid ...T) T {
 	if slices.Contains(valid, v) {
 		return v

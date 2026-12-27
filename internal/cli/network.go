@@ -91,7 +91,7 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			}
 			return emitOut(c, raw)
 		case "html":
-			raw, err := report.RenderNetworkHTML(env, report.NetworkHTMLOptions{IncludeTopology: includeTopology})
+			raw, err := report.RenderNetworkHTML(env, report.NetworkHTMLOptions{IncludeTopology: includeTopology, Impact: payload.Impact, Counterfactual: payload.Counterfactual})
 			if err != nil {
 				return err
 			}
@@ -176,8 +176,12 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			lines := []string{
 				fmt.Sprintf("Mode: %s | Assets: %d (enrolled=%d, unverified=%d, stale=%d)", sum.Mode, sum.TotalAssets, sum.EnrolledAssets, sum.UnverifiedAssets, sum.StaleAssets),
 				fmt.Sprintf("Host controls: pass=%d fail=%d unknown=%d", sum.HostControlsPassed, sum.HostControlsFailed, sum.HostControlsUnknown),
-				fmt.Sprintf("Device controls: pass=%d fail=%d unknown=%d (conclusive=%.1f%%)", sum.DeviceControlsPassed, sum.DeviceControlsFailed, sum.DeviceControlsUnknown, sum.ConclusiveCoveragePct),
+				fmt.Sprintf("Device controls: pass=%d fail=%d unknown=%d", sum.DeviceControlsPassed, sum.DeviceControlsFailed, sum.DeviceControlsUnknown),
+				fmt.Sprintf("Host and device coverage %.1f%% | errors=%d not assessed=%d not applicable=%d", sum.ConclusiveCoveragePct, sum.Errors, sum.NotAssessed, sum.NotApplicable),
 				fmt.Sprintf("Segmentation findings: critical=%d high=%d medium=%d | RPI=%d/100 (not compromise probability)", sum.SegmentationCritical, sum.SegmentationHigh, sum.SegmentationMedium, sum.RiskPrioritizationIdx),
+			}
+			for _, r := range view.CrossAssetResults {
+				lines = append(lines, fmt.Sprintf("  %-21s %-14s %s", r.ControlID, r.Status, r.Reason))
 			}
 			for _, h := range view.MissingVisibilityHints {
 				lines = append(lines, "Visibility limit: "+h)
@@ -274,7 +278,11 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 				return failure("CONFIG_INVALID", "network impact", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
-			rep, err := netsec.AnalyzeCompromiseImpact(env, sourceAsset, netsec.ImpactOptions{MaxDepth: maxDepth})
+			source, err := netsec.ResolveViewAsset(env, sourceAsset)
+			if err != nil {
+				return failure("CONFIG_INVALID", "network impact", "--asset", err)
+			}
+			rep, err := netsec.AnalyzeCompromiseImpactContext(c.Context(), env, source, netsec.ImpactOptions{MaxDepth: maxDepth})
 			if err != nil {
 				return failure("CONFIG_INVALID", "network impact", "--asset", err)
 			}
@@ -288,6 +296,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 				exported.Disclaimer,
 				fmt.Sprintf("Strong=%d Conditional=%d Protected=%d Unknown=%d", exported.StrongCount, exported.ConditionalCnt, exported.ProtectedCount, exported.UnknownCount),
 			}
+			if exported.Truncated {
+				lines = append(lines, exported.TruncationReason)
+			}
 			for _, a := range exported.Affected {
 				lines = append(lines, fmt.Sprintf("  [hop %d] %-20s tier=%-24s action=%s", a.HopDepth, a.AssetID, a.Tier, a.DefensiveAction))
 			}
@@ -298,7 +309,7 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 		},
 	}
 	addCommon(impactCmd)
-	impactCmd.Flags().StringVar(&sourceAsset, "asset", "", "hypothetical source asset ID")
+	impactCmd.Flags().StringVar(&sourceAsset, "asset", "", "source ID or inventory label for the same inputs and filters")
 	impactCmd.Flags().IntVar(&maxDepth, "max-depth", 4, "maximum graph traversal depth")
 
 	counterfactualCmd := &cobra.Command{
@@ -314,11 +325,18 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 				return failure("CONFIG_INVALID", "network counterfactual", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
+			source := sourceAsset
+			if source != "" {
+				source, err = netsec.ResolveViewAsset(env, source)
+				if err != nil {
+					return failure("CONFIG_INVALID", "network counterfactual", "--asset", err)
+				}
+			}
 			changes := []netsec.CounterfactualChange{
 				{Kind: netsec.ChangeIsolateUnmanaged},
-				{Kind: netsec.ChangeRestrictAdminTrust, AssetID: sourceAsset},
+				{Kind: netsec.ChangeRestrictAdminTrust, AssetID: source},
 			}
-			res := netsec.SimulateCounterfactual(env, sourceAsset, changes)
+			res := netsec.SimulateCounterfactual(env, source, changes)
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Counterfactual: &res})
 			}
@@ -332,7 +350,7 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 		},
 	}
 	addCommon(counterfactualCmd)
-	counterfactualCmd.Flags().StringVar(&sourceAsset, "asset", "", "optional source asset ID for blast-radius comparison")
+	counterfactualCmd.Flags().StringVar(&sourceAsset, "asset", "", "optional source ID or inventory label for the same inputs and filters")
 
 	var historyDir string
 	discoverCmd := &cobra.Command{

@@ -228,3 +228,32 @@ func TestNetworkDiagnosticsDoNotEchoInputs(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkInventoryAliasesIdentifyAnalysisSources(t *testing.T) {
+	execute := func(sub, file, id string) (string, error) {
+		cmd := networkCommand()
+		var out bytes.Buffer
+		cmd.SetOut(&out)
+		cmd.SetErr(&out)
+		cmd.SetArgs([]string{sub, "--import", file, "--format", "html", "--asset", id})
+		cmd.SilenceErrors, cmd.SilenceUsage = true, true
+		err := cmd.Execute()
+		return out.String(), err
+	}
+	input := networkFixture(t, `{"schema":"lasa.network.report/v1","source":"fixture","assets":[{"id":"sensitive-fixture","class":"router"}]}`)
+	collision := networkFixture(t, `{"schema":"lasa.network.report/v1","source":"fixture","assets":[{"id":"a","class":"router"},{"id":"redacted-identity-1","class":"router"}]}`)
+	for sub, heading := range map[string]string{"impact": "Hypothetical impact", "counterfactual": "Simulated changes"} {
+		for _, id := range []string{"redacted-identity-1", "sensitive-fixture"} {
+			out, err := execute(sub, input, id)
+			if err != nil || !bytes.Contains([]byte(out), []byte(heading)) || bytes.Contains([]byte(out), []byte("sensitive-fixture")) {
+				t.Errorf("%s could not use the inventory selection safely: %v", sub, err)
+			}
+		}
+		if _, err := execute(sub, input, "missing"); err == nil {
+			t.Errorf("%s accepted missing source", sub)
+		}
+		if _, err := execute(sub, collision, "redacted-identity-1"); err == nil {
+			t.Errorf("%s accepted ambiguous source", sub)
+		}
+	}
+}

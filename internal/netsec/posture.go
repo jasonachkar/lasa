@@ -37,6 +37,9 @@ type EnvironmentPostureSummary struct {
 	HostControlsPassed    int                  `json:"host_controls_passed"`
 	HostControlsFailed    int                  `json:"host_controls_failed"`
 	HostControlsUnknown   int                  `json:"host_controls_unknown"`
+	Errors                int                  `json:"errors,omitempty"`
+	NotAssessed           int                  `json:"not_assessed,omitempty"`
+	NotApplicable         int                  `json:"not_applicable,omitempty"`
 	ConclusiveCoveragePct float64              `json:"conclusive_coverage_percent"`
 	SegmentationCritical  int                  `json:"segmentation_critical"`
 	SegmentationHigh      int                  `json:"segmentation_high"`
@@ -58,6 +61,7 @@ type SegmentPostureView struct {
 
 // SummarizePosture computes separated, non-misleading posture metrics across an Environment.
 func SummarizePosture(env Environment, filter PostureFilter) EnvironmentPostureSummary {
+	env = FilterEnvironment(env, filter)
 	out := EnvironmentPostureSummary{
 		Version:          "env-posture-v1",
 		Mode:             env.Mode,
@@ -91,12 +95,21 @@ func SummarizePosture(env Environment, filter PostureFilter) EnvironmentPostureS
 			out.DeviceControlsFailed++
 		case domain.ControlUnknown:
 			out.DeviceControlsUnknown++
+		case domain.ControlNotApplicable:
+			out.NotApplicable++
+		case domain.ControlError:
+			out.Errors++
+		default:
+			out.NotAssessed++
 		}
 	}
 	out.HostControlsPassed = env.HostControls.Passed
 	out.HostControlsFailed = env.HostControls.Failed
 	out.HostControlsUnknown = env.HostControls.Unknown
-	totalDC := out.DeviceControlsPassed + out.DeviceControlsFailed + out.DeviceControlsUnknown + out.HostControlsPassed + out.HostControlsFailed + out.HostControlsUnknown
+	out.NotAssessed += env.HostControls.NotAssessed
+	out.NotApplicable += env.HostControls.NotApplicable
+	out.Errors += env.HostControls.Errors
+	totalDC := out.Errors + out.NotAssessed + out.DeviceControlsPassed + out.DeviceControlsFailed + out.DeviceControlsUnknown + out.HostControlsPassed + out.HostControlsFailed + out.HostControlsUnknown
 	if totalDC > 0 {
 		out.ConclusiveCoveragePct = 100 * float64(out.DeviceControlsPassed+out.DeviceControlsFailed+out.HostControlsPassed+out.HostControlsFailed) / float64(totalDC)
 	}
