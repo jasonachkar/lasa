@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,16 +56,12 @@ func fleetCommand() *cobra.Command {
 			}
 			view := fleetStatus(st, fleetDetail(c, format, includeTopology), time.Now().UTC())
 			if format == "json" {
-				raw, err := json.MarshalIndent(view, "", "  ")
-				if err != nil {
-					return err
-				}
-				return write(c, raw, "")
+				return writeFleetJSON(c, view)
 			}
 			var sb strings.Builder
-			fmt.Fprintf(&sb, "Fleet devices: %d | Drift events: %d | Sync enabled: %t\n", len(st.Devices), len(st.Drift), st.SyncEnabled)
+			fmt.Fprintf(&sb, "Fleet devices: %d | Drift events: %d | Local export enabled: %t\n", len(st.Devices), len(st.Drift), st.SyncEnabled)
 			for _, d := range view.Devices {
-				fmt.Fprintf(&sb, "  %-24s class=%-18s status=%-9s provider=%s verdict=%s\n", report.Safe(d.AssetID), d.Class, d.Status, d.ProviderID, d.LastVerdict)
+				fmt.Fprintf(&sb, "  %-24s class=%-18s status=%-9s provider=%s verdict=%s open=%d critical=%d stale=%t\n", report.Safe(d.AssetID), d.Class, d.Status, d.ProviderID, d.LastVerdict, d.OpenControls, d.CriticalControls, d.Stale)
 			}
 			return write(c, []byte(sb.String()), "")
 		},
@@ -244,50 +239,21 @@ func fleetCommand() *cobra.Command {
 	runCmd.Flags().BoolVar(&loop, "loop", false, "keep scheduling and running assessments until canceled")
 	runCmd.Flags().DurationVar(&loopInterval, "interval", 15*time.Minute, "maximum idle delay between fleet checks (1m to 24h)")
 
-	historyCmd := &cobra.Command{
-		Use:   "history",
-		Short: "Show fleet assessment jobs and accepted reports",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
+	readView := func(name, description string) *cobra.Command {
+		return &cobra.Command{Use: name, Short: description, Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
+			if err := requireFleetFormat(); err != nil {
+				return failure("CONFIG_INVALID", "fleet "+name, "--format", err)
+			}
 			st, err := fleet.Load(statePath)
 			if err != nil {
-				return failure("CONFIG_INVALID", "fleet history", statePath, err)
+				return failure("CONFIG_INVALID", "fleet "+name, statePath, err)
 			}
-			var sb strings.Builder
-			for _, j := range st.Jobs {
-				fmt.Fprintf(&sb, "%s %s %s %s\n", j.UpdatedAt.Format(time.RFC3339), report.Safe(j.AssetID), j.Kind, j.Status)
-			}
-			return write(c, []byte(sb.String()), "")
-		},
+			return renderFleetView(c, st, name, format, fleetDetail(c, format, includeTopology), time.Now().UTC())
+		}}
 	}
-	driftCmd := &cobra.Command{
-		Use:   "drift",
-		Short: "Show fleet posture and enrollment drift events",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			st, err := fleet.Load(statePath)
-			if err != nil {
-				return failure("CONFIG_INVALID", "fleet drift", statePath, err)
-			}
-			var sb strings.Builder
-			for _, e := range st.Drift {
-				fmt.Fprintf(&sb, "%s %s %s %s\n", e.At.Format(time.RFC3339), report.Safe(e.AssetID), e.Kind, e.Detail)
-			}
-			return write(c, []byte(sb.String()), "")
-		},
-	}
-	doctorCmd := &cobra.Command{
-		Use:   "doctor",
-		Short: "Report fleet credential, freshness, and availability diagnostics",
-		Args:  cobra.NoArgs,
-		RunE: func(c *cobra.Command, _ []string) error {
-			st, err := fleet.Load(statePath)
-			if err != nil {
-				return failure("CONFIG_INVALID", "fleet doctor", statePath, err)
-			}
-			return write(c, []byte(strings.Join(st.Doctor(time.Now().UTC()), "\n")+"\n"), "")
-		},
-	}
+	historyCmd := readView("history", "Show current and archived assessment jobs and accepted reports")
+	driftCmd := readView("drift", "Show fleet posture and enrollment changes")
+	doctorCmd := readView("doctor", "Report credential, freshness and availability diagnostics")
 	var syncOutput string
 	var syncEnable, syncDisable bool
 	syncCmd := &cobra.Command{
@@ -322,15 +288,14 @@ func fleetCommand() *cobra.Command {
 					return failure("OUTPUT_WRITE_FAILED", "fleet sync", syncOutput, err)
 				}
 			}
-			msg := "SecureObs synchronization is enabled. LASA wrote a local redacted export and did not upload it."
+			msg := "Local SecureObs export is enabled. Pass --output to save a redacted report."
+			if syncOutput != "" {
+				msg = "Saved a redacted report locally. Transfer it with an authorized SecureObs ingestion path."
+			}
 			if strings.TrimSpace(os.Getenv("SECUREOBS_TOKEN")) == "" {
-				msg = "SecureObs synchronization is enabled, but the SecureObs credential is missing. LASA wrote a local redacted export and did not upload it."
-			} else {
-				msg = "SecureObs synchronization is enabled and a credential is present. LASA wrote a local redacted export and did not upload it. Transfer the export with an authorized SecureObs ingestion path."
+				msg += " The SecureObs credential is missing."
 			}
-			if syncOutput == "" {
-				msg += " Pass --output to persist the export."
-			}
+			msg += " No data was uploaded."
 			return write(c, []byte(msg+"\n"), "")
 		},
 	}

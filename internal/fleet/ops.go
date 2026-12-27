@@ -179,27 +179,37 @@ func parseSetting(v string, fallback time.Duration) time.Duration {
 	return d
 }
 
+// Stale applies the same exclusive expiry boundary used at intake.
+func (st *State) Stale(d EnrolledDevice, now time.Time) bool {
+	return d.LastAssessedAt.IsZero() || d.LastAssessedAt.After(now) || now.Sub(d.LastAssessedAt) >= st.freshness()
+}
+
 // Doctor summarizes enrollment health without contacting discovered neighbors.
 func (st *State) Doctor(now time.Time) []string {
 	var out []string
 	if len(st.Devices) == 0 {
 		out = append(out, "No enrolled devices. Discovery does not enroll neighbors.")
 	}
-	staleAfter := parseSetting(st.Settings.StaleAfter, DefaultStaleAfter)
 	for _, d := range st.Devices {
 		switch {
 		case d.Status == "revoked":
 			out = append(out, d.AssetID+": revoked")
-		case !d.ExpiresAt.IsZero() && now.After(d.ExpiresAt):
+		case d.ExpiresAt.IsZero() || !now.Before(d.ExpiresAt):
 			out = append(out, d.AssetID+": enrollment credential expired")
-		case !d.ExpiresAt.IsZero() && d.ExpiresAt.Sub(now) < 14*24*time.Hour:
-			out = append(out, d.AssetID+": enrollment credential expires soon")
-		case d.Unavailable:
-			out = append(out, d.AssetID+": unavailable; previous findings retained")
-		case d.LastAssessedAt.IsZero() || now.Sub(d.LastAssessedAt) > staleAfter:
-			out = append(out, d.AssetID+": assessment evidence stale")
 		default:
-			out = append(out, d.AssetID+": healthy")
+			before := len(out)
+			if d.ExpiresAt.Sub(now) < 14*24*time.Hour {
+				out = append(out, d.AssetID+": enrollment credential expires soon")
+			}
+			if d.Unavailable {
+				out = append(out, d.AssetID+": unavailable; previous findings retained")
+			}
+			if st.Stale(d, now) {
+				out = append(out, d.AssetID+": assessment evidence stale")
+			}
+			if len(out) == before {
+				out = append(out, d.AssetID+": healthy")
+			}
 		}
 	}
 	return out
