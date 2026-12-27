@@ -113,7 +113,7 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 		if _, ok := after[id]; ok {
 			continue
 		}
-		reason := resolution(old, now, evals[f.RuleID+":"+f.StableSubject], sources, complete)
+		reason := resolution(old, now, f, evals[f.RuleID+":"+f.StableSubject], sources, complete)
 		if reason == "" {
 			d.Resolved = append(d.Resolved, f)
 		} else {
@@ -328,13 +328,16 @@ func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary 
 	return sum
 }
 
-// resolution returns an empty string when the evaluations establish that a
-// finding is resolved, otherwise the reason it remains unknown.
-func resolution(old, now domain.Snapshot, evals []domain.Evaluation, sources map[string][]string, complete map[string]bool) string {
+// resolution returns an empty string when the current snapshot establishes
+// that a finding is resolved, otherwise the reason it remains unknown.
+func resolution(old, now domain.Snapshot, f domain.Finding, evals []domain.Evaluation, sources map[string][]string, complete map[string]bool) string {
 	if old.Profile != now.Profile {
 		return fmt.Sprintf("scan profile changed from %s to %s", old.Profile, now.Profile)
 	}
 	if len(evals) == 0 {
+		if strings.HasPrefix(f.StableSubject, "control:") {
+			return controlResolution(now, f, sources, complete)
+		}
 		return "the subject was not evaluated in the current scan (removed, renamed or outside the collected scope)"
 	}
 	for _, e := range evals {
@@ -342,19 +345,49 @@ func resolution(old, now domain.Snapshot, evals []domain.Evaluation, sources map
 			return "the current evaluation is " + string(e.State) + ": " + e.Reason
 		}
 	}
-	collectors := map[string]bool{}
+	var evidence []string
 	for _, e := range evals {
-		for _, id := range e.Evidence {
-			for _, c := range sources[id] {
-				collectors[c] = true
-			}
+		evidence = append(evidence, e.Evidence...)
+	}
+	return evidenceResolution(now, evidence, sources, complete, "the negative evaluation has no attributable evidence and the current scan is incomplete")
+}
+
+// controlResolution resolves a disappeared catalog finding from the current
+// control result. Individual vulnerability findings share LASA-PKG-004 with
+// the aggregate package control and stay on the evaluation path.
+func controlResolution(now domain.Snapshot, f domain.Finding, sources map[string][]string, complete map[string]bool) string {
+	var result *domain.ControlResult
+	for i := range now.ControlResults {
+		if now.ControlResults[i].ID == f.RuleID {
+			result = &now.ControlResults[i]
+			break
+		}
+	}
+	if result == nil {
+		return "the subject was not evaluated in the current scan (removed, renamed or outside the collected scope)"
+	}
+	if result.Status != domain.ControlPass && result.Status != domain.ControlNotApplicable {
+		reason := "the current control result is " + string(result.Status)
+		if result.Reason != "" {
+			reason += ": " + result.Reason
+		}
+		return reason
+	}
+	return evidenceResolution(now, result.Evidence, sources, complete, "the control result has no attributable evidence and the current scan is incomplete")
+}
+
+func evidenceResolution(now domain.Snapshot, evidence []string, sources map[string][]string, complete map[string]bool, missing string) string {
+	collectors := map[string]bool{}
+	for _, id := range evidence {
+		for _, c := range sources[id] {
+			collectors[c] = true
 		}
 	}
 	if len(collectors) == 0 {
 		// Without attributable evidence, only a fully complete scan can
 		// establish the absence.
 		if !now.Complete {
-			return "the negative evaluation has no attributable evidence and the current scan is incomplete"
+			return missing
 		}
 		return ""
 	}

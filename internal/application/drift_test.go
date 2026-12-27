@@ -89,6 +89,103 @@ func TestDerivedEvidenceIsAttributedToItsSourceCollectors(t *testing.T) {
 	}
 }
 
+func catalogFindingResolution(status domain.ControlStatus, collectorComplete bool) (domain.Snapshot, domain.Snapshot) {
+	old := domain.Snapshot{
+		Host:    domain.Host{ID: "h"},
+		Profile: "standard",
+		Findings: []domain.Finding{{
+			ID:            "cf1",
+			RuleID:        "LASA-PER-001",
+			StableSubject: "control:LASA-PER-001",
+		}},
+	}
+	now := domain.Snapshot{
+		Host:    old.Host,
+		Profile: "standard",
+		Observations: []domain.Observation{{
+			ID:        "o-cron",
+			Subject:   "h",
+			Key:       "file.mode",
+			Value:     "0755",
+			State:     domain.Observed,
+			Collector: "filesystem",
+		}},
+		ControlResults: []domain.ControlResult{{
+			ID:       "LASA-PER-001",
+			Status:   status,
+			Evidence: []string{"o-cron"},
+		}},
+		Coverage: []domain.Coverage{
+			{Collector: "filesystem", Complete: collectorComplete},
+			{Collector: "process", Complete: false},
+		},
+	}
+	return old, now
+}
+
+func TestDisappearedCatalogFindingResolvesOnlyFromCurrentControlResult(t *testing.T) {
+	old, now := catalogFindingResolution(domain.ControlPass, true)
+	d, e := Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("a catalog finding must resolve when the current control result is PASS with complete evidence: %+v %v", d, e)
+	}
+
+	old, now = catalogFindingResolution(domain.ControlNotApplicable, true)
+	d, e = Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("a catalog finding must resolve when the current control result is NOT_APPLICABLE with complete evidence: %+v %v", d, e)
+	}
+}
+
+func TestCatalogFindingResolutionStaysUnknownWithoutConclusiveEvidence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*domain.Snapshot)
+		reason string
+	}{
+		"control still failing": {func(now *domain.Snapshot) { now.ControlResults[0].Status = domain.ControlFail }, "FAIL"},
+		"control unknown":       {func(now *domain.Snapshot) { now.ControlResults[0].Status = domain.ControlUnknown }, "UNKNOWN"},
+		"evidence incomplete":   {func(now *domain.Snapshot) { now.Coverage[0].Complete = false }, "filesystem collector"},
+		"control missing":       {func(now *domain.Snapshot) { now.ControlResults = nil }, "not evaluated"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old, now := catalogFindingResolution(domain.ControlPass, true)
+			tc.mutate(&now)
+			d, e := Diff(old, now)
+			if e != nil || len(d.Resolved) != 0 || len(d.Unknown) != 1 {
+				t.Fatalf("%+v %v", d, e)
+			}
+			if got := d.UnknownReasons["cf1"]; !strings.Contains(got, tc.reason) {
+				t.Fatalf("reason %q does not explain %q", got, tc.reason)
+			}
+		})
+	}
+}
+
+func TestVulnerabilityFindingDoesNotResolveFromAggregatePackageControl(t *testing.T) {
+	old := domain.Snapshot{
+		Host:    domain.Host{ID: "h"},
+		Profile: "standard",
+		Findings: []domain.Finding{{
+			ID:            "vf1",
+			RuleID:        "LASA-PKG-004",
+			StableSubject: "package:openssl:1.0:CVE-TEST",
+		}},
+	}
+	now := domain.Snapshot{
+		Host:    old.Host,
+		Profile: "standard",
+		ControlResults: []domain.ControlResult{{
+			ID:     "LASA-PKG-004",
+			Status: domain.ControlPass,
+		}},
+		Complete: true,
+	}
+	d, e := Diff(old, now)
+	if e != nil || len(d.Resolved) != 0 || len(d.Unknown) != 1 {
+		t.Fatalf("an individual vulnerability finding must not resolve from the aggregate package control: %+v %v", d, e)
+	}
+}
+
 func TestDiffCategoriesAreNeverNull(t *testing.T) {
 	d, e := Diff(domain.Snapshot{Host: domain.Host{ID: "h"}}, domain.Snapshot{Host: domain.Host{ID: "h"}})
 	if e != nil {

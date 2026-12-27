@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `lasa diff` resolves a disappeared catalog finding when the current control result is `PASS` or `NOT_APPLICABLE` and the collectors that supplied that control's evidence completed. Incomplete evidence, `UNKNOWN`, and `FAIL` stay unknown.
 - Windows private state rejects reserved device names, including names with an extension such as `AUX.txt`.
 - The daemon does not retain a snapshot from a scan interrupted by SIGINT or SIGTERM. Restart comparison continues from the last completed snapshot.
 - Linux process collection records a descriptor that closed after listing, leaves that process `fd_complete=false`, and keeps process coverage complete when the process identity is re-verified. `LASA-CTR-001` is no longer forced UNKNOWN by that expected race.
