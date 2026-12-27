@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/deviceprovider"
-	"github.com/jasonachkar/lasa/internal/evidence"
 	"github.com/jasonachkar/lasa/internal/fleet"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
@@ -76,6 +75,7 @@ func fleetCommand() *cobra.Command {
 	var assetID, classStr, scope, tokenEnv, schedule, identityKey, providerID, origin, credentialEnv, usernameEnv, privacyEnv, siteID, importPath string
 	var cidrs []string
 	var ttlHours int
+	var invitationPath string
 	enrollCmd := &cobra.Command{
 		Use:   "enroll",
 		Short: "Explicitly enroll an authorized device using a token from an environment variable",
@@ -89,24 +89,20 @@ func fleetCommand() *cobra.Command {
 				return failure("CONFIG_INVALID", "fleet enroll", "--ttl-hours", fmt.Errorf("choose 1 to 8784 hours"))
 			}
 			class := netsec.AssetClass(classStr)
-			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
-				if err := st.Enroll(assetID, class, scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC()); err != nil {
-					return err
+			key, err := enrollmentKey(identityKey)
+			if err != nil {
+				return failure("CONFIG_INVALID", "fleet enroll", "--identity-key", err)
+			}
+			var invitation string
+			if invitationPath != "" {
+				invitation, err = fleet.ReadInvitation(invitationPath)
+				if err != nil {
+					return failure("CONFIG_INVALID", "fleet enroll", "--invitation", err)
 				}
-				if identityKey != "" {
-					raw, err := storage.Read(identityKey, 1<<16)
-					if err != nil {
-						return fmt.Errorf("identity public key is unreadable")
-					}
-					rec, err := evidence.ParsePublicKeyRecord(raw)
-					if err != nil {
-						return err
-					}
-					if err := st.BindIdentity(assetID, rec); err != nil {
-						return err
-					}
-				} else if class == netsec.AssetLinuxServer || class == netsec.AssetLinuxWorkstation || class == netsec.AssetWindowsServer || class == netsec.AssetWindowsWorkstation || class == netsec.AssetMacOSWorkstation {
-					return fmt.Errorf("host enrollment requires --identity-key with the host Ed25519 public key")
+			}
+			if err := fleet.Update(c.Context(), statePath, func(st *fleet.State) error {
+				if err := st.Register(assetID, class, scope, tok, schedule, time.Duration(ttlHours)*time.Hour, time.Now().UTC(), key, invitation); err != nil {
+					return err
 				}
 				if providerID != "" || origin != "" || importPath != "" || privacyEnv != "" || siteID != "" || credentialEnv != "" || usernameEnv != "" || len(cidrs) > 0 {
 					return st.BindProvider(assetID, providerID, deviceprovider.Target{Origin: origin, CredentialEnv: credentialEnv, UsernameEnv: usernameEnv, PrivacyEnv: privacyEnv, ImportPath: importPath, AllowedCIDRs: cidrs, SiteID: siteID})
@@ -124,6 +120,7 @@ func fleetCommand() *cobra.Command {
 	enrollCmd.Flags().StringVar(&tokenEnv, "token-env", "LASA_ENROLL_TOKEN", "environment variable containing enrollment token (never passed on CLI argv)")
 	enrollCmd.Flags().StringVar(&schedule, "schedule", "", "per-device assessment interval (inherits the fleet schedule by default)")
 	enrollCmd.Flags().IntVar(&ttlHours, "ttl-hours", 720, "credential expiration window in hours")
+	enrollCmd.Flags().StringVar(&invitationPath, "invitation", "", "one-time invitation file created by fleet issue")
 	enrollCmd.Flags().StringVar(&identityKey, "identity-key", "", "path to the enrolled host Ed25519 public key record")
 	enrollCmd.Flags().StringVar(&providerID, "provider", "", "authorized read-only provider ID")
 	enrollCmd.Flags().StringVar(&origin, "origin", "", "authorized management origin")
@@ -341,7 +338,7 @@ func fleetCommand() *cobra.Command {
 	syncCmd.Flags().BoolVar(&syncEnable, "enable", false, "opt in to local SecureObs export preparation")
 	syncCmd.Flags().BoolVar(&syncDisable, "disable", false, "keep fleet assessment local")
 
-	root.AddCommand(statusCmd, enrollCmd, revokeCmd, rotateCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
+	root.AddCommand(fleetIssueCommand(&statePath), statusCmd, enrollCmd, revokeCmd, rotateCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
 	return root
 }
 

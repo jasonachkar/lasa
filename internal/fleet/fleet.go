@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,6 +68,7 @@ type DriftEvent struct {
 type State struct {
 	revision          [sha256.Size]byte
 	Schema            string           `json:"schema"`
+	Invitations       []Invitation     `json:"invitations,omitempty"`
 	OrganizationScope string           `json:"organization_scope,omitempty"`
 	SyncEnabled       bool             `json:"sync_enabled"`
 	Devices           []EnrolledDevice `json:"devices"`
@@ -111,15 +113,35 @@ func FingerprintCredential(token string) string {
 	return "sha256:" + hex.EncodeToString(sum[:])
 }
 
-// Enroll adds or updates an explicitly authorized device. Rejects empty scope or token.
+// Enroll creates an explicit authorization without an invitation or identity key.
 func (st *State) Enroll(assetID string, class netsec.AssetClass, scope, authToken, scheduleEvery string, ttl time.Duration, now time.Time) error {
-	assetID = strings.TrimSpace(assetID)
-	scope = strings.TrimSpace(scope)
-	if assetID == "" || scope == "" || strings.TrimSpace(authToken) == "" {
+	return st.enroll(assetID, class, scope, authToken, scheduleEvery, ttl, now, "", "")
+}
+
+func (st *State) enroll(assetID string, class netsec.AssetClass, scope, authToken, scheduleEvery string, ttl time.Duration, now time.Time, keyID, invitation string) error {
+	if !st.validSubject(assetID, class, scope) || ttl < time.Hour || ttl > 366*24*time.Hour {
+		return fmt.Errorf("invalid asset, scope or credential lifetime")
+	}
+	if strings.HasPrefix(strings.TrimSpace(authToken), invitationPrefix) || strings.TrimSpace(authToken) == "" || len(authToken) > 4096 {
 		return fmt.Errorf("enrollment requires non-empty asset_id, explicit scope, and auth token")
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
+	}
+	reservation, err := st.reservation(assetID, class, scope, keyID, invitation, now)
+	if err != nil {
+		return err
+	}
+	old := st.device(assetID)
+	if old != nil {
+		if old.active(now) || old.Class != class || old.Scope != scope || old.AuthFingerprint == FingerprintCredential(authToken) || now.Before(old.EnrolledAt) || now.Before(old.RevokedAt) {
+			return fmt.Errorf("asset already active or renewal requires the same subject and a new credential")
+		}
+	} else if len(st.Devices) >= MaxEnrolledAssets {
+		return fmt.Errorf("fleet enrollment limit (%d) reached", MaxEnrolledAssets)
+	}
+	if reservation >= 0 {
+		st.Invitations = slices.Delete(st.Invitations, reservation, reservation+1)
 	}
 	dev := EnrolledDevice{
 		AssetID:         assetID,
@@ -129,23 +151,21 @@ func (st *State) Enroll(assetID string, class netsec.AssetClass, scope, authToke
 		Status:          "enrolled",
 		EnrolledAt:      now,
 		ScheduleEvery:   scheduleEvery,
-		IntegrationOK:   true,
+		ExpiresAt:       now.Add(ttl),
 	}
-	if ttl > 0 {
-		dev.ExpiresAt = now.Add(ttl)
+	if old != nil {
+		dev.CredentialGeneration = old.CredentialGeneration + 1
+		dev.LastVerdict = old.LastVerdict
+		dev.LastAssessedAt = old.LastAssessedAt
+		dev.LastReportCompleted = old.LastReportCompleted
+		dev.LastScanID = old.LastScanID
+		dev.CriticalControls = old.CriticalControls
+		dev.Unavailable = true
+		*old = dev
+	} else {
+		st.Devices = append(st.Devices, dev)
 	}
-	for i := range st.Devices {
-		if st.Devices[i].AssetID == assetID {
-			st.Devices[i] = dev
-			st.Drift = append(st.Drift, DriftEvent{At: now, AssetID: assetID, Kind: "enrolled", Detail: "re-enrolled under explicit scope " + scope})
-			return nil
-		}
-	}
-	if len(st.Devices) >= MaxEnrolledAssets {
-		return fmt.Errorf("fleet enrollment limit (%d) reached", MaxEnrolledAssets)
-	}
-	st.Devices = append(st.Devices, dev)
-	st.Drift = append(st.Drift, DriftEvent{At: now, AssetID: assetID, Kind: "enrolled", Detail: "enrolled under explicit scope " + scope})
+	st.Drift = append(st.Drift, DriftEvent{At: now, AssetID: assetID, Kind: "enrolled", Detail: "device explicitly enrolled"})
 	return nil
 }
 
@@ -154,8 +174,18 @@ func (st *State) Revoke(assetID string, now time.Time) error {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	for i, v := range st.Invitations {
+		if v.AssetID == assetID {
+			st.Invitations = slices.Delete(st.Invitations, i, i+1)
+			st.Drift = append(st.Drift, DriftEvent{At: now, AssetID: assetID, Kind: "invitation_revoked", Detail: "invitation revoked"})
+			return nil
+		}
+	}
 	for i := range st.Devices {
 		if st.Devices[i].AssetID == assetID {
+			if st.Devices[i].Status == "revoked" {
+				return nil
+			}
 			st.Devices[i].Status = "revoked"
 			st.Devices[i].RevokedAt = now
 			st.Devices[i].IntegrationOK = false
@@ -164,7 +194,7 @@ func (st *State) Revoke(assetID string, now time.Time) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("device %q not enrolled", assetID)
+	return fmt.Errorf("device not enrolled")
 }
 
 // RecordAssessment updates verdict/freshness for an enrolled non-revoked device and detects drift.

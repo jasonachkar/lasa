@@ -17,7 +17,6 @@ import (
 
 	"github.com/jasonachkar/lasa/internal/deviceprovider"
 	"github.com/jasonachkar/lasa/internal/evidence"
-	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/storage"
 )
 
@@ -30,13 +29,13 @@ var (
 )
 
 func validateState(st State) error {
-	if st.Schema != StateSchema || st.UpdatedAt.IsZero() || len(st.Devices) > MaxEnrolledAssets || len(st.Drift) > MaxQueueEntries || len(st.Jobs) > MaxQueueEntries || len(st.UsedNonces) > MaxNonceHistory || len(st.OrganizationScope) > 256 {
+	if st.Schema != StateSchema || st.UpdatedAt.IsZero() || len(st.Devices) > MaxEnrolledAssets || len(st.Drift) > MaxQueueEntries || len(st.Jobs) > MaxQueueEntries || len(st.UsedNonces) > MaxNonceHistory || st.OrganizationScope != "" && !validFleetID.MatchString(st.OrganizationScope) {
 		return errors.New("invalid fleet schema, timestamp or record budget")
 	}
 	seen := make(map[string]bool, len(st.Devices))
 	keyIDs := map[string]bool{}
 	for _, d := range st.Devices {
-		if !validFleetID.MatchString(d.AssetID) || seen[d.AssetID] || !slices.Contains(netsec.AllAssetClasses, d.Class) || !validFleetID.MatchString(d.Scope) || !validFingerprint.MatchString(d.AuthFingerprint) {
+		if !st.validSubject(d.AssetID, d.Class, d.Scope) || seen[d.AssetID] || d.CredentialGeneration < 0 || d.CredentialGeneration > 1<<30 || !validFingerprint.MatchString(d.AuthFingerprint) {
 			return errors.New("invalid or duplicate fleet enrollment")
 		}
 		seen[d.AssetID] = true
@@ -75,6 +74,9 @@ func validateState(st State) error {
 			return errors.New("invalid fleet audit event")
 		}
 	}
+	if err := st.validateInvitations(); err != nil {
+		return err
+	}
 	if err := st.Settings.Validate(); err != nil {
 		return err
 	}
@@ -100,6 +102,8 @@ func parseState(raw []byte) (State, error) {
 	st.revision = sha256.Sum256(raw)
 	return st, nil
 }
+
+func (st *State) initialized() bool { return st.revision != [sha256.Size]byte{} }
 
 func emptyState() State { return State{Schema: StateSchema, UpdatedAt: time.Now().UTC()} }
 

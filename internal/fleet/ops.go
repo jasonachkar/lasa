@@ -27,8 +27,11 @@ func Init(ctx context.Context, path, scope string, now time.Time) error {
 		now = time.Now().UTC()
 	}
 	return Update(ctx, path, func(st *State) error {
-		if len(st.Devices) > 0 || st.OrganizationScope != "" {
+		if st.initialized() {
 			return fmt.Errorf("fleet registry already initialized")
+		}
+		if scope != "" && !validFleetID.MatchString(scope) {
+			return fmt.Errorf("invalid organization scope")
 		}
 		st.OrganizationScope = scope
 		st.Settings = defaultSettings()
@@ -70,11 +73,11 @@ func (st *State) Rotate(assetID, newToken string, now time.Time) error {
 		if d.AssetID != assetID {
 			continue
 		}
-		if d.Status != "enrolled" {
+		if !d.active(now) {
 			return fmt.Errorf("cannot rotate credential for revoked device %q", assetID)
 		}
-		if strings.TrimSpace(newToken) == "" {
-			return fmt.Errorf("rotation requires a non-empty credential")
+		if strings.TrimSpace(newToken) == "" || len(newToken) > 4096 || strings.HasPrefix(strings.TrimSpace(newToken), invitationPrefix) || d.AuthFingerprint == FingerprintCredential(newToken) {
+			return fmt.Errorf("rotation requires a new non-empty credential")
 		}
 		d.AuthFingerprint = FingerprintCredential(newToken)
 		d.CredentialGeneration++
