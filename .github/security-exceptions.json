@@ -4,8 +4,8 @@
       "path": ".gitleaksignore",
       "tool": "gitleaks",
       "rule": "generic-api-key",
-      "count": 4,
-      "reason": "public Defender ASR GUIDs (2d13d8c0), sysctl wording (647b5083), and synthetic redaction test placeholder (58ab31c, dynamically assembled at HEAD)",
+      "count": 5,
+      "reason": "public Defender ASR GUIDs (2d13d8c0), sysctl wording (647b5083), synthetic redaction test placeholder (58ab31c), and public LASA rule ID adjacent to a renamed identifier (10ab3c25)",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
