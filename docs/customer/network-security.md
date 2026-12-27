@@ -28,6 +28,47 @@ A saved host report describes what its source reported. A topology import suppli
 
 LASA checks signed evidence against an independently trusted key and an authorization for the exact asset, resource, collector and permitted measurements. It also checks the collection window, expiry, evidence type and integrity. Conflicting, revoked, incomplete and expired evidence leaves the affected decision unknown. Reimporting a JSON export requires fresh verification of the original signed evidence.
 
+### Verify offline measurements
+
+Use `--signed` for a LASA evidence envelope from an authorized collector. Repeat the flag for each device or policy file. Keep independent trust settings in a private directory, separate from inputs and outputs. Verify the publisher's public key fingerprint through a trusted channel before adding it. These example commands use fixture files.
+
+```sh
+lasa keys trust --dir "$HOME/.lasa/network-keys" --public-key collector-public.json
+lasa network posture --trust-dir "$HOME/.lasa/network-keys" \
+  --signed router-envelope.json --signed policy-envelope.json --format json
+```
+
+Before running the second command, create an owner-only `network-grants.json` in that directory. On Unix use permissions `0700` for the directory and `0600` for the file. This fixture shows the grant structure. Replace the example times, scope, IDs and key fingerprints with the authorized values.
+
+```json
+{
+  "schema": "lasa.network.grants/v1",
+  "devices": [{
+    "asset_id": "edge-fixture",
+    "class": "router",
+    "resource_id": "wan-port",
+    "collector_id": "router-reader",
+    "scope": "test-site",
+    "key_id": "ed25519:replace-with-verified-fingerprint",
+    "keys": ["dev.mgmt.wan_exposed"],
+    "valid_from": "2026-12-01T00:00:00Z",
+    "expires_at": "2027-01-01T00:00:00Z"
+  }],
+  "topologies": [{
+    "scope": "test-site",
+    "collector_id": "policy-reader",
+    "key_id": "ed25519:replace-with-verified-fingerprint",
+    "asset_ids": ["edge-fixture", "guest-fixture"],
+    "valid_from": "2026-12-01T00:00:00Z",
+    "expires_at": "2027-01-01T00:00:00Z"
+  }]
+}
+```
+
+A device envelope uses payload type `lasa_device_observations`, schema `lasa.device.evidence/v1` and the device ID as its subject. A policy envelope uses `lasa_network_policy`, schema `lasa.network.report/v1` and the scope as its subject. LASA accepts only fresh, high-confidence measurements covered by the grant. Measurements expire at their stated deadline or after 72 hours, whichever comes first. To revoke a grant set `"revoked": true`.
+
+An invalid signature, an expired grant or a duplicate identity stops the import. A signed topology and signed device may refer to the same asset when their scope and class agree. Offline review has no persistent sequence history. Select the latest authorized envelope per device and use fleet intake for replay protection. Plain `--import` remains informational.
+
 ## Strict Privacy & Non-Exploitation Boundaries
 
 - Shareable JSON, HTML, SARIF, terminal-file, TUI-export and SecureObs network output redact addresses, interface prefixes, MAC addresses, discovery identifiers derived from those values, internal hostnames, CIDR ranges and raw connection lists by default. Use `--include-topology` only when the destination is authorized to receive that detail.

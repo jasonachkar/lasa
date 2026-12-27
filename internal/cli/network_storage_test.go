@@ -59,10 +59,10 @@ func TestAggregateNetworkByteBudget(t *testing.T) {
 	p := networkFixture(t, emptyTopology)
 	paths := []string{p, p}
 	size := int64(len(emptyTopology) * 2)
-	if _, err := loadEnvironmentWithin(nil, paths, size-1); err == nil {
+	if _, err := (networkInputs{imports: paths}).load(t.Context(), "", size-1); err == nil {
 		t.Fatal("reused full per-file import allowance")
 	}
-	if _, err := loadEnvironmentWithin(nil, paths, size); err != nil {
+	if _, err := (networkInputs{imports: paths}).load(t.Context(), "", size); err != nil {
 		t.Fatal("exact byte budget rejected", err)
 	}
 	cmd := networkCommand()
@@ -180,7 +180,7 @@ func TestRejectTooManyNetworkInputs(t *testing.T) {
 	for i := range paths {
 		paths[i] = file
 	}
-	if _, err := loadEnvironment(nil, paths); err == nil {
+	if _, err := (networkInputs{imports: paths}).load(t.Context(), "", maxNetworkBytes); err == nil {
 		t.Fatal("unlimited topology files")
 	}
 }

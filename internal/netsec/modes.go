@@ -32,6 +32,7 @@ const (
 // TopologyImport represents an explicitly supplied, offline infrastructure or
 // device-management evidence bundle.
 type TopologyImport struct {
+	signedPolicy  bool
 	ExpiresAt     time.Time           `json:"expires_at,omitzero"`
 	Schema        string              `json:"schema"`
 	Source        string              `json:"source"`
@@ -79,15 +80,23 @@ func LoadTopologyImportFile(path string) (TopologyImport, error) {
 // ReadTopology charges the bytes actually read against the caller's remaining
 // budget. The size check and bounded read refer to the same open regular file.
 func ReadTopology(path string, remaining int64) (TopologyImport, int64, error) {
-	if remaining <= 0 {
-		return TopologyImport{}, 0, fmt.Errorf("network input budget exhausted")
-	}
-	raw, err := storage.Read(path, min(remaining, maxImportBytes))
+	raw, err := readTopologyBytes(path, remaining)
 	if err != nil {
-		return TopologyImport{}, 0, fmt.Errorf("cannot read a bounded regular topology file")
+		return TopologyImport{}, 0, err
 	}
 	imp, err := ParseTopologyImport(raw)
 	return imp, int64(len(raw)), err
+}
+
+func readTopologyBytes(path string, remaining int64) ([]byte, error) {
+	if remaining <= 0 {
+		return nil, fmt.Errorf("network input budget exhausted")
+	}
+	raw, err := storage.Read(path, min(remaining, maxImportBytes))
+	if err != nil {
+		return nil, fmt.Errorf("cannot read a bounded regular topology file")
+	}
+	return raw, nil
 }
 
 // BuildLocalPassiveEnvironment extracts Mode A (strictly passive, zero network
@@ -203,7 +212,11 @@ func CombineOfflineReports(snaps []domain.Snapshot, imports []TopologyImport, no
 				env.TruncationReason = "aggregate device evidence budget exceeded"
 				break
 			}
-			a = offlineAsset(a)
+			// Only the package's authenticating providers issue receipts.
+			// Never accept verification fields deserialized from an asset.
+			if len(a.receipts) == 0 {
+				a = offlineAsset(a)
+			}
 			if a.LastObserved.IsZero() {
 				a.LastObserved = imp.CollectedAt
 			}

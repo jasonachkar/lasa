@@ -4,97 +4,14 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/jasonachkar/lasa/internal/discovery"
-	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/storage"
 	"github.com/jasonachkar/lasa/internal/tui"
 	"github.com/spf13/cobra"
 )
-
-const (
-	maxNetworkInputs = 256
-	maxNetworkBytes  = 128 << 20
-)
-
-func loadEnvironment(reportPaths, importPaths []string) (netsec.Environment, error) {
-	return loadEnvironmentWithin(reportPaths, importPaths, maxNetworkBytes)
-}
-
-func loadEnvironmentWithin(reportPaths, importPaths []string, remaining int64) (netsec.Environment, error) {
-	if len(reportPaths)+len(importPaths) > maxNetworkInputs {
-		return netsec.Environment{}, fmt.Errorf("supply at most %d files", maxNetworkInputs)
-	}
-	var snaps []domain.Snapshot
-	for i, rp := range reportPaths {
-		if remaining <= 0 {
-			return netsec.Environment{}, fmt.Errorf("aggregate network input budget exhausted")
-		}
-		raw, err := storage.Read(rp, min(remaining, report.MaxInput))
-		if err != nil {
-			return netsec.Environment{}, fmt.Errorf("report %d requires a readable regular file within input limits", i+1)
-		}
-		remaining -= int64(len(raw))
-		s, err := report.Decode(raw)
-		if err != nil {
-			return netsec.Environment{}, fmt.Errorf("report %d failed schema or evidence validation", i+1)
-		}
-		if len(s.Interfaces) > 128 {
-			return netsec.Environment{}, fmt.Errorf("report interface limit exceeded")
-		}
-		for _, iface := range s.Interfaces {
-			if len(iface.Addresses) > 128 {
-				return netsec.Environment{}, fmt.Errorf("report address limit exceeded")
-			}
-		}
-		part := domain.Snapshot{Host: s.Host, Profile: s.Profile, ScanID: s.ScanID, Completed: s.Completed, Assessment: s.Assessment, Interfaces: s.Interfaces}
-		if len(reportPaths) == 1 && len(importPaths) == 0 {
-			part.Sockets = s.Sockets
-		}
-		snaps = append(snaps, part)
-	}
-	var imports []netsec.TopologyImport
-	assets, connections, relationships, segments, evidence := len(snaps), 0, 0, 0, 0
-	for _, ip := range importPaths {
-		imp, n, err := netsec.ReadTopology(ip, remaining)
-		if err != nil {
-			return netsec.Environment{}, err
-		}
-		remaining -= n
-		assets += len(imp.Assets)
-		connections += len(imp.Connections)
-		relationships += len(imp.Relationships)
-		segments += len(imp.Segments)
-		for _, a := range imp.Assets {
-			evidence += len(a.Evidence) + len(a.DeviceEvidence)
-		}
-		for _, c := range imp.Connections {
-			if c.Evidence != nil {
-				evidence++
-			}
-		}
-		for _, r := range imp.Relationships {
-			if r.Evidence != nil {
-				evidence++
-			}
-		}
-		if assets > netsec.MaxTopologyAssets || connections > netsec.MaxTopologyConnections || segments > netsec.MaxTopologySegments || relationships > netsec.MaxTopologyRelationships || evidence > netsec.MaxTopologyEvidence {
-			return netsec.Environment{}, fmt.Errorf("aggregate topology or evidence budget exceeded")
-		}
-		imports = append(imports, imp)
-	}
-	now := time.Now().UTC()
-	if len(imports) == 0 && len(snaps) == 1 {
-		return netsec.BuildLocalPassiveEnvironment(snaps[0], now), nil
-	}
-	if len(snaps) == 0 && len(imports) == 0 {
-		return netsec.Environment{}, fmt.Errorf("supply at least one --report <lasa.json> or --import <topology.json> (default mode is passive/offline; no active network scanning)")
-	}
-	return netsec.CombineOfflineReports(snaps, imports, now), nil
-}
 
 func networkCommand() *cobra.Command { return networkCommandWithDiscovery(discovery.Collect) }
 
@@ -105,7 +22,7 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 		Long:  "Analyzes host exposure, asset inventory, device capabilities, connection security, topology/segmentation, hypothetical compromise impact, and counterfactual defensive changes strictly from local snapshots or explicitly imported offline files. Never performs active network scanning.",
 	}
 
-	var reportPaths, importPaths []string
+	var inputs networkInputs
 	var format, output, sourceAsset string
 	var includeTopology bool
 	var maxDepth int
@@ -113,8 +30,10 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 	var filterStale, interactiveUI bool
 
 	addCommon := func(cmd *cobra.Command) {
-		cmd.Flags().StringArrayVar(&reportPaths, "report", nil, "LASA host JSON report file(s) to include")
-		cmd.Flags().StringArrayVar(&importPaths, "import", nil, "authorized offline topology/device-export JSON file(s)")
+		cmd.Flags().StringArrayVar(&inputs.reports, "report", nil, "LASA host JSON report file(s) to include")
+		cmd.Flags().StringArrayVar(&inputs.imports, "import", nil, "authorized offline topology/device-export JSON file(s)")
+		cmd.Flags().StringArrayVar(&inputs.signed, "signed", nil, "signed device or policy envelope, repeat once per file")
+		cmd.Flags().StringVar(&inputs.trustDir, "trust-dir", "", "private directory containing trusted_keys.json and network-grants.json")
 		cmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
 		cmd.Flags().StringVar(&output, "output", "", "write output to file path")
 		cmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
@@ -201,9 +120,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network inventory", "--format", err)
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network inventory", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network inventory", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			if interactiveUI {
@@ -237,9 +156,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network posture", "--format", err)
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network posture", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network posture", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			if interactiveUI {
@@ -279,9 +198,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network topology", "--format", err)
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network topology", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network topology", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			if format != "terminal" {
@@ -309,9 +228,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network connections", "--format", err)
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network connections", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network connections", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			if format != "terminal" {
@@ -350,9 +269,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if sourceAsset == "" {
 				return failure("CONFIG_INVALID", "network impact", "--asset", fmt.Errorf("--asset <asset_id> is required"))
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network impact", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network impact", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			rep, err := netsec.AnalyzeCompromiseImpact(env, sourceAsset, netsec.ImpactOptions{MaxDepth: maxDepth})
@@ -390,9 +309,9 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network counterfactual", "--format", err)
 			}
-			env, err := loadEnvironment(reportPaths, importPaths)
+			env, err := inputs.load(c.Context(), output, maxNetworkBytes)
 			if err != nil {
-				return failure("CONFIG_INVALID", "network counterfactual", "--report/--import", err)
+				return failure("CONFIG_INVALID", "network counterfactual", "--report/--import/--signed", err)
 			}
 			env = applyFilter(env)
 			changes := []netsec.CounterfactualChange{
@@ -472,16 +391,16 @@ func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapsh
 			}
 			var env netsec.Environment
 			var err error
-			if len(reportPaths) == 0 && len(importPaths) == 0 {
+			if inputs.count() == 0 && inputs.trustDir == "" {
 				snap, cerr := collect(c.Context())
 				if cerr != nil {
 					return failure("COLLECTION_FAILED", "network devices", "local interfaces", cerr)
 				}
 				env = netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
 			} else {
-				env, err = loadEnvironment(reportPaths, importPaths)
+				env, err = inputs.load(c.Context(), output, maxNetworkBytes)
 				if err != nil {
-					return failure("CONFIG_INVALID", "network devices", "--report/--import", err)
+					return failure("CONFIG_INVALID", "network devices", "--report/--import/--signed", err)
 				}
 			}
 			env = applyFilter(env)

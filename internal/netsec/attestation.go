@@ -132,14 +132,25 @@ func VerifyDeviceEvidence(raw []byte, grant DeviceGrant, trust evidence.TrustSto
 	if grant.KeyID == "" || envelope.KeyID != grant.KeyID || envelope.HostID != grant.AssetID || envelope.SignedAt.Before(grant.ValidFrom) || envelope.SignedAt.After(now) || envelope.Sequence == 0 {
 		return Asset{}, errors.New("device signer, identity or time is outside the authorized grant")
 	}
-	if vr := evidence.VerifyEnvelope(envelope, DeviceEvidencePayload, trust); !vr.Trusted {
-		return Asset{}, fmt.Errorf("device evidence verification failed (%s)", vr.Status)
+	if err := verifyNetworkSigner(envelope, DeviceEvidencePayload, trust); err != nil {
+		return Asset{}, err
 	}
 	var b DeviceEvidenceBundle
 	if err := jsonv2.Unmarshal(envelope.Payload, &b, jsonv2.RejectUnknownMembers(true)); err != nil || b.Schema != DeviceEvidenceSchema || b.Class != grant.Class {
 		return Asset{}, errors.New("unsupported device evidence contract or class")
 	}
 	return acceptRecords(grant, b.Records, domain.SourceSignedImport, envelope.SignedAt, now)
+}
+
+func verifyNetworkSigner(env evidence.Envelope, payload string, trust evidence.TrustStore) error {
+	if vr := evidence.VerifyEnvelope(env, payload, trust); !vr.Trusted {
+		return fmt.Errorf("network evidence verification failed (%s)", vr.Status)
+	}
+	rec, _ := evidence.LookupTrustedKey(trust, env.KeyID)
+	if rec.CreatedAt.IsZero() || env.SignedAt.Before(rec.CreatedAt) {
+		return errors.New("network signature requires a valid signer creation time")
+	}
+	return nil
 }
 
 // Only authenticating providers within this package can issue receipts.
@@ -153,9 +164,9 @@ func acceptRecords(grant DeviceGrant, records []domain.EvidenceRecord, source do
 	if source != domain.SourceSignedImport && source != domain.SourceIntegration && source != domain.SourceEnrolled && source != domain.SourceLocal {
 		return Asset{}, errors.New("source cannot attest controls")
 	}
-	a := Asset{ID: grant.AssetID, Class: grant.Class, ClassificationState: ClassVerified, Enrollment: EnrollmentImported, EvidenceSource: string(source), receipts: make(map[string]deviceReceipt)}
+	a := Asset{AssessmentCapable: true, ID: grant.AssetID, Class: grant.Class, ClassificationState: ClassVerified, Enrollment: EnrollmentImported, EvidenceSource: string(source), receipts: make(map[string]deviceReceipt)}
 	for _, r := range records {
-		if !recordShape(a.Class, r) || r.Source != source || r.Verification != domain.Verified || r.Integrity != domain.Verified || len(r.Limitations) > 0 {
+		if !recordShape(a.Class, r) || r.Source != source || r.Confidence != domain.ConfidenceHigh || r.Verification != domain.Verified || r.Integrity != domain.Verified || len(r.Limitations) > 0 {
 			return Asset{}, errors.New("malformed or incomplete device observation")
 		}
 		if r.AssetID != grant.AssetID || r.ResourceID != grant.ResourceID || r.AuthorizationScope != grant.Scope || r.CollectorID != grant.CollectorID || !slices.Contains(grant.Keys, r.Key) {

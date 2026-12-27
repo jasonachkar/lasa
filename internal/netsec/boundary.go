@@ -57,8 +57,8 @@ func VerifyTopologyImport(raw []byte, g TopologyGrant, trust evidence.TrustStore
 	if err := jsonv2.Unmarshal(raw, &envelope, jsonv2.RejectUnknownMembers(true)); err != nil || envelope.HostID != g.Scope || envelope.KeyID != g.KeyID || envelope.Sequence == 0 || envelope.SignedAt.Before(g.ValidFrom) || envelope.SignedAt.After(now) {
 		return TopologyImport{}, errors.New("policy envelope outside grant")
 	}
-	if !evidence.VerifyEnvelope(envelope, TopologyPayload, trust).Trusted {
-		return TopologyImport{}, errors.New("untrusted network policy signature")
+	if err := verifyNetworkSigner(envelope, TopologyPayload, trust); err != nil {
+		return TopologyImport{}, err
 	}
 	var imp TopologyImport
 	if err := jsonv2.Unmarshal(envelope.Payload, &imp, jsonv2.RejectUnknownMembers(true)); err != nil {
@@ -124,5 +124,6 @@ func VerifyTopologyImport(raw []byte, g TopologyGrant, trust evidence.TrustStore
 		}
 		r.proof = proof
 	}
+	imp.signedPolicy = true
 	return imp, nil
 }
