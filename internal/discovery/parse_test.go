@@ -34,6 +34,7 @@ func writeWindowsNeighborRow(row []byte, family uint16, addr, mac []byte, ifInde
 	binary.LittleEndian.PutUint32(row[28:32], ifIndex)
 	copy(row[40:], mac)
 	binary.LittleEndian.PutUint32(row[72:76], uint32(len(mac)))
+	binary.LittleEndian.PutUint32(row[76:80], 5) // NlnsReachable
 }
 
 func writeWindowsRouteRow(row []byte, family uint16, dest []byte, prefix uint8, gw []byte, ifIndex uint32) {
@@ -178,5 +179,17 @@ func TestParseLinuxProcSocketsKeepsEstablishedAndListen(t *testing.T) {
 func TestParseLinuxARPRejectsMalformedRows(t *testing.T) {
 	if _, err := ParseLinuxARP([]byte("IP address HW type Flags HW address Mask Device\nnot-an-ip\n")); err == nil {
 		t.Fatal("expected malformed ARP rejection")
+	}
+}
+
+func TestUnresolvedWindowsNeighborsAreNotDevices(t *testing.T) {
+	for _, state := range []uint32{0, 1, 7, 42} {
+		raw := windowsIPNetTableFixture(t)
+		for _, row := range []int{8, 8 + 88} {
+			binary.LittleEndian.PutUint32(raw[row+76:], state)
+		}
+		if got, _ := ParseWindowsIPNetTable2(raw); len(got) != 0 {
+			t.Errorf("state %d produced a device", state)
+		}
 	}
 }

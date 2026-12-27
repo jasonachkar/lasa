@@ -43,7 +43,7 @@ const (
 	_ = windowsIPForwardTableHeader - uint(unsafe.Offsetof(windows.MibIpForwardTable2{}.Table))
 )
 
-func platformCollect(_ context.Context, snap *Snapshot) {
+func platformCollect(ctx context.Context, snap *Snapshot) {
 	if neigh, err := dumpWindowsNeighbors(); err == nil {
 		snap.Neighbors = neigh
 	} else {
@@ -53,6 +53,9 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 		snap.Routes = routes
 	} else {
 		snap.Limitations = append(snap.Limitations, "routing table unavailable: "+err.Error())
+	}
+	if ctx.Err() != nil {
+		return
 	}
 	provider := winplat.NewNativeProvider()
 	if socks, err := provider.ListSockets(); err == nil {

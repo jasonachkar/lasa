@@ -37,9 +37,14 @@ func ParseWindowsIPNetTable2(raw []byte) ([]Neighbor, error) {
 		if !ok || addr == "" || addr == "0.0.0.0" || addr == "::" {
 			continue
 		}
+		// NlnsUnreachable and NlnsIncomplete are not resolved peers.
+		state := binary.LittleEndian.Uint32(row[76:80])
+		if state < 2 || state > 6 || row[80]&2 != 0 {
+			continue
+		}
 		macLen := binary.LittleEndian.Uint32(row[windowsIPNetPhysicalLenOffset : windowsIPNetPhysicalLenOffset+4])
-		if macLen > 32 {
-			macLen = 32
+		if macLen != 6 && macLen != 8 {
+			continue
 		}
 		mac := ""
 		if macLen >= 6 {

@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"syscall"
 	"time"
-	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
@@ -26,9 +26,11 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 		if _, err := os.Stat("/sys/class/net/" + name + "/tun_flags"); err == nil {
 			snap.Interfaces[i].VPN = true
 		}
-		if members, err := os.ReadDir("/sys/class/net/" + name + "/brif"); err == nil {
+		if members, err := os.Open("/sys/class/net/" + name + "/brif"); err == nil {
 			snap.Interfaces[i].Bridge = true
-			if len(members) > 0 {
+			names, _ := members.Readdirnames(1)
+			members.Close()
+			if len(names) > 0 {
 				snap.Limitations = append(snap.Limitations, "Bridge member interfaces were observed locally; those members are not automatically authorized.")
 			}
 		}
@@ -58,10 +60,11 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 			snap.Limitations = append(snap.Limitations, "IPv6 routing table parse failed")
 		}
 	}
-	if neigh, err := dumpLinuxNeighbors(ctx, snap.Interfaces); err == nil {
-		snap.Neighbors = mergeNeighbors(snap.Neighbors, neigh)
-	} else {
-		snap.Limitations = append(snap.Limitations, "IPv6 neighbor dump unavailable")
+	neigh, err := dumpLinuxNeighbors(ctx, snap.Interfaces)
+	snap.Neighbors = mergeNeighbors(snap.Neighbors, neigh)
+	if err != nil {
+		snap.Truncated = true
+		snap.Limitations = append(snap.Limitations, "Native IPv4 and IPv6 neighbor enumeration was incomplete.")
 	}
 	for _, table := range []struct {
 		path  string
@@ -94,7 +97,7 @@ func platformCollect(ctx context.Context, snap *Snapshot) {
 }
 
 func readBounded(path string, limit int64) ([]byte, error) {
-	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0)
+	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -127,100 +130,87 @@ func interfaceNameByIndex(ifaces []Interface, index int) string {
 }
 
 func dumpLinuxNeighbors(ctx context.Context, ifaces []Interface) ([]Neighbor, error) {
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
 	fd, err := unix.Socket(unix.AF_NETLINK, unix.SOCK_RAW|unix.SOCK_CLOEXEC, unix.NETLINK_ROUTE)
 	if err != nil {
 		return nil, err
 	}
 	defer unix.Close(fd)
-	tv := unix.NsecToTimeval((2 * time.Second).Nanoseconds())
-	_ = unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv)
+	tv := unix.NsecToTimeval((100 * time.Millisecond).Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.SOL_SOCKET, unix.SO_RCVTIMEO, &tv); err != nil {
+		return nil, err
+	}
 	if err := unix.Bind(fd, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, err
 	}
 	const neighDumpLen = unix.NLMSG_HDRLEN + unix.SizeofNdMsg
 	req := make([]byte, neighDumpLen)
-	binary.LittleEndian.PutUint32(req[0:4], neighDumpLen)
-	binary.LittleEndian.PutUint16(req[4:6], unix.RTM_GETNEIGH)
-	binary.LittleEndian.PutUint16(req[6:8], unix.NLM_F_REQUEST|unix.NLM_F_DUMP)
-	binary.LittleEndian.PutUint32(req[8:12], 1)
+	binary.NativeEndian.PutUint32(req[0:4], neighDumpLen)
+	binary.NativeEndian.PutUint16(req[4:6], unix.RTM_GETNEIGH)
+	binary.NativeEndian.PutUint16(req[6:8], unix.NLM_F_REQUEST|unix.NLM_F_DUMP)
+	binary.NativeEndian.PutUint32(req[8:12], 1)
 	req[unix.NLMSG_HDRLEN] = unix.AF_UNSPEC
 	if err := unix.Sendto(fd, req, 0, &unix.SockaddrNetlink{Family: unix.AF_NETLINK}); err != nil {
 		return nil, err
 	}
 	var out []Neighbor
 	buf := make([]byte, 64<<10)
-	for {
+	for packets := 0; packets < 128; packets++ {
 		if ctx.Err() != nil {
 			return out, ctx.Err()
 		}
-		n, _, err := unix.Recvfrom(fd, buf, 0)
+		n, _, flags, peer, err := unix.Recvmsg(fd, buf, nil, 0)
 		if err != nil {
-			if err == unix.EAGAIN || err == unix.EWOULDBLOCK || err == unix.ETIMEDOUT {
-				break
+			if err == unix.EAGAIN || err == unix.EWOULDBLOCK || err == unix.ETIMEDOUT || err == unix.EINTR {
+				continue
 			}
 			return out, err
+		}
+		if from, ok := peer.(*unix.SockaddrNetlink); !ok || from.Pid != 0 || flags&unix.MSG_TRUNC != 0 || n == 0 {
+			return out, fmt.Errorf("incomplete neighbor response")
 		}
 		msgs, err := syscall.ParseNetlinkMessage(buf[:n])
 		if err != nil {
 			return out, err
 		}
-		done := false
+
 		for _, msg := range msgs {
+			if msg.Header.Seq != 1 || msg.Header.Flags&unix.NLM_F_DUMP_INTR != 0 || msg.Header.Type == unix.NLMSG_ERROR || msg.Header.Type == unix.NLMSG_OVERRUN {
+				return out, fmt.Errorf("interrupted neighbor response")
+			}
 			if msg.Header.Type == unix.NLMSG_DONE {
-				done = true
-				break
+				if len(msg.Data) > 0 && (len(msg.Data) < 4 || binary.NativeEndian.Uint32(msg.Data) != 0) {
+					return out, fmt.Errorf("incomplete neighbor response")
+				}
+				return out, nil
 			}
 			if msg.Header.Type != unix.RTM_NEWNEIGH || len(msg.Data) < unix.SizeofNdMsg {
 				continue
 			}
-			nd := *(*unix.NdMsg)(unsafe.Pointer(&msg.Data[0]))
-			attrs, err := syscall.ParseNetlinkRouteAttr(&syscall.NetlinkMessage{Header: msg.Header, Data: msg.Data[unix.SizeofNdMsg:]})
-			if err != nil {
+			entry, ok := parseLinuxNeighbor(msg, ifaces)
+			if !ok {
 				continue
 			}
-			var addr, mac string
-			for _, attr := range attrs {
-				switch attr.Attr.Type {
-				case unix.NDA_DST:
-					if ip := net.IP(attr.Value); ip != nil {
-						addr = ip.String()
-					}
-				case unix.NDA_LLADDR:
-					if hw := net.HardwareAddr(attr.Value); len(hw) >= 6 {
-						mac = hw.String()
-					}
-				}
-			}
-			if addr == "" {
-				continue
-			}
-			family := "ipv4"
-			if nd.Family == unix.AF_INET6 {
-				family = "ipv6"
-			}
-			iface := interfaceNameByIndex(ifaces, int(nd.Ifindex))
-			if iface == "" {
-				iface = strconv.Itoa(int(nd.Ifindex))
-			}
-			out = append(out, Neighbor{Address: addr, MAC: mac, Interface: iface, Family: family, State: "cached"})
+			out = append(out, entry)
 			if len(out) >= MaxNeighbors {
 				return out, nil
 			}
 		}
-		if done {
-			break
-		}
 	}
-	return out, nil
+	return out, fmt.Errorf("neighbor response exceeded receive budget")
 }
 
 func mergeNeighbors(base, extra []Neighbor) []Neighbor {
 	seen := map[string]bool{}
 	for _, n := range base {
-		seen[n.Address+"|"+n.Interface] = true
+		seen[n.Address+"|"+n.Interface+"|"+n.MAC] = true
 	}
 	for _, n := range extra {
-		key := n.Address + "|" + n.Interface
+		key := n.Address + "|" + n.Interface + "|" + n.MAC
 		if seen[key] {
 			continue
 		}
@@ -228,4 +218,61 @@ func mergeNeighbors(base, extra []Neighbor) []Neighbor {
 		seen[key] = true
 	}
 	return base
+}
+
+// RTM_NEWNEIGH uses ndmsg, not the route header consumed by
+// syscall.ParseNetlinkRouteAttr. Parse only aligned destination and link
+// address attributes, with the kernel's native byte order.
+func parseLinuxNeighbor(msg syscall.NetlinkMessage, ifaces []Interface) (Neighbor, bool) {
+	data := msg.Data
+	if msg.Header.Type != unix.RTM_NEWNEIGH || len(data) < unix.SizeofNdMsg {
+		return Neighbor{}, false
+	}
+	family, addrLen := "ipv4", net.IPv4len
+	switch data[0] {
+	case unix.AF_INET:
+	case unix.AF_INET6:
+		family, addrLen = "ipv6", net.IPv6len
+	default:
+		return Neighbor{}, false
+	}
+	state := binary.NativeEndian.Uint16(data[8:10])
+	if state == 0 || state&(unix.NUD_FAILED|unix.NUD_INCOMPLETE) != 0 {
+		return Neighbor{}, false
+	}
+	index := binary.NativeEndian.Uint32(data[4:8])
+	if index == 0 || index > 1<<31-1 {
+		return Neighbor{}, false
+	}
+	iface := interfaceNameByIndex(ifaces, int(index))
+	if iface == "" {
+		iface = strconv.Itoa(int(index))
+	}
+	n := Neighbor{Interface: iface, Family: family, State: "cached"}
+	for raw := data[unix.SizeofNdMsg:]; len(raw) > 0; {
+		if len(raw) < unix.SizeofRtAttr {
+			return Neighbor{}, false
+		}
+		size := int(binary.NativeEndian.Uint16(raw))
+		step := (size + 3) &^ 3
+		if size < unix.SizeofRtAttr || step > len(raw) {
+			return Neighbor{}, false
+		}
+		value := raw[unix.SizeofRtAttr:size]
+		switch binary.NativeEndian.Uint16(raw[2:4]) {
+		case unix.NDA_DST:
+			addr, ok := netip.AddrFromSlice(value)
+			if !ok || len(value) != addrLen || n.Address != "" {
+				return Neighbor{}, false
+			}
+			n.Address = addr.String()
+		case unix.NDA_LLADDR:
+			if len(value) != 6 && len(value) != 8 || n.MAC != "" {
+				return Neighbor{}, false
+			}
+			n.MAC = net.HardwareAddr(value).String()
+		}
+		raw = raw[step:]
+	}
+	return n, n.Address != "" && n.MAC != ""
 }

@@ -68,3 +68,11 @@ func TestClassifyInterfaceAndKindNotes(t *testing.T) {
 		t.Fatal("expected interface kind notes")
 	}
 }
+
+func TestBoundsExposeClippedNativeTables(t *testing.T) {
+	s := Snapshot{Neighbors: make([]Neighbor, MaxNeighbors), Interfaces: []Interface{{Addresses: make([]string, 33)}}}
+	boundSnapshot(&s)
+	if !s.Truncated || len(s.Interfaces[0].Addresses) != 32 {
+		t.Error("hidden truncation")
+	}
+}

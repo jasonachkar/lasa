@@ -14,9 +14,12 @@ func Collect(ctx context.Context) (Snapshot, error) {
 		ctx = context.Background()
 	}
 	snap := Snapshot{CollectedAt: time.Now().UTC()}
-	ifaces, err := collectInterfaces()
+	if err := ctx.Err(); err != nil {
+		return snap, err
+	}
+	ifaces, err := collectInterfaces(ctx, &snap)
 	if err != nil {
-		snap.Limitations = append(snap.Limitations, "interface enumeration incomplete: "+err.Error())
+		snap.Limitations = append(snap.Limitations, "Interface enumeration was incomplete.")
 	}
 	snap.Interfaces = ifaces
 	snap.Limitations = append(snap.Limitations, interfaceKindNotes(ifaces)...)
@@ -30,16 +33,19 @@ func Collect(ctx context.Context) (Snapshot, error) {
 		"Absence from a neighbor table is not evidence that a device left the environment.",
 		"Packet capture and active discovery probes are disabled by default.",
 	)
-	return snap, nil
+	return snap, ctx.Err()
 }
 
-func collectInterfaces() ([]Interface, error) {
+func collectInterfaces(ctx context.Context, snap *Snapshot) ([]Interface, error) {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return nil, err
 	}
 	var out []Interface
 	for _, iface := range ifs {
+		if ctx.Err() != nil {
+			return out, ctx.Err()
+		}
 		if len(out) >= MaxInterfaces {
 			break
 		}
@@ -47,7 +53,13 @@ func collectInterfaces() ([]Interface, error) {
 		if len(iface.HardwareAddr) > 0 {
 			item.MAC = strings.ToLower(iface.HardwareAddr.String())
 		}
-		addrs, _ := iface.Addrs()
+		addrs, err := iface.Addrs()
+		if err != nil {
+			snap.Limitations = append(snap.Limitations, "Interface addresses could not be fully enumerated.")
+		}
+		if len(addrs) > 32 {
+			snap.Truncated = true
+		}
 		for _, a := range addrs {
 			item.Addresses = append(item.Addresses, a.String())
 			if len(item.Addresses) >= 32 {
@@ -61,6 +73,17 @@ func collectInterfaces() ([]Interface, error) {
 }
 
 func boundSnapshot(snap *Snapshot) {
+	// Some native table readers stop at the exact limit. Treat reaching their
+	// cap as potentially incomplete even when the total row count is unknown.
+	if len(snap.Interfaces) >= MaxInterfaces || len(snap.Neighbors) >= MaxNeighbors || len(snap.Sockets) >= MaxSockets || len(snap.Routes) >= MaxRoutes {
+		snap.Truncated = true
+	}
+	for i := 0; i < min(len(snap.Interfaces), MaxInterfaces); i++ {
+		if len(snap.Interfaces[i].Addresses) > 32 {
+			snap.Interfaces[i].Addresses = snap.Interfaces[i].Addresses[:32]
+			snap.Truncated = true
+		}
+	}
 	if len(snap.Neighbors) > MaxNeighbors {
 		snap.Neighbors = snap.Neighbors[:MaxNeighbors]
 		snap.Truncated = true

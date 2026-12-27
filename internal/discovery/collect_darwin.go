@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 
 	"github.com/jasonachkar/lasa/internal/platform/darwin"
 	"golang.org/x/net/route"
@@ -15,7 +16,7 @@ import (
 
 const maxRIBBytes = 8 << 20
 
-func platformCollect(_ context.Context, snap *Snapshot) {
+func platformCollect(ctx context.Context, snap *Snapshot) {
 	if neigh, err := dumpDarwinNeighbors(); err == nil {
 		snap.Neighbors = neigh
 	} else {
@@ -26,6 +27,9 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 	} else {
 		snap.Limitations = append(snap.Limitations, "routing table unavailable: "+err.Error())
 	}
+	if ctx.Err() != nil {
+		return
+	}
 	host, err := darwin.NewLiveHost()
 	if err != nil {
 		snap.Limitations = append(snap.Limitations, "macOS socket metadata unavailable")
@@ -33,8 +37,8 @@ func platformCollect(_ context.Context, snap *Snapshot) {
 		for _, s := range socks {
 			snap.Sockets = append(snap.Sockets, Socket{
 				Protocol: s.Proto,
-				Local:    fmt.Sprintf("%s:%d", s.LocalAddr, s.LocalPort),
-				Remote:   fmt.Sprintf("%s:%d", s.RemoteAddr, s.RemotePort),
+				Local:    net.JoinHostPort(s.LocalAddr, strconv.Itoa(int(s.LocalPort))),
+				Remote:   net.JoinHostPort(s.RemoteAddr, strconv.Itoa(int(s.RemotePort))),
 				State:    s.State,
 			})
 		}
@@ -70,6 +74,9 @@ func dumpDarwinNeighbors() ([]Neighbor, error) {
 		if addr == "" {
 			continue
 		}
+		if iface == "" && rm.Index > 0 {
+			iface = strconv.Itoa(rm.Index)
+		}
 		family := "ipv4"
 		if ip := net.ParseIP(addr); ip != nil && ip.To4() == nil {
 			family = "ipv6"
@@ -103,6 +110,9 @@ func dumpDarwinRoutes() ([]Route, error) {
 		}
 		if dest == "" {
 			continue
+		}
+		if iface == "" && rm.Index > 0 {
+			iface = strconv.Itoa(rm.Index)
 		}
 		family := "ipv4"
 		if ip := net.ParseIP(dest); ip != nil && ip.To4() == nil {
