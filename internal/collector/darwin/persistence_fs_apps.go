@@ -690,7 +690,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 	resetGaps(c.Host)
 	// 5. Bounded SUID/SGID check in non-SIP local/shared binary directories.
 	// Full disk SUID/SGID sweep is intentionally bounded; inspect writable/local executable dirs.
-	suidDirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/Users/Shared", "/tmp"}
+	suidDirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/Users/Shared", "/private/tmp"}
 	suidCount := 0
 	sgidCount := 0
 	suidChecked := 0

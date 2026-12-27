@@ -414,6 +414,12 @@ func (h *LiveHost) ReadDir(p string, maxEntries int) ([]string, bool, error) {
 	if maxEntries <= 0 {
 		maxEntries = DefaultMaxDirEntries
 	}
+	// The three system aliases are symlinks that O_NOFOLLOW would refuse. Only
+	// these exact paths are rewritten; any other symlink is still refused.
+	switch p {
+	case "/etc", "/tmp", "/var":
+		p = "/private" + p
+	}
 	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, false, err
