@@ -50,7 +50,10 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		hostID = c.Host.HostID()
 	}
 
+	gaps := &gapHost{HostReader: c.Host}
+	c.Host = gaps
 	emit := func(o domain.Observation) {
+		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
 		recordCoverage(&b.Coverage, o.State)
 	}
@@ -122,6 +125,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		return b
 	}
 
+	resetGaps(c.Host)
 	// 2. Software Update preferences.
 	suDict, suSrc, suErr := readPlistWithManaged(
 		c.Host,
@@ -237,6 +241,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	// ExtendedHardeningCollector owns the allowlisted macos.sysctl.* facts.
 	// A second emitter here would duplicate their content-addressed IDs.
 
+	resetGaps(c.Host)
 	// 5. Mounts & Signed System Volume (SSV) check.
 	mounts, mntErr := c.Host.Mounts()
 	rootFound := false
@@ -270,6 +275,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsUnknown(hostID, "macos.integrity.ssv_violation_count", "getfsstat:/", cid, "root filesystem mount flags unavailable", mntErr, now))
 	}
 
+	resetGaps(c.Host)
 	// 6. Third-party Kernel Extensions (/Library/Extensions).
 	if entries, _, err := c.Host.ReadDir("/Library/Extensions", 512); err == nil {
 		kextCount := 0
@@ -285,6 +291,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsUnknown(hostID, "macos.platform.kext.third_party_count", "/Library/Extensions", cid, "unable to inspect /Library/Extensions", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 7. System Extensions (/Library/SystemExtensions/db.plist).
 	if sysextDict, err := c.Host.ReadPlist("/Library/SystemExtensions/db.plist"); err == nil {
 		unverified := countUnverifiedSystemExtensions(sysextDict)
@@ -305,6 +312,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		return b
 	}
 
+	resetGaps(c.Host)
 	// 8. Gatekeeper policy (/var/db/SystemPolicy-prefs.plist, Managed Preferences, com.apple.security.plist).
 	gkDict, gkSrc, gkErr := readPlistWithManaged(
 		c.Host,
@@ -325,6 +333,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsUnknown(hostID, "macos.gatekeeper.assessment_policy", gkSrc, cid, "Gatekeeper assessment policy unreadable", gkErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Quarantine enforcement (com.apple.LaunchServices LSQuarantine).
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
@@ -336,6 +345,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	// Gatekeeper per-app overrides live in root-only /var/db/SystemPolicy SQLite DB.
 	emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", nil, now))
 
+	resetGaps(c.Host)
 	// 9. XProtect, XProtect Remediator, Behavioral Service, and MRT.
 	xpInfoPath := "/Library/Apple/System/Library/CoreServices/XProtect.bundle/Contents/Info.plist"
 	if xpDict, err := c.Host.ReadPlist(xpInfoPath); err == nil {

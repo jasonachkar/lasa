@@ -62,7 +62,10 @@ func (c PersistenceFSAppsCollector) Collect(ctx context.Context) (b domain.Batch
 		return df
 	}
 
+	gaps := &gapHost{HostReader: c.Host}
+	c.Host = gaps
 	emit := func(o domain.Observation) {
+		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
 		recordCoverage(&b.Coverage, o.State)
 	}
@@ -119,6 +122,25 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		unexpectedRunLoad int
 		dyldEnvCount      int
 	)
+
+	// Each group of counts is bounded only by the directories that feed it.
+	causes := map[string]error{}
+	track := func(group string) {
+		if g, ok := c.Host.(*gapHost); ok && causes[group] == nil {
+			causes[group] = g.cause
+		}
+		resetGaps(c.Host)
+	}
+	boundedBy := func(groups ...string) {
+		g, ok := c.Host.(*gapHost)
+		if !ok {
+			return
+		}
+		g.cause = nil
+		for _, group := range groups {
+			g.note(causes[group])
+		}
+	}
 
 	inspectLaunchDir := func(dir, scope string) bool {
 		entries, _, err := c.Host.ReadDir(dir, MaxLaunchItems)
@@ -241,8 +263,11 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		return true
 	}
 
+	resetGaps(c.Host)
 	daemonsOK := inspectLaunchDir("/Library/LaunchDaemons", "launch_daemon")
+	track("daemons")
 	globalOK := inspectLaunchDir("/Library/LaunchAgents", "launch_agent")
+	track("global")
 
 	userOK := true
 	if homes, err := userHomeDirs(c.Host); err == nil {
@@ -254,6 +279,8 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 	} else {
 		userOK = false
 	}
+
+	track("user")
 
 	// PrivilegedHelperTools (/Library/PrivilegedHelperTools).
 	helpersOK := false
@@ -289,6 +316,9 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		helpersOK = true
 	}
 
+	track("helpers")
+
+	boundedBy("daemons")
 	if daemonsOK {
 		emit(obsInt(hostID, "macos.launch.daemons.plist_perm_issues", daemonPlistPerms, "/Library/LaunchDaemons", cid, now))
 		emit(obsInt(hostID, "macos.launch.daemons.binary_perm_issues", daemonBinPerms, "/Library/LaunchDaemons", cid, now))
@@ -299,6 +329,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		emit(obsUnknown(hostID, "macos.launch.daemons.unsigned_binary_count", "/Library/LaunchDaemons", cid, "/Library/LaunchDaemons unreadable", nil, now))
 	}
 
+	boundedBy("global")
 	if globalOK {
 		emit(obsInt(hostID, "macos.launch.global_agents.plist_perm_issues", globalPlistPerms, "/Library/LaunchAgents", cid, now))
 		emit(obsInt(hostID, "macos.launch.global_agents.unsafe_binary_count", globalUnsafeBin, "/Library/LaunchAgents", cid, now))
@@ -307,6 +338,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		emit(obsUnknown(hostID, "macos.launch.global_agents.unsafe_binary_count", "/Library/LaunchAgents", cid, "/Library/LaunchAgents unreadable", nil, now))
 	}
 
+	boundedBy("user")
 	if userOK || userSuspicious > 0 || userUnsigned > 0 {
 		emit(obsInt(hostID, "macos.launch.user_agents.suspicious_path_count", userSuspicious, "~/Library/LaunchAgents", cid, now))
 		emit(obsInt(hostID, "macos.launch.user_agents.unsigned_count", userUnsigned, "~/Library/LaunchAgents", cid, now))
@@ -315,6 +347,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		emit(obsUnknown(hostID, "macos.launch.user_agents.unsigned_count", "~/Library/LaunchAgents", cid, "user LaunchAgents directories inaccessible", nil, now))
 	}
 
+	boundedBy("helpers")
 	if helpersOK {
 		emit(obsInt(hostID, "macos.launch.privileged_helpers.unsigned_count", helperUnsigned, "/Library/PrivilegedHelperTools", cid, now))
 		emit(obsInt(hostID, "macos.launch.privileged_helpers.perm_issues", helperPerms, "/Library/PrivilegedHelperTools", cid, now))
@@ -323,6 +356,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 		emit(obsUnknown(hostID, "macos.launch.privileged_helpers.perm_issues", "/Library/PrivilegedHelperTools", cid, "/Library/PrivilegedHelperTools unreadable", nil, now))
 	}
 
+	boundedBy("daemons", "global", "user")
 	if daemonsOK || globalOK {
 		emit(obsInt(hostID, "macos.launch.suspicious_triggers_count", suspiciousTrigger, "/Library/LaunchDaemons", cid, now))
 		emit(obsInt(hostID, "macos.launch.unexpected_run_at_load_count", unexpectedRunLoad, "/Library/LaunchDaemons", cid, now))
@@ -341,6 +375,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	emit(obsUnknown(hostID, "macos.startup.btm.unverified_count", "/var/db/com.apple.backgroundtaskmanagement", cid, "Background Task Management database requires privileged inspection", nil, now))
 	emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires privileged SQLite inspection", nil, now))
 
+	resetGaps(c.Host)
 	// SecurityAgentPlugins.
 	if entries, _, err := c.Host.ReadDir("/Library/Security/SecurityAgentPlugins", 128); err == nil {
 		unsafe := 0
@@ -362,6 +397,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.auth_plugins.unsafe_count", "/Library/Security/SecurityAgentPlugins", cid, "SecurityAgentPlugins unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// Cron / at jobs (/var/at/tabs & /etc/crontab).
 	cronIssues := 0
 	cronReadable := false
@@ -392,6 +428,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.cron_at.suspicious_jobs_count", "/var/at/tabs", cid, "/var/at/tabs unreadable without root privileges", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// Periodic scripts (/etc/periodic/{daily,weekly,monthly}).
 	periodicIssues := 0
 	periodicChecked := 0
@@ -421,6 +458,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.periodic.perm_issues", "/etc/periodic", cid, "/etc/periodic directories unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// System shell profiles (/etc/profile, /etc/zprofile, /etc/zshrc, /etc/bashrc).
 	shellIssues := 0
 	shellChecked := 0
@@ -438,6 +476,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.shell_profiles.perm_issues", "/etc/zprofile", cid, "system shell profiles unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// Emond rules (/etc/emond.d/rules).
 	if entries, _, err := c.Host.ReadDir("/etc/emond.d/rules", 128); err == nil {
 		active := 0
@@ -457,6 +496,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.emond.active_rules_count", "/etc/emond.d/rules", cid, "/etc/emond.d/rules unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// System plugins (/Library/Internet Plug-Ins).
 	if entries, _, err := c.Host.ReadDir("/Library/Internet Plug-Ins", 128); err == nil {
 		unsigned := 0
@@ -480,6 +520,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.plugins.unsigned_count", "/Library/Internet Plug-Ins", cid, "Internet Plug-Ins unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// PAM integrity (/etc/pam.d).
 	if entries, _, err := c.Host.ReadDir("/etc/pam.d", 128); err == nil {
 		pamIssues := 0
@@ -510,6 +551,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 		emit(obsUnknown(hostID, "macos.startup.pam.integrity_issues", "/etc/pam.d", cid, "/etc/pam.d unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// Legacy LoginHook / LogoutHook in com.apple.loginwindow.plist.
 	if lwDict, lwSrc, err := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.loginwindow.plist", "/Library/Preferences/com.apple.loginwindow.plist"); err == nil {
 		hooks := 0
@@ -533,6 +575,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 	addFile func(string, darwinplat.FileStat) domain.File,
 	emit func(domain.Observation),
 ) {
+	resetGaps(c.Host)
 	// 1. /Applications world-writable & unowned entries.
 	if entries, _, err := c.Host.ReadDir("/Applications", MaxAppBundles); err == nil {
 		ww := 0
@@ -558,6 +601,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.applications.unowned_count", "/Applications", cid, "/Applications unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 2. /Library critical directories world-writable check.
 	libDirs := []string{"/Library", "/Library/LaunchDaemons", "/Library/LaunchAgents", "/Library/Preferences", "/Library/PrivilegedHelperTools", "/Library/Scripts"}
 	libWW := 0
@@ -576,6 +620,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.library.world_writable_count", "/Library", cid, "/Library directories unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 3. /usr/local & /opt/homebrew prefix permissions (must never be world-writable).
 	localDirs := []string{"/usr/local", "/usr/local/bin", "/opt/homebrew", "/opt/homebrew/bin"}
 	localIssues := 0
@@ -594,6 +639,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.local_prefix.perm_issues", "/usr/local", cid, "local prefix directories not present", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 4. PATH entries from /etc/paths and /etc/paths.d/*.
 	var pathEntries []string
 	pathsRead := false
@@ -641,6 +687,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.path.relative_entries_count", "/etc/paths", cid, "/etc/paths unreadable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 5. Bounded SUID/SGID check in non-SIP local/shared binary directories.
 	// Full disk SUID/SGID sweep is intentionally bounded; inspect writable/local executable dirs.
 	suidDirs := []string{"/usr/local/bin", "/opt/homebrew/bin", "/Users/Shared", "/tmp"}
@@ -675,6 +722,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.sgid.unexpected_count", "/usr/local/bin", cid, "local binary directories unavailable for SGID check", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 6. Sticky bit on world-writable shared/temp directories.
 	stickyIssues := 0
 	stickyChecked := 0
@@ -692,6 +740,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.world_writable_unsticky_count", "/private/tmp", cid, "temp/shared directories unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 7. /etc/sudoers and /etc/sudoers.d permissions.
 	sudoPermIssues := 0
 	sudoStatOK := false
@@ -714,6 +763,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.sudoers.perm_issues", "/etc/sudoers", cid, "/etc/sudoers metadata unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 8. /etc/ssh/sshd_config permissions.
 	if st, err := c.Host.Stat("/etc/ssh/sshd_config"); err == nil {
 		issues := 0
@@ -725,6 +775,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.ssh_config.perm_issues", "/etc/ssh/sshd_config", cid, "/etc/ssh/sshd_config metadata unavailable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 9. BSD flags on SIP-protected system roots (/System, /usr/bin).
 	bsdViolations := 0
 	bsdChecked := 0
@@ -742,6 +793,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.bsd_flags.violation_count", "/System", cid, "system root BSD flags unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 10. Privileged symlink checks.
 	symIssues := 0
 	symChecked := 0
@@ -759,6 +811,7 @@ func (c PersistenceFSAppsCollector) collectFilesystem(
 		emit(obsUnknown(hostID, "macos.filesystem.privileged_symlink_issues", "/Library/LaunchDaemons", cid, "privileged paths unavailable for symlink check", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 11. /Users/* home directory permissions (must not be world-writable; group/world write forbidden).
 	if homes, err := userHomeDirs(c.Host); err == nil {
 		homeIssues := 0
@@ -1065,6 +1118,7 @@ func (c PersistenceFSAppsCollector) collectAppsAndSandbox(
 }
 
 func (c PersistenceFSAppsCollector) collectSandboxContainers(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	homes, err := userHomeDirs(c.Host)
 	if err != nil {
 		emit(obsUnknown(hostID, "macos.sandbox.container_perm_issues", "~/Library/Containers", cid, "/Users unreadable", err, now))

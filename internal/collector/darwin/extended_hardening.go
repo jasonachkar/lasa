@@ -53,7 +53,10 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	if hostID == "" {
 		hostID = c.Host.HostID()
 	}
+	gaps := &gapHost{HostReader: c.Host}
+	c.Host = gaps
 	emit := func(o domain.Observation) {
+		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
 		recordCoverage(&b.Coverage, o.State)
 	}
@@ -252,6 +255,7 @@ func (c ExtendedHardeningCollector) emitPermCheck(hostID, cid string, now time.T
 }
 
 func (c ExtendedHardeningCollector) collectSSHDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	opts := map[string]string{}
 	configRead := false
 	if raw, err := c.Host.ReadFile("/etc/ssh/sshd_config", MaxConfigBytes); err == nil {
@@ -336,6 +340,7 @@ func parseDurationSec(s string) int {
 }
 
 func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// PAM sudo & authorization file permissions + content hygiene.
 	c.emitPermCheck(hostID, cid, now, "/etc/pam.d/sudo", "macos.pam.sudo_local_perm_valid", 0o022, false, emit)
 	c.emitPermCheck(hostID, cid, now, "/etc/pam.d/authorization", "macos.pam.authorization_perm_valid", 0o022, false, emit)
@@ -379,6 +384,7 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 		emit(obsUnknown(hostID, "macos.pam.no_nullok_in_auth", "/etc/pam.d", cid, "/etc/pam.d unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// LoginWindow console access & banner.
 	lwDict, lwSrc, lwErr := readPlistWithManaged(c.Host, "/Library/Managed Preferences/com.apple.loginwindow.plist", "/Library/Preferences/com.apple.loginwindow.plist")
 	if lwDict != nil {
@@ -394,6 +400,7 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 		emit(obsUnknown(hostID, "macos.accounts.loginwindow_banner_set", lwSrc, cid, "loginwindow plist unreadable", lwErr, now))
 	}
 
+	resetGaps(c.Host)
 	// /etc/passwd, /etc/group, /etc/shells, /etc/sudoers, /etc/sudoers.d permissions.
 	c.emitPermCheck(hostID, cid, now, "/etc/passwd", "macos.accounts.etc_passwd_perm_valid", 0o022, false, emit)
 	c.emitPermCheck(hostID, cid, now, "/etc/group", "macos.accounts.etc_group_perm_valid", 0o022, false, emit)
@@ -418,6 +425,7 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 	c.emitPermCheck(hostID, cid, now, "/etc/sudoers", "macos.accounts.sudoers_perm_valid", 0o137, false, emit)
 	c.emitPermCheck(hostID, cid, now, "/etc/sudoers.d", "macos.accounts.sudoers_d_perm_valid", 0o027, true, emit)
 
+	resetGaps(c.Host)
 	// Sudo deep defaults (use_pty, logfile, env_reset).
 	var sudoLines []string
 	sudoOK := false
@@ -468,6 +476,7 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 }
 
 func (c ExtendedHardeningCollector) collectStorageDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
 	if v, ok := findPMSettingInt(pmDict, "Display Sleep Timer"); ok {
 		emit(obsInt(hostID, "macos.storage.pmset.display_sleep_min", int(v), pmSrc, cid, now))
@@ -538,6 +547,7 @@ func (c ExtendedHardeningCollector) collectStorageDeep(hostID, cid string, now t
 }
 
 func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now time.Time, procSet map[string]bool, procsOK bool, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	if raw, err := c.Host.ReadFile("/etc/newsyslog.conf", MaxConfigBytes); err == nil {
 		rules := 0
 		for _, l := range strings.Split(string(raw), "\n") {
@@ -595,6 +605,7 @@ func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now t
 }
 
 func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now time.Time, procSet map[string]bool, procErr error, socks []darwinplat.SocketEntry, sockErr error, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	if procErr == nil && sockErr == nil {
 		emit(obsBool(hostID, "macos.sharing.ftp_disabled", !procSet["ftpd"] && countNonLoopbackPorts(socks, 21) == 0, "sysctl:pcblist_n", cid, now))
 		emit(obsBool(hostID, "macos.sharing.tftp_disabled", !procSet["tftpd"] && countNonLoopbackPorts(socks, 69) == 0, "sysctl:pcblist_n", cid, now))
@@ -641,6 +652,7 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 }
 
 func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// 1. Core system daemon signature check (/sbin/launchd).
 	if mi, err := c.Host.InspectMachO("/sbin/launchd"); err == nil {
 		emit(obsBool(hostID, "macos.apps.system_core_daemons_signed", mi.HasCodeSignature && !mi.CodeSignature.AdHoc, "/sbin/launchd", cid, now))
@@ -648,6 +660,7 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 		emit(obsUnknown(hostID, "macos.apps.system_core_daemons_signed", "/sbin/launchd", cid, "/sbin/launchd Mach-O unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 2. Homebrew bin & Cellar world-writable check.
 	brewBinChecked, brewBinWW := false, 0
 	brewCelChecked, brewCelWW := false, 0
@@ -676,6 +689,7 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 		emit(obsNA(hostID, "macos.apps.homebrew_cellar_world_writable_count", "no_homebrew_cellar", "/opt/homebrew/Cellar", cid, now))
 	}
 
+	resetGaps(c.Host)
 	// 3. Finder AppleShowAllExtensions & Terminal SecureKeyboardEntry.
 	gpDict, gpSrc, gpErr := readPlistHierarchy(c.Host, ".GlobalPreferences")
 	if v, ok := plistBoolAny(gpDict, "AppleShowAllExtensions"); ok {
@@ -694,10 +708,12 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 		emit(obsUnknown(hostID, "macos.apps.terminal_secure_keyboard_entry", termSrc, cid, "Terminal SecureKeyboardEntry not observed", termErr, now))
 	}
 
+	resetGaps(c.Host)
 	// 4. XProtect bundle & Xcode CLT permissions.
 	c.emitPermCheck(hostID, cid, now, "/Library/Apple/System/Library/CoreServices/XProtect.bundle", "macos.apps.xprotect_meta_perm_valid", 0o022, false, emit)
 	c.emitPermCheck(hostID, cid, now, "/Library/Developer/CommandLineTools", "macos.apps.xcode_tools_perm_valid", 0o022, true, emit)
 
+	resetGaps(c.Host)
 	// 5. Safari Mach-O signature & PIE.
 	safariExecs := []string{
 		"/System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/MacOS/Safari",
@@ -717,6 +733,7 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 		emit(obsUnknown(hostID, "macos.apps.safari_pie_enabled", safariExecs[0], cid, "Safari Mach-O binary unreadable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 6. /Applications symlink escape check.
 	if entries, _, err := c.Host.ReadDir("/Applications", MaxAppBundles); err == nil {
 		escapes := 0
@@ -763,6 +780,7 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.software.rosetta_runtime_perm_valid", "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, "Rosetta runtime stat unavailable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// Homebrew prefix permissions + EOL Python / Node checks.
 	brewFound := false
 	brewPermValid := true
