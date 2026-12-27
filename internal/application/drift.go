@@ -367,6 +367,9 @@ func (d driftComparison) resolution(f domain.Finding, evals []domain.Evaluation)
 		}
 		return d.controlProblem(*result, prev)
 	}
+	if f.RuleID == "LASA-PKG-004" && strings.HasPrefix(f.StableSubject, "package:") {
+		return d.packageFindingProblem(f)
+	}
 	if len(evals) == 0 {
 		return "the subject was not evaluated in the current scan (removed, renamed or outside the collected scope)"
 	}
@@ -382,6 +385,73 @@ func (d driftComparison) resolution(f domain.Finding, evals []domain.Evaluation)
 		}
 		if reason := d.next.EvaluationProblem(e.Evidence); reason != "" {
 			return reason
+		}
+	}
+	return ""
+}
+
+func parsePackageFinding(subject string) (name, version, id string, ok bool) {
+	rest, found := strings.CutPrefix(subject, "package:")
+	if !found {
+		return "", "", "", false
+	}
+	first := strings.IndexByte(rest, ':')
+	last := strings.LastIndexByte(rest, ':')
+	if first <= 0 || last <= first || last == len(rest)-1 {
+		return "", "", "", false
+	}
+	return rest[:first], rest[first+1 : last], rest[last+1:], true
+}
+
+func (d driftComparison) packageFindingProblem(f domain.Finding) string {
+	name, version, id, ok := parsePackageFinding(f.StableSubject)
+	if !ok || name == "" || version == "" || id == "" {
+		return "the original package vulnerability identity cannot be verified"
+	}
+	if f.RuleVersion != "" && f.RuleVersion != "1" {
+		return "the rule version changed"
+	}
+	if !d.old.Completed.IsZero() && !d.current.Completed.After(d.old.Completed) {
+		return "a newer scan is required for resolution"
+	}
+	st := d.current.VulnDB
+	if st == nil || !st.Available {
+		return "the offline vulnerability database was not available for reassessment"
+	}
+	if st.FutureTimestamp {
+		return "the offline vulnerability database timestamp is in the future"
+	}
+	if st.Stale {
+		return "the offline vulnerability database is stale"
+	}
+	if !st.DistroCovered {
+		return "the offline vulnerability database does not cover this distribution"
+	}
+	if st.Partial {
+		return "the offline vulnerability database is partial"
+	}
+	if len(d.current.Packages) == 0 {
+		return "no installed packages were collected for vulnerability reassessment"
+	}
+	var pkgCount *domain.Observation
+	for i := range d.current.Observations {
+		o := &d.current.Observations[i]
+		if o.Key == "pkg.count" {
+			if pkgCount != nil {
+				return "package inventory evidence is ambiguous"
+			}
+			pkgCount = o
+		}
+	}
+	if pkgCount == nil {
+		return "package inventory evidence is missing"
+	}
+	if reason := d.next.EvaluationProblem([]string{pkgCount.ID}); reason != "" {
+		return reason
+	}
+	for _, v := range d.current.Vulnerabilities {
+		if v.Package == name && v.InstalledVersion == version && v.ID == id {
+			return "the current advisory match still reports this package vulnerability"
 		}
 	}
 	return ""

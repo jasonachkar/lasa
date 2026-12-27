@@ -193,6 +193,110 @@ func TestVulnerabilityFindingDoesNotResolveFromAggregatePackageControl(t *testin
 	}
 }
 
+func vulnerabilityResolution() (domain.Snapshot, domain.Snapshot) {
+	old := domain.Snapshot{
+		Host:    domain.Host{ID: "h"},
+		Profile: "standard",
+		Findings: []domain.Finding{{
+			ID:            "vf1",
+			RuleID:        "LASA-PKG-004",
+			RuleVersion:   "1",
+			StableSubject: "package:openssl:1.0:CVE-TEST",
+		}},
+	}
+	now := domain.Snapshot{
+		Host:    old.Host,
+		Profile: "standard",
+		Packages: []domain.Package{{
+			Name:    "openssl",
+			Version: "1.1",
+			Manager: "dpkg",
+		}},
+		Observations: []domain.Observation{{
+			ID:        "pkg-count",
+			Subject:   "h",
+			Key:       "pkg.count",
+			Value:     "1",
+			State:     domain.Observed,
+			Collector: "packages",
+		}},
+		Coverage: []domain.Coverage{{Collector: "packages", Complete: true}},
+		VulnDB: &domain.VulnDBStatus{
+			Available:     true,
+			DistroCovered: true,
+		},
+	}
+	return old, now
+}
+
+func TestVulnerabilityFindingResolvesFromCompletePackageReassessment(t *testing.T) {
+	old, now := vulnerabilityResolution()
+	d, e := Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("a disappeared package vulnerability must resolve after a complete reassessment that no longer matches it: %+v %v", d, e)
+	}
+
+	old, now = vulnerabilityResolution()
+	now.Packages[0].Version = "1.0"
+	d, e = Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("the same installed version must resolve when a complete advisory match no longer reports the CVE: %+v %v", d, e)
+	}
+
+	old, now = vulnerabilityResolution()
+	now.Packages = []domain.Package{{Name: "curl", Version: "8.0", Manager: "dpkg"}}
+	d, e = Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("a removed package must resolve when package collection completed: %+v %v", d, e)
+	}
+
+	old, now = vulnerabilityResolution()
+	old.Findings[0].StableSubject = "package:openssl:1:1.0-1:CVE-TEST"
+	now.Packages[0].Version = "1:1.1-1"
+	d, e = Diff(old, now)
+	if e != nil || len(d.Resolved) != 1 || len(d.Unknown) != 0 {
+		t.Fatalf("an epoch version must still identify the original package: %+v %v", d, e)
+	}
+}
+
+func TestVulnerabilityFindingResolutionStaysUnknownWithoutCompleteMatchEvidence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate func(*domain.Snapshot)
+		reason string
+	}{
+		"aggregate pass only": {func(now *domain.Snapshot) {
+			now.Packages = nil
+			now.Observations = nil
+			now.Coverage = nil
+			now.VulnDB = nil
+			now.ControlResults = []domain.ControlResult{{ID: "LASA-PKG-004", Status: domain.ControlPass}}
+		}, "vulnerability"},
+		"database missing": {func(now *domain.Snapshot) { now.VulnDB = nil }, "database"},
+		"database stale":   {func(now *domain.Snapshot) { now.VulnDB.Stale = true }, "stale"},
+		"database partial": {func(now *domain.Snapshot) { now.VulnDB.Partial = true }, "partial"},
+		"distro uncovered": {func(now *domain.Snapshot) { now.VulnDB.DistroCovered = false }, "distribution"},
+		"packages incomplete": {func(now *domain.Snapshot) {
+			now.Coverage[0].Complete = false
+		}, "packages"},
+		"package inventory empty": {func(now *domain.Snapshot) { now.Packages = nil }, "packages"},
+		"match still present": {func(now *domain.Snapshot) {
+			now.Vulnerabilities = []domain.Vulnerability{{ID: "CVE-TEST", Package: "openssl", InstalledVersion: "1.0"}}
+		}, "still"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			old, now := vulnerabilityResolution()
+			tc.mutate(&now)
+			d, e := Diff(old, now)
+			if e != nil || len(d.Resolved) != 0 || len(d.Unknown) != 1 {
+				t.Fatalf("%+v %v", d, e)
+			}
+			if got := d.UnknownReasons["vf1"]; !strings.Contains(strings.ToLower(got), tc.reason) {
+				t.Fatalf("reason %q does not explain %q", got, tc.reason)
+			}
+		})
+	}
+}
+
 func TestDiffCategoriesAreNeverNull(t *testing.T) {
 	d, e := Diff(domain.Snapshot{Host: domain.Host{ID: "h"}}, domain.Snapshot{Host: domain.Host{ID: "h"}})
 	if e != nil {
