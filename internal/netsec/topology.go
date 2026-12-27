@@ -100,9 +100,9 @@ func AnalyzeSegmentation(env *Environment) []SegmentationFinding {
 	for _, s := range env.Segments {
 		segByID[s.ID] = s
 	}
-	assetByID := make(map[string]Asset, len(env.Assets))
-	for _, a := range env.Assets {
-		assetByID[a.ID] = a
+	assetByID := make(map[string]*Asset, len(env.Assets))
+	for i := range env.Assets {
+		assetByID[env.Assets[i].ID] = &env.Assets[i]
 	}
 
 	var findings []SegmentationFinding

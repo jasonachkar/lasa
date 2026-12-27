@@ -1,6 +1,7 @@
 package netsec
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -128,5 +129,29 @@ func TestStrongAuthWithoutAuthorizationIsNotProtected(t *testing.T) {
 	}
 	if len(rep.Affected) != 1 || rep.Affected[0].Tier == ImpactProtectedByControls {
 		t.Fatalf("auth+encryption alone classified protection: %+v", rep.Affected)
+	}
+}
+
+func TestImpactStopsBeforeIndexingCanceledInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	out, err := AnalyzeCompromiseImpactContext(ctx, Environment{Assets: []Asset{{ID: "a"}, {ID: "a"}}}, "a", ImpactOptions{})
+	if err != nil || !out.Truncated || len(out.Affected) != 0 {
+		t.Errorf("canceled request continued to index assets: %v", err)
+	}
+}
+
+func TestUnverifiedBoundariesAvoidPerEdgeAllocation(t *testing.T) {
+	now := time.Now()
+	connections := make([]ConnectionRecord, 100)
+	relationships := make([]TrustRelationship, 100)
+	if n := testing.AllocsPerRun(5, func() {
+		for i := range connections {
+			if connections[i].verified(now) || relationships[i].verified(now) {
+				t.Fatal("unverified edge")
+			}
+		}
+	}); n >= 100 {
+		t.Errorf("allocated %.0f objects to reject 100 pairs without any proof", n)
 	}
 }

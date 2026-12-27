@@ -42,8 +42,12 @@ func (p *boundaryProof) valid(value any, r *domain.EvidenceRecord, now time.Time
 	digest, err := sealBoundary(value, p.expires)
 	return err == nil && digest.digest == p.digest
 }
-func (c ConnectionRecord) verified(now time.Time) bool  { return c.proof.valid(c, c.Evidence, now) }
-func (r TrustRelationship) verified(now time.Time) bool { return r.proof.valid(r, r.Evidence, now) }
+func (c ConnectionRecord) verified(now time.Time) bool {
+	return c.proof != nil && c.proof.valid(c, c.Evidence, now)
+}
+func (r TrustRelationship) verified(now time.Time) bool {
+	return r.proof != nil && r.proof.valid(r, r.Evidence, now)
+}
 
 // VerifyTopologyImport accepts explicit measurements from an independently
 // authorized signer. A signature on an inventory never enrolls its subjects.

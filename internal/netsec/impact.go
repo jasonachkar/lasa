@@ -100,11 +100,21 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 	if opts.MaxAssets > HardImpactAssets {
 		opts.MaxAssets = HardImpactAssets
 	}
-	assetByID := make(map[string]Asset, len(env.Assets))
+	canceled := func() (CompromiseImpactReport, error) {
+		return CompromiseImpactReport{Hypothetical: true, Truncated: true, TruncationReason: "analysis canceled"}, nil
+	}
+	if ctx.Err() != nil {
+		return canceled()
+	}
 	if len(env.Assets) > MaxTopologyAssets || len(env.Relationships) > MaxTopologyRelationships || len(env.Connections) > MaxTopologyConnections {
 		return CompromiseImpactReport{}, fmt.Errorf("analysis exceeds the topology budget")
 	}
-	for _, a := range env.Assets {
+	assetByID := make(map[string]*Asset, len(env.Assets))
+	for i := range env.Assets {
+		if i%256 == 0 && ctx.Err() != nil {
+			return canceled()
+		}
+		a := &env.Assets[i]
 		if _, dup := assetByID[a.ID]; dup || a.ID == "" {
 			return CompromiseImpactReport{}, fmt.Errorf("ambiguous asset identity")
 		}
@@ -117,14 +127,14 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 	if assetByID[sourceAssetID].Enrollment == EnrollmentRevoked {
 		return CompromiseImpactReport{}, fmt.Errorf("source enrollment was revoked")
 	}
-	if ctx.Err() != nil {
-		return CompromiseImpactReport{Hypothetical: true, Truncated: true, TruncationReason: "analysis canceled"}, nil
-	}
 	now := env.GeneratedAt
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	adj := buildImpactGraph(env, now)
+	adj := buildImpactGraph(ctx, env, now)
+	if ctx.Err() != nil {
+		return canceled()
+	}
 
 	report := CompromiseImpactReport{
 		SourceAssetID: sourceAssetID,
@@ -250,12 +260,16 @@ func AnalyzeCompromiseImpactContext(ctx context.Context, env Environment, source
 	return report, nil
 }
 
-func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
-	adj := map[string][]impactEdge{}
-	for _, r := range env.Relationships {
+func buildImpactGraph(ctx context.Context, env Environment, now time.Time) map[string][]impactEdge {
+	adj := make(map[string][]impactEdge, min(len(env.Assets), len(env.Relationships)+len(env.Connections)))
+	for i, r := range env.Relationships {
+		if i%128 == 0 && ctx.Err() != nil {
+			return nil
+		}
+		verified := r.verified(now)
 		e := impactEdge{to: r.ToAssetID, label: r.Type, reach: r.EvidenceSource, auth: "unverified"}
-		stale := !r.ExpiresAt.IsZero() && !now.Before(r.ExpiresAt) || !r.ObservedAt.IsZero() && (now.Before(r.ObservedAt) || now.Sub(r.ObservedAt) >= DefaultEvidenceAge) || r.Evidence != nil && !r.verified(now)
-		if r.verified(now) {
+		stale := !r.ExpiresAt.IsZero() && !now.Before(r.ExpiresAt) || !r.ObservedAt.IsZero() && (now.Before(r.ObservedAt) || now.Sub(r.ObservedAt) >= DefaultEvidenceAge) || r.Evidence != nil && !verified
+		if verified {
 			e.auth = "verified relationship"
 		}
 		switch {
@@ -289,7 +303,10 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 		}
 		adj[r.FromAssetID] = append(adj[r.FromAssetID], e)
 	}
-	for _, c := range env.Connections {
+	for i, c := range env.Connections {
+		if i%128 == 0 && ctx.Err() != nil {
+			return nil
+		}
 		verified := c.verified(now)
 		stale := !c.ObservedAt.IsZero() && (now.Before(c.ObservedAt) || now.Sub(c.ObservedAt) >= DefaultEvidenceAge) || c.Evidence != nil && !verified
 		if !verified {
@@ -342,6 +359,9 @@ func buildImpactGraph(env Environment, now time.Time) map[string][]impactEdge {
 		}
 	}
 	for from, edges := range adj {
+		if ctx.Err() != nil {
+			return nil
+		}
 		slices.SortFunc(edges, func(a, b impactEdge) int {
 			return cmp.Or(strings.Compare(a.to, b.to), cmp.Compare(tierSeverity(b.tier), tierSeverity(a.tier)), strings.Compare(a.label, b.label), strings.Compare(a.reach, b.reach), strings.Compare(a.auth, b.auth), strings.Compare(a.contain, b.contain), strings.Compare(a.action, b.action))
 		})
