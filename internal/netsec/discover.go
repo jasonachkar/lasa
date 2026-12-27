@@ -1,288 +1,326 @@
 package netsec
 
 import (
-	"fmt"
+	"cmp"
 	"net"
+	"net/netip"
 	"runtime"
-	"sort"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/discovery"
+	"github.com/jasonachkar/lasa/internal/domain"
 )
 
+// Neighbor identities are local, interface-scoped correlations. They never
+// act as proof of device identity, enrollment, authorization or assessment.
+type neighborScope struct {
+	iface   string
+	address netip.Addr
+}
+
+type neighborGroup struct {
+	id, iface, mac string
+	addresses      map[netip.Addr]bool
+	gateway        bool
+	signals        []ClassificationSignal
+}
+
+type passiveIndex struct {
+	names     map[string]string
+	peers     map[neighborScope]*neighborGroup
+	groups    map[string]*neighborGroup
+	gateways  map[neighborScope]bool
+	ambiguous bool
+}
+
+func (p *passiveIndex) scope(address netip.Addr, iface string) neighborScope {
+	if address.Zone() != "" {
+		iface = address.Zone()
+	}
+	if v := p.names[iface]; v != "" {
+		iface = v
+	}
+	return neighborScope{iface, address.WithZone("").Unmap()}
+}
+
+// An unscoped remote address can be joined only when unique across all
+// interfaces. A scoped address must have exactly one matching neighbor.
+func (p *passiveIndex) register(key neighborScope, g *neighborGroup) {
+	if other, ok := p.peers[key]; ok && other != g {
+		p.peers[key] = nil
+		p.ambiguous = true
+		return
+	}
+	p.peers[key] = g
+}
+
+func (p *passiveIndex) observe(n discovery.Neighbor) {
+	switch strings.ToLower(n.State) {
+	case "failed", "incomplete", "unreachable":
+		return
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(n.Address))
+	if err != nil {
+		return
+	}
+	k := p.scope(ip, n.Interface)
+	if !k.address.IsValid() || k.address.IsUnspecified() || k.address.IsLoopback() || k.address.IsMulticast() || k.address == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return
+	}
+	id := "address:" + k.address.String()
+	mac := ""
+	if n.MAC != "" {
+		hw, err := net.ParseMAC(strings.TrimSpace(n.MAC))
+		if err != nil || len(hw) != 6 && len(hw) != 8 || hw[0]&1 == 1 || allZero(hw) {
+			return
+		}
+		mac = hw.String()
+		id = strings.ReplaceAll(mac, ":", "")
+	}
+	groupKey := k.iface + "\x00" + id
+	g := p.groups[groupKey]
+	if g == nil {
+		g = &neighborGroup{id: "neigh:" + id, iface: k.iface, mac: mac, addresses: map[netip.Addr]bool{}}
+		p.groups[groupKey] = g
+	}
+	g.addresses[k.address] = true
+	g.gateway = g.gateway || p.gateways[k]
+	p.register(k, g)
+	p.register(neighborScope{address: k.address}, g)
+}
+
+func allZero(b []byte) bool {
+	for _, v := range b {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (p *passiveIndex) finalizeIDs() {
+	counts := map[string]int{}
+	for _, g := range p.groups {
+		counts[g.id]++
+	}
+	for _, g := range p.groups {
+		if counts[g.id] > 1 {
+			g.id += ":" + domain.Hash(g.iface)[:12]
+		}
+		if !g.gateway {
+			for addr := range g.addresses {
+				k := neighborScope{address: addr}
+				if p.gateways[k] && p.peers[k] == g {
+					g.gateway = true
+					break
+				}
+			}
+		}
+	}
+}
+
+func (g *neighborGroup) asset(at time.Time) Asset {
+	var addresses []string
+	for addr := range g.addresses {
+		addresses = append(addresses, addr.String())
+	}
+	slices.Sort(addresses)
+	signals := g.signals
+	if g.gateway {
+		signals = append(signals, ClassificationSignal{Kind: "gateway", Value: "gateway", Weight: 2})
+	}
+	// These documented virtual adapter prefixes suggest a guest adapter.
+	// They cannot establish the operating system, hypervisor or publisher.
+	if strings.HasPrefix(g.mac, "00:0c:29:") || strings.HasPrefix(g.mac, "00:50:56:") {
+		signals = append(signals, ClassificationSignal{Kind: "mac_vendor", Value: "VMware", Weight: 1})
+	}
+	class := ClassifyAsset(signals, false)
+	return Asset{ID: g.id, Class: class.Class, ClassificationState: class.State, Conflicts: class.Conflicts,
+		ObservedAddresses: addresses, Interfaces: []NetworkInterface{{Name: g.iface, MAC: g.mac, Addresses: slices.Clone(addresses)}},
+		Enrollment: EnrollmentUnverified, EvidenceSource: "passive_neighbor", FirstObserved: at, LastObserved: at}
+}
+
+func (p *passiveIndex) connections(sockets []discovery.Socket, at time.Time) []ConnectionRecord {
+	seen := map[string]bool{}
+	var out []ConnectionRecord
+	for _, s := range sockets {
+		state := strings.ToLower(s.State)
+		proto := strings.ToLower(s.Protocol)
+		switch proto {
+		case "tcp", "tcp6":
+			if state != "established" {
+				continue
+			}
+		case "udp", "udp6":
+		default:
+			continue
+		}
+		remote, err := netip.ParseAddrPort(s.Remote)
+		if err != nil || remote.Port() == 0 {
+			continue
+		}
+		key := p.scope(remote.Addr(), "")
+		peer := p.peers[key]
+		if peer == nil {
+			continue
+		}
+		// The socket table identifies two endpoints. It does not identify which
+		// participant initiated the connection, nor the negotiated protocol.
+		id := "obs:" + domain.Hash(peer.id, proto, s.Local, remote.String())
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		switch remote.Port() {
+		case 631, 9100:
+			peer.signals = append(peer.signals, ClassificationSignal{Kind: "service", Value: "ipp"})
+		case 554:
+			peer.signals = append(peer.signals, ClassificationSignal{Kind: "service", Value: "rtsp"})
+		case 3260:
+			peer.signals = append(peer.signals, ClassificationSignal{Kind: "service", Value: "iscsi"})
+		}
+		out = append(out, ConnectionRecord{ID: id, Kind: ConnHostToHost, SourceAssetID: "local:observer", DestAssetID: peer.id,
+			Direction: "unknown", Transport: proto, DestPort: remote.Port(), State: ConnObserved,
+			TransportSecurity: EvUnknown, EndpointAuth: EvUnknown, Authorization: EvUnknown, Isolation: EvUnknown, HostPosture: EvUnknown,
+			EvidenceSource: "passive_local_socket", ObservedAt: at, Notes: []string{"Socket metadata alone does not verify reachability, direction or authorization."}})
+	}
+	slices.SortFunc(out, func(a, b ConnectionRecord) int { return cmp.Compare(a.ID, b.ID) })
+	return out
+}
+
 // EnvironmentFromDiscovery converts a passive local snapshot into an inventory.
-// Neighbors remain unverified and unauthorized. Classification is inference only.
 func EnvironmentFromDiscovery(snap discovery.Snapshot, now time.Time) Environment {
+	at := snap.CollectedAt
 	if now.IsZero() {
-		now = snap.CollectedAt
+		now = at
 	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	env := Environment{
-		Schema:                  NetworkReportSchema,
-		Mode:                    ModeLocalPassive,
-		GeneratedAt:             now,
-		Scope:                   "local_passive_discovery",
-		TopologyRedactedDefault: true,
-		MissingVisibilityHints: append([]string{
-			"Passive discovery never authorizes assessment of a neighbor.",
-			"Absence from a neighbor table is not evidence that a device left the environment.",
-		}, snap.Limitations...),
+	if at.IsZero() {
+		at = now
 	}
-	localClass := ClassifyAsset([]ClassificationSignal{{Kind: "os_family", Value: runtime.GOOS, Weight: 4}}, true)
-	local := Asset{
-		ID:                  "local:observer",
-		Class:               localClass.Class,
-		ClassificationState: ClassVerified,
-		OSFamily:            runtime.GOOS,
-		Enrollment:          EnrollmentUnverified,
-		AssessmentCapable:   true,
-		EvidenceSource:      "local_authenticated_collector",
-		FirstObserved:       now,
-		LastObserved:        now,
+	env := Environment{Schema: NetworkReportSchema, Mode: ModeLocalPassive, GeneratedAt: now, Scope: "local_passive_discovery", TopologyRedactedDefault: true,
+		MissingVisibilityHints: slices.Clone(snap.Limitations), Truncated: snap.Truncated}
+	for _, hint := range []string{"Passive discovery never authorizes assessment of a neighbor.", "Absence from a neighbor table is not evidence that a device left the environment."} {
+		if !slices.Contains(env.MissingVisibilityHints, hint) {
+			env.MissingVisibilityHints = append(env.MissingVisibilityHints, hint)
+		}
 	}
-	for _, iface := range snap.Interfaces {
-		local.Interfaces = append(local.Interfaces, NetworkInterface{Name: iface.Name, MAC: iface.MAC, Addresses: iface.Addresses, IsVPN: iface.VPN})
-		local.ObservedAddresses = append(local.ObservedAddresses, iface.Addresses...)
+	local := Asset{ID: "local:observer", Class: AssetUnmanaged, ClassificationState: ClassUnknown, OSFamily: runtime.GOOS,
+		Enrollment: EnrollmentUnverified, AssessmentCapable: true, EvidenceSource: "local_authenticated_collector", FirstObserved: at, LastObserved: at}
+	p := passiveIndex{names: map[string]string{}, peers: map[neighborScope]*neighborGroup{}, groups: map[string]*neighborGroup{}, gateways: map[neighborScope]bool{}}
+	for _, iface := range limitDiscovery(snap.Interfaces, discovery.MaxInterfaces, &env) {
+		if iface.Index > 0 {
+			p.names[strconv.Itoa(iface.Index)] = iface.Name
+		}
+		addresses := slices.Clone(limitDiscovery(iface.Addresses, 32, &env))
+		local.Interfaces = append(local.Interfaces, NetworkInterface{Name: iface.Name, MAC: iface.MAC, Addresses: addresses, IsVPN: iface.VPN})
+		local.ObservedAddresses = append(local.ObservedAddresses, addresses...)
 	}
 	env.Assets = append(env.Assets, local)
-
-	gateways := map[string]bool{}
-	for _, r := range snap.Routes {
-		if r.Gateway != "" && r.Gateway != "0.0.0.0" && r.Gateway != "::" {
-			gateways[r.Gateway] = true
+	for _, r := range limitDiscovery(snap.Routes, discovery.MaxRoutes, &env) {
+		if addr, err := netip.ParseAddr(r.Gateway); err == nil && !addr.IsUnspecified() {
+			p.gateways[p.scope(addr, r.Interface)] = true
 		}
 	}
-	addrToID := map[string]string{}
-	merged := map[string]int{}
-	gatewayMAC := map[string]bool{}
-	for _, n := range snap.Neighbors {
-		if !deviceNeighbor(n) {
-			continue
-		}
-		if gateways[n.Address] {
-			if mac := normalizeMAC(n.MAC); mac != "" {
-				gatewayMAC[mac] = true
-			}
-		}
-		key := neighborKey(n)
-		if idx, ok := merged[key]; ok {
-			asset := &env.Assets[idx]
-			asset.ObservedAddresses = appendUnique(asset.ObservedAddresses, n.Address)
-			asset.Interfaces = mergeNeighborInterface(asset.Interfaces, n)
-			addrToID[n.Address] = asset.ID
-			if gatewayMAC[normalizeMAC(n.MAC)] || gateways[n.Address] {
-				class := ClassifyAsset(neighborSignals(n, true), false)
-				asset.Class = class.Class
-				asset.ClassificationState = class.State
-				asset.Conflicts = class.Conflicts
-			}
-			continue
-		}
-		if len(env.Assets) >= MaxTopologyAssets {
-			env.Truncated = true
-			env.TruncationReason = "discovery neighbor budget exceeded"
-			break
-		}
-		class := ClassifyAsset(neighborSignals(n, gateways[n.Address] || gatewayMAC[normalizeMAC(n.MAC)]), false)
-		id := discoveryAssetID(n)
-		addrToID[n.Address] = id
-		merged[key] = len(env.Assets)
-		env.Assets = append(env.Assets, Asset{
-			ID:                  id,
-			Class:               class.Class,
-			ClassificationState: class.State,
-			ObservedAddresses:   []string{n.Address},
-			Interfaces:          []NetworkInterface{{Name: n.Interface, MAC: n.MAC, Addresses: []string{n.Address}}},
-			Enrollment:          EnrollmentUnverified,
-			AssessmentCapable:   false,
-			EvidenceSource:      "passive_neighbor",
-			FirstObserved:       now,
-			LastObserved:        now,
-			Conflicts:           class.Conflicts,
-		})
+	for _, n := range limitDiscovery(snap.Neighbors, discovery.MaxNeighbors, &env) {
+		p.observe(n)
 	}
-	for _, sock := range snap.Sockets {
-		remoteHost, _, err := net.SplitHostPort(sock.Remote)
-		if err != nil || remoteHost == "" || remoteHost == "0.0.0.0" || remoteHost == "::" || remoteHost == "127.0.0.1" || remoteHost == "::1" {
-			continue
-		}
-		destID, ok := addrToID[remoteHost]
-		if !ok {
-			continue
-		}
-		if len(env.Connections) >= MaxTopologyConnections {
-			env.Truncated = true
-			env.TruncationReason = "discovery connection budget exceeded"
-			break
-		}
-		env.Connections = append(env.Connections, ConnectionRecord{
-			ID:                fmt.Sprintf("obs:%s:%s", sock.Protocol, sock.Remote),
-			Kind:              ConnHostToHost,
-			SourceAssetID:     local.ID,
-			DestAssetID:       destID,
-			Direction:         "outbound",
-			Transport:         sock.Protocol,
-			State:             ConnObserved,
-			TransportSecurity: EvUnknown,
-			EndpointAuth:      EvUnknown,
-			Authorization:     EvUnknown,
-			Isolation:         EvUnknown,
-			HostPosture:       EvUnknown,
-			EvidenceSource:    "passive_local_socket",
-			ObservedAt:        now,
-			Notes:             []string{"Observed local socket metadata is not verified reachability or authorization."},
-		})
+	p.finalizeIDs()
+	env.Connections = p.connections(limitDiscovery(snap.Sockets, discovery.MaxSockets, &env), at)
+	for _, g := range p.groups {
+		env.Assets = append(env.Assets, g.asset(at))
 	}
-	sort.Slice(env.Assets, func(i, j int) bool { return env.Assets[i].ID < env.Assets[j].ID })
-	sort.Slice(env.Connections, func(i, j int) bool { return env.Connections[i].ID < env.Connections[j].ID })
-	env.InventorySummary = SummarizeInventory(env.Assets, DefaultEvidenceAge, now)
-	env.SegmentationFindings = AnalyzeSegmentation(&env)
-	attachCrossAssetResults(&env)
+	if p.ambiguous {
+		env.MissingVisibilityHints = append(env.MissingVisibilityHints, "Overlapping neighbor addresses prevent unambiguous socket attribution.")
+	}
+	if env.Truncated {
+		env.TruncationReason = "The passive collector reached a table limit or received an incomplete response."
+	}
+	finalizeDiscovery(&env)
 	return env
 }
 
-// MergeDiscovery retains previously observed assets when a later neighbor table
-// omits them. Omission is recorded as reduced visibility, not departure.
+func limitDiscovery[T any](values []T, limit int, env *Environment) []T {
+	if len(values) > limit {
+		env.Truncated = true
+		return values[:limit]
+	}
+	return values
+}
+
+func finalizeDiscovery(env *Environment) {
+	slices.SortFunc(env.Assets, func(a, b Asset) int { return cmp.Compare(a.ID, b.ID) })
+	env.InventorySummary = SummarizeInventory(env.Assets, DefaultEvidenceAge, env.GeneratedAt)
+	env.InventorySummary.Truncated = env.Truncated
+	env.SegmentationFindings = AnalyzeSegmentation(env)
+	attachCrossAssetResults(env)
+}
+
+// MergeDiscovery retains previously observed neighbors without inheriting
+// any security results or authorization from a historical inventory.
 func MergeDiscovery(previous, next Environment, now time.Time) Environment {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
 	out := cloneEnvironment(next)
+	out.GeneratedAt = now
 	seen := map[string]int{}
+	ids := map[string]bool{}
 	for i, a := range out.Assets {
 		seen[discoveryKey(a)] = i
-		if a.FirstObserved.IsZero() {
-			out.Assets[i].FirstObserved = a.LastObserved
-		}
+		ids[a.ID] = true
 	}
 	for _, prev := range previous.Assets {
+		if prev.EvidenceSource != "passive_neighbor" && prev.ID != "local:observer" {
+			continue
+		}
 		key := discoveryKey(prev)
 		if idx, ok := seen[key]; ok {
-			if !prev.FirstObserved.IsZero() && (out.Assets[idx].FirstObserved.IsZero() || prev.FirstObserved.Before(out.Assets[idx].FirstObserved)) {
-				out.Assets[idx].FirstObserved = prev.FirstObserved
+			current := &out.Assets[idx]
+			if !prev.FirstObserved.IsZero() && prev.FirstObserved.Before(current.FirstObserved) && !prev.FirstObserved.After(prev.LastObserved) {
+				current.FirstObserved = prev.FirstObserved
 			}
 			continue
 		}
-		kept := prev
-		kept.Stale = true
-		kept.Conflicts = append(append([]string(nil), prev.Conflicts...), "not present in the latest neighbor table; absence is not proof the device left")
-		out.Assets = append(out.Assets, kept)
+		if prev.ID == "local:observer" {
+			continue
+		}
+		if len(out.Assets) >= MaxTopologyAssets {
+			out.Truncated = true
+			out.TruncationReason = "Passive inventory retention limit reached."
+			break
+		}
+		id := prev.ID
+		if ids[id] {
+			id = "neigh:stale:" + domain.Hash(key)
+		}
+		ids[id] = true
+		seen[key] = len(out.Assets)
+		kept := Asset{ID: id, Class: prev.Class, ClassificationState: ClassUnknown, ObservedAddresses: prev.ObservedAddresses, Interfaces: prev.Interfaces,
+			Enrollment: EnrollmentUnverified, EvidenceSource: "passive_neighbor", Stale: true, FirstObserved: prev.FirstObserved, LastObserved: prev.LastObserved}
+		out.Assets = append(out.Assets, cloneAssets([]Asset{kept})[0])
 	}
-	out.GeneratedAt = now
-	out.InventorySummary = SummarizeInventory(cloneAssets(out.Assets), DefaultEvidenceAge, now)
-	out.MissingVisibilityHints = append(out.MissingVisibilityHints, "Devices missing from the latest neighbor table remain inventoried until verified otherwise.")
+	finalizeDiscovery(&out)
 	return out
 }
 
-func discoveryAssetID(n discovery.Neighbor) string {
-	if mac := normalizeMAC(n.MAC); mac != "" {
-		return "neigh:" + mac
-	}
-	return "neigh:" + strings.ReplaceAll(n.Address, ":", "-")
-}
-
-func neighborKey(n discovery.Neighbor) string {
-	if mac := normalizeMAC(n.MAC); mac != "" {
-		return "mac:" + mac
-	}
-	return "ip:" + strings.TrimSpace(n.Address)
-}
-
-func neighborSignals(n discovery.Neighbor, gateway bool) []ClassificationSignal {
-	var signals []ClassificationSignal
-	if gateway {
-		signals = append(signals, ClassificationSignal{Kind: "gateway", Value: "default-gateway", Weight: 3})
-	}
-	if n.MAC != "" {
-		signals = append(signals, ClassificationSignal{Kind: "mac_vendor", Value: vendorHint(n.MAC), Weight: 1})
-	}
-	return signals
-}
-
-func deviceNeighbor(n discovery.Neighbor) bool {
-	addr := strings.TrimSpace(n.Address)
-	if addr == "" {
-		return false
-	}
-	host := addr
-	if i := strings.IndexByte(host, '%'); i >= 0 {
-		host = host[:i]
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		if ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
-			return false
-		}
-	}
-	mac := strings.TrimSpace(n.MAC)
-	if mac == "" {
-		return true
-	}
-	hw, err := net.ParseMAC(mac)
-	if err != nil || len(hw) < 6 || hw[0]&1 == 1 {
-		return false
-	}
-	for _, b := range hw {
-		if b != 0 {
-			return true
-		}
-	}
-	return false
-}
-
-func normalizeMAC(mac string) string {
-	hw, err := net.ParseMAC(strings.TrimSpace(mac))
-	if err != nil || len(hw) < 6 {
-		return ""
-	}
-	return strings.ReplaceAll(strings.ToLower(hw.String()), ":", "")
-}
-
-func appendUnique(in []string, value string) []string {
-	for _, existing := range in {
-		if existing == value {
-			return in
-		}
-	}
-	return append(in, value)
-}
-
-func mergeNeighborInterface(in []NetworkInterface, n discovery.Neighbor) []NetworkInterface {
-	for i := range in {
-		if in[i].Name == n.Interface && strings.EqualFold(in[i].MAC, n.MAC) {
-			in[i].Addresses = appendUnique(in[i].Addresses, n.Address)
-			return in
-		}
-	}
-	return append(in, NetworkInterface{Name: n.Interface, MAC: n.MAC, Addresses: []string{n.Address}})
-}
-
 func discoveryKey(a Asset) string {
+	if a.ID == "local:observer" {
+		return a.ID
+	}
 	if len(a.Interfaces) > 0 {
-		if mac := normalizeMAC(a.Interfaces[0].MAC); mac != "" {
-			return "mac:" + mac
+		iface := a.Interfaces[0]
+		if iface.MAC != "" {
+			return iface.Name + "\x00" + iface.MAC
+		}
+		if len(iface.Addresses) > 0 {
+			return iface.Name + "\x00" + iface.Addresses[0]
 		}
 	}
-	if len(a.ObservedAddresses) > 0 {
-		return "ip:" + a.ObservedAddresses[0]
-	}
-	return "id:" + a.ID
-}
-
-func vendorHint(mac string) string {
-	hw, err := net.ParseMAC(mac)
-	if err != nil || len(hw) < 3 {
-		return ""
-	}
-	prefix := fmt.Sprintf("%02x:%02x:%02x", hw[0], hw[1], hw[2])
-	switch prefix {
-	case "00:1b:21", "00:1c:b3", "3c:5a:b4", "f0:18:98":
-		return "Apple"
-	case "00:1a:a1", "00:0c:29", "00:50:56":
-		return "VMware"
-	default:
-		return prefix
-	}
+	return a.ID
 }

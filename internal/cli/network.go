@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -95,7 +96,9 @@ func loadEnvironmentWithin(reportPaths, importPaths []string, remaining int64) (
 	return netsec.CombineOfflineReports(snaps, imports, now), nil
 }
 
-func networkCommand() *cobra.Command {
+func networkCommand() *cobra.Command { return networkCommandWithDiscovery(discovery.Collect) }
+
+func networkCommandWithDiscovery(collect func(context.Context) (discovery.Snapshot, error)) *cobra.Command {
 	root := &cobra.Command{
 		Use:   "network",
 		Short: "Passive local and offline multi-asset network security posture analysis",
@@ -412,6 +415,7 @@ func networkCommand() *cobra.Command {
 	addCommon(counterfactualCmd)
 	counterfactualCmd.Flags().StringVar(&sourceAsset, "asset", "", "optional source asset ID for blast-radius comparison")
 
+	var historyDir string
 	discoverCmd := &cobra.Command{
 		Use:   "discover",
 		Short: "Passively observe locally cached neighbors, routes, and sockets",
@@ -421,18 +425,24 @@ func networkCommand() *cobra.Command {
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network discover", "--format", err)
 			}
-			snap, err := discovery.Collect(c.Context())
+			snap, err := collect(c.Context())
 			if err != nil {
 				return failure("COLLECTION_FAILED", "network discover", "local interfaces", err)
 			}
 			env := netsec.EnvironmentFromDiscovery(snap, snap.CollectedAt)
+			if historyDir != "" {
+				env, err = persistDiscovery(c.Context(), historyDir, output, env)
+				if err != nil {
+					return failure("STATE_INVALID", "network discover", "--history-dir", err)
+				}
+			}
 			if format != "terminal" {
 				return emitStructured(c, env, report.NetworkExport{Summary: env.InventorySummary, Assets: env.Assets, Connections: env.Connections, SegmentationFindings: env.SegmentationFindings, MissingVisibility: env.MissingVisibilityHints})
 			}
 			opt := viewOptions(c)
 			view := netsec.ExportEnvironment(env, opt)
 			lines := []string{
-				fmt.Sprintf("Passive discovery: assets=%d neighbors_unverified=%d connections=%d", view.InventorySummary.Total, view.InventorySummary.ByEnrollment[netsec.EnrollmentUnverified], len(env.Connections)),
+				fmt.Sprintf("Passive discovery: assets=%d neighbors_unverified=%d connections=%d", view.InventorySummary.Total, max(0, view.InventorySummary.Total-1), len(env.Connections)),
 				"Discovery does not enroll devices or authorize assessment.",
 			}
 			for _, a := range view.Assets {
@@ -447,6 +457,7 @@ func networkCommand() *cobra.Command {
 			return emitOut(c, report.RenderNetworkTerminal(lines, opt))
 		},
 	}
+	discoverCmd.Flags().StringVar(&historyDir, "history-dir", "", "retain private, pseudonymous observation times for up to 30 days")
 	discoverCmd.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, or secureobs")
 	discoverCmd.Flags().StringVar(&output, "output", "", "write output to file path")
 	discoverCmd.Flags().BoolVar(&includeTopology, "include-topology", false, "include detailed topology nodes/edges in exports (default: redacted)")
@@ -462,7 +473,7 @@ func networkCommand() *cobra.Command {
 			var env netsec.Environment
 			var err error
 			if len(reportPaths) == 0 && len(importPaths) == 0 {
-				snap, cerr := discovery.Collect(c.Context())
+				snap, cerr := collect(c.Context())
 				if cerr != nil {
 					return failure("COLLECTION_FAILED", "network devices", "local interfaces", cerr)
 				}
@@ -499,7 +510,7 @@ func networkCommand() *cobra.Command {
 			if err := requireFormat(); err != nil {
 				return failure("CONFIG_INVALID", "network doctor", "--format", err)
 			}
-			snap, err := discovery.Collect(c.Context())
+			snap, err := collect(c.Context())
 			if err != nil {
 				return failure("COLLECTION_FAILED", "network doctor", "local interfaces", err)
 			}

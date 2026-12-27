@@ -275,18 +275,23 @@ func addHostControlTotals(env *Environment, snaps []domain.Snapshot) {
 }
 
 func assetFromSnapshot(snap domain.Snapshot, enroll EnrollmentStatus) Asset {
-	class := AssetLinuxServer
+	// A scan profile is an operator choice, not proof of the device role.
+	class, state := AssetUnmanaged, ClassUnknown
+	edition := strings.ToLower(snap.Host.Distribution)
 	switch strings.ToLower(snap.Host.OS) {
 	case "darwin", "macos":
-		class = AssetMacOSWorkstation
-	case "windows":
-		class = AssetWindowsWorkstation
-		if strings.Contains(strings.ToLower(snap.Host.Distribution), "server") {
-			class = AssetWindowsServer
+		class, state = AssetMacOSWorkstation, ClassLowConfidence
+	case "linux":
+		if strings.Contains(edition, "server") {
+			class, state = AssetLinuxServer, ClassLowConfidence
+		} else if strings.Contains(edition, "workstation") || strings.Contains(edition, "desktop") {
+			class, state = AssetLinuxWorkstation, ClassLowConfidence
 		}
-	default:
-		if strings.Contains(strings.ToLower(snap.Profile), "desktop") {
-			class = AssetLinuxWorkstation
+	case "windows":
+		if strings.Contains(edition, "server") {
+			class, state = AssetWindowsServer, ClassLowConfidence
+		} else if strings.Contains(edition, "windows 11") || strings.Contains(edition, "windows 10") {
+			class, state = AssetWindowsWorkstation, ClassLowConfidence
 		}
 	}
 	var addrs []string
@@ -303,7 +308,7 @@ func assetFromSnapshot(snap domain.Snapshot, enroll EnrollmentStatus) Asset {
 		StableHostID:        snap.Host.ID,
 		BootID:              snap.Host.BootID,
 		Class:               class,
-		ClassificationState: ClassInferred,
+		ClassificationState: state,
 		OSFamily:            snap.Host.OS,
 		SoftwareVersion:     snap.Host.Distribution,
 		Interfaces:          ifaces,

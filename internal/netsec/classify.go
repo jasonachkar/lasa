@@ -27,92 +27,84 @@ type Classification struct {
 // ClassifyAsset combines available signals. A high-confidence router inference
 // does not mean the device configuration has been assessed.
 func ClassifyAsset(signals []ClassificationSignal, enrolledVerified bool) Classification {
-	votes := map[AssetClass]int{}
-	var reasons []string
-	hostnameOnly := true
-	macOnly := true
-	for _, s := range signals {
-		class, ok := classFromSignal(s)
+	type vote struct {
+		kind  string
+		class AssetClass
+	}
+	independent := map[vote]int{}
+	authenticated := map[AssetClass]bool{}
+	for _, signal := range signals {
+		class, ok := classFromSignal(signal)
 		if !ok {
 			continue
 		}
-		weight := s.Weight
-		if weight <= 0 {
-			weight = 1
-		}
-		votes[class] += weight
-		reasons = append(reasons, s.Kind+":"+s.Value)
-		if s.Kind != "hostname" {
-			hostnameOnly = false
-		}
-		if s.Kind != "mac_vendor" {
-			macOnly = false
+		key := vote{signal.Kind, class}
+		independent[key] = max(independent[key], min(3, max(1, signal.Weight)))
+		if enrolledVerified && (signal.Kind == "enrolled_report" || signal.Kind == "provider_class") {
+			authenticated[class] = true
 		}
 	}
-	if enrolledVerified {
-		if class, ok := votesFromOS(signals); ok {
-			return Classification{Class: class, State: ClassVerified, Confidence: "high", Reasons: append(reasons, "enrolled_lasa_report")}
-		}
+	votes := map[AssetClass]int{}
+	sources := map[AssetClass]int{}
+	var reasons []string
+	for v, weight := range independent {
+		votes[v.class] += weight
+		sources[v.class]++
+		reasons = append(reasons, v.kind+":"+string(v.class))
 	}
+	sort.Strings(reasons)
 	if len(votes) == 0 {
-		return Classification{Class: AssetUnmanaged, State: ClassUnknown, Confidence: "none", Reasons: reasons}
+		return Classification{Class: AssetUnmanaged, State: ClassUnknown, Confidence: "none"}
 	}
-	classes := make([]AssetClass, 0, len(votes))
-	for class := range votes {
-		classes = append(classes, class)
-	}
-	sort.Slice(classes, func(i, j int) bool { return classes[i] < classes[j] })
-	var best AssetClass
-	bestScore, second := 0, 0
-	for _, class := range classes {
-		score := votes[class]
-		if score > bestScore {
-			second = bestScore
-			best, bestScore = class, score
-		} else if score > second {
-			second = score
+	if len(authenticated) == 1 {
+		for class := range authenticated {
+			return Classification{Class: class, State: ClassVerified, Confidence: "high", Reasons: reasons}
 		}
 	}
-	if second > 0 && bestScore-second <= 1 && len(votes) > 1 {
-		return Classification{Class: best, State: ClassConflicting, Confidence: "low", Reasons: reasons, Conflicts: conflictClasses(votes)}
+	if len(votes) > 1 {
+		return Classification{Class: AssetUnmanaged, State: ClassConflicting, Confidence: "low", Reasons: reasons, Conflicts: conflictClasses(votes)}
 	}
-	if hostnameOnly || macOnly {
-		return Classification{Class: best, State: ClassLowConfidence, Confidence: "low", Reasons: reasons}
-	}
-	if bestScore >= 3 && len(votes) == 1 {
-		return Classification{Class: best, State: ClassHighConfidence, Confidence: "high", Reasons: reasons}
-	}
-	return Classification{Class: best, State: ClassLowConfidence, Confidence: "medium", Reasons: reasons}
-}
-
-func votesFromOS(signals []ClassificationSignal) (AssetClass, bool) {
-	for _, s := range signals {
-		if s.Kind == "os_family" || s.Kind == "enrolled_report" {
-			if class, ok := classFromSignal(s); ok {
-				return class, true
-			}
+	for class, score := range votes {
+		if sources[class] >= 2 && score >= 3 {
+			return Classification{Class: class, State: ClassHighConfidence, Confidence: "high", Reasons: reasons}
 		}
+		return Classification{Class: class, State: ClassLowConfidence, Confidence: "low", Reasons: reasons}
 	}
-	return "", false
+	return Classification{Class: AssetUnmanaged, State: ClassUnknown, Confidence: "none"}
 }
 
 func classFromSignal(s ClassificationSignal) (AssetClass, bool) {
 	v := strings.ToLower(strings.TrimSpace(s.Value))
 	switch s.Kind {
-	case "os_family", "enrolled_report":
-		switch {
-		case strings.Contains(v, "darwin") || strings.Contains(v, "macos"):
-			return AssetMacOSWorkstation, true
-		case strings.Contains(v, "windows") && strings.Contains(v, "server"):
-			return AssetWindowsServer, true
-		case strings.Contains(v, "windows"):
-			return AssetWindowsWorkstation, true
-		case strings.Contains(v, "linux") && strings.Contains(v, "workstation"):
-			return AssetLinuxWorkstation, true
-		case strings.Contains(v, "linux"):
-			return AssetLinuxServer, true
+	case "provider_class", "enrolled_report", "os_family":
+		typ := AssetClass(strings.ReplaceAll(v, " ", "_"))
+		if typ == "darwin_workstation" {
+			typ = AssetMacOSWorkstation
+		}
+		if s.Kind == "provider_class" {
+			for _, c := range AllAssetClasses {
+				if typ == c && c != AssetUnmanaged {
+					return typ, true
+				}
+			}
+		}
+		switch typ {
+		case AssetLinuxServer, AssetLinuxWorkstation, AssetWindowsServer, AssetWindowsWorkstation, AssetMacOSWorkstation:
+			return typ, true
 		}
 	case "gateway", "interface_role":
+		switch v {
+		case "access_point", "wireless_ap":
+			return AssetWirelessAP, true
+		case "virtual_machine":
+			return AssetVirtualMachine, true
+		case "iot":
+			return AssetIoTDevice, true
+		case "hypervisor":
+			return AssetHypervisor, true
+		case "network_storage":
+			return AssetNetworkStorage, true
+		}
 		if strings.Contains(v, "firewall") {
 			return AssetFirewall, true
 		}
@@ -152,8 +144,8 @@ func classFromSignal(s ClassificationSignal) (AssetClass, bool) {
 			return AssetPrinter, true
 		case strings.Contains(v, "synology") || strings.Contains(v, "qnap"):
 			return AssetNAS, true
-		case strings.Contains(v, "vmware") || strings.Contains(v, "proxmox"):
-			return AssetHypervisor, true
+		case strings.Contains(v, "vmware"):
+			return AssetVirtualMachine, true
 		case strings.Contains(v, "hikvision") || strings.Contains(v, "dahua"):
 			return AssetSecurityCamera, true
 		}
@@ -161,7 +153,11 @@ func classFromSignal(s ClassificationSignal) (AssetClass, bool) {
 		switch {
 		case v == "ipp" || v == "printer" || v == "9100":
 			return AssetPrinter, true
-		case v == "smb" || v == "nfs" || v == "iscsi":
+		case v == "iscsi":
+			return AssetNetworkStorage, true
+		case v == "mqtt" || v == "coap":
+			return AssetIoTDevice, true
+		case v == "smb" || v == "nfs":
 			return AssetNAS, true
 		case v == "rtsp" || v == "onvif":
 			return AssetSecurityCamera, true

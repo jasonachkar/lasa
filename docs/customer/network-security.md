@@ -8,6 +8,20 @@ LASA extends single-host assessment with strictly defensive, passive/offline net
 2. **Mode B — Offline environment (`lasa network ... --report host1.json --report host2.json --import topology.json`)**: Correlates separately collected host reports and authorized device/firewall exports without network access. Validates provenance, freshness, schema limits, and identity conflicts (duplicate `host_id`, reused hostnames).
 3. **Mode C — Authorized fleet (`lasa fleet ...`)**: Opt-in enrollment with an explicit organizational scope. Enrollment tokens are stored as SHA-256 fingerprints, and host reports also require a bound Ed25519 identity plus a matching signed snapshot manifest. A fingerprint alone does not authenticate a report. Discovery never auto-enrolls neighbors and never scans arbitrary network ranges.
 
+## Passive inventory over time
+
+Run `lasa network discover` for a single observation. To retain observation times across runs, choose a dedicated private directory.
+
+```sh
+lasa network discover --history-dir ./private-network-history --format json
+```
+
+This command is an example. History is opt-in. Each run keeps up to 30 days of first and last observation times and locally keyed aliases. The file also contains the random key used to derive those aliases. Protect the directory and use a separate directory per observer and network. Output files belong outside the history directory. To forget the history, remove the dedicated directory after closing LASA.
+
+An alias matches an interface and hardware address. It can change when an address is randomized. LASA leaves address-only observations out of cross-run matching because addresses can be reassigned. A missing neighbor appears as stale until it returns or its history expires. None of these events authorizes contact or resolves a finding.
+
+A single gateway, port or vendor hint supports at most a low-confidence inference. Conflicting device types stay unresolved. Overlapping neighbor addresses can prevent attribution of an existing socket to a specific device. An observed socket does not establish who opened it or whether a policy would allow a new connection.
+
 ## Evidence and authorization
 
 A saved host report describes what its source reported. A topology import supplies context for review. Neither operation enrolls a device. A source name, a `verified` field, a claimed mitigation or an encrypted connection cannot establish that a control passed.

@@ -222,7 +222,7 @@ func SummarizeInventory(assets []Asset, maxAge time.Duration, now time.Time) Inv
 		if ref.IsZero() {
 			ref = a.LastObserved
 		}
-		if !ref.IsZero() && now.Sub(ref) > maxAge {
+		if a.Stale || !ref.IsZero() && (ref.After(now) || now.Sub(ref) > maxAge) {
 			a.Stale = true
 			sum.StaleCount++
 		}
