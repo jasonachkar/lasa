@@ -105,6 +105,45 @@ func TestLinuxSysfsLookupIgnoresUnsafeInterfaceNames(t *testing.T) {
 	}
 }
 
+func TestLinuxCollectRecordsSysfsHardwareAddresses(t *testing.T) {
+	snap, err := Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, iface := range snap.Interfaces {
+		if !safeLinuxInterfaceName(iface.Name) {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/sys/class/net", iface.Name, "address"))
+		if err != nil {
+			continue
+		}
+		mac, err := net.ParseMAC(strings.TrimSpace(string(raw)))
+		if err != nil || len(mac) != 6 {
+			if iface.MAC != "" {
+				t.Errorf("%s recorded a hardware address that is not a six-byte MAC", iface.Name)
+			}
+			continue
+		}
+		nonzero := false
+		for _, b := range mac {
+			if b != 0 {
+				nonzero = true
+				break
+			}
+		}
+		if !nonzero {
+			if iface.MAC != "" {
+				t.Errorf("%s recorded an all-zero hardware address", iface.Name)
+			}
+			continue
+		}
+		if !strings.EqualFold(iface.MAC, mac.String()) {
+			t.Errorf("collection omitted or changed the hardware address for %s", iface.Name)
+		}
+	}
+}
+
 func TestLinuxSysfsMarksObservedBridgeAndTunnelAttributes(t *testing.T) {
 	ifaces, err := net.Interfaces()
 	if err != nil {
