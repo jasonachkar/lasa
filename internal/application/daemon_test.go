@@ -88,6 +88,8 @@ func changeSnapshot(id string, withFinding bool) domain.Snapshot {
 		Observations: []domain.Observation{{ID: "obs", Subject: "file", Key: "file.write_candidate", Value: "false", State: domain.Observed, Collector: "filesystem"}},
 		Coverage:     []domain.Coverage{{Collector: "filesystem", Complete: true}},
 		Evaluations:  []domain.Evaluation{{RuleID: "LASA-008", Subject: "file", State: domain.NotObserved, Evidence: []string{"obs"}}}}
+	s.Observations[0].At = s.Started
+	s.Completed = s.Started
 	if withFinding {
 		s.Observations[0].Value = "true"
 		s.Evaluations[0].State = domain.Observed

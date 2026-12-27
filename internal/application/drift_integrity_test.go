@@ -106,3 +106,36 @@ func TestCurrentRuleVersionAndCollectorCoverageRequired(t *testing.T) {
 		t.Error("global completion hid missing network and package collectors")
 	}
 }
+
+func TestDaemonPreservesControlProvenanceAcrossBaseline(t *testing.T) {
+	old, now := catalogFindingResolution(domain.ControlPass, true)
+	old.Assessment = &domain.BaselineAssessment{Baseline: "general", PolicyFingerprint: "policy1"}
+	now.Assessment = old.Assessment
+	now.CollectionFingerprint = "host-wide"
+	old.CollectionFingerprint = now.CollectionFingerprint
+	old.Findings[0].RuleVersion = "1"
+	now.ControlResults[0].Version = "1"
+	old.ControlResults = []domain.ControlResult{now.ControlResults[0]}
+	old.ControlResults[0].Status = domain.ControlFail
+	old.Observations = []domain.Observation{now.Observations[0]}
+	old.Observations[0].Value = "local-private-value"
+	old.Coverage = now.Coverage
+	old.Completed = time.Now().UTC().Add(-time.Minute)
+	now.Started = old.Completed.Add(time.Second)
+	now.Completed = now.Started.Add(time.Second)
+	now.Observations[0].At = now.Started
+	baseline := newBaseline(old)
+	d, err := Diff(baseline.snapshot, now)
+	if err != nil || len(d.Resolved) != 1 {
+		t.Fatalf("daemon lost control binding %v %v", err, d.UnknownReasons)
+	}
+	for _, o := range baseline.snapshot.Observations {
+		if o.Value != "" {
+			t.Fatal("compact baseline retained observation contents")
+		}
+	}
+	now.Observations[0].At = time.Time{}
+	if d, err := Diff(baseline.snapshot, now); err != nil || len(d.Resolved) != 0 {
+		t.Fatal("undated observation resolved issue")
+	}
+}
