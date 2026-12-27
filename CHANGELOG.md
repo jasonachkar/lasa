@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- On macOS releases with no Application Firewall settings file, the firewall controls report an unsupported platform feature, not an unreadable file. They remain UNKNOWN.
+- Targeted reassessment now says how to proceed when the privilege level differs from the original report.
+- Passive topology no longer treats loopback listeners, unresolved neighbors or Windows virtual switches as network exposure, and counterfactual filters apply only to the selected assets.
 - Windows counts of hijacks, suspicious recovery commands and writable shares are unknown, not zero, when access to some entries was denied.
 - Linux scans run without elevated privileges no longer pass controls whose configuration they could not read. Unreadable or oversized directories now leave those controls UNKNOWN; findings from readable files still fail.
 - Linux effective configuration is unknown when a drop-in or included file cannot be read or the include limit is reached.

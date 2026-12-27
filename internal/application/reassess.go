@@ -185,7 +185,7 @@ func compatibleScope(prev, fresh domain.Snapshot) error {
 	}
 	a, b := prev.Platform, fresh.Platform
 	if a == nil || b == nil || a.Environment == "" || a.Environment != b.Environment || a.DistroID != b.DistroID || a.Arch != b.Arch || a.IsHostRoot != b.IsHostRoot || a.UserNamespaceRoot != b.UserNamespaceRoot || a.WSLVersion != b.WSLVersion {
-		return errors.New("cannot establish matching platform, visibility and privilege scope")
+		return errors.New("cannot establish matching platform, visibility and privilege scope; reassess as the same user, or run a new full scan to change privileges")
 	}
 	if strings.Contains(a.Environment, "container") && prev.Host.BootID != fresh.Host.BootID {
 		return errors.New("cannot establish container continuity across reboots")

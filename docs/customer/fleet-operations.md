@@ -42,7 +42,13 @@ lasa fleet sync --enable --output fleet.secureobs.json
 lasa fleet revoke --asset host:srv-01
 ```
 
-`lasa fleet sync` does not upload reports. Synchronization stays disabled until `lasa fleet sync --enable`. After that, `--output` writes a redacted `lasa.network.report/v1` export of enrolled assets. A missing `SECUREOBS_TOKEN` is reported explicitly. Transfer the export through an authorized SecureObs ingestion path.
+`lasa fleet sync` does not upload reports. Synchronization stays disabled until `lasa fleet sync --enable`. After that, `--output` writes a redacted `lasa.network.report/v1` export of enrolled assets. A missing `SECUREOBS_TOKEN` is reported explicitly. Upload the export with the SecureObs CLI:
+
+```sh
+secureobs findings upload fleet.secureobs.json
+```
+
+The first upload must also register the asset with your project; the SecureObs CLI error message names the option to add. The export carries the asset inventory and segmentation findings. It does not carry cross-asset control results, and an upload never resolves an earlier finding.
 
 Scheduled assessment uses local authenticated reports for hosts and authorized read-only providers for enrolled network devices. A device that becomes unavailable keeps its previous verdict. Findings resolve only after a fresh authenticated reassessment. Provider collection remains unverified until an independent receipt is checked, so a successful API response does not become a verified PASS.
 

@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -142,7 +143,14 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 			"macos.firewall.alf.unsigned_exceptions_count",
 			"macos.firewall.alf.broad_exceptions_count",
 		} {
-			emit(obsUnknown(hostID, k, alfSrc, cid, "com.apple.alf.plist unreadable", alfErr, now))
+			o := obsUnknown(hostID, k, alfSrc, cid, "com.apple.alf.plist unreadable", alfErr, now)
+			// Current macOS releases keep no firewall plist; the state is only
+			// available from interfaces this read-only collector does not call.
+			if errors.Is(alfErr, os.ErrNotExist) {
+				o.ReasonCode = domain.ReasonUnsupportedPlatform
+				o.Limitations = []string{"This macOS version does not store Application Firewall settings in a readable file."}
+			}
+			emit(o)
 		}
 	}
 
