@@ -58,6 +58,10 @@ func (d Diagnostic) Error() string {
 	return text
 }
 
+// CompletenessPartial marks an observation drawn from inputs that were not
+// all read. It can support a failure but not a pass.
+const CompletenessPartial = "partial"
+
 type Observation struct {
 	ID           string         `json:"id"`
 	Subject      string         `json:"subject"`

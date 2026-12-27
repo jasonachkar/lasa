@@ -3,6 +3,7 @@
 package application
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -89,17 +90,35 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 	e.Stages = []Stage{func(*domain.Snapshot) []collector.Collector {
 		sources := []collector.Collector{
 			process.Collector{FS: proc, Config: c, Host: host},
-			platform.Collector{Root: root, Proc: proc, Sys: sys, HostID: host.ID},
-			kernel.Collector{Proc: proc, Sys: sys, Root: root, HostID: host.ID},
-			auth.Collector{Root: root, HostID: host.ID},
-			sudo.Collector{Root: root, HostID: host.ID},
-			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID},
-			storage.Collector{Root: root, RootPath: "/", HostID: host.ID},
-			credentials.Collector{Root: root, RootPath: "/", HostID: host.ID},
-			cloud.Collector{Root: root, Sys: sys, HostID: host.ID},
-			hardening.Collector{Root: root, Proc: proc, RootPath: "/", HostID: host.ID},
-			hardening.V4Collector{Root: root, Proc: proc, Sys: sys, RootPath: "/", HostID: host.ID},
-			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID},
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return platform.Collector{Root: root, Proc: proc, Sys: sys, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return kernel.Collector{Proc: proc, Sys: sys, Root: root, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector { return auth.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector { return sudo.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return storage.Collector{Root: root, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return credentials.Collector{Root: root, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return cloud.Collector{Root: root, Sys: sys, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return hardening.Collector{Root: root, Proc: proc, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return hardening.V4Collector{Root: root, Proc: proc, Sys: sys, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: "/", BaselinePath: c.IntegrityBaseline, HostID: host.ID}
+			}),
 		}
 		if c.Profile == "sensor" {
 			sources = append(sources, sensor.Collector{Duration: c.SensorDuration, MaxEvents: 4096, BootID: host.BootID})
@@ -109,18 +128,34 @@ func Linux(c config.Config, pack []rules.Rule) (Engine, error) {
 		return []collector.Collector{
 			network.Collector{FS: proc, Processes: s.Processes, Host: host},
 			identity.Collector{FS: proc, Processes: s.Processes, Host: host},
-			ssh.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
-			services.Collector{Root: root, RootPath: "/", HostID: host.ID},
-			logging.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return ssh.Collector{Root: root, Processes: s.Processes, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return services.Collector{Root: root, RootPath: "/", HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return logging.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID}
+			}),
 		}
 	}, func(s *domain.Snapshot) []collector.Collector {
 		return []collector.Collector{
 			filesystem.Collector{Config: c, HostID: host.ID},
-			firewall.Collector{Root: root, Proc: proc, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
-			mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
-			workloads.Collector{Root: root, Inventory: workloads.NewPresenceInventory(s), Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID},
-			desktop.Collector{Root: root, Processes: s.Processes, HostID: host.ID},
-			anomalies.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID},
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return firewall.Collector{Root: root, Proc: proc, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return mac.Collector{Root: root, Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return workloads.Collector{Root: root, Inventory: workloads.NewPresenceInventory(s), Processes: s.Processes, Sockets: s.Sockets, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return desktop.Collector{Root: root, Processes: s.Processes, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return anomalies.Collector{Root: root, RootPath: "/", Processes: s.Processes, HostID: host.ID}
+			}),
 		}
 	}}
 	return e, nil
@@ -142,20 +177,36 @@ func OfflineRootEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 	e := Engine{Host: host, Rules: pack, AssessControls: true}
 	e.Stages = []Stage{func(*domain.Snapshot) []collector.Collector {
 		return []collector.Collector{
-			auth.Collector{Root: root, HostID: host.ID},
-			sudo.Collector{Root: root, HostID: host.ID},
-			ssh.Collector{Root: root, HostID: host.ID},
-			packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: c.OfflineRoot, HostID: host.ID},
-			integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: c.OfflineRoot, BaselinePath: c.IntegrityBaseline, HostID: host.ID},
-			services.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
-			logging.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
-			storage.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
-			credentials.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
-			workloads.Collector{Root: root, HostID: host.ID},
-			cloud.Collector{Root: root, HostID: host.ID},
-			hardening.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
-			desktop.Collector{Root: root, HostID: host.ID},
-			anomalies.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID},
+			tracked(root, func(root linux.Reader) collector.Collector { return auth.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector { return sudo.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector { return ssh.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return packages.Collector{Root: root, PkgRoot: pkgRoot, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return integrity.Collector{Root: root, BinaryRoot: pkgRoot, RootPath: c.OfflineRoot, BaselinePath: c.IntegrityBaseline, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return services.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return logging.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return storage.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return credentials.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector { return workloads.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector { return cloud.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return hardening.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
+			tracked(root, func(root linux.Reader) collector.Collector { return desktop.Collector{Root: root, HostID: host.ID} }),
+			tracked(root, func(root linux.Reader) collector.Collector {
+				return anomalies.Collector{Root: root, RootPath: c.OfflineRoot, HostID: host.ID}
+			}),
 		}
 	}}
 	return e, nil
@@ -212,4 +263,21 @@ func hostInfo(proc linux.Reader, profile string) (domain.Host, []domain.Diagnost
 		}
 	}
 	return h, ds
+}
+
+// gapCollector gives one collector its own record of unread paths.
+type gapCollector struct {
+	collector.Collector
+	gaps *linux.Gaps
+}
+
+func tracked(root linux.FS, build func(linux.Reader) collector.Collector) collector.Collector {
+	gaps := &linux.Gaps{FS: root}
+	return gapCollector{build(gaps), gaps}
+}
+
+func (c gapCollector) Collect(ctx context.Context) domain.Batch {
+	batch := c.Collector.Collect(ctx)
+	markPartial(batch.Observations, c.gaps.Missed())
+	return batch
 }

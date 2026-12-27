@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -137,6 +138,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		MaxFreshnessHours: maxFreshness,
 	}
 
+	strict := withoutPartial(ctx)
 	specs := CatalogForOS(snap.Host.OS)
 	results := make([]domain.ControlResult, 0, len(specs))
 	var findings []domain.Finding
@@ -213,6 +215,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 				res.ReasonCode = domain.ReasonNotApplicable
 				res.Reason = reason
 				res.Evidence = ctx.appEvidence
+				refusePartial(&res, byID)
 				results = append(results, res)
 				continue
 			}
@@ -267,6 +270,12 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.ReasonCode = domain.ReasonIncomplete
 			res.Reason = fmt.Sprintf("observed assurance (%s) is below required assurance (%s): %s", res.Assurance.String(), reqAssurance.String(), res.Reason)
 		}
+		// Some evaluators read values they do not list as evidence, so a pass
+		// must also hold with every partial value treated as unknown.
+		if res.Status == domain.ControlPass && strict != nil && spec.Evaluate(strict).Status != domain.ControlPass {
+			incomplete(&res)
+		}
+		refusePartial(&res, byID)
 		res.ReasonCode = deriveControlReasonCode(res)
 		results = append(results, res)
 
@@ -736,4 +745,40 @@ func resultsFindings(snap *domain.Snapshot, results []domain.ControlResult, obsI
 	}
 
 	return findings
+}
+
+// refusePartial keeps incomplete collection from reading as a clean result.
+func refusePartial(res *domain.ControlResult, byID map[string]domain.Observation) {
+	if res.Status != domain.ControlPass && res.Status != domain.ControlNotApplicable {
+		return
+	}
+	for _, id := range res.Evidence {
+		if byID[id].Completeness == domain.CompletenessPartial {
+			incomplete(res)
+			return
+		}
+	}
+}
+
+func incomplete(res *domain.ControlResult) {
+	res.Status = domain.ControlUnknown
+	res.ReasonCode = domain.ReasonIncomplete
+	res.Reason = "some of the configuration this control reads was unreadable or too large to read in full"
+}
+
+// withoutPartial returns nil when nothing is partial.
+func withoutPartial(ctx *EvalContext) *EvalContext {
+	strict := *ctx
+	strict.Obs = maps.Clone(ctx.Obs)
+	found := false
+	for key, o := range strict.Obs {
+		if o.Completeness == domain.CompletenessPartial {
+			o.State, o.Value, o.ReasonCode = domain.Unknown, "", domain.ReasonIncomplete
+			strict.Obs[key], found = o, true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &strict
 }
