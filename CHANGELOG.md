@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- macOS count controls are unknown, not passing, when a directory listing was cut short or an entry could not be read. A count above zero is still reported.
+- macOS now checks `/tmp` for SUID and SGID files. The reader previously refused the `/tmp` symlink, and the controls passed without looking.
+- macOS inspects up to 4,096 entries in temporary, shared and container directories, and up to 1,024 local binaries.
+- A missing MDM profile is not applicable only on a Mac that is not managed. On a managed Mac, or when enrollment cannot be determined, the control is unknown.
 - `LASA-AUTH-019`, `LASA-AUTH-020`, `LASA-AUTH-024`, `LASA-LNX-CFG-0366` and `LASA-LNX-CFG-0377` fail when the observed value is 0. pwquality uses 0 to disable the matching character check, faillock uses `deny = 0` to disable lockout, and `fail_interval = 0` prevents failed attempts from counting toward lockout.
 - `LASA-WIN-ACCT-031` and `LASA-WIN-V4-AUTH-0138` fail when `InactivityTimeoutSecs` is 0. Windows uses 0 to disable the machine inactivity lock.
 - `LASA-WIN-AUTH-025` and `LASA-WIN-V4-POL-0712` fail when the computer account maximum password age is 0. Windows uses 0 to stop computer account password changes.

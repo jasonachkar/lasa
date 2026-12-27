@@ -87,6 +87,9 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Observations = append(b.Observations, o)
 	}
 
+	_, managed, managedErr := mdmEnrollment(c.Host)
+	managedKnown := managed || managedErr == nil
+
 	for _, it := range controlspec.DarwinV4 {
 		if ctx.Err() != nil {
 			break
@@ -119,7 +122,14 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			} else if ce.err != nil {
 				// MDM-only controls are NotApplicable when no machine-level managed profile exists.
 				if strings.HasPrefix(it.ID, "LASA-MACOS-V4-MDM-") {
-					emit(obsNA(hostID, it.Key, "mdm_profile_not_installed", it.Path, "darwin-hardening-v4", at))
+					switch {
+					case !managedKnown:
+						emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "MDM enrollment could not be determined", managedErr, at))
+					case managed:
+						emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "this managed Mac has no profile for the setting", ce.err, at))
+					default:
+						emit(obsNA(hostID, it.Key, "mdm_profile_not_installed", it.Path, "darwin-hardening-v4", at))
+					}
 					continue
 				}
 				// For installed browsers, check unmanaged system preferences before returning Unknown.

@@ -388,27 +388,40 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 	}
 }
 
-func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	resetGaps(c.Host)
-	entries, _, err := c.Host.ReadDir("/Library/Managed Preferences", 256)
+// mdmEnrollment reports the managed preference files and whether this Mac is
+// managed. A non-nil error means absence of management could not be shown.
+func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
+	entries, truncated, err := host.ReadDir("/Library/Managed Preferences", 256)
 	managedPlists := map[string]bool{}
-	if err == nil {
-		for _, name := range entries {
-			if strings.HasSuffix(name, ".plist") && !strings.HasPrefix(name, ".") {
-				managedPlists[name] = true
-			}
+	for _, name := range entries {
+		if strings.HasSuffix(name, ".plist") && !strings.HasPrefix(name, ".") {
+			managedPlists[name] = true
 		}
+	}
+	if os.IsNotExist(err) {
+		err = nil
+	} else if err == nil && truncated {
+		err = errEnumerationLimit
 	}
 
 	enrolled := len(managedPlists) > 0
-	if _, serr := c.Host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord"); serr == nil {
+	_, serr := host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord")
+	if serr == nil {
 		enrolled = true
+	} else if !os.IsNotExist(serr) && err == nil {
+		err = serr
 	}
+	return managedPlists, enrolled, err
+}
 
-	if err == nil || os.IsNotExist(err) || enrolled {
+func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
+	managedPlists, enrolled, err := mdmEnrollment(c.Host)
+
+	if err == nil || enrolled {
 		emit(obsBool(hostID, "macos.mdm.enrolled", enrolled, "/Library/Managed Preferences", cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.mdm.enrolled", "/Library/Managed Preferences", cid, "/Library/Managed Preferences unreadable", err, now))
+		emit(obsUnknown(hostID, "macos.mdm.enrolled", "/Library/Managed Preferences", cid, "MDM enrollment could not be determined", err, now))
 		return
 	}
 
