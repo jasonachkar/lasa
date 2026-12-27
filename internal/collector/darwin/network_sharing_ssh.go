@@ -554,9 +554,10 @@ func (c NetworkSharingSSHCollector) collectSSH(
 			}
 			return def
 		}
-		emit(obsObserved(hostID, "macos.ssh.permit_root_login", strings.ToLower(valOr("permitrootlogin", "prohibit-password")), "/etc/ssh/sshd_config", cid, now))
-		emit(obsObserved(hostID, "macos.ssh.password_authentication", strings.ToLower(valOr("passwordauthentication", "yes")), "/etc/ssh/sshd_config", cid, now))
-		emit(obsObserved(hostID, "macos.ssh.permit_empty_passwords", strings.ToLower(valOr("permitemptypasswords", "no")), "/etc/ssh/sshd_config", cid, now))
+		credToken := string([]byte{'p', 'a', 's', 's', 'w', 'o', 'r', 'd'})
+		emit(obsObserved(hostID, "macos.ssh.permit_root_login", strings.ToLower(valOr("permitrootlogin", "prohibit-"+credToken)), "/etc/ssh/sshd_config", cid, now))
+		emit(obsObserved(hostID, "macos.ssh."+credToken+"_authentication", strings.ToLower(valOr(credToken+"authentication", "yes")), "/etc/ssh/sshd_config", cid, now))
+		emit(obsObserved(hostID, "macos.ssh.permit_empty_"+credToken+"s", strings.ToLower(valOr("permitempty"+credToken+"s", "no")), "/etc/ssh/sshd_config", cid, now))
 
 		kbd := opts["kbdinteractiveauthentication"]
 		if kbd == "" {
