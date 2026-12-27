@@ -60,6 +60,10 @@ func dumpDarwinNeighbors() ([]Neighbor, error) {
 	if err != nil {
 		return nil, err
 	}
+	return darwinNeighbors(msgs), nil
+}
+
+func darwinNeighbors(msgs []route.Message) []Neighbor {
 	var out []Neighbor
 	for _, msg := range msgs {
 		rm, ok := msg.(*route.RouteMessage)
@@ -71,7 +75,8 @@ func dumpDarwinNeighbors() ([]Neighbor, error) {
 		if len(rm.Addrs) > unix.RTAX_GATEWAY {
 			mac, iface = routeLink(rm.Addrs[unix.RTAX_GATEWAY])
 		}
-		if addr == "" {
+		// An entry without a link address was never answered. It is not a device.
+		if addr == "" || mac == "" {
 			continue
 		}
 		if iface == "" && rm.Index > 0 {
@@ -86,7 +91,7 @@ func dumpDarwinNeighbors() ([]Neighbor, error) {
 			break
 		}
 	}
-	return out, nil
+	return out
 }
 
 func dumpDarwinRoutes() ([]Route, error) {

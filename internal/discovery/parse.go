@@ -237,7 +237,7 @@ func interfaceKindNotes(ifaces []Interface) []string {
 			bridge = true
 		}
 		low := strings.ToLower(iface.Name)
-		if strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth") || strings.Contains(low, "flannel") || strings.HasPrefix(low, "vEthernet") || strings.HasPrefix(low, "vmnet") || strings.HasPrefix(low, "vmenet") {
+		if strings.HasPrefix(low, "docker") || strings.HasPrefix(low, "cni") || strings.HasPrefix(low, "veth") || strings.Contains(low, "flannel") || strings.HasPrefix(low, "vethernet") || strings.HasPrefix(low, "vmnet") || strings.HasPrefix(low, "vmenet") {
 			container = true
 		}
 	}

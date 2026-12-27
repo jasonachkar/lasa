@@ -158,3 +158,35 @@ func parseWindowsSockaddrInet(raw []byte) (string, string, bool) {
 		return "", "", false
 	}
 }
+
+// parseWindowsIPNetTable reads the IPv4-only MIB_IPNETTABLE fallback.
+func parseWindowsIPNetTable(buf []byte) ([]Neighbor, error) {
+	if len(buf) < 4 {
+		return nil, fmt.Errorf("short neighbor table")
+	}
+	count := binary.LittleEndian.Uint32(buf[:4])
+	const rowSize = 24
+	var out []Neighbor
+	for i := uint32(0); i < count; i++ {
+		off := 4 + int(i)*rowSize
+		if off+rowSize > len(buf) {
+			break
+		}
+		row := buf[off : off+rowSize]
+		macLen := binary.LittleEndian.Uint32(row[4:8])
+		// MIB_IPNET_TYPE_INVALID is 2. Unresolved rows carry no link address.
+		if binary.LittleEndian.Uint32(row[20:24]) == 2 || macLen != 6 && macLen != 8 {
+			continue
+		}
+		mac := net.HardwareAddr(row[8 : 8+macLen]).String()
+		ip := net.IPv4(row[16], row[17], row[18], row[19]).String()
+		if ip == "0.0.0.0" {
+			continue
+		}
+		out = append(out, Neighbor{Address: ip, MAC: mac, Interface: fmt.Sprintf("%d", binary.LittleEndian.Uint32(row[0:4])), Family: "ipv4", State: "cached"})
+		if len(out) >= MaxNeighbors {
+			break
+		}
+	}
+	return out, nil
+}
