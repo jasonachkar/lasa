@@ -28,3 +28,20 @@ func TestEmptyAuditRulesDirectoryIsObservedAsNoRules(t *testing.T) {
 		t.Fatalf("identity rule = %q (%s), want an observed 0", values["audit.rule.identity"], got["audit.rule.identity"])
 	}
 }
+
+func TestAuditdWithNoRuleFilesAtAllHasNoRules(t *testing.T) {
+	root := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "etc/audit"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "etc/audit/auditd.conf"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]domain.State{}
+	(Collector{Root: linux.FS{Root: root}}).collectAuditDeep(func(key, _, _ string, state domain.State) {
+		states[key] = state
+	})
+	if states["audit.rule.identity"] != domain.Observed {
+		t.Fatalf("identity rule state = %s, want observed", states["audit.rule.identity"])
+	}
+}

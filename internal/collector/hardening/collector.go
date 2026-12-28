@@ -473,7 +473,8 @@ func (c Collector) collectSystemdDeep(fact func(string, string, string, domain.S
 func (c Collector) collectAuditDeep(fact func(string, string, string, domain.State)) {
 	var all strings.Builder
 	readable := false
-	if names, truncated, err := c.Root.Names("etc/audit/rules.d", 128); err == nil {
+	names, truncated, namesErr := c.Root.Names("etc/audit/rules.d", 128)
+	if namesErr == nil {
 		// A directory listed in full with every rule file read is evidence,
 		// even when it holds no rules.
 		complete := !truncated
@@ -491,9 +492,10 @@ func (c Collector) collectAuditDeep(fact func(string, string, string, domain.Sta
 		}
 		readable = readable || complete
 	}
-	if t, ok := c.readTextOK("etc/audit/audit.rules"); ok {
+	compiled, compiledErr := c.Root.Read("etc/audit/audit.rules")
+	if compiledErr == nil {
 		readable = true
-		all.WriteString(t)
+		all.Write(compiled)
 		all.WriteByte('\n')
 	}
 
@@ -517,16 +519,20 @@ func (c Collector) collectAuditDeep(fact func(string, string, string, domain.Sta
 
 	if !readable {
 		// Distinguish auditd genuinely not installed vs permission denied.
-		if _, err := c.Root.Read("etc/audit/auditd.conf"); errors.Is(err, os.ErrNotExist) {
+		_, confErr := c.Root.Read("etc/audit/auditd.conf")
+		if errors.Is(confErr, os.ErrNotExist) {
 			for _, chk := range checks {
 				fact(chk.key, "auditd_not_installed", "/etc/audit/rules.d", domain.NotApplicable)
 			}
 			return
 		}
-		for _, chk := range checks {
-			fact(chk.key, "", "/etc/audit/rules.d", domain.Unknown)
+		// auditd is configured and neither rule source exists: it has no rules.
+		if confErr != nil || !errors.Is(namesErr, os.ErrNotExist) || !errors.Is(compiledErr, os.ErrNotExist) {
+			for _, chk := range checks {
+				fact(chk.key, "", "/etc/audit/rules.d", domain.Unknown)
+			}
+			return
 		}
-		return
 	}
 
 	var active []string
