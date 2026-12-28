@@ -51,6 +51,10 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 			break
 		}
 		src := regSource(it.Root, it.Path, it.Target)
+		if officeAbsent(c.Provider, it.Path) {
+			recordObs(&b, obsNA(host, it.Key, "office_application_absent", src, "windows-hardening-v4", at))
+			continue
+		}
 		if winplat.IsBlockedRegistryPath(it.Root, it.Path) {
 			recordObs(&b, obsUnknown(host, it.Key, src, "windows-hardening-v4", "registry path blocked by security policy", winplat.ErrBlockedRegistryPath, at))
 			continue
