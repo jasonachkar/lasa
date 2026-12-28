@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Windows settings left unconfigured are judged against the documented default for UAC, Schannel protocols (by Windows build), Netlogon, NTLM, Defender and Windows LAPS. A setting made outside policy takes precedence over the default.
+- Office policies are reported as not applicable when the application is not installed.
+- Fixed: the Windows LAPS controls read a registry key Windows does not use, so configured LAPS policy was never seen.
+- `LASA-LNX-KRN-0001` now checks that the process accounting service is enabled; the old `kernel.acct` value could not show it.
 - Nine critical and high SSH, sudo, LDAP, Kerberos and DNF settings are now judged against the vendor's documented default when not configured; the report names the source. Kerberos `includedir` is now followed.
 - Fixed false passes: a forbidden SSH or TLS algorithm inside a list, a CPU flaw reported as `Vulnerable: ...`, a disabled AppArmor or SELinux flag, and an exposed debugfs or tracefs now fail.
 - Fixed: Windows event channels whose names contain `/` (such as Defender's Operational log) were looked up under the wrong registry key and read as disabled, and the Security, System and Application log sizes were not found.

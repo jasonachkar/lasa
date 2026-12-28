@@ -46,6 +46,8 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 	at := c.now()
 	host := c.HostID
 
+	windowsBuild := readBuild(c.Provider)
+	laps := activeLAPSRoot(c.Provider)
 	for _, it := range controlspec.WindowsV4 {
 		if ctx.Err() != nil {
 			break
@@ -59,9 +61,24 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 			recordObs(&b, obsUnknown(host, it.Key, src, "windows-hardening-v4", "registry path blocked by security policy", winplat.ErrBlockedRegistryPath, at))
 			continue
 		}
-		v, err := c.Provider.ReadValue(it.Root, it.Path, it.Target)
+		path := it.Path
+		if path == lapsGroupPolicy {
+			path, src = laps, regSource(it.Root, laps, it.Target)
+			if it.Target != "BackupDirectory" && lapsDisabled(c.Provider, laps) {
+				recordObs(&b, obsNA(host, it.Key, "laps_disabled", src, "windows-hardening-v4", at))
+				continue
+			}
+		}
+		v, err := c.Provider.ReadValue(it.Root, path, it.Target)
 		if errors.Is(err, winplat.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
-			recordObs(&b, obsNotConfigured(host, it, src, at))
+			// A setting made locally, outside policy, is what Windows applies.
+			if local, ok := localPreference[it.ID]; ok {
+				v, err = c.Provider.ReadValue(it.Root, local, it.Target)
+				src = regSource(it.Root, local, it.Target)
+			}
+		}
+		if errors.Is(err, winplat.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			recordObs(&b, obsNotConfigured(host, it, src, windowsBuild, at))
 			continue
 		}
 		if err != nil {
@@ -87,8 +104,8 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 }
 
 // obsNotConfigured reports a policy value that is positively absent.
-func obsNotConfigured(host string, it controlspec.V4Item, src string, at time.Time) domain.Observation {
-	if d, ok := controlspec.Defaults[it.ID]; ok {
+func obsNotConfigured(host string, it controlspec.V4Item, src string, build int, at time.Time) domain.Observation {
+	if d, ok := controlspec.Defaults[it.ID]; ok && coversBuild(d, build) {
 		o := obsObserved(host, it.Key, d.Value, src, "windows-hardening-v4", at)
 		o.Derived, o.Assurance = true, domain.AssuranceDeclaredConfig
 		o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
