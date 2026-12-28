@@ -2,13 +2,53 @@
 package storage
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
+
+// AtomicWithParents preserves Atomic's normal handling of existing report
+// directories. Only a missing parent may be created, through private storage.
+func AtomicWithParents(path string, b []byte) error {
+	err := Atomic(path, b)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	d, err := OpenState(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = d.Close() }()
+	return d.AtomicFile(filepath.Base(path), b)
+}
+
+var errStateBusy = errors.New("state directory is locked by another operation")
+
+// LockExclusiveContext waits only for lock contention. Ownership or filesystem
+// errors fail immediately, and callers must hold the lock until after commit.
+func (s *State) LockExclusiveContext(ctx context.Context) error {
+	for delay := time.Millisecond; ; delay = min(delay*2, 32*time.Millisecond) {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		err := s.LockExclusive()
+		if !errors.Is(err, errStateBusy) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+}
 
 var snapshotName = regexp.MustCompile(`^scan-[0-9]{8}T[0-9]{6}\.[0-9]{9}Z-[a-f0-9]{32}\.json$`)
 

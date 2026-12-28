@@ -1,0 +1,56 @@
+name: Live device integrations
+# Exercises the SNMPv3 and OpenWrt providers against the real software, started
+# in throwaway containers on the runner. Other providers have fixture tests only.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/deviceprovider/**'
+      - 'internal/netsec/httpguard.go'
+      - '.github/workflows/live-devices.yml'
+permissions:
+  contents: read
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Start a net-snmp agent
+        run: |
+          cat > "$RUNNER_TEMP/snmpd.conf" <<'CONF'
+          agentaddress udp:161
+          sysServices 72
+          createUser lasaro SHA-256 ci-only-auth-pass AES ci-only-priv-pass
+          rouser lasaro priv
+          CONF
+          docker run -d --name snmp -v "$RUNNER_TEMP/snmpd.conf:/etc/snmp/snmpd.conf:ro" alpine:3.22 \
+            sh -c 'apk add --no-cache net-snmp >/dev/null && exec snmpd -f -Lo -C -c /etc/snmp/snmpd.conf'
+          sleep 15
+          docker logs snmp
+          echo "LASA_LIVE_SNMP_ADDR=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' snmp):161" >> "$GITHUB_ENV"
+      - name: Export OpenWrt configuration with its own uci
+        run: |
+          for strength in weak strong; do
+            encryption=$([[ $strength == weak ]] && echo psk2 || echo sae)
+            docker run --rm openwrt/rootfs:x86-64-23.05.5 sh -c "
+              touch /etc/config/wireless
+              uci set wireless.default_radio0=wifi-iface
+              uci set wireless.default_radio0.mode=ap
+              uci set wireless.default_radio0.encryption=$encryption
+              uci commit wireless
+              uci export" > "$RUNNER_TEMP/openwrt-$strength.conf"
+            echo "LASA_LIVE_OPENWRT_${strength^^}=$RUNNER_TEMP/openwrt-$strength.conf" >> "$GITHUB_ENV"
+          done
+      - name: Collect from both
+        env:
+          LASA_LIVE_SNMP_USER: lasaro
+          LASA_LIVE_SNMP_AUTH: ci-only-auth-pass
+          LASA_LIVE_SNMP_PRIV: ci-only-priv-pass
+        run: go test -count=1 -v -run '^TestLive' ./internal/deviceprovider

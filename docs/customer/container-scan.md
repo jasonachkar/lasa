@@ -27,5 +27,6 @@ docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges lasa
 
 - Only processes, sockets, and mounts visible in the container's namespaces are inspected.
 - Missing `/sys/kernel/security` leaves LSM and lockdown checks `unknown`.
+- When PAM configuration is readable and `pam_pwquality` or `pam_faillock` is not enabled, the related quality and lockout setting controls are `NOT_APPLICABLE`. Missing PAM evidence stays `UNKNOWN`.
 - Container cgroup strings are recorded as hints (`container_hint`), not as proof of container isolation strength.
 - Run `lasa doctor` inside the container to verify `openat2` and `procfs` visibility before automating scans.

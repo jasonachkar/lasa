@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +21,8 @@ type Options struct {
 	Baseline     string
 	Policy       *PolicyFile
 	EmitFindings bool
+	// Selected limits evaluation without changing the catalog used by the policy fingerprint.
+	Selected map[string]bool
 }
 
 // Evaluate runs the full security control catalog against a Snapshot, applies
@@ -135,11 +138,15 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		MaxFreshnessHours: maxFreshness,
 	}
 
+	strict := withoutPartial(ctx)
 	specs := CatalogForOS(snap.Host.OS)
 	results := make([]domain.ControlResult, 0, len(specs))
 	var findings []domain.Finding
 
 	for _, spec := range specs {
+		if opts.Selected != nil && !opts.Selected[spec.ID] {
+			continue
+		}
 		mandatory := spec.IsMandatory(baseline)
 		if reqOverride[spec.ID] || requiredBySeverity(opts.Policy, spec.Severity) {
 			mandatory = true
@@ -208,6 +215,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 				res.ReasonCode = domain.ReasonNotApplicable
 				res.Reason = reason
 				res.Evidence = ctx.appEvidence
+				refusePartial(&res, byID)
 				results = append(results, res)
 				continue
 			}
@@ -262,24 +270,18 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 			res.ReasonCode = domain.ReasonIncomplete
 			res.Reason = fmt.Sprintf("observed assurance (%s) is below required assurance (%s): %s", res.Assurance.String(), reqAssurance.String(), res.Reason)
 		}
+		// Some evaluators read values they do not list as evidence, so a pass
+		// must also hold with every partial value treated as unknown.
+		if res.Status == domain.ControlPass && strict != nil && spec.Evaluate(strict).Status != domain.ControlPass {
+			incomplete(&res)
+		}
+		refusePartial(&res, byID)
 		res.ReasonCode = deriveControlReasonCode(res)
 		results = append(results, res)
 
-		if opts.EmitFindings && res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
-			findings = append(findings, controlToFinding(snap.Host.ID, res, obsIDs))
-		}
 	}
-
 	if opts.EmitFindings {
-		var pkgEv []string
-		if o, ok := obs["pkg.count"]; ok && o.ID != "" {
-			pkgEv = []string{o.ID}
-		}
-		for _, v := range snap.Vulnerabilities {
-			if v.Severity == "critical" || v.Severity == "high" || v.Severity == "medium" {
-				findings = append(findings, vulnToFinding(snap.Host.ID, v, pkgEv))
-			}
-		}
+		findings = resultsFindings(snap, results, obsIDs, obs)
 	}
 
 	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
@@ -698,4 +700,85 @@ func severityScore(sev string) int {
 	default:
 		return 20
 	}
+}
+
+// RebuildAssessment applies the original policy to the combination of retained
+// results and refreshed results. It never re-evaluates an unselected control.
+func RebuildAssessment(s *domain.Snapshot, original domain.BaselineAssessment, policy *PolicyFile) (domain.BaselineAssessment, []domain.Finding) {
+	a := ComputeAssessment(original.Baseline, original.AutoDetected, s.ControlResults)
+	applyCoveragePolicy(&a, policy)
+	a.PolicyFingerprintVersion = original.PolicyFingerprintVersion
+	a.PolicyFingerprint = original.PolicyFingerprint
+	obs := make(map[string]domain.Observation)
+	ids := make(map[string]bool, len(s.Observations))
+	for _, o := range s.Observations {
+		ids[o.ID] = true
+		if o.Subject == s.Host.ID || o.Subject == "" {
+			obs[o.Key] = o
+		}
+	}
+	for _, o := range s.HistoricalObservations {
+		ids[o.ID] = true
+	}
+	a.AssuranceMetrics = computeAssuranceMetrics(s, s.ControlResults, obs)
+	return a, resultsFindings(s, s.ControlResults, ids, obs)
+}
+
+func resultsFindings(snap *domain.Snapshot, results []domain.ControlResult, obsIDs map[string]bool, obs map[string]domain.Observation) []domain.Finding {
+	var findings []domain.Finding
+	for _, res := range results {
+		if res.Status == domain.ControlFail && (res.Mandatory || res.Severity == "critical" || res.Severity == "high") {
+			findings = append(findings, controlToFinding(snap.Host.ID, res, obsIDs))
+		}
+	}
+
+	{
+		var pkgEv []string
+		if o, ok := obs["pkg.count"]; ok && o.ID != "" {
+			pkgEv = []string{o.ID}
+		}
+		for _, v := range snap.Vulnerabilities {
+			if v.Severity == "critical" || v.Severity == "high" || v.Severity == "medium" {
+				findings = append(findings, vulnToFinding(snap.Host.ID, v, pkgEv))
+			}
+		}
+	}
+
+	return findings
+}
+
+// refusePartial keeps incomplete collection from reading as a clean result.
+func refusePartial(res *domain.ControlResult, byID map[string]domain.Observation) {
+	if res.Status != domain.ControlPass && res.Status != domain.ControlNotApplicable {
+		return
+	}
+	for _, id := range res.Evidence {
+		if byID[id].Completeness == domain.CompletenessPartial {
+			incomplete(res)
+			return
+		}
+	}
+}
+
+func incomplete(res *domain.ControlResult) {
+	res.Status = domain.ControlUnknown
+	res.ReasonCode = domain.ReasonIncomplete
+	res.Reason = "some of the configuration this control reads was unreadable or too large to read in full"
+}
+
+// withoutPartial returns nil when nothing is partial.
+func withoutPartial(ctx *EvalContext) *EvalContext {
+	strict := *ctx
+	strict.Obs = maps.Clone(ctx.Obs)
+	found := false
+	for key, o := range strict.Obs {
+		if o.Completeness == domain.CompletenessPartial {
+			o.State, o.Value, o.ReasonCode = domain.Unknown, "", domain.ReasonIncomplete
+			strict.Obs[key], found = o, true
+		}
+	}
+	if !found {
+		return nil
+	}
+	return &strict
 }

@@ -28,6 +28,9 @@ func buildDarwinCompact(items []darwinCompactSpec) []ControlSpec {
 		case "max":
 			eval = macEvalMaxInt(it.key, it.maxVal)
 			expected = it.key + " <= " + it.want
+		case "range":
+			eval = macEvalRangeInt(it.key, it.minVal, it.maxVal)
+			expected = it.key + " = " + it.want
 		}
 		out = append(out, ControlSpec{
 			ID:           it.id,
@@ -111,7 +114,7 @@ func darwinCatalogPart3() []ControlSpec {
 		{"LASA-MACOS-SSH-023", "macos-ssh", "medium", "OpenSSH globally disables forwarding (DisableForwarding yes)", "macos.ssh.disable_forwarding_yes", "bool", "true", 0, 0, macHighSecurityOnly, "Set 'DisableForwarding yes' in /etc/ssh/sshd_config.", refSSH},
 		{"LASA-MACOS-SSH-024", "macos-ssh", "low", "OpenSSH configures a legal warning Banner", "macos.ssh.banner_configured", "bool", "true", 0, 0, macEnterpriseHardened, "Configure 'Banner /etc/banner' in /etc/ssh/sshd_config.", refSSH},
 		{"LASA-MACOS-SSH-025", "macos-ssh", "medium", "OpenSSH limits multiplexed sessions (MaxSessions <= 4)", "macos.ssh.max_sessions", "max", "4", 0, 4, macEnterpriseHardened, "Set 'MaxSessions 4' in /etc/ssh/sshd_config.", refSSH},
-		{"LASA-MACOS-SSH-026", "macos-ssh", "medium", "OpenSSH bounds authentication grace period (LoginGraceTime <= 60s)", "macos.ssh.login_grace_time", "max", "60", 0, 60, macEnterpriseHardened, "Set 'LoginGraceTime 60' in /etc/ssh/sshd_config.", refSSH},
+		{"LASA-MACOS-SSH-026", "macos-ssh", "medium", "OpenSSH bounds authentication grace period (LoginGraceTime 1 to 60s)", "macos.ssh.login_grace_time", "range", "1..60", 1, 60, macEnterpriseHardened, "Set 'LoginGraceTime 60' in /etc/ssh/sshd_config. A value of 0 means there is no authentication time limit.", refSSH},
 		{"LASA-MACOS-SSH-027", "macos-ssh", "high", "/etc/ssh/sshd_config is owned by root and non-group/world-writable", "macos.ssh.sshd_config_perm_valid", "bool", "true", 0, 0, macAllBaselines, "Ensure /etc/ssh/sshd_config is root:wheel mode 0644 or stricter.", refSSH},
 		{"LASA-MACOS-SSH-028", "macos-ssh", "medium", "OpenSSH LogLevel is INFO or VERBOSE for auditability", "macos.ssh.log_level_info_or_verbose", "bool", "true", 0, 0, macAllBaselines, "Set 'LogLevel VERBOSE' in /etc/ssh/sshd_config.", refSSH},
 
@@ -132,7 +135,7 @@ func darwinCatalogPart3() []ControlSpec {
 		{"LASA-MACOS-ACCT-032", "macos-accounts", "high", "/etc/sudoers.d is owned by root and mode 0750 or stricter", "macos.accounts.sudoers_d_perm_valid", "bool", "true", 0, 0, macAllBaselines, "Ensure /etc/sudoers.d is owned by root:wheel mode 0750.", refApple},
 
 		// --- Storage PowerManagement, Mounts & Sticky Bits (10: LASA-MACOS-STOR-013..022) ---
-		{"LASA-MACOS-STOR-013", "macos-storage", "medium", "Display sleep timer activates within <= 15 minutes", "macos.storage.pmset.display_sleep_min", "max", "15", 0, 15, macEnterpriseHardened, "Set display sleep <= 15 minutes via System Settings or 'pmset -a displaysleep 10'.", refApple},
+		{"LASA-MACOS-STOR-013", "macos-storage", "medium", "Display sleep timer activates within 1 to 15 minutes", "macos.storage.pmset.display_sleep_min", "range", "1..15", 1, 15, macEnterpriseHardened, "Set display sleep between 1 and 15 minutes via System Settings or 'pmset -a displaysleep 10'. A value of 0 means the display never sleeps.", refApple},
 		{"LASA-MACOS-STOR-014", "macos-storage", "low", "Automatic system sleep timer is enabled", "macos.storage.pmset.system_sleep_configured", "bool", "true", 0, 0, macWorkstationBaselines, "Configure automatic system sleep via System Settings or pmset.", refApple},
 		{"LASA-MACOS-STOR-015", "macos-storage", "low", "Deep standby power-saving mode is enabled", "macos.storage.pmset.standby_enabled", "bool", "true", 0, 0, macWorkstationBaselines, "Ensure Standby Enabled = 1 via pmset.", refApple},
 		{"LASA-MACOS-STOR-016", "macos-storage", "low", "TCP KeepAlive during sleep is disabled on high-security hosts", "macos.storage.pmset.tcp_keepalive_off", "bool", "true", 0, 0, macHighSecurityOnly, "Disable TCP keepalive during sleep via 'pmset -a tcpkeepalive 0'.", refApple},

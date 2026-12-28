@@ -6,13 +6,13 @@ import (
 	"context"
 	"errors"
 	"os"
-	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/collector"
+	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/domain"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
@@ -31,7 +31,7 @@ type V4Collector struct {
 func (c V4Collector) Descriptor() collector.Descriptor {
 	return collector.Descriptor{
 		ID:       "hardening-v4",
-		Version:  "1",
+		Version:  "2",
 		Features: []string{"sysctl-v4", "modprobe-v4", "config-kv-v4", "file-mode-v4", "sys-v4"},
 	}
 }
@@ -44,41 +44,48 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		return b
 	}
 	at := time.Now().UTC()
-	rootPath := c.RootPath
-	if rootPath == "" {
-		rootPath = "/"
+
+	// Cache modprobe lines, loaded modules, sysctl modules_disabled, and resolved effective configs once per scan.
+	modprobeText := c.loadAllModprobeText()
+	loadedMods, loadedKnown := c.readLoadedModules()
+	modulesDisabled := c.readModulesDisabledSysctl()
+	type effCacheEntry struct {
+		source string
+		dirs   map[string]string
+		err    error
 	}
-
-	// Cache modprobe lines and config file contents once per scan.
-	modprobeText := c.loadModprobeText()
-	fileCache := make(map[string]cachedFile)
-
-	readCached := func(rel string) cachedFile {
-		if cf, ok := fileCache[rel]; ok {
-			return cf
+	effCache := make(map[string]effCacheEntry)
+	resolveCached := func(rel string) effCacheEntry {
+		if ce, ok := effCache[rel]; ok {
+			return ce
 		}
-		if c.Root == nil {
-			cf := cachedFile{err: os.ErrNotExist}
-			fileCache[rel] = cf
-			return cf
+		dirs, source, err := resolveEffectiveConfig(c.Root, rel)
+		if source == "" {
+			source = "/" + rel
 		}
-		raw, err := c.Root.Read(rel)
-		cf := cachedFile{text: string(raw), err: err}
-		fileCache[rel] = cf
-		return cf
+		ce := effCacheEntry{dirs: dirs, source: source, err: err}
+		effCache[rel] = ce
+		return ce
 	}
 
 	emit := func(key, val, src string, st domain.State, err error) {
 		b.Coverage.Attempted++
 		o := domain.Fact(c.HostID, key, val, src, "hardening-v4", st, at)
 		o.OSScope = "linux"
+		domain.SanitizeObservation(&o)
 		switch st {
 		case domain.Observed:
 			b.Coverage.Successful++
 			o.Confidence = "high"
+		case domain.NotApplicable:
+			b.Coverage.Successful++
+			o.Confidence = "high"
+			o.ReasonCode = domain.ReasonNotApplicable
 		default:
 			b.Coverage.Inconclusive++
-			if errors.Is(err, os.ErrPermission) {
+			if errors.Is(err, workloads.ErrIncludeBudget) {
+				o.ReasonCode = domain.ReasonBudgetExhausted
+			} else if errors.Is(err, os.ErrPermission) {
 				o.ErrorCode = "EACCES"
 				o.ReasonCode = domain.ReasonPermissionDenied
 			} else if errors.Is(err, os.ErrNotExist) {
@@ -113,26 +120,81 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				emit(it.Key, "", "/etc/modprobe.d", domain.Unknown, modprobeText.err)
 				continue
 			}
-			disabled := isModuleDisabledInModprobe(modprobeText.text, it.Target)
-			emit(it.Key, strconv.FormatBool(disabled), "/etc/modprobe.d", domain.Observed, nil)
+			ms := evaluateModuleEffective(modprobeText.text, it.Target, loadedMods, loadedKnown, modulesDisabled)
+			if ms.loaded {
+				emit(it.Key, "false", "/proc/modules", domain.Observed, nil)
+				continue
+			}
+			if ms.modulesDisabled || ms.installBlocked {
+				emit(it.Key, "true", "/etc/modprobe.d", domain.Observed, nil)
+				continue
+			}
+			if ms.blacklistedOnly {
+				// Blacklist alone does NOT prevent explicit or dependency-triggered loading.
+				b.Coverage.Attempted++
+				b.Coverage.Inconclusive++
+				o := domain.Fact(c.HostID, it.Key, "", "/etc/modprobe.d", "hardening-v4", domain.Unknown, at)
+				o.OSScope = "linux"
+				o.ReasonCode = domain.ReasonPartialEvidence
+				o.Limitations = []string{"blacklist entry alone does not prevent manual or dependency-triggered module loading; add 'install " + it.Target + " /bin/false' or set kernel.modules_disabled=1"}
+				b.Observations = append(b.Observations, o)
+				continue
+			}
+			emit(it.Key, "false", "/etc/modprobe.d", domain.Observed, nil)
 
-		case controlspec.LinuxConfigKV:
-			cf := readCached(it.Path)
-			if cf.err != nil {
-				emit(it.Key, "", "/"+it.Path, domain.Unknown, cf.err)
+		case controlspec.LinuxConfigKV, controlspec.LinuxConfigPresence:
+			ce := resolveCached(it.Path)
+			if errors.Is(ce.err, os.ErrNotExist) && softwareAbsent(c.Root, it.Path) {
+				emit(it.Key, "", ce.source, domain.NotApplicable, nil)
 				continue
 			}
-			val, found := lookupConfigDirective(cf.text, it.Path, it.Target)
+			if ce.err != nil {
+				emit(it.Key, "", ce.source, domain.Unknown, ce.err)
+				continue
+			}
+			wantKey := strings.ToLower(it.Target)
+			val, found := ce.dirs[wantKey]
 			if !found {
-				emit(it.Key, "", "/"+it.Path, domain.Unknown, nil)
+				b.Coverage.Attempted++
+				o := domain.Fact(c.HostID, it.Key, "", ce.source, "hardening-v4", domain.Unknown, at)
+				o.OSScope = "linux"
+				if d, ok := controlspec.Defaults[it.ID]; ok {
+					o.Value, o.State, o.Derived = d.Value, domain.Observed, true
+					o.Confidence, o.Assurance = "high", domain.AssuranceDeclaredConfig
+					o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
+					b.Coverage.Successful++
+				} else {
+					o.ReasonCode = domain.ReasonNotConfigured
+					o.Limitations = []string{controlspec.NotConfiguredUnknown}
+					b.Coverage.Inconclusive++
+				}
+				domain.SanitizeObservation(&o)
+				b.Observations = append(b.Observations, o)
 				continue
 			}
-			emit(it.Key, val, "/"+it.Path, domain.Observed, nil)
+			// Centralized defense-in-depth: never emit raw credential values.
+			if it.SourceKind == controlspec.LinuxConfigPresence {
+				if val != domain.PresenceAbsent && val != domain.PresenceConfigured {
+					emit(it.Key, "", ce.source, domain.Unknown, nil)
+					continue
+				}
+			} else if domain.IsSensitiveKey(it.Key) || domain.IsSensitiveKey(it.Target) {
+				val = domain.PresenceState(strings.TrimSpace(val) != "")
+			}
+			emit(it.Key, val, ce.source, domain.Observed, nil)
 
 		case controlspec.LinuxFileMode:
-			full := filepath.Join(rootPath, filepath.FromSlash(it.Path))
-			fi, err := os.Lstat(full)
+			statter, ok := c.Root.(linux.Statter)
+			if !ok {
+				emit(it.Key, "", "/"+it.Path, domain.Unknown, os.ErrPermission)
+				continue
+			}
+			meta, err := statter.StatMeta(it.Path)
 			if err != nil {
+				if (errors.Is(err, os.ErrNotExist) || os.IsNotExist(err)) && linuxOptionalFileModePath(it.Path) {
+					emit(it.Key, "path_absent", "/"+it.Path, domain.NotApplicable, err)
+					continue
+				}
 				emit(it.Key, "", "/"+it.Path, domain.Unknown, err)
 				continue
 			}
@@ -141,14 +203,16 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				emit(it.Key, "", "/"+it.Path, domain.Unknown, err)
 				continue
 			}
-			ok := true
-			if st, okSys := fi.Sys().(*syscall.Stat_t); okSys && st.Uid != 0 {
-				ok = false
+			modeOK := meta.UID == 0 && (uint64(meta.Mode.Perm())&^maxMode == 0)
+			emit(it.Key, strconv.FormatBool(modeOK), "/"+it.Path, domain.Observed, nil)
+
+		case controlspec.LinuxUnitEnabled:
+			enabled, err := unitEnabled(c.Root, it.Path, strings.Split(it.Target, ","))
+			if err != nil {
+				emit(it.Key, "", "/"+it.Path, domain.Unknown, err)
+				continue
 			}
-			if uint64(fi.Mode().Perm())&^maxMode != 0 {
-				ok = false
-			}
-			emit(it.Key, strconv.FormatBool(ok), "/"+it.Path, domain.Observed, nil)
+			emit(it.Key, strconv.FormatBool(enabled), "/"+it.Path, domain.Observed, nil)
 
 		case controlspec.LinuxSysFile:
 			if c.Sys == nil {
@@ -157,6 +221,16 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			raw, err := c.Sys.Read(it.Path)
 			if err != nil {
+				// A directory is present only when it exposes something: an
+				// unmounted debugfs leaves an empty mount point behind.
+				if names, _, listErr := c.Sys.Names(it.Path, 1); listErr == nil && (it.Target == "present" || it.Target == "absent") {
+					value := "absent"
+					if len(names) > 0 {
+						value = "present"
+					}
+					emit(it.Key, value, "/sys/"+it.Path, domain.Observed, nil)
+					continue
+				}
 				if errors.Is(err, os.ErrNotExist) && it.Target == "absent" {
 					emit(it.Key, "absent", "/sys/"+it.Path, domain.Observed, nil)
 					continue
@@ -170,92 +244,47 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 	return b
 }
 
+// unitEnabled reports whether systemctl enable has linked any of the units into
+// a boot target. It needs a readable unit directory to say no.
+func unitEnabled(root linux.Reader, dir string, units []string) (bool, error) {
+	if _, _, err := root.Names(dir, 4096); err != nil {
+		return false, err
+	}
+	for _, target := range []string{"multi-user.target.wants", "sysinit.target.wants"} {
+		names, truncated, err := root.Names(dir+"/"+target, 4096)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, name := range names {
+			if slices.Contains(units, name) {
+				return true, nil
+			}
+		}
+		if truncated {
+			return false, workloads.ErrIncludeBudget
+		}
+	}
+	return false, nil
+}
+
+func linuxOptionalFileModePath(path string) bool {
+	switch path {
+	case "etc/at.allow", "etc/bashrc", "etc/bash.bashrc", "etc/hosts.allow", "etc/hosts.deny",
+		"etc/securetty", "etc/krb5.conf", "etc/apparmor.d", "etc/docker/daemon.json",
+		"etc/containerd/config.toml", "var/log/audit", "etc/pam.conf", "etc/gshadow-",
+		"etc/security/opasswd", "etc/motd", "etc/issue.net",
+		"etc/systemd/system.conf", "etc/systemd/journald.conf", "etc/systemd/coredump.conf",
+		"etc/systemd/logind.conf", "etc/systemd/resolved.conf", "etc/systemd/timesyncd.conf":
+		return true
+	default:
+		return false
+	}
+}
+
 type cachedFile struct {
 	text string
 	err  error
-}
-
-func (c V4Collector) loadModprobeText() cachedFile {
-	if c.Root == nil {
-		return cachedFile{err: os.ErrNotExist}
-	}
-	names, _, err := c.Root.Names("etc/modprobe.d", 128)
-	if err != nil {
-		return cachedFile{err: err}
-	}
-	var sb strings.Builder
-	for _, n := range names {
-		if !strings.HasSuffix(n, ".conf") {
-			continue
-		}
-		if raw, rerr := c.Root.Read("etc/modprobe.d/" + n); rerr == nil {
-			sb.Write(raw)
-			sb.WriteByte('\n')
-		}
-	}
-	return cachedFile{text: sb.String()}
-}
-
-func isModuleDisabledInModprobe(text, mod string) bool {
-	target := strings.ToLower(strings.ReplaceAll(mod, "-", "_"))
-	for _, line := range strings.Split(text, "\n") {
-		l := strings.TrimSpace(strings.SplitN(line, "#", 2)[0])
-		if l == "" {
-			continue
-		}
-		fields := strings.Fields(strings.ToLower(l))
-		if len(fields) >= 3 && fields[0] == "install" && strings.ReplaceAll(fields[1], "-", "_") == target {
-			if strings.Contains(fields[2], "false") || strings.Contains(fields[2], "true") {
-				return true
-			}
-		}
-		if len(fields) >= 2 && fields[0] == "blacklist" && strings.ReplaceAll(fields[1], "-", "_") == target {
-			return true
-		}
-	}
-	return false
-}
-
-func lookupConfigDirective(text, path, directive string) (string, bool) {
-	want := strings.ToLower(directive)
-	isSudo := strings.HasSuffix(path, "sudoers")
-	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(strings.SplitN(rawLine, "#", 2)[0])
-		if line == "" {
-			continue
-		}
-		low := strings.ToLower(line)
-		if isSudo {
-			if !strings.HasPrefix(low, "defaults") {
-				continue
-			}
-			for _, tok := range strings.Fields(low[len("defaults"):]) {
-				tok = strings.Trim(tok, ",")
-				if tok == "!"+want {
-					return "0", true
-				}
-				if tok == want {
-					return "1", true
-				}
-				if strings.HasPrefix(tok, want+"=") {
-					return strings.TrimPrefix(tok, want+"="), true
-				}
-			}
-			continue
-		}
-		// Handle key = val, key=val, or key val (sshd/login.defs/nginx/redis/etc.).
-		if idx := strings.IndexByte(line, '='); idx > 0 {
-			k := strings.ToLower(strings.TrimSpace(line[:idx]))
-			if k == want {
-				v := strings.TrimSpace(strings.Trim(strings.TrimSpace(line[idx+1:]), `";`))
-				return v, true
-			}
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && strings.ToLower(fields[0]) == want {
-			v := strings.Trim(strings.TrimSpace(strings.Join(fields[1:], " ")), `";`)
-			return v, true
-		}
-	}
-	return "", false
 }

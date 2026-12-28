@@ -38,5 +38,5 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 			checks = append(checks, DoctorCheck{Name: dll.check, Required: false, State: domain.Observed, Detail: dll.name + " loaded (offline read-only inspection)"})
 		}
 	}
-	return checks, "Unprivileged scans assess readable registry, filesystem, and service metadata; privileged areas (for example BitLocker/Defender/Security Event Log) remain explicitly unknown when access is denied."
+	return checks, "Unprivileged scans assess readable registry, filesystem, and service metadata. Elevated read-only privileges (SeSecurityPrivilege/Administrators) unlock BitLocker WMI, Security Event Log 1102/104, and restricted service DACLs; otherwise those controls remain explicitly unknown."
 }

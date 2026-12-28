@@ -1,0 +1,38 @@
+[Unit]
+Description=LASA local fleet assessment coordinator
+Documentation=https://lasa.secureobs.com
+After=local-fs.target
+
+[Service]
+Type=simple
+User=lasa
+Group=lasa
+StateDirectory=lasa
+StateDirectoryMode=0700
+ExecStart=/usr/local/bin/lasa fleet run --loop --interval 15m --state /var/lib/lasa/fleet-state.json
+Restart=on-failure
+RestartSec=15s
+TimeoutStopSec=45s
+NoNewPrivileges=yes
+ProtectSystem=no
+ProtectHome=no
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+MemoryMax=512M
+TasksMax=32
+LimitNOFILE=1024
+# Reads enrolled reports and authorized device APIs only.
+# Never enrolls discovered neighbors and never stores plaintext tokens.
+
+[Install]
+WantedBy=multi-user.target

@@ -153,6 +153,7 @@ func sanitizeExportText(raw string) string {
 		return ""
 	}
 	clean := secretRedactRE.ReplaceAllString(raw, "[redacted]")
+	clean = domain.ScrubText(clean)
 	return strings.Map(func(r rune) rune {
 		if r < 0x20 && r != '\n' && r != '\t' {
 			return -1
@@ -184,6 +185,7 @@ func ValidateSecureObsExport(exp SecureObsHostExport) error {
 // BuildSecureObsExport constructs a deterministic, field-allowlisted,
 // privacy-sanitized SecureObsHostExport from a Snapshot without network calls.
 func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
+	s = domain.SanitizeSnapshot(s)
 	exp := SecureObsHostExport{
 		Schema:              SecureObsExportSchema,
 		SnapshotCompletedAt: s.Completed,

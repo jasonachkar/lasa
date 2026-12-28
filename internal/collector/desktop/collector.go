@@ -7,6 +7,8 @@ package desktop
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -45,6 +47,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	dmDetected := false
 	autoLogin := false
+	dmUnreadable := false
 	if c.Root != nil {
 		checks := []struct {
 			path    string
@@ -58,10 +61,16 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		for _, ch := range checks {
 			b.Coverage.Attempted++
 			raw, err := c.Root.Read(ch.path)
-			b.Coverage.Successful++
 			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					b.Coverage.Successful++
+					continue
+				}
+				b.Coverage.Inconclusive++
+				dmUnreadable = true
 				continue
 			}
+			b.Coverage.Successful++
 			dmDetected = true
 			for _, line := range strings.Split(string(raw), "\n") {
 				s := strings.TrimSpace(line)
@@ -78,9 +87,21 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 	}
-	if dmDetected {
+	switch {
+	case dmDetected:
 		fact("desktop.display_manager_present", "1", "/etc", domain.Observed)
 		fact("desktop.autologin_enabled", bool01(autoLogin), "/etc", domain.Observed)
+	case c.Root == nil || dmUnreadable:
+		o := domain.Fact(c.HostID, "desktop.display_manager_present", "", "/etc", "desktop", domain.Unknown, at)
+		if dmUnreadable {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+	default:
+		fact("desktop.display_manager_present", "0", "/etc", domain.Observed)
 	}
 
 	exposedDaemons := []string{}

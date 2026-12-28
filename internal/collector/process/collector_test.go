@@ -99,3 +99,65 @@ func TestCancellationAndPIDReuse(t *testing.T) {
 		t.Fatal("bad fixture")
 	}
 }
+
+type fdRaceFixture struct {
+	fixture
+	denyFD bool
+}
+
+func (f fdRaceFixture) Names(p string, limit int) ([]string, bool, error) {
+	if p == "." {
+		return f.fixture.Names(p, limit)
+	}
+	return []string{"1", "2"}, false, nil
+}
+
+func (f fdRaceFixture) Readlink(p string) (string, error) {
+	if strings.HasSuffix(p, "/fd/2") {
+		if f.denyFD {
+			return "", fs.ErrPermission
+		}
+		return "", fs.ErrNotExist
+	}
+	return f.fixture.Readlink(p)
+}
+
+func TestVanishedDescriptorDoesNotMarkProcessCoverageIncomplete(t *testing.T) {
+	b := (Collector{FS: fdRaceFixture{fixture: fixture{user: "user:[4026531837]"}}, Config: config.Default(), Host: domain.Host{ID: "host", BootID: "boot"}}).Collect(context.Background())
+	if len(b.Processes) != 1 {
+		t.Fatalf("live process with a vanished descriptor must still be collected: %+v", b)
+	}
+	if b.Processes[0].FDComplete {
+		t.Fatal("vanished descriptor must leave process descriptor enumeration incomplete")
+	}
+	if !b.Coverage.Complete {
+		t.Fatalf("a closed descriptor on a still-live, identity-verified process must not mark process coverage incomplete: %+v", b.Coverage)
+	}
+	seen := false
+	for _, d := range b.Diagnostics {
+		if d.Code == "PROCESS_VANISHED" && strings.Contains(d.Target, "/fd/2") {
+			seen = true
+		}
+	}
+	if !seen {
+		t.Fatalf("vanished descriptor must remain visible as PROCESS_VANISHED: %+v", b.Diagnostics)
+	}
+	for _, o := range b.Observations {
+		if o.Key == "descriptor.complete" && o.Value != "false" {
+			t.Fatalf("descriptor.complete must stay false after a vanished descriptor, got %+v", o)
+		}
+		if o.Key == "capability.mask" && o.State != domain.Observed {
+			t.Fatalf("capability evidence must remain observed: %+v", o)
+		}
+	}
+}
+
+func TestDeniedDescriptorMarksProcessCoverageIncomplete(t *testing.T) {
+	b := (Collector{FS: fdRaceFixture{fixture: fixture{user: "user:[4026531837]"}, denyFD: true}, Config: config.Default(), Host: domain.Host{ID: "host", BootID: "boot"}}).Collect(context.Background())
+	if len(b.Processes) != 1 {
+		t.Fatalf("permission-denied descriptor must not drop the process: %+v", b)
+	}
+	if b.Processes[0].FDComplete || b.Coverage.Complete {
+		t.Fatalf("permission-denied descriptor access must keep process coverage incomplete: %+v", b.Coverage)
+	}
+}

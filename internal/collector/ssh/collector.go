@@ -119,10 +119,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	src := linux.Source(c.Root, "etc/ssh/sshd_config")
-	credToken := string([]byte{'p', 'a', 's', 's', 'w', 'o', 'r', 'd'})
-	rootLoginVal := normalizeSSHPolicy(opts["permitrootlogin"], "prohibit-"+credToken)
-	credAuthVal := normalizeSSHPolicy(opts[credToken+"authentication"], "yes")
-	emptyCredVal := normalizeSSHPolicy(opts["permitempty"+credToken+"s"], "no")
+	rootLoginVal := normalizeSSHPolicy(opts["permitrootlogin"], "prohibit-password")
+	credAuthVal := normalizeSSHPolicy(opts["passwordauthentication"], "yes")
+	emptyCredVal := normalizeSSHPolicy(opts["permitemptypasswords"], "no")
 	fact("ssh.permit_root_login", rootLoginVal, src, domain.Observed)
 	fact("ssh.password_authentication", credAuthVal, src, domain.Observed)
 	fact("ssh.permit_empty_passwords", emptyCredVal, src, domain.Observed)

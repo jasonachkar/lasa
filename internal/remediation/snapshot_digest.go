@@ -1,6 +1,9 @@
 package remediation
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -11,6 +14,12 @@ import (
 )
 
 const (
+	// FullReportDigestVersion binds the complete single-scan report. Legacy v2
+	// signatures authenticate only the remediation subset and cannot attest a verdict.
+	FullReportDigestVersion = "lasa.snapshot-evidence-digest/v4"
+	// Refreshed reports authenticate the complete normalized report, including
+	// per-control times and collector receipts outside the v2 remediation subset.
+	RefreshedDigestVersion          = "lasa.snapshot-evidence-digest/v3"
 	SnapshotEvidenceDigestVersion   = "lasa.snapshot-evidence-digest/v2"
 	SnapshotEvidenceDigestVersionV1 = "lasa.snapshot-evidence-digest/v1"
 )
@@ -98,12 +107,53 @@ type snapshotResourceOutCanon struct {
 	Status       string `json:"status"`
 }
 
-// ComputeSnapshotEvidenceDigest produces a deterministic SHA-256 digest over the
-// immutable remediation-relevant fields of snap (v2 schema). Presentation
-// metadata is excluded. The digest establishes content binding, not independent
-// authenticity.
+// ComputeSnapshotEvidenceDigest retains the v2 plan binding for unsigned and
+// historically signed inputs. New reports use their full signed representation.
 func ComputeSnapshotEvidenceDigest(snap *domain.Snapshot) (string, error) {
+	if snap != nil && (snap.Reassessed() || snap.EvidenceManifest != nil && snap.EvidenceManifest.EvidenceDigestSchema == FullReportDigestVersion) {
+		return ComputeReportDigest(snap)
+	}
 	return computeSnapshotEvidenceDigestVersion(snap, SnapshotEvidenceDigestVersion)
+}
+
+// ComputeReportDigest signs the complete, normalized report exactly as exported.
+// Only the self-referential manifest is excluded. Distinct digest domains prevent
+// substituting a refreshed endorsement for a single locally collected scan.
+func ComputeReportDigest(snap *domain.Snapshot) (string, error) {
+	if snap == nil {
+		return "", fmt.Errorf("snapshot unavailable for report digest")
+	}
+	version := FullReportDigestVersion
+	if snap.Reassessed() {
+		version = RefreshedDigestVersion
+	}
+	if err := validateFileIdentities(snap); err != nil {
+		return "", err
+	}
+	cp := *snap
+	cp.EvidenceManifest = nil
+	h := sha256.New()
+	h.Write([]byte(version + "\x00"))
+	if err := json.NewEncoder(h).Encode(cp); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func validateFileIdentities(snap *domain.Snapshot) error {
+	type identity struct {
+		path, namespace string
+		device, inode   uint64
+	}
+	seen := make(map[identity]bool, len(snap.Files))
+	for _, f := range snap.Files {
+		key := identity{f.Path, f.MountNamespace, f.Device, f.Inode}
+		if seen[key] {
+			return fmt.Errorf("ambiguous duplicate file records for path %q (device=%d inode=%d)", f.Path, f.Device, f.Inode)
+		}
+		seen[key] = true
+	}
+	return nil
 }
 
 func computeSnapshotEvidenceDigestVersion(snap *domain.Snapshot, schema string) (string, error) {
@@ -152,13 +202,10 @@ func computeSnapshotEvidenceDigestVersion(snap *domain.Snapshot, schema string) 
 		}
 		return canon.Coverage[i].Scope < canon.Coverage[j].Scope
 	})
-	seenFileKeys := map[string]struct{}{}
+	if err := validateFileIdentities(snap); err != nil {
+		return "", err
+	}
 	for _, f := range snap.Files {
-		fileKey := fmt.Sprintf("%s|%s|%d|%d", f.Path, f.MountNamespace, f.Device, f.Inode)
-		if _, dup := seenFileKeys[fileKey]; dup {
-			return "", fmt.Errorf("ambiguous duplicate file records for path %q (device=%d inode=%d)", f.Path, f.Device, f.Inode)
-		}
-		seenFileKeys[fileKey] = struct{}{}
 		entry := snapshotFileCanon{
 			ID: f.ID, Path: f.Path, Inode: f.Inode, Device: f.Device,
 			Mode: f.Mode, UID: f.UID, GID: f.GID, ACL: string(f.ACL),

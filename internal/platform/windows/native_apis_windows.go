@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -71,7 +72,9 @@ const (
 	eoacNone            uint32 = 0
 	wbemFlagForwardOnly uint32 = 0x20
 	wbemFlagReturnImmed uint32 = 0x10
-	wbemInfinite        uint32 = 0xFFFFFFFF
+	wbemTimeoutMs       uint32 = 5000 // Bounded per-item timeout to avoid indefinite hangs
+	rpcEChangedMode     uint32 = 0x80010106
+	wbemSFalse          uint32 = 0x00000001
 )
 
 // WINTRUST_ACTION_GENERIC_VERIFY_V2 {00AAC56B-CD44-11d0-8CC2-00C04FC295EE}
@@ -184,9 +187,13 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 			Path:               cleaned,
 			Signed:             true,
 			EmbeddedSigned:     true,
+			CryptographicValid: true,
+			SignerTrusted:      true,
+			TimestampChecked:   false,
 			RevocationChecked:  false,
 			StatusCode:         0,
 			VerificationMethod: "winverifytrust_embedded",
+			Detail:             "WinVerifyTrust succeeded offline; timestamp and revocation were not independently verified",
 		}, nil
 	}
 
@@ -197,9 +204,13 @@ func (p *NativeProvider) VerifyFileSignature(path string) (SignatureStatus, erro
 			Path:               cleaned,
 			Signed:             true,
 			CatalogSigned:      true,
+			CryptographicValid: true,
+			SignerTrusted:      true,
+			TimestampChecked:   false,
 			RevocationChecked:  false,
 			StatusCode:         0,
 			VerificationMethod: "winverifytrust_catalog",
+			Detail:             "catalog WinVerifyTrust succeeded offline; timestamp and revocation were not independently verified",
 		}, nil
 	}
 	code := win32Code(ret)
@@ -471,15 +482,15 @@ func (p *NativeProvider) QueryWMISubscriptions() (WMISubscriptionSummary, error)
 		return WMISubscriptionSummary{}, err
 	}
 	defer cleanup()
-	fCount, err := countWMIClassInstances(svc, "SELECT Name FROM __EventFilter")
+	fCount, fTrunc, err := countWMIClassInstances(svc, "SELECT Name FROM __EventFilter")
 	if err != nil {
 		return WMISubscriptionSummary{}, err
 	}
-	cCount, err := countWMIClassInstances(svc, "SELECT Name FROM __EventConsumer")
+	cCount, cTrunc, err := countWMIClassInstances(svc, "SELECT Name FROM __EventConsumer")
 	if err != nil {
 		return WMISubscriptionSummary{}, err
 	}
-	bCount, err := countWMIClassInstances(svc, "SELECT Filter FROM __FilterToConsumerBinding")
+	bCount, bTrunc, err := countWMIClassInstances(svc, "SELECT Filter FROM __FilterToConsumerBinding")
 	if err != nil {
 		return WMISubscriptionSummary{}, err
 	}
@@ -487,6 +498,7 @@ func (p *NativeProvider) QueryWMISubscriptions() (WMISubscriptionSummary, error)
 		FilterCount:   fCount,
 		ConsumerCount: cCount,
 		BindingCount:  bCount,
+		Truncated:     fTrunc || cTrunc || bTrunc,
 	}, nil
 }
 
@@ -526,12 +538,20 @@ func hresultFailed(hr uintptr) bool {
 }
 
 func connectWMIReadOnly(namespace string) (*comObject, func(), error) {
+	// Pin goroutine to OS thread for COM apartment affinity until cleanup runs.
+	runtime.LockOSThread()
 	hr, _, _ := procCoInitializeEx.Call(0, uintptr(coInitMultithreaded))
-	didInit := win32Code(hr) == 0 || win32Code(hr) == 1
+	initCode := win32Code(hr)
+	didInit := initCode == 0 || initCode == 1 // S_OK or S_FALSE
 	cleanupInit := func() {
 		if didInit {
 			_, _, _ = procCoUninitialize.Call()
 		}
+		runtime.UnlockOSThread()
+	}
+	if initCode != 0 && initCode != 1 && initCode != rpcEChangedMode {
+		cleanupInit()
+		return nil, nil, fmt.Errorf("%w: CoInitializeEx hr=0x%08x", ErrAPIUnavailable, initCode)
 	}
 
 	var locator *comObject
@@ -629,22 +649,23 @@ func execWQL(svc *comObject, wql string) (*comObject, error) {
 	return enumObj, nil
 }
 
-func countWMIClassInstances(svc *comObject, wql string) (int, error) {
+func countWMIClassInstances(svc *comObject, wql string) (int, bool, error) {
 	enumObj, err := execWQL(svc, wql)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer enumObj.release()
 
 	count := 0
-	for count < maxClearedEventsCap {
+	truncated := false
+	for {
 		var obj *comObject
 		var ret uint32
 		// IEnumWbemClassObject::Next is vtable slot 4.
 		hr, _, _ := syscall.SyscallN(
 			enumObj.vtbl[4],
 			uintptr(unsafe.Pointer(enumObj)),
-			uintptr(wbemInfinite),
+			uintptr(wbemTimeoutMs),
 			1,
 			uintptr(unsafe.Pointer(&obj)),
 			uintptr(unsafe.Pointer(&ret)),
@@ -652,12 +673,20 @@ func countWMIClassInstances(svc *comObject, wql string) (int, error) {
 		if obj != nil {
 			obj.release()
 		}
-		if ret == 0 || hresultFailed(hr) {
+		code := win32Code(hr)
+		if hresultFailed(hr) {
+			return count, true, fmt.Errorf("%w: IEnumWbemClassObject::Next hr=0x%08x", ErrAPIUnavailable, code)
+		}
+		if ret == 0 || code == wbemSFalse {
 			break
 		}
 		count++
+		if count >= maxClearedEventsCap {
+			truncated = true
+			break
+		}
 	}
-	return count, nil
+	return count, truncated, nil
 }
 
 func queryEncryptableVolumesWMI(svc *comObject) ([]BitLockerVolumeStatus, error) {
@@ -674,12 +703,19 @@ func queryEncryptableVolumesWMI(svc *comObject) ([]BitLockerVolumeStatus, error)
 		hr, _, _ := syscall.SyscallN(
 			enumObj.vtbl[4],
 			uintptr(unsafe.Pointer(enumObj)),
-			uintptr(wbemInfinite),
+			uintptr(wbemTimeoutMs),
 			1,
 			uintptr(unsafe.Pointer(&obj)),
 			uintptr(unsafe.Pointer(&ret)),
 		)
-		if ret == 0 || obj == nil || hresultFailed(hr) {
+		code := win32Code(hr)
+		if hresultFailed(hr) {
+			if obj != nil {
+				obj.release()
+			}
+			return out, fmt.Errorf("%w: Win32_EncryptableVolume Next hr=0x%08x", ErrAPIUnavailable, code)
+		}
+		if ret == 0 || obj == nil || code == wbemSFalse {
 			if obj != nil {
 				obj.release()
 			}

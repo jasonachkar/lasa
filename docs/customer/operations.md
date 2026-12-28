@@ -16,7 +16,7 @@ LASA creates missing state directories without following symlinks and requires t
 
 Snapshots are written as `scan-TIMESTAMP-SCANID.json`, with mode `0600`, sync and atomic replacement. A crash can leave a hidden `.lasa-*.tmp` file; it is not a valid completed snapshot and is ignored by report retention. A write or retention failure is fatal to the daemon, making storage failures visible to its supervisor.
 
-Send SIGTERM or SIGINT for graceful shutdown. An in-progress scan receives cancellation and can persist a partial result before exit. Kernel filesystem operations cannot always be interrupted promptly; configure your supervisor's stop timeout accordingly. There is no concurrent web server or remote management listener.
+Send SIGTERM or SIGINT for graceful shutdown. An in-progress scan receives cancellation and is not retained as a snapshot. The last completed snapshot remains the restart baseline. Kernel filesystem operations cannot always be interrupted promptly; configure your supervisor's stop timeout accordingly. There is no concurrent web server or remote management listener.
 
 ## Retention and capacity
 

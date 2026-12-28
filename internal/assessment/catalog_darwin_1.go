@@ -524,6 +524,18 @@ func macEvalEq(key, want string) func(*EvalContext) evalOutcome {
 	})
 }
 
+var macGitHelper = macEvalObsStrict(domain.GitHelperKey, func(val string, ids []string) evalOutcome {
+	if !domain.IsGitHelperClass(val) {
+		return evalOutcome{Status: domain.ControlUnknown, Reason: "Git helper classification is unavailable.", ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: ids}
+	}
+	out := evalOutcome{Status: domain.ControlPass, Reason: "No plaintext store helper was identified in the inspected user configuration.", Actual: val, Confidence: "high", Evidence: ids}
+	if val == "store" {
+		out.Status = domain.ControlFail
+		out.Reason = "A user configuration selects the plaintext store helper."
+	}
+	return out
+})
+
 func macEvalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
 	return macEvalObs(key, func(val string) (bool, string) {
 		if !strings.EqualFold(val, forbidden) {

@@ -19,6 +19,19 @@ type Reader interface {
 	Readlink(string) (string, error)
 	Names(string, int) ([]string, bool, error)
 }
+
+// FileMeta carries descriptor-pinned inode metadata without following symlinks.
+type FileMeta struct {
+	Mode os.FileMode
+	UID  uint32
+	GID  uint32
+}
+
+// Statter is an optional extension implemented by FS for descriptor-pinned
+// metadata inspection without plain path-based os.Lstat calls.
+type Statter interface {
+	StatMeta(string) (FileMeta, error)
+}
 type FS struct {
 	Root  string
 	Limit int64
@@ -148,6 +161,24 @@ func (f FS) Executable(pid string) (string, uint64, uint64, error) {
 	}
 	name, e := os.Readlink(fmt.Sprintf("/proc/self/fd/%d", fd))
 	return name, st.Ino, uint64(st.Dev), e
+}
+
+// StatMeta inspects inode metadata via an openat2(RESOLVE_NO_SYMLINKS) pinned fd.
+func (f FS) StatMeta(p string) (FileMeta, error) {
+	pinned, e := Open(f.Root, p, unix.O_PATH)
+	if e != nil {
+		return FileMeta{}, e
+	}
+	defer pinned.Close()
+	var st unix.Stat_t
+	if e = unix.Fstat(int(pinned.Fd()), &st); e != nil {
+		return FileMeta{}, e
+	}
+	return FileMeta{
+		Mode: os.FileMode(st.Mode),
+		UID:  st.Uid,
+		GID:  st.Gid,
+	}, nil
 }
 
 // Source names the concrete metadata source without exposing file contents.

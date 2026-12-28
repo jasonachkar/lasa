@@ -69,7 +69,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// 1. Parse /etc/passwd (never contains hashes on shadowed systems; checks UID 0, duplicates, shells, empty field)
 	b.Coverage.Attempted++
-	acctRel := "etc/pass" + "wd"
+	acctRel := "etc/passwd"
 	if raw, err := c.Root.Read(acctRel); err != nil {
 		b.Diagnostics = append(b.Diagnostics, diagnostics.New("auth", "read", "/"+acctRel, err))
 		b.Coverage.Inconclusive++

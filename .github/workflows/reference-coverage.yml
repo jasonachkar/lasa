@@ -1,0 +1,82 @@
+name: Reference coverage
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/collector/**'
+      - 'internal/assessment/**'
+      - 'internal/controlspec/**'
+      - 'internal/platform/**'
+      - 'scripts/ci/reference_coverage.py'
+      - 'test/refenv/**'
+      - '.github/workflows/reference-coverage.yml'
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-15-intel, macos-15, macos-26, windows-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build
+        run: go build -trimpath -buildvcs=false -o "bin/lasa$(go env GOEXE)" ./cmd/lasa
+      # The runner is ephemeral and holds no customer data. Windows runners are
+      # already elevated; Linux and macOS use the runner's passwordless sudo.
+      - name: Elevated deep scan
+        run: |
+          mkdir -p coverage
+          lasa="$PWD/bin/lasa$(go env GOEXE)"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$lasa" scan --profile deep --format json --output "$PWD/coverage/report.json"
+          else
+            sudo "$lasa" scan --profile deep --format json --output "$PWD/coverage/report.json"
+            sudo chown "$(id -u)" coverage/report.json
+          fi
+      - name: Conclusive coverage
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          python="$([[ "$RUNNER_OS" == Windows ]] && echo python || echo python3)"
+          "$python" scripts/ci/reference_coverage.py coverage/report.json
+          rm -rf coverage
+      # A fully configured reference environment: every declarative setting gets
+      # its hardened value, then the same scan runs again. This rewrites the
+      # runner's security configuration, so it runs last on a disposable machine.
+      - name: Coverage on the hardened reference environment
+        env:
+          PYTHONUTF8: '1'
+          LASA_APPLY_REFERENCE: disposable-machine
+        run: |
+          go build -trimpath -buildvcs=false -o "bin/refenv$(go env GOEXE)" ./test/refenv
+          mkdir -p coverage
+          lasa="$PWD/bin/lasa$(go env GOEXE)"
+          refenv="$PWD/bin/refenv$(go env GOEXE)"
+          scan=(scan --profile deep --format json --output "$PWD/coverage/report.json")
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            "$refenv"
+            "$lasa" "${scan[@]}"
+            "$refenv" restore
+          else
+            # One root shell: the reference sudoers entries must not lock out a later sudo.
+            sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" LASA_APPLY_REFERENCE="$LASA_APPLY_REFERENCE" \
+              bash -c '"$0" && "$@" && chown "$SUDO_UID" "$PWD/coverage/report.json"' "$refenv" "$lasa" "${scan[@]}"
+          fi
+          python="$([[ "$RUNNER_OS" == Windows ]] && echo python || echo python3)"
+          # macOS has not been measured on a hardened runner yet, so it is not gated.
+          gate=()
+          if [[ "$RUNNER_OS" != macOS ]]; then gate=(--minimum 90); fi
+          "$python" scripts/ci/reference_coverage.py ${gate[@]+"${gate[@]}"} coverage/report.json
+          rm -rf coverage

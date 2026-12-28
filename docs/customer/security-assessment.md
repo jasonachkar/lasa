@@ -11,7 +11,7 @@ Every built-in security control in LASA evaluates to one of six explicit outcome
 | `PASS` | Required local evidence was collected and satisfied the expected secure state. |
 | `FAIL` | Required local evidence was collected and violated the expected secure state. |
 | `UNKNOWN` | Required evidence was missing, inaccessible (for example permission denied), or stale (for example an unavailable vulnerability database). Never treated as `PASS`. |
-| `NOT_APPLICABLE` | Applicability evidence confirmed the control does not apply to this environment (for example SSH controls when OpenSSH is not installed, or GRUB controls inside a container or WSL). |
+| `NOT_APPLICABLE` | Applicability evidence confirmed the control does not apply to this environment (for example SSH controls when OpenSSH is not installed, pwquality controls when PAM password-quality enforcement is disabled, or GRUB controls inside a container or WSL). Missing applicability evidence stays `UNKNOWN`. |
 | `ERROR` | An error occurred while parsing or evaluating a configured input (such as a malformed `--integrity-baseline` file). |
 | `NOT_ASSESSED` | Explicitly excluded by an organizational `--baseline-file` policy with a documented reason. Excluded controls remain visible in policy accounting and are never counted as `PASS`. |
 

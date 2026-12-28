@@ -6,8 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/report"
+	"github.com/jasonachkar/lasa/internal/storage"
 	"github.com/spf13/cobra"
 )
 
@@ -20,12 +22,27 @@ type DoctorCheck struct {
 }
 
 func doctorCommand() *cobra.Command {
-	var format string
+	var format, reportPath string
 	returnCommand := &cobra.Command{Use: "doctor", Short: "Inspect static scan visibility and optional sensor prerequisites", Args: cobra.NoArgs, RunE: func(c *cobra.Command, _ []string) error {
 		if format != "json" && format != "terminal" {
 			return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("unsupported format %q; use terminal or json", format))
 		}
 		checks, footerNote := collectPlatformDoctorChecks()
+		unknownSummary := map[string]int{}
+		if reportPath != "" {
+			raw, err := storage.Read(reportPath, report.MaxInput)
+			if err != nil {
+				return failure("CONFIG_INVALID", "doctor", "--report", err)
+			}
+			snap, err := report.Decode(raw)
+			if err != nil {
+				return failure("CONFIG_INVALID", "doctor", "--report", fmt.Errorf("report failed schema or evidence validation"))
+			}
+			for cat, n := range assessment.SummarizeUnknowns(snap.ControlResults) {
+				unknownSummary[string(cat)] = n
+			}
+			checks = append(checks, unknownDoctorChecks(snap)...)
+		}
 		for i := range checks {
 			if d := checks[i].Diagnostic; d != nil {
 				d.Impact = doctorImpact(checks[i])
@@ -38,7 +55,11 @@ func doctorCommand() *cobra.Command {
 			}
 		}
 		if format == "json" {
-			raw, e := json.MarshalIndent(map[string]any{"schema": "lasa.doctor/v1", "at": time.Now().UTC(), "static_prerequisites_available": requiredOK, "checks": checks}, "", "  ")
+			payload := map[string]any{"schema": "lasa.doctor/v1", "at": time.Now().UTC(), "static_prerequisites_available": requiredOK, "checks": checks}
+			if len(unknownSummary) > 0 {
+				payload["unknown_categories"] = unknownSummary
+			}
+			raw, e := json.MarshalIndent(payload, "", "  ")
 			if e != nil {
 				return e
 			}
@@ -96,6 +117,24 @@ func doctorCommand() *cobra.Command {
 					}
 				}
 			}
+			if len(unknownSummary) > 0 {
+				b.WriteString("UNKNOWN categories:\n")
+				for _, cat := range []string{
+					string(assessment.UnknownUnsupportedFeature),
+					string(assessment.UnknownMissingPermission),
+					string(assessment.UnknownMissingApplication),
+					string(assessment.UnknownMissingIntegration),
+					string(assessment.UnknownExpiredEvidence),
+					string(assessment.UnknownCollectorDefect),
+					string(assessment.UnknownMalformedEvidence),
+					string(assessment.UnknownInsufficientVis),
+					string(assessment.UnknownNotApplicable),
+				} {
+					if n := unknownSummary[cat]; n > 0 {
+						fmt.Fprintf(&b, "  %s: %d\n", cat, n)
+					}
+				}
+			}
 			if footerNote != "" {
 				b.WriteString(footerNote + "\n")
 			}
@@ -109,7 +148,38 @@ func doctorCommand() *cobra.Command {
 		return nil
 	}}
 	returnCommand.Flags().StringVar(&format, "format", "terminal", "terminal or json")
+	returnCommand.Flags().StringVar(&reportPath, "report", "", "classify UNKNOWN controls from a saved LASA report")
 	return returnCommand
+}
+
+func unknownDoctorChecks(snap domain.Snapshot) []DoctorCheck {
+	sum := assessment.SummarizeUnknowns(snap.ControlResults)
+	var checks []DoctorCheck
+	order := []assessment.UnknownCategory{
+		assessment.UnknownUnsupportedFeature,
+		assessment.UnknownMissingPermission,
+		assessment.UnknownMissingApplication,
+		assessment.UnknownMissingIntegration,
+		assessment.UnknownExpiredEvidence,
+		assessment.UnknownCollectorDefect,
+		assessment.UnknownMalformedEvidence,
+		assessment.UnknownInsufficientVis,
+		assessment.UnknownNotApplicable,
+	}
+	for _, cat := range order {
+		n := sum[cat]
+		state := domain.Observed
+		if n > 0 && cat != assessment.UnknownNotApplicable {
+			state = domain.Unknown
+		}
+		checks = append(checks, DoctorCheck{
+			Name:     "unknown_" + string(cat),
+			Required: false,
+			State:    state,
+			Detail:   fmt.Sprintf("%d controls classified as %s", n, cat),
+		})
+	}
+	return checks
 }
 
 func doctorStatus(check DoctorCheck) string {

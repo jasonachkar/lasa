@@ -71,6 +71,7 @@ Optional offline vulnerability database synchronization (ordinary `lasa scan` st
 lasa db update                      # Linux OSV distribution advisories
 lasa db update --platform windows   # Microsoft MSRC CVRF v3.0 advisories
 lasa db update --platform macos     # Apple GDMF v2 macOS release metadata
+lasa db update --threat-intel       # CISA KEV and FIRST EPSS, used to order vulnerability findings
 lasa db status --platform auto
 ```
 

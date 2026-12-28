@@ -13,9 +13,13 @@ func appObsPresent(key, label string) func(*EvalContext) (bool, string) {
 }
 
 func workloadControl(id, tech, presentKey, issueKey, severity, title, expected, explanation, impact, remediation, verification, ref string, mandatory []string) ControlSpec {
+	version := "1"
+	if tech == "Redis" {
+		version = "2"
+	}
 	return ControlSpec{
 		ID:           id,
-		Version:      "1",
+		Version:      version,
 		Domain:       "workloads",
 		Severity:     severity,
 		Title:        title,
@@ -456,15 +460,15 @@ func linuxV2Catalog() []ControlSpec {
 		workloadControl("LASA-WKL-021", "Redis", "workload.redis.present", "workload.redis.protected_mode_off", "high",
 			"Redis keeps protected-mode enabled", "workload.redis.protected_mode_off = 0",
 			"Checks Redis configuration and conf.d includes for 'protected-mode no'.",
-			"Disabling protected-mode permits external unauthenticated clients to issue arbitrary Redis commands.",
+			"Disabling protected mode removes a safeguard against unintended access when no authentication is configured.",
 			"Set 'protected-mode yes' and configure ACLs or loopback binding in redis.conf.",
 			"grep -rn 'protected-mode' /etc/redis /etc/redis.conf 2>/dev/null", "https://redis.io/docs/latest/operate/oss_and_stack/management/security/", allBaselines),
 		workloadControl("LASA-WKL-022", "Redis", "workload.redis.present", "workload.redis.unauth_public_bind", "critical",
-			"Redis prohibits unauthenticated non-loopback network listeners", "workload.redis.unauth_public_bind = 0",
-			"Correlates Redis config bind directives and active non-loopback sockets with requirepass/aclfile presence.",
-			"Publicly reachable unauthenticated Redis instances allow immediate data theft and remote command abuse.",
+			"Redis configuration restricts non-loopback bindings without authentication", "workload.redis.unauth_public_bind = 0",
+			"Compares configured bindings with authentication presence. A conflicting listener or unresolved access policy can prevent verification.",
+			"Other clients may be able to read or modify data if the network and runtime access policies also permit it.",
 			"Bind Redis to 127.0.0.1 and configure strong Redis ACLs and TLS.",
-			"grep -rnE '^(bind|requirepass|aclfile)' /etc/redis /etc/redis.conf 2>/dev/null", "https://redis.io/docs/latest/operate/oss_and_stack/management/security/", allBaselines),
+			"Confirm the intended bind addresses and authentication policy locally without printing any secret values.", "https://redis.io/docs/latest/operate/oss_and_stack/management/security/", allBaselines),
 		workloadControl("LASA-WKL-023", "Memcached", "workload.memcached.present", "workload.memcached.public_bind", "high",
 			"Memcached binds to loopback rather than 0.0.0.0", "workload.memcached.public_bind = 0",
 			"Correlates /etc/memcached.conf flags and running listener sockets for non-loopback binding.",

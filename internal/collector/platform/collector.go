@@ -114,7 +114,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	// Detect user namespace mapping / rootless container
 	uidMap := ""
-	if raw, err := c.Proc.Read("self/uid_map"); err == nil {
+	if raw, err := linux.ReadSelf(c.Proc, "uid_map"); err == nil {
 		uidMap = strings.TrimSpace(string(raw))
 	}
 	isIdentityMap := isInitialUserNSMap(uidMap)

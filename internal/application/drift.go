@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/jasonachkar/lasa/internal/assessment"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
@@ -76,7 +77,7 @@ type ControlDriftSummary struct {
 // resolution; lost visibility never becomes a resolution.
 func Diff(old, now domain.Snapshot) (Drift, error) {
 	d := Drift{Schema: "lasa.diff/v1", Previous: old.ScanID, Current: now.ScanID, New: []domain.Finding{}, Continuing: []domain.Finding{}, Resolved: []domain.Finding{}, Changed: []domain.Finding{}, Unknown: []domain.Finding{}, UnknownReasons: map[string]string{}}
-	if old.Host.ID != now.Host.ID {
+	if old.Host.ID == "" || old.Host.ID != now.Host.ID {
 		return d, fmt.Errorf("cannot compare different host identities")
 	}
 	before := map[string]domain.Finding{}
@@ -99,21 +100,21 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 	for _, n := range now.Graph.Nodes {
 		stable[n.ID] = n.StableID
 	}
-	evals := map[string][]domain.Evaluation{}
+	type evaluationKey struct{ rule, subject string }
+	evals := map[evaluationKey][]domain.Evaluation{}
 	for _, e := range now.Evaluations {
-		key := e.RuleID + ":" + stable[e.Subject]
+		if stable[e.Subject] == "" {
+			continue
+		}
+		key := evaluationKey{e.RuleID, stable[e.Subject]}
 		evals[key] = append(evals[key], e)
 	}
-	sources := evidenceCollectors(now.Observations)
-	complete := map[string]bool{}
-	for _, c := range now.Coverage {
-		complete[c.Collector] = c.Complete
-	}
+	comparison := driftComparison{old: &old, current: &now, prior: assessment.NewResolutionIndex(&old), next: assessment.NewResolutionIndex(&now)}
 	for id, f := range before {
 		if _, ok := after[id]; ok {
 			continue
 		}
-		reason := resolution(old, now, evals[f.RuleID+":"+f.StableSubject], sources, complete)
+		reason := comparison.resolution(f, evals[evaluationKey{f.RuleID, f.StableSubject}])
 		if reason == "" {
 			d.Resolved = append(d.Resolved, f)
 		} else {
@@ -124,14 +125,19 @@ func Diff(old, now domain.Snapshot) (Drift, error) {
 	for _, list := range [][]domain.Finding{d.New, d.Continuing, d.Resolved, d.Changed, d.Unknown} {
 		sort.Slice(list, func(i, j int) bool { return list[i].ID < list[j].ID })
 	}
-	d.ControlDrift = computeControlDrift(old.ControlResults, now.ControlResults)
+	d.ControlDrift = comparison.computeControlDrift(old.ControlResults, now.ControlResults)
 	d.ResourceDrift = computeResourceDrift(old, now)
 	return d, nil
 }
 
 func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 	rd := &ResourceDriftSummary{}
-	if old.Profile != "" && now.Profile != "" && old.Profile != now.Profile {
+	if old.Host.OS != now.Host.OS || old.Host.Architecture != now.Host.Architecture || old.CollectionFingerprint != now.CollectionFingerprint || !old.Completed.IsZero() && !now.Completed.After(old.Completed) {
+		rd.IncomparableScope = true
+		rd.IncomparableReason = "The platform or collection scope changed, or the second inventory is not newer."
+		return rd
+	}
+	if old.Profile != now.Profile {
 		rd.IncomparableScope = true
 		rd.IncomparableReason = fmt.Sprintf("scan profile changed (%s -> %s); removals cannot be established across incompatible visibility scopes", old.Profile, now.Profile)
 		return rd
@@ -149,11 +155,7 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 				}
 			}
 		}
-		if seen {
-			return true
-		}
-		// If Coverage list was omitted (e.g. minimal fixture), fall back to now.Complete.
-		return now.Complete
+		return seen
 	}
 	netComplete := collectorComplete("network")
 	pkgComplete := collectorComplete("packages")
@@ -299,7 +301,7 @@ func computeResourceDrift(old, now domain.Snapshot) *ResourceDriftSummary {
 	return rd
 }
 
-func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary {
+func (d driftComparison) computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary {
 	if len(prev) == 0 && len(cur) == 0 {
 		return nil
 	}
@@ -316,7 +318,12 @@ func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary 
 		ch := ControlChange{ID: c.ID, Domain: c.Domain, FromStatus: o.Status, ToStatus: c.Status, Reason: c.Reason}
 		switch {
 		case o.Status == domain.ControlFail && c.Status == domain.ControlPass:
-			sum.Improved = append(sum.Improved, ch)
+			if reason := d.controlProblem(c, &o); reason != "" {
+				ch.Reason = reason
+				sum.LostVisibility = append(sum.LostVisibility, ch)
+			} else {
+				sum.Improved = append(sum.Improved, ch)
+			}
 		case o.Status == domain.ControlPass && c.Status == domain.ControlFail:
 			sum.Regressed = append(sum.Regressed, ch)
 		case (o.Status == domain.ControlPass || o.Status == domain.ControlFail) && (c.Status == domain.ControlUnknown || c.Status == domain.ControlError || c.Status == domain.ControlNotAssessed):
@@ -328,91 +335,139 @@ func computeControlDrift(prev, cur []domain.ControlResult) *ControlDriftSummary 
 	return sum
 }
 
-// resolution returns an empty string when the evaluations establish that a
-// finding is resolved, otherwise the reason it remains unknown.
-func resolution(old, now domain.Snapshot, evals []domain.Evaluation, sources map[string][]string, complete map[string]bool) string {
-	if old.Profile != now.Profile {
-		return fmt.Sprintf("scan profile changed from %s to %s", old.Profile, now.Profile)
+// resolution returns an empty string when the current snapshot establishes
+// that a finding is resolved, otherwise the reason it remains unknown.
+type driftComparison struct {
+	old, current *domain.Snapshot
+	prior, next  *assessment.ResolutionIndex
+}
+
+func (d driftComparison) resolution(f domain.Finding, evals []domain.Evaluation) string {
+	if d.old.Profile != d.current.Profile {
+		return "scan profile changed"
+	}
+	if !d.prior.ScopeMatches(d.next) {
+		return "host platform, policy or collection scope changed"
+	}
+	if strings.HasPrefix(f.StableSubject, "control:") {
+		expected := "control:" + f.RuleID
+		if f.StableSubject != expected && !strings.HasPrefix(f.StableSubject, expected+":") {
+			return "finding subject does not match the catalog control"
+		}
+		result := d.next.Control(f.RuleID)
+		if result == nil {
+			return "the control was not evaluated unambiguously in this scan"
+		}
+		if f.RuleVersion != result.Version {
+			return "the rule version changed"
+		}
+		prev := d.prior.Control(f.RuleID)
+		if f.StableSubject != expected && (prev == nil || len(prev.Affected) == 0 || expected+":"+prev.Affected[0] != f.StableSubject) {
+			return "original affected resource cannot be verified"
+		}
+		return d.controlProblem(*result, prev)
+	}
+	if f.RuleID == "LASA-PKG-004" && strings.HasPrefix(f.StableSubject, "package:") {
+		return d.packageFindingProblem(f)
 	}
 	if len(evals) == 0 {
 		return "the subject was not evaluated in the current scan (removed, renamed or outside the collected scope)"
 	}
+	if !d.old.Completed.IsZero() && !d.current.Completed.After(d.old.Completed) {
+		return "a newer scan is required for resolution"
+	}
 	for _, e := range evals {
+		if e.RuleVersion != f.RuleVersion {
+			return "the evaluation does not match the original rule version"
+		}
 		if e.State != domain.NotObserved && e.State != domain.NotApplicable {
 			return "the current evaluation is " + string(e.State) + ": " + e.Reason
 		}
-	}
-	collectors := map[string]bool{}
-	for _, e := range evals {
-		for _, id := range e.Evidence {
-			for _, c := range sources[id] {
-				collectors[c] = true
-			}
-		}
-	}
-	if len(collectors) == 0 {
-		// Without attributable evidence, only a fully complete scan can
-		// establish the absence.
-		if !now.Complete {
-			return "the negative evaluation has no attributable evidence and the current scan is incomplete"
-		}
-		return ""
-	}
-	names := make([]string, 0, len(collectors))
-	for c := range collectors {
-		names = append(names, c)
-	}
-	sort.Strings(names)
-	for _, c := range names {
-		if !complete[c] {
-			return "the " + c + " collector that supplies this evidence was incomplete"
+		if reason := d.next.EvaluationProblem(e.Evidence); reason != "" {
+			return reason
 		}
 	}
 	return ""
 }
 
-// evidenceCollectors maps each observation to the collectors that produced
-// it. Derived observations are attributed to the collectors behind their
-// supporting evidence, so completeness is checked where facts originate.
-func evidenceCollectors(observations []domain.Observation) map[string][]string {
-	byID := make(map[string]domain.Observation, len(observations))
-	for _, o := range observations {
-		byID[o.ID] = o
+func parsePackageFinding(subject string) (name, version, id string, ok bool) {
+	rest, found := strings.CutPrefix(subject, "package:")
+	if !found {
+		return "", "", "", false
 	}
-	memo := map[string][]string{}
-	visiting := map[string]bool{}
-	var walk func(string) []string
-	walk = func(id string) []string {
-		if v, ok := memo[id]; ok {
-			return v
-		}
-		o, ok := byID[id]
-		if !ok || visiting[id] {
-			return nil
-		}
-		if !o.Derived {
-			memo[id] = []string{o.Collector}
-			return memo[id]
-		}
-		visiting[id] = true
-		set := map[string]bool{}
-		for _, ref := range o.Evidence {
-			for _, c := range walk(ref) {
-				set[c] = true
+	first := strings.IndexByte(rest, ':')
+	last := strings.LastIndexByte(rest, ':')
+	if first <= 0 || last <= first || last == len(rest)-1 {
+		return "", "", "", false
+	}
+	return rest[:first], rest[first+1 : last], rest[last+1:], true
+}
+
+func (d driftComparison) packageFindingProblem(f domain.Finding) string {
+	name, version, id, ok := parsePackageFinding(f.StableSubject)
+	if !ok || name == "" || version == "" || id == "" {
+		return "the original package vulnerability identity cannot be verified"
+	}
+	if f.RuleVersion != "" && f.RuleVersion != "1" {
+		return "the rule version changed"
+	}
+	if !d.old.Completed.IsZero() && !d.current.Completed.After(d.old.Completed) {
+		return "a newer scan is required for resolution"
+	}
+	st := d.current.VulnDB
+	if st == nil || !st.Available {
+		return "the offline vulnerability database was not available for reassessment"
+	}
+	if st.FutureTimestamp {
+		return "the offline vulnerability database timestamp is in the future"
+	}
+	if st.Stale {
+		return "the offline vulnerability database is stale"
+	}
+	if !st.DistroCovered {
+		return "the offline vulnerability database does not cover this distribution"
+	}
+	if st.Partial {
+		return "the offline vulnerability database is partial"
+	}
+	if len(d.current.Packages) == 0 {
+		return "no installed packages were collected for vulnerability reassessment"
+	}
+	var pkgCount *domain.Observation
+	for i := range d.current.Observations {
+		o := &d.current.Observations[i]
+		if o.Key == "pkg.count" {
+			if pkgCount != nil {
+				return "package inventory evidence is ambiguous"
 			}
+			pkgCount = o
 		}
-		visiting[id] = false
-		out := make([]string, 0, len(set))
-		for c := range set {
-			out = append(out, c)
+	}
+	if pkgCount == nil {
+		return "package inventory evidence is missing"
+	}
+	if reason := d.next.EvaluationProblem([]string{pkgCount.ID}); reason != "" {
+		return reason
+	}
+	for _, v := range d.current.Vulnerabilities {
+		if v.Package == name && v.InstalledVersion == version && v.ID == id {
+			return "the current advisory match still reports this package vulnerability"
 		}
-		sort.Strings(out)
-		memo[id] = out
-		return out
 	}
-	out := make(map[string][]string, len(observations))
-	for id := range byID {
-		out[id] = walk(id)
+	return ""
+}
+
+func (d driftComparison) controlProblem(c domain.ControlResult, old *domain.ControlResult) string {
+	if old != nil {
+		if d.prior.Control(c.ID) == nil || d.prior.ControlBinding(*old) != d.next.ControlBinding(c) {
+			return "the control version, scope, expected condition or resource identity changed"
+		}
+	} else if c.Version != "" {
+		return "the original control could not be verified"
 	}
-	return out
+	prior, latest := assessment.AssessmentTime(d.old, old), assessment.AssessmentTime(d.current, &c)
+	if !prior.IsZero() && !latest.After(prior) {
+		return "no newer assessment of the original control"
+	}
+	return d.next.ControlProblem(c)
 }

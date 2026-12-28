@@ -100,12 +100,12 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-AUTH-016` | `medium` | `server`, `hardened` | Default skeleton directory /etc/skel is root-owned and non-writable by others | `auth.skel_unsafe_perms = 0` |
 | `LASA-AUTH-017` | `medium` | `server`, `hardened` | PAM pwquality enforces minimum password length >= 14 | `auth.pwquality.minlen >= 14` |
 | `LASA-AUTH-018` | `medium` | `server`, `hardened` | PAM pwquality requires at least 3 character classes | `auth.pwquality.minclass >= 3` |
-| `LASA-AUTH-019` | `low` | `hardened` | PAM pwquality restricts consecutive repeated characters (<= 3) | `auth.pwquality.maxrepeat <= 3` |
-| `LASA-AUTH-020` | `low` | `hardened` | PAM pwquality restricts monotonic character sequences (<= 3) | `auth.pwquality.maxsequence <= 3` |
+| `LASA-AUTH-019` | `low` | `hardened` | PAM pwquality restricts consecutive repeated characters (1 to 3) | `auth.pwquality.maxrepeat = 1..3` |
+| `LASA-AUTH-020` | `low` | `hardened` | PAM pwquality restricts monotonic character sequences (1 to 3) | `auth.pwquality.maxsequence = 1..3` |
 | `LASA-AUTH-021` | `medium` | `server`, `hardened` | PAM pwquality dictionary check is enabled | `auth.pwquality.dictcheck = 1` |
 | `LASA-AUTH-022` | `medium` | `server`, `hardened` | PAM pwquality enforces password checks rather than warn-only mode | `auth.pwquality.enforcing = 1` |
 | `LASA-AUTH-023` | `low` | `server`, `hardened` | PAM pwquality rejects passwords containing the username | `auth.pwquality.usercheck = 1` |
-| `LASA-AUTH-024` | `high` | `server`, `hardened` | PAM faillock locks accounts after <= 5 failed attempts | `auth.faillock.deny <= 5` |
+| `LASA-AUTH-024` | `high` | `server`, `hardened` | PAM faillock locks accounts after 1 to 5 failed attempts | `auth.faillock.deny = 1..5` |
 | `LASA-AUTH-025` | `medium` | `server`, `hardened` | PAM faillock unlock interval is at least 600 seconds | `auth.faillock.unlock_time >= 600` |
 | `LASA-AUTH-026` | `medium` | `hardened` | PAM faillock enforces lockout policy for root account | `auth.faillock.even_deny_root = 1` |
 | `LASA-AUTH-027` | `low` | `server`, `hardened` | login.defs enforces minimum password age >= 1 day | `auth.login_defs.pass_min_days >= 1` |
@@ -119,11 +119,11 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-CFG-0363` | `medium` | `server`, `hardened` | pwquality requires at least one lowercase character | `lnx4.cfg.pwquality_conf.lcredit <= -1` |
 | `LASA-LNX-CFG-0364` | `medium` | `server`, `hardened` | pwquality requires at least one special character | `lnx4.cfg.pwquality_conf.ocredit <= -1` |
 | `LASA-LNX-CFG-0365` | `medium` | `server`, `hardened` | pwquality requires >= 2 changed characters from previous password | `lnx4.cfg.pwquality_conf.difok >= 2` |
-| `LASA-LNX-CFG-0366` | `low` | `hardened` | pwquality limits consecutive same-class characters <= 4 | `lnx4.cfg.pwquality_conf.maxclassrepeat <= 4` |
+| `LASA-LNX-CFG-0366` | `low` | `hardened` | pwquality limits consecutive same-class characters to 1 through 4 | `lnx4.cfg.pwquality_conf.maxclassrepeat = 1..4` |
 | `LASA-LNX-CFG-0367` | `low` | `hardened` | pwquality checks password against GECOS field | `lnx4.cfg.pwquality_conf.gecoscheck = 1` |
 | `LASA-LNX-CFG-0371` | `low` | `hardened` | pwquality limits password change retries <= 3 | `lnx4.cfg.pwquality_conf.retry <= 3` |
 | `LASA-LNX-CFG-0376` | `medium` | `server`, `hardened` | pwquality enforces complexity for root password changes | `lnx4.cfg.pwquality_conf.enforce_for_root = 1` |
-| `LASA-LNX-CFG-0377` | `medium` | `server`, `hardened` | faillock failure tracking window is <= 900s | `lnx4.cfg.faillock_conf.fail_interval <= 900` |
+| `LASA-LNX-CFG-0377` | `medium` | `server`, `hardened` | faillock failure tracking window is 1 to 900 seconds | `lnx4.cfg.faillock_conf.fail_interval = 1..900` |
 | `LASA-LNX-CFG-0378` | `medium` | `server`, `hardened` | faillock root unlock delay is >= 60s | `lnx4.cfg.faillock_conf.root_unlock_time >= 60` |
 | `LASA-LNX-CFG-0379` | `low` | `hardened` | faillock logs account lockout events to auditd | `lnx4.cfg.faillock_conf.audit = 1` |
 | `LASA-LNX-CFG-0380` | `low` | `hardened` | faillock suppresses verbose lockout oracle messages | `lnx4.cfg.faillock_conf.silent = 1` |
@@ -248,7 +248,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-FS-010` | `low` | `server`, `hardened` | /etc/issue login banner file is owned by root and mode 0644 or stricter | `fs.etc_issue.perm_valid = 1` |
 | `LASA-FS-011` | `medium` | `server`, `hardened` | /etc/crontab is owned by root and mode 0600 or stricter | `fs.etc_crontab.perm_valid = 1` |
 | `LASA-FS-012` | `medium` | `server`, `hardened` | /etc/cron.d is owned by root and mode 0700 or stricter | `fs.etc_cron_d.perm_valid = 1` |
-| `LASA-LNX-SYS-0638` | `low` | `hardened` | ext4 metadata checksums supported by kernel | `lnx4.sys.fs_ext4_features_metadata_csum != Vulnerable` |
+| `LASA-LNX-SYS-0638` | `low` | `hardened` | ext4 metadata checksums supported by kernel | `lnx4.sys.fs_ext4_features_metadata_csum = supported` |
 
 ## Domain: `integrity`
 
@@ -330,7 +330,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-KRN-059` | `medium` | `server`, `hardened` | TIPC network protocol kernel module is disabled | `kernel.modprobe.tipc_disabled = 1` |
 | `LASA-KRN-060` | `low` | `hardened` | FireWire DMA kernel module (firewire-core) is disabled | `kernel.modprobe.firewire_core_disabled = 1` |
 | `LASA-KRN-061` | `low` | `hardened` | Thunderbolt DMA kernel module is disabled on servers | `kernel.modprobe.thunderbolt_disabled = 1` |
-| `LASA-LNX-KRN-0001` | `low` | `hardened` | Process accounting sysctl kernel.acct is configured | `lnx4.sysctl.kernel.acct >= 0` |
+| `LASA-LNX-KRN-0001` | `low` | `hardened` | Process accounting service is enabled | `lnx4.service.process_accounting_enabled = true` |
 | `LASA-LNX-KRN-0002` | `low` | `hardened` | Automatic SysV IPC message queue sizing is bounded | `lnx4.sysctl.kernel.auto_msgmni = 0` |
 | `LASA-LNX-KRN-0003` | `low` | `server`, `hardened` | Core dump helper pipe concurrency is bounded | `lnx4.sysctl.kernel.core_pipe_limit <= 4` |
 | `LASA-LNX-KRN-0004` | `medium` | `server`, `hardened` | Core dump pattern does not write bare core files to working directory | `lnx4.sysctl.kernel.core_pattern != core` |
@@ -556,15 +556,15 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-SYS-0626` | `medium` | `hardened` | GhostWrite mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_ghostwrite != Vulnerable` |
 | `LASA-LNX-SYS-0627` | `medium` | `hardened` | TSX async abort mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_tsx_async_abort != Vulnerable` |
 | `LASA-LNX-SYS-0628` | `medium` | `hardened` | ITS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_indirect_target_selection != Vulnerable` |
-| `LASA-LNX-SYS-0633` | `medium` | `hardened` | Kernel init_on_alloc zeroes heap allocations | `lnx4.sys.module_kernel_parameters_init_on_alloc != Vulnerable` |
-| `LASA-LNX-SYS-0634` | `medium` | `hardened` | Kernel init_on_free zeroes freed memory | `lnx4.sys.module_kernel_parameters_init_on_free != Vulnerable` |
-| `LASA-LNX-SYS-0635` | `low` | `hardened` | Kernel page allocator randomization enabled | `lnx4.sys.module_kernel_parameters_page_alloc_shuffle != Vulnerable` |
+| `LASA-LNX-SYS-0633` | `medium` | `hardened` | Kernel init_on_alloc zeroes heap allocations | `lnx4.sys.module_kernel_parameters_init_on_alloc = Y` |
+| `LASA-LNX-SYS-0634` | `medium` | `hardened` | Kernel init_on_free zeroes freed memory | `lnx4.sys.module_kernel_parameters_init_on_free = Y` |
+| `LASA-LNX-SYS-0635` | `low` | `hardened` | Kernel page allocator randomization enabled | `lnx4.sys.module_kernel_parameters_page_alloc_shuffle = Y` |
 | `LASA-LNX-SYS-0636` | `low` | `hardened` | Kernel SLUB allocator debug parameter present | `lnx4.sys.module_slab_parameters_slub_debug != Vulnerable` |
 | `LASA-LNX-SYS-0637` | `low` | `hardened` | Transparent hugepages setting explicitly reviewed | `lnx4.sys.kernel_mm_transparent_hugepage_enabled != Vulnerable` |
 | `LASA-LNX-SYS-0639` | `low` | `hardened` | UEFI runtime efivars interface exposed | `lnx4.sys.firmware_efi_efivars != Vulnerable` |
-| `LASA-LNX-SYS-0640` | `low` | `hardened` | IOMMU isolation groups directory exposed | `lnx4.sys.kernel_iommu_groups != Vulnerable` |
-| `LASA-LNX-SYS-0641` | `medium` | `hardened` | debugfs is not mounted/exposed | `lnx4.sys.kernel_debug != Vulnerable` |
-| `LASA-LNX-SYS-0642` | `low` | `hardened` | tracefs exposure reviewed | `lnx4.sys.kernel_tracing != Vulnerable` |
+| `LASA-LNX-SYS-0640` | `low` | `hardened` | IOMMU isolation groups directory exposed | `lnx4.sys.kernel_iommu_groups = present` |
+| `LASA-LNX-SYS-0641` | `medium` | `hardened` | debugfs is not mounted/exposed | `lnx4.sys.kernel_debug = absent` |
+| `LASA-LNX-SYS-0642` | `low` | `hardened` | tracefs exposure reviewed | `lnx4.sys.kernel_tracing = absent` |
 
 ## Domain: `logging`
 
@@ -628,10 +628,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MAC-008` | `medium` | `server`, `hardened` | Yama ptrace-restriction LSM is stacked in the running kernel | `mac.yama_enabled = 1` |
 | `LASA-LNX-FS-0604` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/apparmor.d is root-owned with mode <= 0755 | `lnx4.fmode.etc_apparmor_d = true` |
 | `LASA-LNX-SYS-0613` | `high` | `server`, `hardened` | Spectre v1 mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_spectre_v1 != Vulnerable` |
-| `LASA-LNX-SYS-0629` | `medium` | `hardened` | IMA integrity measurement architecture is enabled | `lnx4.sys.kernel_security_ima_enabled != Vulnerable` |
-| `LASA-LNX-SYS-0630` | `medium` | `hardened` | EVM extended verification module is enabled | `lnx4.sys.kernel_security_evm != Vulnerable` |
-| `LASA-LNX-SYS-0631` | `high` | `server`, `hardened` | AppArmor kernel parameter is enabled | `lnx4.sys.module_apparmor_parameters_enabled != Vulnerable` |
-| `LASA-LNX-SYS-0632` | `high` | `server`, `hardened` | SELinux kernel parameter enforcing=1 | `lnx4.sys.module_selinux_parameters_enforcing != Vulnerable` |
+| `LASA-LNX-SYS-0629` | `medium` | `hardened` | IMA integrity measurement architecture is enabled | `lnx4.sys.kernel_security_ima_enabled = 1` |
+| `LASA-LNX-SYS-0630` | `medium` | `hardened` | EVM extended verification module is enabled | `lnx4.sys.kernel_security_evm = 1` |
+| `LASA-LNX-SYS-0631` | `high` | `server`, `hardened` | AppArmor kernel parameter is enabled | `lnx4.sys.module_apparmor_parameters_enabled = Y` |
+| `LASA-LNX-SYS-0632` | `high` | `server`, `hardened` | SELinux kernel parameter enforcing=1 | `lnx4.sys.module_selinux_parameters_enforcing = 1` |
 
 ## Domain: `macos-accounts`
 
@@ -1194,7 +1194,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-V4-MDM-0180` | `low` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM configures detailed Firewall logging | `mac4.pl.com_apple_security_firewall.loggingoption = detail` |
 | `LASA-MACOS-V4-MDM-0181` | `low` | `macos-high-security` | MDM restricts auto-allow signed built-ins | `mac4.pl.com_apple_security_firewall.allowsigned = false` |
 | `LASA-MACOS-V4-MDM-0182` | `medium` | `macos-enterprise`, `macos-hardened`, `macos-high-security` | MDM restricts auto-allow downloaded signed apps | `mac4.pl.com_apple_security_firewall.allowsignedapp = false` |
-| `LASA-MACOS-V4-MDM-0183` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces screen saver idle lock <= 15 minutes | `mac4.pl.com_apple_screensaver.idletime <= 900` |
+| `LASA-MACOS-V4-MDM-0183` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM enforces screen saver idle lock from 1 second to 15 minutes | `mac4.pl.com_apple_screensaver.idletime = 1..900` |
 | `LASA-MACOS-V4-MDM-0184` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM requires password after screen saver/sleep | `mac4.pl.com_apple_screensaver.askforpassword = 1` |
 | `LASA-MACOS-V4-MDM-0185` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM requires password delay <= 5 seconds | `mac4.pl.com_apple_screensaver.askforpassworddelay <= 5` |
 | `LASA-MACOS-V4-MDM-0186` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | MDM forces Internet Sharing off | `mac4.pl.com_apple_mcx.forceinternetsharingoff = true` |
@@ -1409,7 +1409,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-SSH-023` | `medium` | `macos-high-security`, `hardened` | OpenSSH globally disables forwarding (DisableForwarding yes) | `macos.ssh.disable_forwarding_yes = true` |
 | `LASA-MACOS-SSH-024` | `low` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH configures a legal warning Banner | `macos.ssh.banner_configured = true` |
 | `LASA-MACOS-SSH-025` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH limits multiplexed sessions (MaxSessions <= 4) | `macos.ssh.max_sessions <= 4` |
-| `LASA-MACOS-SSH-026` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime <= 60s) | `macos.ssh.login_grace_time <= 60` |
+| `LASA-MACOS-SSH-026` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | OpenSSH bounds authentication grace period (LoginGraceTime 1 to 60s) | `macos.ssh.login_grace_time = 1..60` |
 | `LASA-MACOS-SSH-027` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | /etc/ssh/sshd_config is owned by root and non-group/world-writable | `macos.ssh.sshd_config_perm_valid = true` |
 | `LASA-MACOS-SSH-028` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | OpenSSH LogLevel is INFO or VERBOSE for auditability | `macos.ssh.log_level_info_or_verbose = true` |
 | `LASA-MACOS-V4-FS-0257` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-server`, `macos-hardened`, `macos-high-security` | /etc/ssh/sshd_config is root-owned without group/world write | `mac4.fmode.etc_ssh_sshd_config = true` |
@@ -1448,7 +1448,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-STOR-010` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Kernel process core dumps are disabled | `macos.storage.coredump.enabled = false` |
 | `LASA-MACOS-STOR-011` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Virtual memory swap files are encrypted | `macos.storage.swap.encrypted = true` |
 | `LASA-MACOS-STOR-012` | `medium` | `macos-high-security`, `hardened` | No excessive stale local APFS snapshots retain deleted sensitive data | `macos.storage.apfs.stale_snapshot_count = 0` |
-| `LASA-MACOS-STOR-013` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Display sleep timer activates within <= 15 minutes | `macos.storage.pmset.display_sleep_min <= 15` |
+| `LASA-MACOS-STOR-013` | `medium` | `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `hardened` | Display sleep timer activates within 1 to 15 minutes | `macos.storage.pmset.display_sleep_min = 1..15` |
 | `LASA-MACOS-STOR-014` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Automatic system sleep timer is enabled | `macos.storage.pmset.system_sleep_configured = true` |
 | `LASA-MACOS-STOR-015` | `low` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Deep standby power-saving mode is enabled | `macos.storage.pmset.standby_enabled = true` |
 | `LASA-MACOS-STOR-016` | `low` | `macos-high-security`, `hardened` | TCP KeepAlive during sleep is disabled on high-security hosts | `macos.storage.pmset.tcp_keepalive_off = true` |
@@ -1481,7 +1481,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MACOS-WKL-006` | `medium` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | SSH client ForwardAgent is not globally enabled across all hosts | `macos.workloads.ssh.global_forward_agent_enabled = false` |
 | `LASA-MACOS-WKL-007` | `critical` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | User ~/.ssh private key files enforce mode 0600 owner-only permissions | `macos.workloads.ssh.private_key_perm_issues = 0` |
 | `LASA-MACOS-WKL-008` | `high` | `macos-personal`, `macos-developer`, `macos-enterprise`, `macos-high-security`, `macos-build-agent`, `macos-vm`, `macos-intel`, `macos-apple-silicon`, `workstation`, `hardened`, `general` | Cloud CLI credential files (~/.aws, ~/.config/gcloud, ~/.azure) enforce owner-only permissions | `macos.workloads.cloud_cli.cred_perm_issues = 0` |
-| `LASA-MACOS-WKL-009` | `medium` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Git credential helper does not store plaintext credentials on disk (credential.helper != store) | `macos.workloads.git.credential_helper != store` |
+| `LASA-MACOS-WKL-009` | `medium` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | User Git configuration avoids the plaintext credential store | `No store helper in the inspected ~/.gitconfig files` |
 | `LASA-MACOS-WKL-010` | `high` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Local CI runner or Xcode build agent runs isolated under a dedicated non-admin service account | `macos.workloads.ci_runner.isolated = true` |
 | `LASA-MACOS-WKL-011` | `high` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Local Kubernetes kubeconfig (~/.kube/config) enforces mode 0600 permissions | `macos.workloads.kubeconfig.perm_issues = 0` |
 | `LASA-MACOS-WKL-012` | `medium` | `macos-developer`, `macos-build-agent`, `macos-enterprise`, `macos-high-security`, `hardened` | Local developer credential dotfiles (~/.netrc, ~/.npmrc, ~/.pypirc) are not group- or world-readable | `macos.workloads.dev_secrets.perm_issues = 0` |
@@ -1784,9 +1784,9 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-SSH-0327` | `critical` | `server`, `hardened` | OpenSSH explicitly rejects empty passwords | `lnx4.ssh.permitemptypasswords = no` |
 | `LASA-LNX-SSH-0328` | `low` | `hardened` | OpenSSH ignores user known_hosts for host-based auth | `lnx4.ssh.ignoreuserknownhosts = yes` |
 | `LASA-LNX-SSH-0329` | `low` | `hardened` | OpenSSH logs authentication events to AUTH syslog facility | `lnx4.ssh.syslogfacility = AUTH` |
-| `LASA-LNX-SSH-0330` | `medium` | `server`, `hardened` | OpenSSH LoginGraceTime is <= 60 seconds | `lnx4.ssh.logingracetime <= 60` |
+| `LASA-LNX-SSH-0330` | `medium` | `server`, `hardened` | OpenSSH LoginGraceTime is 1 to 60 seconds | `lnx4.ssh.logingracetime = 1..60` |
 | `LASA-LNX-SSH-0331` | `medium` | `server`, `hardened` | OpenSSH MaxAuthTries is <= 4 | `lnx4.ssh.maxauthtries <= 4` |
-| `LASA-LNX-SSH-0332` | `medium` | `server`, `hardened` | OpenSSH ClientAliveInterval is <= 300 seconds | `lnx4.ssh.clientaliveinterval <= 300` |
+| `LASA-LNX-SSH-0332` | `medium` | `server`, `hardened` | OpenSSH ClientAliveInterval is 1 to 300 seconds | `lnx4.ssh.clientaliveinterval = 1..300` |
 | `LASA-LNX-SSH-0333` | `medium` | `server`, `hardened` | OpenSSH ClientAliveCountMax is <= 3 | `lnx4.ssh.clientalivecountmax <= 3` |
 | `LASA-LNX-SSH-0334` | `low` | `hardened` | OpenSSH MaxSessions is <= 10 | `lnx4.ssh.maxsessions <= 10` |
 | `LASA-LNX-SSH-0335` | `medium` | `server`, `hardened` | OpenSSH binds any X11 forwarding strictly to localhost | `lnx4.ssh.x11uselocalhost = yes` |
@@ -1918,7 +1918,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-ACCT-028` | `low` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Interactive logon legal notice title (LegalNoticeCaption) is configured | `win.acct.legal_notice_caption_set = true` |
 | `LASA-WIN-ACCT-029` | `low` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Interactive logon legal notice text (LegalNoticeText) is configured | `win.acct.legal_notice_text_set = true` |
 | `LASA-WIN-ACCT-030` | `medium` | `windows-high-security`, `hardened` | Smart card removal locks or logs off the interactive session | `win.acct.smartcard_removal_locks = true` |
-| `LASA-WIN-ACCT-031` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Machine inactivity limit locks session within <= 900 seconds | `win.acct.inactivity_timeout_secs <= 900` |
+| `LASA-WIN-ACCT-031` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Machine inactivity limit locks session within 1 to 900 seconds | `win.acct.inactivity_timeout_secs = 1..900` |
 | `LASA-WIN-ACCT-032` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-vm`, `windows-container-host`, `general`, `workstation`, `server`, `hardened` | Windows AutoAdminLogon automatic credentialed login is disabled | `win.acct.autoadminlogon_disabled = true` |
 | `LASA-WIN-ACCT-033` | `low` | `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-cloud-server`, `windows-container-host`, `windows-high-security`, `server`, `hardened` | Shutting down the system without logging on is disabled on servers | `win.acct.shutdown_without_logon_disabled = true` |
 | `LASA-WIN-ACCT-034` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Windows LAPS enforces generated password length >= 14 characters | `win.acct.laps_password_length >= 14` |
@@ -1980,7 +1980,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-AUTH-022` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Netlogon encrypts (seals) secure channel data when possible | `win.auth.netlogon_seal_channel = true` |
 | `LASA-WIN-AUTH-023` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Netlogon requires strong (128-bit) session keys on secure channels | `win.auth.netlogon_strong_session_key = true` |
 | `LASA-WIN-AUTH-024` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Domain member computer account password rotation is enabled | `win.auth.netlogon_machine_pwd_change_enabled = true` |
-| `LASA-WIN-AUTH-025` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Domain member computer account password age is <= 30 days | `win.auth.netlogon_max_pwd_age_days <= 30` |
+| `LASA-WIN-AUTH-025` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Domain member computer account password age is 1 to 30 days | `win.auth.netlogon_max_pwd_age_days = 1..30` |
 | `LASA-WIN-AUTH-026` | `high` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Local System NULL session fallback for NTLM is disabled | `win.auth.null_session_fallback_disabled = true` |
 | `LASA-WIN-AUTH-027` | `high` | `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-cloud-server`, `windows-container-host`, `windows-high-security`, `server`, `hardened` | LSA authentication loopback check is enabled (anti-reflection) | `win.auth.loopback_check_enabled = true` |
 | `LASA-WIN-AUTH-028` | `medium` | `windows-enterprise`, `windows-server`, `windows-server-core`, `windows-domain-controller`, `windows-high-security`, `windows-cloud-server`, `windows-container-host`, `server`, `hardened` | Incoming NTLM authentication traffic auditing is enabled | `win.auth.ntlm_audit_incoming >= 1` |
@@ -2019,7 +2019,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-V4-AUTH-0135` | `high` | `windows-hardened`, `windows-high-security` | UAC elevates only signed and validated executables | `win4.auth.software_microsoft_windows_currentversion_policies_system_validateadmincodesignatures = 1` |
 | `LASA-WIN-V4-AUTH-0136` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Interactive logon requires Ctrl+Alt+Del | `win4.auth.software_microsoft_windows_currentversion_policies_system_disablecad = 0` |
 | `LASA-WIN-V4-AUTH-0137` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Interactive logon hides last signed-in username | `win4.auth.software_microsoft_windows_currentversion_policies_system_dontdisplaylastusername = 1` |
-| `LASA-WIN-V4-AUTH-0138` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Machine inactivity lock timeout is <= 900 seconds | `win4.auth.software_microsoft_windows_currentversion_policies_system_inactivitytimeoutsecs <= 900` |
+| `LASA-WIN-V4-AUTH-0138` | `medium` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Machine inactivity lock timeout is 1 to 900 seconds | `win4.auth.software_microsoft_windows_currentversion_policies_system_inactivitytimeoutsecs = 1..900` |
 | `LASA-WIN-V4-AUTH-0139` | `low` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-hardened`, `windows-high-security` | Requires logon before undocking device | `win4.auth.software_microsoft_windows_currentversion_policies_system_undockwithoutlogon = 0` |
 | `LASA-WIN-V4-AUTH-0140` | `low` | `windows-server`, `windows-hardened`, `windows-high-security` | Prevents shutdown from logon screen | `win4.auth.software_microsoft_windows_currentversion_policies_system_shutdownwithoutlogon = 0` |
 | `LASA-WIN-V4-AUTH-0142` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Allows delegating protected credentials (Restricted Admin) | `win4.auth.software_policies_microsoft_windows_credentialsdelegation_allowprotectedcreds = 1` |
@@ -2693,7 +2693,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-V4-POL-0709` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon encrypts secure channel traffic | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_sealsecurechannel = 1` |
 | `LASA-WIN-V4-POL-0710` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon signs secure channel traffic | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_signsecurechannel = 1` |
 | `LASA-WIN-V4-POL-0711` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon rotates computer account passwords | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_disablepasswordchange = 0` |
-| `LASA-WIN-V4-POL-0712` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon computer password max age <= 30 days | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_maximumpasswordage <= 30` |
+| `LASA-WIN-V4-POL-0712` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon computer password max age is 1 to 30 days | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_maximumpasswordage = 1..30` |
 | `LASA-WIN-V4-POL-0713` | `high` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon requires strong session keys | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_requirestrongkey = 1` |
 | `LASA-WIN-V4-POL-0714` | `critical` | `windows-server`, `windows-hardened`, `windows-high-security` | Netlogon enforces full Netlogon RPC sealing (Zerologon fix) | `win4.pol.software_policies_microsoft_windows_netlogon_parameters_fullsecurechannelprotection = 1` |
 | `LASA-WIN-V4-POL-0715` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP client blocks unauthorized USB device classes | `win4.pol.software_policies_microsoft_windows_windows_nt_terminal_services_client_fen_ae2bcfdb10 = 1` |
@@ -2755,8 +2755,8 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WIN-V4-REM-0238` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disables Plug and Play device redirection | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fdisablepnpredir = 1` |
 | `LASA-WIN-V4-REM-0239` | `high` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Solicited Remote Assistance | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fallowtogethelp = 0` |
 | `LASA-WIN-V4-REM-0240` | `critical` | `windows-workstation`, `windows-developer`, `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | Disables Unsolicited Remote Assistance | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fallowunsolicited = 0` |
-| `LASA-WIN-V4-REM-0241` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP idle session limit is <= 15 minutes | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxidletime <= 900000` |
-| `LASA-WIN-V4-REM-0242` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disconnected session limit is <= 1 minute | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxdisconnectiontime <= 60000` |
+| `LASA-WIN-V4-REM-0241` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP idle session limit is 1 millisecond to 15 minutes | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxidletime = 1..900000` |
+| `LASA-WIN-V4-REM-0242` | `medium` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP disconnected session limit is 1 millisecond to 1 minute | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_maxdisconnectiontime = 1..60000` |
 | `LASA-WIN-V4-REM-0243` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP deletes temp folders on session exit | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_deletetempdirsonexit = 1` |
 | `LASA-WIN-V4-REM-0244` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP uses isolated per-session temp directories | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_persessiontempdir = 1` |
 | `LASA-WIN-V4-REM-0245` | `low` | `windows-enterprise`, `windows-server`, `windows-hardened`, `windows-high-security` | RDP limits users to a single active session | `win4.rem.software_policies_microsoft_windows_nt_terminal_services_fsinglesessionperuser = 1` |
@@ -3097,7 +3097,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-WKL-019` | `high` | `server`, `hardened` | MySQL/MariaDB does not bind indiscriminately to 0.0.0.0 | `workload.mysql.public_bind = 0` |
 | `LASA-WKL-020` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | MongoDB enforces role-based access control (security.authorization: enabled) | `workload.mongodb.auth_disabled = 0` |
 | `LASA-WKL-021` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis keeps protected-mode enabled | `workload.redis.protected_mode_off = 0` |
-| `LASA-WKL-022` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis prohibits unauthenticated non-loopback network listeners | `workload.redis.unauth_public_bind = 0` |
+| `LASA-WKL-022` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Redis configuration restricts non-loopback bindings without authentication | `workload.redis.unauth_public_bind = 0` |
 | `LASA-WKL-023` | `high` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Memcached binds to loopback rather than 0.0.0.0 | `workload.memcached.public_bind = 0` |
 | `LASA-WKL-024` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | Elasticsearch keeps xpack.security enabled | `workload.elasticsearch.security_disabled = 0` |
 | `LASA-WKL-025` | `critical` | `general`, `workstation`, `server`, `hardened`, `container`, `wsl` | OpenSearch keeps the security plugin enabled | `workload.opensearch.security_disabled = 0` |
@@ -3141,7 +3141,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-CFG-0495` | `low` | `hardened` | Nginx bounds HTTP keepalive timeout <= 65s | `lnx4.cfg.nginx_conf.keepalive_timeout <= 65` |
 | `LASA-LNX-CFG-0496` | `critical` | `server`, `hardened` | Redis enables protected mode | `lnx4.cfg.redis_conf.protected_mode = yes` |
 | `LASA-LNX-CFG-0497` | `high` | `server`, `hardened` | Redis binds strictly to loopback | `lnx4.cfg.redis_conf.bind = 127.0.0.1` |
-| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis requires client authentication | `lnx4.cfg.redis_conf.requirepass != ` |
+| `LASA-LNX-CFG-0498` | `critical` | `server`, `hardened` | Redis configuration declares an authentication requirement | `lnx4.cfg.redis_conf.requirepass = configured` |
 | `LASA-LNX-CFG-0499` | `high` | `server`, `hardened` | Redis blocks runtime config rewriting | `lnx4.cfg.redis_conf.enable_protected_configs = no` |
 | `LASA-LNX-CFG-0500` | `medium` | `server`, `hardened` | Redis disables DEBUG command | `lnx4.cfg.redis_conf.enable_debug_command = no` |
 | `LASA-LNX-CFG-0501` | `high` | `server`, `hardened` | Redis disables dynamic MODULE loading | `lnx4.cfg.redis_conf.enable_module_command = no` |

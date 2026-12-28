@@ -3,8 +3,8 @@
 package application
 
 import (
+	"crypto/rand"
 	"fmt"
-	"os"
 	"runtime"
 
 	"github.com/jasonachkar/lasa/internal/collector"
@@ -49,16 +49,23 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 	if c.OfflineRoot != "" {
 		return Engine{}, fmt.Errorf("HOST_UNSUPPORTED: --offline-root scanning is currently Linux-only")
 	}
-	hostname, _ := os.Hostname()
-	hostID := domain.Hash("lasa.host.windows/v1", hostname, runtime.GOARCH)
+	provider := winplat.NewNativeProvider()
+	v, err := provider.ReadValue(winplat.HKLM, `SOFTWARE\Microsoft\Cryptography`, "MachineGuid")
+	hostID := winplat.InstallationID(v.StringVal)
+	stable := err == nil && hostID != ""
+	if !stable {
+		hostID = domain.Hash("lasa.host.windows/scan-only", rand.Text())
+	}
 	host := domain.Host{
 		ID:           hostID,
 		OS:           "windows",
 		Architecture: runtime.GOARCH,
 		Scope:        "Native Windows read-only host assessment within current process token privileges and ACL visibility.",
 	}
-	provider := winplat.NewNativeProvider()
 	e := Engine{Host: host, Rules: pack, AssessControls: true}
+	if !stable {
+		e.Diagnostics = []domain.Diagnostic{identityUnavailable()}
+	}
 	e.Stages = []Stage{
 		func(*domain.Snapshot) []collector.Collector {
 			return []collector.Collector{

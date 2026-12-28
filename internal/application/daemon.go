@@ -29,6 +29,31 @@ type baseline struct {
 
 func newBaseline(s domain.Snapshot) *baseline {
 	b := &baseline{snapshot: domain.Snapshot{ScanID: s.ScanID, Profile: s.Profile, Host: s.Host, Findings: s.Findings}, labels: map[string]string{}}
+	// Retain the scope and identities used to compare failed controls without
+	// keeping the observation values or the host inventory resident between scans.
+	prior := &b.snapshot
+	prior.Started, prior.Completed, prior.CollectionFingerprint = s.Started, s.Completed, s.CollectionFingerprint
+	if a := s.Assessment; a != nil {
+		prior.Assessment = &domain.BaselineAssessment{Baseline: a.Baseline, PolicyFingerprint: a.PolicyFingerprint, PolicyFingerprintVersion: a.PolicyFingerprintVersion}
+	}
+	refs := map[string]bool{}
+	for _, c := range s.ControlResults {
+		if c.Status != domain.ControlFail {
+			continue
+		}
+		prior.ControlResults = append(prior.ControlResults, domain.ControlResult{ID: c.ID, Version: c.Version, Status: c.Status, Expected: c.Expected, Evidence: c.Evidence, ResourceOutcomes: c.ResourceOutcomes, Affected: c.Affected, Reassessment: c.Reassessment})
+		for _, id := range c.Evidence {
+			refs[id] = true
+		}
+	}
+	for _, o := range s.Observations {
+		if refs[o.ID] {
+			prior.Observations = append(prior.Observations, domain.Observation{ID: o.ID, Key: o.Key, Collector: o.Collector, Subject: o.Subject, ResourceID: o.ResourceID, Namespace: o.Namespace})
+		}
+	}
+	for _, c := range s.Coverage {
+		prior.Coverage = append(prior.Coverage, domain.Coverage{Collector: c.Collector, Version: c.Version})
+	}
 	for _, n := range s.Graph.Nodes {
 		b.labels[n.ID] = n.Label
 	}
@@ -72,6 +97,13 @@ func (d Daemon) Run(ctx context.Context) error {
 					return nil
 				}
 				return fmt.Errorf("scheduled scan failed: %w", e)
+			}
+			if ctx.Err() != nil {
+				// SIGTERM can cancel collection and still return a partial
+				// snapshot. Do not retain that snapshot or replace the
+				// restart baseline with incomplete findings.
+				_ = d.logf("scan interrupted; the in-progress snapshot was not retained\n")
+				return nil
 			}
 			raw, e := report.Render(s, "json")
 			if e != nil {

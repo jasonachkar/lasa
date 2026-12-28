@@ -56,6 +56,9 @@ func platformEngine(c config.Config, pack []rules.Rule) (Engine, error) {
 		host.Distribution = label
 	}
 	e := Engine{Host: host, Rules: pack, AssessControls: true}
+	if !live.StableIdentity() {
+		e.Diagnostics = []domain.Diagnostic{identityUnavailable()}
+	}
 	e.Stages = []Stage{
 		func(*domain.Snapshot) []collector.Collector {
 			reader := darwincol.ForScan(live)

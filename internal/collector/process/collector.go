@@ -219,6 +219,18 @@ func (c Collector) one(ctx context.Context, pid int) domain.Batch {
 		target, e := c.FS.Readlink(prefix + "fd/" + fd)
 		if e != nil {
 			p.FDComplete = false
+			// A descriptor that closed after listing is expected. Keep the
+			// process and its capability evidence, record the vanished FD,
+			// and leave per-process descriptor completeness false so graph
+			// exposure stays unknown. Do not mark process enumeration
+			// incomplete: the process itself was identity-verified.
+			if os.IsNotExist(e) {
+				d := diagnostics.New("process", "readlink", linux.Source(c.FS, prefix+"fd/"+fd), e)
+				d.Code = "PROCESS_VANISHED"
+				d.Remediation = "Expected for short-lived descriptors; remaining process identity and capability evidence is retained."
+				b.Diagnostics = append(b.Diagnostics, d)
+				continue
+			}
 			fail("readlink", "fd/"+fd, e)
 			continue
 		}

@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -52,7 +53,10 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 		hostID = c.Host.HostID()
 	}
 
+	gaps := &gapHost{HostReader: c.Host}
+	c.Host = gaps
 	emit := func(o domain.Observation) {
+		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
 		recordCoverage(&b.Coverage, o.State)
 	}
@@ -88,6 +92,7 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 }
 
 func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context.Context, hostID, cid string, now time.Time, procByPID map[int32]darwinplat.ProcessEntry, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// 1. Application Firewall (ALF): /Library/Preferences/com.apple.alf.plist
 	alfDict, alfSrc, alfErr := readPlistWithManaged(
 		c.Host,
@@ -138,10 +143,18 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 			"macos.firewall.alf.unsigned_exceptions_count",
 			"macos.firewall.alf.broad_exceptions_count",
 		} {
-			emit(obsUnknown(hostID, k, alfSrc, cid, "com.apple.alf.plist unreadable", alfErr, now))
+			o := obsUnknown(hostID, k, alfSrc, cid, "com.apple.alf.plist unreadable", alfErr, now)
+			// Current macOS releases keep no firewall plist; the state is only
+			// available from interfaces this read-only collector does not call.
+			if errors.Is(alfErr, os.ErrNotExist) {
+				o.ReasonCode = domain.ReasonUnsupportedPlatform
+				o.Limitations = []string{"This macOS version does not store Application Firewall settings in a readable file."}
+			}
+			emit(o)
 		}
 	}
 
+	resetGaps(c.Host)
 	// 2. Packet Filter (PF): /etc/pf.conf & /etc/pf.anchors.
 	// Runtime PF enablement requires /dev/pf ioctl (root-only), so stay honest Unknown.
 	emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
@@ -251,6 +264,7 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 		emit(obsUnknown(hostID, "macos.firewall.exposed_non_loopback_count", "sysctl:pcblist_n", cid, "socket table inspection unavailable", sockErr, now))
 	}
 
+	resetGaps(c.Host)
 	// 3. Bonjour / mDNSResponder multicast advertising.
 	mdnsDict, mdnsSrc, mdnsErr := readPlistWithManaged(
 		c.Host,
@@ -338,6 +352,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.remote_management_enabled", ardFlag, cid, "RemoteManagement launchd flag inaccessible", err, now))
 	}
 
+	resetGaps(c.Host)
 	// File Sharing (SMB).
 	smbEnabled := false
 	smbStateKnown := false
@@ -349,6 +364,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.file_sharing_enabled", disabledSrc, cid, "launchd disabled overrides unreadable", disabledErr, now))
 	}
 
+	resetGaps(c.Host)
 	// SMB signing (/etc/nsmb.conf or com.apple.smb.server.plist).
 	smbSigningSet := false
 	if raw, err := c.Host.ReadFile("/etc/nsmb.conf", MaxConfigBytes); err == nil {
@@ -375,6 +391,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		}
 	}
 
+	resetGaps(c.Host)
 	// Printer sharing (/etc/cups/cupsd.conf).
 	if cupsRaw, err := c.Host.ReadFile("/etc/cups/cupsd.conf", MaxConfigBytes); err == nil {
 		browsing := parseCUPSBrowsing(string(cupsRaw))
@@ -383,6 +400,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.printer_sharing_enabled", "/etc/cups/cupsd.conf", cid, "/etc/cups/cupsd.conf unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// Internet sharing.
 	if en, ok, src := launchdServiceEnabled("com.apple.InternetSharing", "bootpd"); ok {
 		emit(obsBool(hostID, "macos.sharing.internet_sharing_enabled", en, src, cid, now))
@@ -390,6 +408,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.internet_sharing_enabled", disabledSrc, cid, "Internet Sharing state unreadable", disabledErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Content caching.
 	if en, ok, src := launchdServiceEnabled("com.apple.AssetCache", "AssetCache"); ok {
 		emit(obsBool(hostID, "macos.sharing.content_caching_enabled", en, src, cid, now))
@@ -397,6 +416,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.content_caching_enabled", disabledSrc, cid, "Content Caching state unreadable", disabledErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Media sharing.
 	msDict, msSrc, msErr := readPlistHierarchy(c.Host, "com.apple.amp.mediasharingd")
 	if v, ok := plistBoolAny(msDict, "home-sharing-enabled"); ok {
@@ -407,6 +427,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.media_sharing_enabled", msSrc, cid, "Media Sharing preference not observed", msErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Bluetooth sharing.
 	btDict, btSrc, btErr := readPlistHierarchy(c.Host, "com.apple.Bluetooth", "/Library/Preferences/com.apple.bluetooth.plist")
 	if v, ok := plistBoolAny(btDict, "PrefKeyServicesEnabled"); ok {
@@ -415,6 +436,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.bluetooth_sharing_enabled", btSrc, cid, "Bluetooth sharing preference not explicitly observed", btErr, now))
 	}
 
+	resetGaps(c.Host)
 	// AirDrop.
 	nbDict, nbSrc, nbErr := readPlistHierarchy(c.Host, "com.apple.NetworkBrowser")
 	shDict, shSrc, _ := readPlistHierarchy(c.Host, "com.apple.sharingd")
@@ -426,6 +448,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.airdrop_mode", nbSrc, cid, "AirDrop discoverability mode not explicitly configured", nbErr, now))
 	}
 
+	resetGaps(c.Host)
 	// AirPlay Receiver.
 	apDict, apSrc, apErr := readPlistHierarchy(c.Host, "com.apple.controlcenter", "/Library/Managed Preferences/com.apple.applicationaccess.plist")
 	if allowAP, ok := plistBoolAny(apDict, "allowAirPlayIncomingRequests"); ok {
@@ -436,6 +459,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.airplay_receiver_enabled", apSrc, cid, "AirPlay Receiver policy not explicitly observed", apErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Remote Apple Events.
 	if en, ok, src := launchdServiceEnabled("com.apple.AEServer", "AEServer"); ok {
 		emit(obsBool(hostID, "macos.sharing.remote_apple_events_enabled", en, src, cid, now))
@@ -443,6 +467,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.remote_apple_events_enabled", disabledSrc, cid, "Remote Apple Events state unreadable", disabledErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Wake on LAN (inspects PowerManagement.plist & UUID plists including top-level AC/Battery Power).
 	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
 	if wol, ok := findPMSettingBool(pmDict, "Wake On LAN"); ok {
@@ -451,6 +476,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsUnknown(hostID, "macos.sharing.wake_on_lan_enabled", pmSrc, cid, "Wake On LAN setting not observed in PowerManagement plist", pmErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Legacy AFP / DVD sharing.
 	if en, ok, src := launchdServiceEnabled("com.apple.AppleFileServer", "AppleFileServer"); ok {
 		emit(obsBool(hostID, "macos.sharing.legacy_afp_dvd_enabled", en, src, cid, now))
@@ -469,6 +495,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 	procSet map[string]bool,
 	emit func(domain.Observation),
 ) {
+	resetGaps(c.Host)
 	// 1. Remote Login (sshd) enabled state (also applicability gate for SSH-002..013!).
 	sshEnabled := false
 	sshStateKnown := false
@@ -501,6 +528,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 		emit(obsUnknown(hostID, "macos.ssh.remote_login_enabled", disabledSrc, cid, "Remote Login launchd state unreadable", disabledErr, now))
 	}
 
+	resetGaps(c.Host)
 	// 2. Parse /etc/ssh/sshd_config + /etc/ssh/sshd_config.d/* (first-match-wins).
 	opts := map[string]string{}
 	configRead := false
@@ -591,6 +619,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 		}
 	}
 
+	resetGaps(c.Host)
 	// 3. SSH host private key permissions (/etc/ssh/ssh_host_*_key).
 	if entries, _, err := c.Host.ReadDir("/etc/ssh", 128); err == nil {
 		issues := 0
@@ -609,6 +638,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 		emit(obsUnknown(hostID, "macos.ssh.host_key_perm_issues", "/etc/ssh", cid, "/etc/ssh directory unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 4. User authorized_keys permissions (/Users/*/.ssh/authorized_keys).
 	if homes, err := userHomeDirs(c.Host); err == nil {
 		issues := 0

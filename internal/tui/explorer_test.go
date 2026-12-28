@@ -90,8 +90,8 @@ func TestExplorerNavigationFilterSearchResizeAndSanitization(t *testing.T) {
 		t.Fatalf("expected selection 1 after j, got %d", m.selected)
 	}
 
-	// Switch through all 6 tabs
-	for _, want := range []string{"ATTACK PATH", "Coverage", "Diagnostics", "Controls", "Vulnerabilities", "FINDINGS"} {
+	// Switch through all 7 tabs
+	for _, want := range []string{"ATTACK PATH", "Coverage", "Diagnostics", "Controls", "Vulnerabilities", "Unknown Controls Explorer", "FINDINGS"} {
 		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 		m = next.(ExplorerModel)
 		if !strings.Contains(m.View().Content, want) {

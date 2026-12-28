@@ -25,6 +25,9 @@ func buildWindowsCompact(items []winCompactSpec) []ControlSpec {
 		case "max":
 			eval = winEvalMaxInt(it.key, it.maxVal)
 			expected = it.key + " <= " + it.want
+		case "range":
+			eval = winEvalRangeInt(it.key, it.minVal, it.maxVal)
+			expected = it.key + " = " + it.want
 		}
 		out = append(out, ControlSpec{
 			ID:           it.id,
@@ -91,7 +94,7 @@ func windowsCatalogPart3() []ControlSpec {
 		{"LASA-WIN-ACCT-028", "win-accounts", "low", "Interactive logon legal notice title (LegalNoticeCaption) is configured", "win.acct.legal_notice_caption_set", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Configure LegalNoticeCaption via GPO.", refSec},
 		{"LASA-WIN-ACCT-029", "win-accounts", "low", "Interactive logon legal notice text (LegalNoticeText) is configured", "win.acct.legal_notice_text_set", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Configure LegalNoticeText via GPO.", refSec},
 		{"LASA-WIN-ACCT-030", "win-accounts", "medium", "Smart card removal locks or logs off the interactive session", "win.acct.smartcard_removal_locks", "bool", "true", 0, 0, winHighSecBaselines, "Set Winlogon\\ScRemoveOption = '1' (Lock Workstation) or higher.", refSec},
-		{"LASA-WIN-ACCT-031", "win-accounts", "medium", "Machine inactivity limit locks session within <= 900 seconds", "win.acct.inactivity_timeout_secs", "max", "900", 0, 900, winEnterpriseServerBaselines, "Set InactivityTimeoutSecs <= 900 in Policies\\System.", refSec},
+		{"LASA-WIN-ACCT-031", "win-accounts", "medium", "Machine inactivity limit locks session within 1 to 900 seconds", "win.acct.inactivity_timeout_secs", "range", "1..900", 1, 900, winEnterpriseServerBaselines, "Set InactivityTimeoutSecs from 1 to 900 in Policies\\System. A value of 0 disables the inactivity lock.", refSec},
 		{"LASA-WIN-ACCT-032", "win-accounts", "critical", "Windows AutoAdminLogon automatic credentialed login is disabled", "win.acct.autoadminlogon_disabled", "bool", "true", 0, 0, winAllBaselines, "Set Winlogon\\AutoAdminLogon = '0' and remove DefaultPassword.", refSec},
 		{"LASA-WIN-ACCT-033", "win-accounts", "low", "Shutting down the system without logging on is disabled on servers", "win.acct.shutdown_without_logon_disabled", "bool", "true", 0, 0, winServerBaselines, "Set ShutdownWithoutLogon = 0 in Policies\\System.", refSec},
 		{"LASA-WIN-ACCT-034", "win-accounts", "medium", "Windows LAPS enforces generated password length >= 14 characters", "win.acct.laps_password_length", "min", "14", 14, 0, winEnterpriseServerBaselines, "Set LAPS PasswordLength >= 14 via GPO or Intune.", refSec},
@@ -103,7 +106,7 @@ func windowsCatalogPart3() []ControlSpec {
 		{"LASA-WIN-AUTH-022", "win-auth", "high", "Netlogon encrypts (seals) secure channel data when possible", "win.auth.netlogon_seal_channel", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Set Netlogon\\Parameters\\SealSecureChannel = 1.", refSec},
 		{"LASA-WIN-AUTH-023", "win-auth", "high", "Netlogon requires strong (128-bit) session keys on secure channels", "win.auth.netlogon_strong_session_key", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Set Netlogon\\Parameters\\RequireStrongKey = 1.", refSec},
 		{"LASA-WIN-AUTH-024", "win-auth", "medium", "Domain member computer account password rotation is enabled", "win.auth.netlogon_machine_pwd_change_enabled", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Set Netlogon\\Parameters\\DisablePasswordChange = 0.", refSec},
-		{"LASA-WIN-AUTH-025", "win-auth", "medium", "Domain member computer account password age is <= 30 days", "win.auth.netlogon_max_pwd_age_days", "max", "30", 0, 30, winEnterpriseServerBaselines, "Set Netlogon\\Parameters\\MaximumPasswordAge <= 30.", refSec},
+		{"LASA-WIN-AUTH-025", "win-auth", "medium", "Domain member computer account password age is 1 to 30 days", "win.auth.netlogon_max_pwd_age_days", "range", "1..30", 1, 30, winEnterpriseServerBaselines, "Set Netlogon\\Parameters\\MaximumPasswordAge from 1 to 30. A value of 0 stops computer account password changes.", refSec},
 		{"LASA-WIN-AUTH-026", "win-auth", "high", "Local System NULL session fallback for NTLM is disabled", "win.auth.null_session_fallback_disabled", "bool", "true", 0, 0, winEnterpriseServerBaselines, "Set MSV1_0\\AllowNullSessionFallback = 0.", refSec},
 		{"LASA-WIN-AUTH-027", "win-auth", "high", "LSA authentication loopback check is enabled (anti-reflection)", "win.auth.loopback_check_enabled", "bool", "true", 0, 0, winServerBaselines, "Set Lsa\\DisableLoopbackCheck = 0 (or remove the override).", refSec},
 		{"LASA-WIN-AUTH-028", "win-auth", "medium", "Incoming NTLM authentication traffic auditing is enabled", "win.auth.ntlm_audit_incoming", "min", "1", 1, 0, winEnterpriseServerBaselines, "Set MSV1_0\\AuditReceivingNTLMTraffic = 2.", refSec},

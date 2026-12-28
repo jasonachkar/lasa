@@ -103,6 +103,8 @@ func secureSampleFor(it controlspec.V4Item) string {
 		return strconv.Itoa(it.Num + 1)
 	case controlspec.EvalMax:
 		return strconv.Itoa(it.Num)
+	case controlspec.EvalRange:
+		return strconv.Itoa(it.Num)
 	default:
 		if it.Want == "" {
 			return "configured"
@@ -112,6 +114,9 @@ func secureSampleFor(it controlspec.V4Item) string {
 }
 
 func insecureSampleFor(it controlspec.V4Item) string {
+	if it.SourceKind == controlspec.LinuxConfigPresence {
+		return "absent"
+	}
 	switch it.Eval {
 	case controlspec.EvalBool:
 		if it.Want == "false" || it.Want == "0" {
@@ -127,6 +132,8 @@ func insecureSampleFor(it controlspec.V4Item) string {
 		return strconv.Itoa(it.Num - 1)
 	case controlspec.EvalMax:
 		return strconv.Itoa(it.Num + 1)
+	case controlspec.EvalRange:
+		return "0"
 	default:
 		if n, err := strconv.Atoi(it.Want); err == nil {
 			return strconv.Itoa(n + 1)

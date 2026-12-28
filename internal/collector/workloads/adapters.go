@@ -3,7 +3,9 @@
 package workloads
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -411,35 +413,42 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		factState("workload.mongodb.auth_disabled", "", "process", domain.Unknown)
 	}
 
-	// Redis: genuine `include` resolution + last-directive-wins parser (never stores requirepass value!)
-	redisFound := false
-	for _, rc := range []string{"etc/redis/redis.conf", "etc/redis.conf"} {
-		if doc, ok := ResolveIncludes(c.Root, rc, "redis"); ok {
-			redisFound = true
-			dirs, hasReqPass := ParseRedisDirectives(doc.Lines)
-			protOff := false
-			if args, ok := dirs["protected-mode"]; ok && len(args) > 0 && args[0] == "no" {
-				protOff = true
-			}
-			hasACL := len(dirs["aclfile"]) > 0
-			pubBind := hasPublicListener("redis-server")
-			if args, ok := dirs["bind"]; ok {
-				for _, a := range args {
-					if a == "0.0.0.0" || a == "::" || a == "*" {
-						pubBind = true
-					}
-				}
-			}
-			fact("workload.redis.present", "1", doc.PrimarySource)
-			fact("workload.redis.protected_mode_off", b01(protOff), doc.PrimarySource)
-			fact("workload.redis.unauth_public_bind", b01(pubBind && !hasReqPass && !hasACL), doc.PrimarySource)
-			break
+	// A configured bind or a listener does not establish public reachability.
+	redis, redisErr := ReadRedisConfig(c.Root)
+	if redis.Source != "" || isRunning("redis-server") {
+		src := redis.Source
+		if src == "" {
+			src = "process"
 		}
-	}
-	if !redisFound && isRunning("redis-server") {
-		fact("workload.redis.present", "1", "process")
-		factState("workload.redis.protected_mode_off", "", "process", domain.Unknown)
-		factState("workload.redis.unauth_public_bind", "", "process", domain.Unknown)
+		fact("workload.redis.present", "1", src)
+		unknownRedis := func(key string) {
+			o := domain.Fact(c.HostID, key, "", src, "workloads", domain.Unknown, at)
+			switch {
+			case errors.Is(redisErr, ErrIncludeBudget):
+				o.ReasonCode = domain.ReasonBudgetExhausted
+			case errors.Is(redisErr, os.ErrPermission):
+				o.ReasonCode = domain.ReasonPermissionDenied
+			case redisErr != nil && !errors.Is(redisErr, os.ErrNotExist):
+				o.ReasonCode = domain.ReasonParseError
+			default:
+				o.ReasonCode = domain.ReasonMissingEvidence
+			}
+			o.Limitations = []string{"Check the selected Redis configuration and its include order locally. External ACLs and runtime overrides are outside this file check."}
+			b.Observations = append(b.Observations, o)
+		}
+		if protected := redis.Values["protected-mode"]; protected != "" {
+			fact("workload.redis.protected_mode_off", b01(protected == "no"), src)
+		} else {
+			unknownRedis("workload.redis.protected_mode_off")
+		}
+		visible, known := redis.nonLoopback()
+		auth := redis.Values["requirepass"]
+		listener := hasPublicListener("redis-server")
+		if !known || (!visible && listener) || (visible && auth == "") {
+			unknownRedis("workload.redis.unauth_public_bind")
+		} else {
+			fact("workload.redis.unauth_public_bind", b01(visible && auth == domain.PresenceAbsent), src)
+		}
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/memcached.conf", "etc/sysconfig/memcached"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))

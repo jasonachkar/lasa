@@ -592,7 +592,7 @@ func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 		seenIDs[c.ID] = true
 
 		wantVersion := "1"
-		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" {
+		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" || c.ID == "LASA-MACOS-WKL-009" {
 			wantVersion = "2"
 		}
 		if c.Version != wantVersion {
@@ -926,5 +926,101 @@ func TestDarwinCatalogEvaluatorEdgeCases(t *testing.T) {
 	}
 	if out := macEvalOneOf("k", "off", "contacts_only")(obsCtx("k", domain.Observation{Key: "k", Value: "OFF", State: domain.Observed})); out.Status != domain.ControlPass {
 		t.Errorf("macEvalOneOf case-insensitive expected PASS, got %s", out.Status)
+	}
+}
+
+func TestDisplaySleepZeroMeansNeverAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-STOR-013" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-STOR-013 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"macos.storage.pmset.display_sleep_min": {ID: "sleep", Key: "macos.storage.pmset.display_sleep_min", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("display sleep 0 means never on macOS and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "15"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("display sleep %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("16"); out.Status != domain.ControlFail {
+		t.Errorf("display sleep 16 must fail, got %s %s", out.Status, out.Reason)
+	}
+	if out := eval("missing"); out.Status != domain.ControlUnknown {
+		t.Errorf("non-integer display sleep must stay unknown, got %s", out.Status)
+	}
+}
+
+func TestScreenSaverIdleTimeZeroMeansNeverAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-V4-MDM-0183" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-V4-MDM-0183 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"mac4.pl.com_apple_screensaver.idletime": {ID: "idle", Key: "mac4.pl.com_apple_screensaver.idletime", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("screensaver idleTime 0 means never and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "900"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("screensaver idleTime %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("901"); out.Status != domain.ControlFail {
+		t.Errorf("screensaver idleTime 901 must fail, got %s %s", out.Status, out.Reason)
+	}
+}
+
+func TestLoginGraceTimeZeroMeansNoLimitAndDoesNotPass(t *testing.T) {
+	var control *ControlSpec
+	catalog := DarwinCatalog()
+	for i := range catalog {
+		if catalog[i].ID == "LASA-MACOS-SSH-026" {
+			control = &catalog[i]
+			break
+		}
+	}
+	if control == nil {
+		t.Fatal("LASA-MACOS-SSH-026 is missing from the macOS catalog")
+	}
+	eval := func(value string) evalOutcome {
+		return control.Evaluate(&EvalContext{Obs: map[string]domain.Observation{
+			"macos.ssh.login_grace_time": {ID: "grace", Key: "macos.ssh.login_grace_time", Value: value, State: domain.Observed},
+		}})
+	}
+	if out := eval("0"); out.Status != domain.ControlFail {
+		t.Fatalf("LoginGraceTime 0 means no time limit and must not pass: %s %s", out.Status, out.Reason)
+	}
+	for _, value := range []string{"1", "60"} {
+		if out := eval(value); out.Status != domain.ControlPass {
+			t.Errorf("LoginGraceTime %s must pass, got %s %s", value, out.Status, out.Reason)
+		}
+	}
+	if out := eval("61"); out.Status != domain.ControlFail {
+		t.Errorf("LoginGraceTime 61 must fail, got %s %s", out.Status, out.Reason)
+	}
+	if out := eval("missing"); out.Status != domain.ControlUnknown {
+		t.Errorf("non-integer LoginGraceTime must stay unknown, got %s", out.Status)
 	}
 }

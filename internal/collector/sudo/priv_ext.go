@@ -3,7 +3,9 @@
 package sudo
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"sort"
 	"strconv"
 	"strings"
@@ -98,6 +100,8 @@ func (c Collector) collectPrivilegeExtensions(b *domain.Batch, statFn func(strin
 			}
 		}
 		fact("priv.dbus_broad_default_policies", strconv.Itoa(len(dbusBroad)), "/etc/dbus-1/system.d", domain.Observed)
+	} else if errors.Is(err, fs.ErrPermission) {
+		fact("priv.dbus_broad_default_policies", "", "/etc/dbus-1/system.d", domain.Unknown)
 	}
 
 	// 4. Container / virtualization / block-device root-equivalent groups in /etc/group

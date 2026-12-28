@@ -77,10 +77,39 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	b.Coverage.Attempted++
 	auditdRunning := c.hasProcess("auditd")
 	auditdInstalled := auditdRunning
+	auditUnknown := false
+	auditPerm := false
 	if _, err := c.stat("etc/audit/auditd.conf"); err == nil {
 		auditdInstalled = true
+	} else if os.IsPermission(err) {
+		auditUnknown = true
+		auditPerm = true
+	} else if c.Root != nil {
+		if _, rerr := c.Root.Read("etc/audit/auditd.conf"); rerr == nil {
+			auditdInstalled = true
+		} else if os.IsPermission(rerr) {
+			auditUnknown = true
+			auditPerm = true
+		} else if !os.IsNotExist(rerr) {
+			auditUnknown = true
+		}
+	} else if !os.IsNotExist(err) {
+		auditUnknown = true
 	}
-	fact("audit.installed", bool01(auditdInstalled), "/etc/audit/auditd.conf", domain.Observed)
+	if auditdInstalled {
+		fact("audit.installed", "1", "/etc/audit/auditd.conf", domain.Observed)
+	} else if auditUnknown {
+		o := domain.Fact(c.HostID, "audit.installed", "", "/etc/audit/auditd.conf", "logging", domain.Unknown, at)
+		if auditPerm {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("audit.installed", "0", "/etc/audit/auditd.conf", domain.Observed)
+	}
 	fact("audit.running", bool01(auditdRunning), "/proc", domain.Observed)
 
 	if raw, err := c.Root.Read("etc/audit/auditd.conf"); err == nil {
@@ -206,10 +235,30 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	_, varLogJournalErr := c.stat("var/log/journal")
 	persistent := journalStorage == "persistent" || (journalStorage == "auto" && varLogJournalErr == nil)
-	if journalChecked || journalRunning {
+	journalPresent, journalUnknown, journalPerm := c.journaldPresence(journalRunning)
+	switch {
+	case journalPresent && (journalChecked || journalRunning):
 		fact("log.journald_running", bool01(journalRunning), "/proc", domain.Observed)
 		fact("log.journald_persistent", bool01(persistent), "/etc/systemd/journald.conf", domain.Observed)
 		fact("log.journald_compress", bool01(journalCompress != "no" && journalCompress != "false" && journalCompress != "0"), "/etc/systemd/journald.conf", domain.Observed)
+	case journalPresent:
+		o := domain.Fact(c.HostID, "log.journald_persistent", "", "/etc/systemd/journald.conf", "logging", domain.Unknown, at)
+		o.ReasonCode = domain.ReasonMissingEvidence
+		b.Observations = append(b.Observations, o)
+		fact("log.journald_running", bool01(journalRunning), "/proc", domain.Observed)
+	case journalUnknown:
+		o := domain.Fact(c.HostID, "log.journald_persistent", "", "/etc/systemd/journald.conf", "logging", domain.Unknown, at)
+		if journalPerm {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+	default:
+		o := domain.Fact(c.HostID, "log.journald_persistent", "not_applicable", "/etc/systemd/journald.conf", "logging", domain.NotApplicable, at)
+		o.ReasonCode = domain.ReasonNotApplicable
+		b.Observations = append(b.Observations, o)
 	}
 
 	// 3. Syslog & logrotate
@@ -238,10 +287,110 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	fact("time.sync_running", bool01(timesyncRunning), "/proc", domain.Observed)
 	fact("time.sync_configured", bool01(timesyncConfigured), "/etc", domain.Observed)
+	c.emitChronyPresence(&b, at)
+	c.emitJournaldPresence(&b, at)
 
 	c.collectAuditNetlinkAndTelemetryExtensions(&b, at)
 
 	return b
+}
+
+func (c Collector) emitChronyPresence(b *domain.Batch, at time.Time) {
+	if c.hasProcess("chronyd") {
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "time.chrony_present", "1", "process", "logging", domain.Observed, at))
+		return
+	}
+	unknown := false
+	perm := false
+	present := false
+	for _, p := range []string{"etc/chrony/chrony.conf", "etc/chrony.conf"} {
+		if _, err := c.stat(p); err == nil {
+			present = true
+			break
+		} else if os.IsPermission(err) {
+			unknown = true
+			perm = true
+		} else if !os.IsNotExist(err) {
+			unknown = true
+		}
+		if c.Root != nil {
+			if _, err := c.Root.Read(p); err == nil {
+				present = true
+				break
+			} else if os.IsPermission(err) {
+				unknown = true
+				perm = true
+			} else if !os.IsNotExist(err) {
+				unknown = true
+			}
+		}
+	}
+	switch {
+	case present:
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "time.chrony_present", "1", "/etc/chrony", "logging", domain.Observed, at))
+	case unknown:
+		o := domain.Fact(c.HostID, "time.chrony_present", "", "/etc/chrony", "logging", domain.Unknown, at)
+		if perm {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+	default:
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "time.chrony_present", "0", "/etc/chrony", "logging", domain.Observed, at))
+	}
+}
+
+func (c Collector) emitJournaldPresence(b *domain.Batch, at time.Time) {
+	present, unknown, perm := c.journaldPresence(c.hasProcess("systemd-journald"))
+	switch {
+	case present:
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "journald.present", "1", "/usr/lib/systemd/systemd-journald", "logging", domain.Observed, at))
+	case unknown:
+		o := domain.Fact(c.HostID, "journald.present", "", "/usr/lib/systemd/systemd-journald", "logging", domain.Unknown, at)
+		if perm {
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			o.ReasonCode = domain.ReasonMissingEvidence
+		}
+		b.Observations = append(b.Observations, o)
+	default:
+		b.Observations = append(b.Observations, domain.Fact(c.HostID, "journald.present", "0", "/usr/lib/systemd/systemd-journald", "logging", domain.Observed, at))
+	}
+}
+
+func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) {
+	if running {
+		return true, false, false
+	}
+	for _, p := range []string{"etc/systemd/journald.conf", "usr/lib/systemd/systemd-journald"} {
+		if _, err := c.stat(p); err == nil {
+			return true, false, false
+		} else if os.IsPermission(err) {
+			unknown = true
+			perm = true
+			continue
+		} else if os.IsNotExist(err) {
+			continue
+		} else {
+			unknown = true
+		}
+		if c.Root != nil {
+			if _, err := c.Root.Read(p); err == nil {
+				return true, false, false
+			} else if os.IsPermission(err) {
+				unknown = true
+				perm = true
+			} else if strings.Contains(err.Error(), "input must be a regular file") {
+				return true, false, false
+			} else if !os.IsNotExist(err) {
+				unknown = true
+			}
+		}
+	}
+	return false, unknown, perm
 }
 
 func parseKeyVal(raw string) map[string]string {

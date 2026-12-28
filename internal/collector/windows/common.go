@@ -15,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -26,6 +27,24 @@ import (
 	"github.com/jasonachkar/lasa/internal/domain"
 	winplat "github.com/jasonachkar/lasa/internal/platform/windows"
 )
+
+var errIncompleteSignature = errors.New("incomplete Authenticode verification")
+
+func classifySignatureEvidence(st winplat.SignatureStatus) (failed bool, incomplete bool) {
+	if st.OfflineTrustEstablished() {
+		return false, false
+	}
+	if st.IncompleteVerification {
+		return false, true
+	}
+	if !st.Signed {
+		return true, false
+	}
+	if st.CryptographicValid && !st.SignerTrusted {
+		return true, false
+	}
+	return false, true
+}
 
 const (
 	// MaxConfigFileBytes bounds single configuration file reads (e.g. sshd_config, hosts, audit.csv).
@@ -525,4 +544,26 @@ func winDirBaseName(p string) string {
 		return clean[idx+1:]
 	}
 	return filepath.Base(clean)
+}
+
+// refusals remembers access-denied reads, so that finding nothing among the
+// values that could be read is not reported as finding nothing.
+type refusals struct{ err error }
+
+func (r *refusals) note(err error) {
+	if errors.Is(err, fs.ErrPermission) {
+		r.err = err
+	}
+}
+
+// count records n, or unknown when nothing was found and a read was refused.
+func (r refusals) count(subject, key string, n int, source, collectorID string, at time.Time) domain.Observation {
+	if n == 0 && r.err != nil {
+		return r.unknown(subject, key, source, collectorID, at)
+	}
+	return obsInt(subject, key, n, source, collectorID, at)
+}
+
+func (r refusals) unknown(subject, key, source, collectorID string, at time.Time) domain.Observation {
+	return obsUnknown(subject, key, source, collectorID, "access to some entries was denied", r.err, at)
 }

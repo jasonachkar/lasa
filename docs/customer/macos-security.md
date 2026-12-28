@@ -58,8 +58,10 @@ LASA also includes a bounded native BSD `kqueue` (`EVFILT_VNODE` with `O_EVTONLY
 
 ## Explicit scope and current limits
 
-- **No false assurance**: Missing, unreadable, or TCC-restricted evidence always produces `UNKNOWN`, never `PASS`.
+- **No false assurance**: Missing, unreadable, or TCC-restricted evidence always produces `UNKNOWN`, never `PASS`. A confirmed absent kernel sysctl OID is `NOT_APPLICABLE`. A permission-denied sysctl stays `UNKNOWN`.
+- **FileVault visibility**: Ordinary scans do not treat the APFS `protect` mount flag as FileVault state. On Apple silicon, volumes remain encrypted when FileVault is off, so FileVault controls stay `UNKNOWN` until a dedicated encryption-state source is available.
 - **Notarization & bundle seal limits**: Local `LC_CODE_SIGNATURE` inspection detects unsigned and ad-hoc signed apps, while online Stapler notarization ticket verification and full cryptographic `CodeResources` seal hashing report `UNKNOWN` rather than claiming verified notarization offline.
+- **Signing states stay separate**: LASA distinguishes signature presence, CodeDirectory content binding, CMS cryptographic validity, current certificate validity, code-signing usage, and Apple publisher identity from a verified chain to an Apple root. Certificate common names never establish Apple publisher status. Offline scans do not claim current revocation or notarization.
 - **Architecture & privilege verification**: Native CI verifies unprivileged Apple Silicon (`darwin/arm64`) execution without Full Disk Access or MDM enrollment. Intel (`darwin/amd64`), root execution, Full Disk Access positive paths, and MDM-managed precedence have not yet been verified on dedicated hardware.
 - **Offline vulnerability database**: Run `lasa db update --platform macos` to populate the local Apple advisory database from Apple's public GDMF v2 PMV release feed (or a structured Apple advisory JSON feed via `--source`). Ordinary `lasa scan` invocations remain strictly offline; a missing or stale database reports `UNKNOWN`.
 - **Distribution signing**: macOS tarballs are SHA-256 verified via LASA's signed release manifest; Apple Developer ID notarized `.pkg` installers are not yet published.

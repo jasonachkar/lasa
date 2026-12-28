@@ -119,12 +119,19 @@ func LookupTrustedKey(ts TrustStore, keyID string) (rec PublicKeyRecord, status 
 		if k.KeyID != keyID {
 			continue
 		}
-		if k.Revoked {
-			return k, "revoked"
+		if status != "" {
+			// A second record must never shadow a revocation by file order.
+			return PublicKeyRecord{}, "ambiguous"
 		}
-		return k, "trusted"
+		rec, status = k, "trusted"
+		if k.Revoked || !k.RevokedAt.IsZero() {
+			status = "revoked"
+		}
 	}
-	return PublicKeyRecord{}, "unknown"
+	if status == "" {
+		status = "unknown"
+	}
+	return rec, status
 }
 
 func validateKeyPairConsistency(kp *KeyPair) error {

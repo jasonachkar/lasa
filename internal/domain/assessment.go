@@ -77,6 +77,7 @@ type ResourceCoverage struct {
 // ControlResult records one evaluated security control with explicit evidence,
 // expected vs actual condition, applicability, resource-level outcomes, and limitations.
 type ControlResult struct {
+	Reassessment      *Reassessment     `json:"reassessment,omitempty"`
 	ID                string            `json:"id"`
 	Version           string            `json:"version"`
 	Title             string            `json:"title"`

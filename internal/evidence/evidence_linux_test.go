@@ -227,8 +227,8 @@ func TestEnvelopeJSONRoundTripPreservesPayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Compact marshal is required: MarshalIndent rewrites nested RawMessage
-	// payload bytes and breaks payload_digest verification.
+	// Compact marshal remains the persistence form. Verification ignores only
+	// insignificant JSON whitespace so an indented envelope can still be checked.
 	raw, err := json.Marshal(env)
 	if err != nil {
 		t.Fatal(err)
@@ -237,15 +237,24 @@ func TestEnvelopeJSONRoundTripPreservesPayload(t *testing.T) {
 	if err := json.Unmarshal(raw, &loaded); err != nil {
 		t.Fatal(err)
 	}
-	vr := VerifyEnvelope(loaded, PayloadJournal, TrustStore{Schema: "lasa.evidence-trust-store/v1", Keys: []PublicKeyRecord{kp.Record}})
+	trust := TrustStore{Schema: "lasa.evidence-trust-store/v1", Keys: []PublicKeyRecord{kp.Record}}
+	vr := VerifyEnvelope(loaded, PayloadJournal, trust)
 	if !vr.Trusted {
 		t.Fatalf("compact roundtrip failed: %+v\npayload was %s\nloaded %s", vr, env.Payload, loaded.Payload)
 	}
-	indented, _ := json.MarshalIndent(env, "", "  ")
+	indented, err := json.MarshalIndent(env, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var pretty Envelope
-	_ = json.Unmarshal(indented, &pretty)
-	vrPretty := VerifyEnvelope(pretty, PayloadJournal, TrustStore{Schema: "lasa.evidence-trust-store/v1", Keys: []PublicKeyRecord{kp.Record}})
-	if vrPretty.Trusted {
-		t.Fatal("MarshalIndent must invalidate nested RawMessage payload digests (documents the persistence constraint)")
+	if err := json.Unmarshal(indented, &pretty); err != nil {
+		t.Fatal(err)
+	}
+	if vrPretty := VerifyEnvelope(pretty, PayloadJournal, trust); !vrPretty.Trusted {
+		t.Fatalf("indented envelope with unchanged payload must verify: %+v", vrPretty)
+	}
+	pretty.Payload = json.RawMessage(`{"host_id":"h1","plan_digest":"changed"}`)
+	if VerifyEnvelope(pretty, PayloadJournal, trust).Trusted {
+		t.Fatal("changed payload bytes must not verify after an indented roundtrip")
 	}
 }

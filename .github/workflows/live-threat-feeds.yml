@@ -1,0 +1,32 @@
+name: Live threat feeds
+# Unit tests use a local mock; this proves the published CISA KEV and FIRST EPSS
+# feeds still download and parse.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'internal/vuln/intel_fetch.go'
+      - '.github/workflows/live-threat-feeds.yml'
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Fetch KEV and EPSS
+        run: |
+          go run ./cmd/lasa db update --threat-intel --output "$RUNNER_TEMP/intel/advisories.json" --format json | tee "$RUNNER_TEMP/result.json"
+          python3 -c '
+          import json, sys
+          got = json.load(open(sys.argv[1]))
+          assert got["kev_count"] > 1000 and got["epss_count"] > 100000, got
+          assert got["kev_date"] and got["epss_date"], got
+          ' "$RUNNER_TEMP/result.json"

@@ -72,7 +72,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	mounts := map[string]mountInfo{}
 	drvfsCount := 0
 	netFSCount := 0
-	if raw, err := c.Root.Read("proc/mounts"); err == nil {
+	if raw, err := linux.ReadMountTable(c.Root); err == nil {
 		b.Coverage.Successful++
 		for _, line := range strings.Split(string(raw), "\n") {
 			fields := strings.Fields(line)
@@ -99,19 +99,27 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Inconclusive++
 	}
 
+	// The hardening collector owns these two, with NOT_APPLICABLE semantics for a
+	// path that is not a separate mount.
+	owned := map[string]bool{"mount.home.nosuid": true, "mount.var_log.separate": true}
+	emit := func(key, value string) {
+		if !owned[key] {
+			fact(key, value, "/proc/mounts", domain.Observed)
+		}
+	}
 	checkMount := func(path, key string) {
 		m, ok := mounts[path]
 		if !ok {
-			fact("mount."+key+".separate", "0", "/proc/mounts", domain.Observed)
-			fact("mount."+key+".nodev", "0", "/proc/mounts", domain.Observed)
-			fact("mount."+key+".nosuid", "0", "/proc/mounts", domain.Observed)
-			fact("mount."+key+".noexec", "0", "/proc/mounts", domain.Observed)
+			emit("mount."+key+".separate", "0")
+			emit("mount."+key+".nodev", "0")
+			emit("mount."+key+".nosuid", "0")
+			emit("mount."+key+".noexec", "0")
 			return
 		}
-		fact("mount."+key+".separate", "1", "/proc/mounts", domain.Observed)
-		fact("mount."+key+".nodev", bool01(m.Options["nodev"]), "/proc/mounts", domain.Observed)
-		fact("mount."+key+".nosuid", bool01(m.Options["nosuid"]), "/proc/mounts", domain.Observed)
-		fact("mount."+key+".noexec", bool01(m.Options["noexec"]), "/proc/mounts", domain.Observed)
+		emit("mount."+key+".separate", "1")
+		emit("mount."+key+".nodev", bool01(m.Options["nodev"]))
+		emit("mount."+key+".nosuid", bool01(m.Options["nosuid"]))
+		emit("mount."+key+".noexec", bool01(m.Options["noexec"]))
 	}
 	if len(mounts) > 0 {
 		checkMount("/tmp", "tmp")

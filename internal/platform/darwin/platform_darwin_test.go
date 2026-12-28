@@ -36,6 +36,25 @@ func TestLiveDarwinHostIntegration(t *testing.T) {
 	if sc.HostID != reader.HostID() {
 		t.Errorf("HostID not stable across calls")
 	}
+	if _, err := unix.SysctlRaw("vm.global_user_wire_limit"); err == nil {
+		if _, ok := sc.IntSysctls["vm.global_user_wire_limit"]; !ok {
+			t.Error("64-bit sysctl vm.global_user_wire_limit was dropped")
+		}
+	}
+	if _, err := unix.SysctlRaw("net.inet.tcp.rfc1323"); err != nil {
+		if classifyDarwinSysctlError(err) == "enoent" {
+			if sc.IntSysctlErrors["net.inet.tcp.rfc1323"] != "enoent" {
+				t.Errorf("absent sysctl OID was not recorded: %v", sc.IntSysctlErrors["net.inet.tcp.rfc1323"])
+			}
+		}
+	}
+	if _, err := unix.SysctlRaw("security.mac.lockdown_mode_state_public"); err != nil {
+		if classifyDarwinSysctlError(err) == "eperm" {
+			if sc.IntSysctlErrors["security.mac.lockdown_mode_state_public"] != "eperm" {
+				t.Errorf("permission-denied sysctl was not recorded: %v", sc.IntSysctlErrors["security.mac.lockdown_mode_state_public"])
+			}
+		}
+	}
 
 	// 2. Live Getfsstat Mounts
 	mounts, err := reader.Mounts()

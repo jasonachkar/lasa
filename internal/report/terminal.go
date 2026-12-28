@@ -93,6 +93,9 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 // RenderExplanation renders one finding with all 11 operator questions answered
 // from saved evidence, plus its conditional attack-path diagram and collector coverage.
 func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domain.Observation, evaluations []domain.Evaluation, options TerminalOptions) []byte {
+	s = domain.SanitizeSnapshot(s)
+	detail := domain.SanitizeSnapshot(domain.Snapshot{ScanID: s.ScanID, Findings: []domain.Finding{f}, Observations: observations, Evaluations: evaluations})
+	f, observations, evaluations = detail.Findings[0], detail.Observations, detail.Evaluations
 	t := newTheme(options)
 	v := newView(s)
 

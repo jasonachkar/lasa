@@ -14,14 +14,34 @@ var (
 // for a single file. Revocation checks are intentionally NOT performed online
 // during ordinary offline scanning.
 type SignatureStatus struct {
-	Path               string `json:"path"`
-	Signed             bool   `json:"signed"`
-	CatalogSigned      bool   `json:"catalog_signed,omitempty"`
-	EmbeddedSigned     bool   `json:"embedded_signed,omitempty"`
-	RevocationChecked  bool   `json:"revocation_checked"` // Always false in offline mode.
-	StatusCode         uint32 `json:"status_code,omitempty"`
-	VerificationMethod string `json:"verification_method"` // winverifytrust_embedded, winverifytrust_catalog, none
-	Detail             string `json:"detail,omitempty"`
+	Path                   string `json:"path"`
+	Signed                 bool   `json:"signed"`
+	CatalogSigned          bool   `json:"catalog_signed,omitempty"`
+	EmbeddedSigned         bool   `json:"embedded_signed,omitempty"`
+	CryptographicValid     bool   `json:"cryptographic_valid,omitempty"`
+	SignerTrusted          bool   `json:"signer_trusted,omitempty"`
+	TimestampChecked       bool   `json:"timestamp_checked"`
+	TimestampValid         bool   `json:"timestamp_valid,omitempty"`
+	RevocationChecked      bool   `json:"revocation_checked"` // Always false in offline mode.
+	IncompleteVerification bool   `json:"incomplete_verification,omitempty"`
+	StatusCode             uint32 `json:"status_code,omitempty"`
+	VerificationMethod     string `json:"verification_method"` // winverifytrust_embedded, winverifytrust_catalog, none
+	Detail                 string `json:"detail,omitempty"`
+}
+
+// OfflineTrustEstablished reports whether offline Authenticode evidence is
+// complete enough to treat a file as signed. Signature presence alone is
+// insufficient: cryptographic validity, signer trust, and either embedded or
+// catalog signing must be independently recorded. Revocation and timestamp
+// status remain separately reported and are never inferred.
+func (s SignatureStatus) OfflineTrustEstablished() bool {
+	if s.IncompleteVerification || !s.Signed {
+		return false
+	}
+	if !s.CryptographicValid || !s.SignerTrusted {
+		return false
+	}
+	return s.EmbeddedSigned || s.CatalogSigned
 }
 
 // LocalGroupMember captures non-sensitive metadata about a member of a local
@@ -48,9 +68,10 @@ type BitLockerVolumeStatus struct {
 // WMISubscriptionSummary summarizes permanent WMI event subscriptions in
 // root\subscription without exporting command lines or script payloads.
 type WMISubscriptionSummary struct {
-	FilterCount   int `json:"filter_count"`
-	ConsumerCount int `json:"consumer_count"`
-	BindingCount  int `json:"binding_count"`
+	FilterCount   int  `json:"filter_count"`
+	ConsumerCount int  `json:"consumer_count"`
+	BindingCount  int  `json:"binding_count"`
+	Truncated     bool `json:"truncated,omitempty"`
 }
 
 // ExtendedNativeProvider is implemented by NativeProvider on Windows (and by

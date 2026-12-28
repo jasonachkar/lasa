@@ -4,8 +4,8 @@
       "path": ".gitleaksignore",
       "tool": "gitleaks",
       "rule": "generic-api-key",
-      "count": 3,
-      "reason": "public Microsoft Defender ASR rule GUIDs in commit 2d13d8c0 and sysctl description wording in commit 647b5083 (reworded at HEAD)",
+      "count": 5,
+      "reason": "public Defender ASR GUIDs (2d13d8c0), sysctl wording (647b5083), synthetic redaction test placeholder (58ab31c), and public LASA rule ID adjacent to a renamed identifier (10ab3c25)",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -211,8 +211,8 @@
       "path": "internal/platform/darwin/codesign_verify.go",
       "tool": "gosec",
       "rule": "G401",
-      "count": 1,
-      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 SHA-1 slots",
+      "count": 2,
+      "reason": "required solely to verify Apple legacy CodeDirectory hashType=1 and legacy CMS SHA-1 digests",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -316,6 +316,15 @@
       "expires": "2027-06-30"
     },
     {
+      "path": "internal/platform/darwin/platform_darwin.go",
+      "tool": "staticcheck",
+      "rule": "SA1019",
+      "count": 1,
+      "reason": "CGO-free portable builds cannot call the libSystem gethostuuid wrapper; host identity uses the bounded gethostuuid syscall",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
       "path": "internal/storage/storage_darwin.go",
       "tool": "staticcheck",
       "rule": "SA1019",
@@ -375,15 +384,6 @@
       "rule": "G304",
       "count": 4,
       "reason": "user-configured or standard local cache path; companion digest path; companion signed manifest; local cache path verified regular file",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
-      "path": "internal/vuln/enrich.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 2,
-      "reason": "local cache sidecar",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     },
@@ -654,6 +654,24 @@
       "rule": "B104",
       "count": 2,
       "reason": "addresses inside a synthetic JSON report fixture; nothing binds a socket",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/fleet/upload.go",
+      "tool": "gosec",
+      "rule": "G204",
+      "count": 1,
+      "reason": "absolute SecureObs CLI path chosen by the operator; argv only, no shell",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/refenv/apply_darwin.go",
+      "tool": "gosec",
+      "rule": "G204",
+      "count": 1,
+      "reason": "CI-only tool passing catalog constants to /usr/bin/defaults; argv only, no shell",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
     }

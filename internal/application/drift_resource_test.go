@@ -57,10 +57,25 @@ func TestTemporalResourceAndControlDrift(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Diff failed: %v", err)
 	}
+	if diff.ControlDrift == nil || len(diff.ControlDrift.Improved) != 0 || len(diff.ControlDrift.LostVisibility) != 2 {
+		t.Fatal("changed baseline and missing evidence presented as an improvement")
+	}
+	rd := diff.ResourceDrift
+	// Keep the positive assertion on an independent, comparable scan.
+	newSnap.Assessment.Baseline = oldSnap.Assessment.Baseline
+	newSnap.Coverage = []domain.Coverage{{Collector: "kernel", Complete: true}}
+	newSnap.Observations = append(newSnap.Observations, domain.Fact("h-drift", "kernel.setting", "1", "fixture", "kernel", domain.Observed, now))
+	newSnap.ControlResults[0].Evidence = []string{newSnap.Observations[1].ID}
+	oldSnap.Observations = append(oldSnap.Observations, domain.Fact("h-drift", "kernel.setting", "0", "fixture", "kernel", domain.Observed, now.Add(-time.Hour)))
+	oldSnap.ControlResults[0].Evidence = []string{oldSnap.Observations[1].ID}
+	oldSnap.Coverage = []domain.Coverage{{Collector: "kernel", Complete: true}}
+	diff, err = Diff(oldSnap, newSnap)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if diff.ControlDrift == nil || len(diff.ControlDrift.Improved) != 1 || len(diff.ControlDrift.LostVisibility) != 1 {
 		t.Fatalf("expected 1 improved + 1 lost_visibility control drift, got %+v", diff.ControlDrift)
 	}
-	rd := diff.ResourceDrift
 	if rd == nil {
 		t.Fatal("expected ResourceDrift to be populated")
 	}

@@ -53,7 +53,10 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 		hostID = c.Host.HostID()
 	}
 
+	gaps := &gapHost{HostReader: c.Host}
+	c.Host = gaps
 	emit := func(o domain.Observation) {
+		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
 		recordCoverage(&b.Coverage, o.State)
 	}
@@ -145,6 +148,7 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// LASA NEVER reads Keychain secret contents or runs security(1).
 	// Cert store content checks remain honest Unknown offline.
 	for _, k := range []string{
@@ -158,6 +162,7 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 		emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection is restricted by privacy policy and requires Security framework APIs", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// System.keychain permissions: respect HostReader privacy blocklist (never bypass!).
 	if st, err := c.Host.Stat("/Library/Keychains/System.keychain"); err == nil {
 		valid := st.UID == 0 && (st.Mode&0o022) == 0
@@ -167,6 +172,7 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 	}
 	emit(obsUnknown(hostID, "macos.certs.user_keychain_perm_issues", "~/Library/Keychains", cid, "user Keychain directory protected by privacy blocklist", darwinplat.ErrPrivacyBlocked, now))
 
+	resetGaps(c.Host)
 	// Check /Applications Info.plist for global ATS bypass (NSAllowsArbitraryLoads) bounded.
 	if entries, _, err := c.Host.ReadDir("/Applications", MaxAppBundles); err == nil {
 		atsBypass := 0
@@ -187,6 +193,7 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 		emit(obsUnknown(hostID, "macos.certs.ats_global_bypass_count", "/Applications", cid, "/Applications unreadable for ATS inspection", err, now))
 	}
 
+	resetGaps(c.Host)
 	// SmartCard enforcement policy.
 	scDict, scSrc, scErr := readPlistWithManaged(
 		c.Host,
@@ -201,6 +208,7 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, cid string, now time.Time, procSet map[string]bool, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// Unified logging preferences.
 	ulDict, ulSrc, ulErr := readPlistWithManaged(
 		c.Host,
@@ -223,6 +231,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 		emit(obsUnknown(hostID, "macos.logging.unified.persistence_configured", ulSrc, cid, "unified logging plist not present", ulErr, now))
 	}
 
+	resetGaps(c.Host)
 	// OpenBSM auditd support & /etc/security/audit_control.
 	auditdPlist := "/System/Library/LaunchDaemons/com.apple.auditd.plist"
 	auditSupported := false
@@ -323,6 +332,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 		}
 	}
 
+	resetGaps(c.Host)
 	// /var/log/system.log & /var/log/install.log permissions.
 	sysLogIssues := 0
 	sysLogChecked := 0
@@ -340,6 +350,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 		emit(obsUnknown(hostID, "macos.logging.system_logs.perm_issues", "/var/log/system.log", cid, "system log files unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// Crash reports (/Library/Logs/DiagnosticReports).
 	if st, err := c.Host.Stat("/Library/Logs/DiagnosticReports"); err == nil {
 		issues := 0
@@ -351,6 +362,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 		emit(obsUnknown(hostID, "macos.logging.crash_reports.exposure_issues", "/Library/Logs/DiagnosticReports", cid, "DiagnosticReports directory unavailable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// Time synchronization (timed / timezone.auto / ntp.conf).
 	timedDict, timedSrc, timedErr := readPlistWithManaged(
 		c.Host,
@@ -376,26 +388,40 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 	}
 }
 
-func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	entries, _, err := c.Host.ReadDir("/Library/Managed Preferences", 256)
+// mdmEnrollment reports the managed preference files and whether this Mac is
+// managed. A non-nil error means absence of management could not be shown.
+func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
+	entries, truncated, err := host.ReadDir("/Library/Managed Preferences", 256)
 	managedPlists := map[string]bool{}
-	if err == nil {
-		for _, name := range entries {
-			if strings.HasSuffix(name, ".plist") && !strings.HasPrefix(name, ".") {
-				managedPlists[name] = true
-			}
+	for _, name := range entries {
+		if strings.HasSuffix(name, ".plist") && !strings.HasPrefix(name, ".") {
+			managedPlists[name] = true
 		}
+	}
+	if os.IsNotExist(err) {
+		err = nil
+	} else if err == nil && truncated {
+		err = errEnumerationLimit
 	}
 
 	enrolled := len(managedPlists) > 0
-	if _, serr := c.Host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord"); serr == nil {
+	_, serr := host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord")
+	if serr == nil {
 		enrolled = true
+	} else if !os.IsNotExist(serr) && err == nil {
+		err = serr
 	}
+	return managedPlists, enrolled, err
+}
 
-	if err == nil || os.IsNotExist(err) || enrolled {
+func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
+	managedPlists, enrolled, err := mdmEnrollment(c.Host)
+
+	if err == nil || enrolled {
 		emit(obsBool(hostID, "macos.mdm.enrolled", enrolled, "/Library/Managed Preferences", cid, now))
 	} else {
-		emit(obsUnknown(hostID, "macos.mdm.enrolled", "/Library/Managed Preferences", cid, "/Library/Managed Preferences unreadable", err, now))
+		emit(obsUnknown(hostID, "macos.mdm.enrolled", "/Library/Managed Preferences", cid, "MDM enrollment could not be determined", err, now))
 		return
 	}
 
@@ -442,6 +468,7 @@ func (c CertsLogsMDMSoftwareCollector) collectMDM(hostID, cid string, now time.T
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// 1. Package inventory: Apple pkg receipts (/var/db/receipts/*.plist).
 	receiptIssues := 0
 	receiptDirOK := false
@@ -478,6 +505,7 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		emit(obsUnknown(hostID, "macos.software.receipt_integrity_issues", "/var/db/receipts", cid, "/var/db/receipts unreadable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 2. Homebrew inventory (/opt/homebrew/Cellar, /usr/local/Cellar, Caskroom).
 	brewInstalled := false
 	brewPrefix := ""
@@ -565,21 +593,22 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 			emit(obsUnknown(hostID, "macos.software.homebrew.untrusted_taps_count", tapsDir, cid, "Homebrew Taps directory unreadable", err, now))
 		}
 		// Inspect Homebrew analytics & auto-update configuration from git config and environment.
-		// Only read process environment variables on live hosts so MemoryHost fixtures are
-		// never polluted by ambient CI runner env vars (e.g., HOMEBREW_NO_AUTO_UPDATE=1).
-		_, isMemory := c.Host.(*darwinplat.MemoryHost)
+		// Only read process environment variables on live hosts so MemoryHost fixtures,
+		// including collector wrappers, are never polluted by ambient CI runner env vars
+		// (e.g., HOMEBREW_NO_AUTO_UPDATE=1).
+		fixture := memoryFixtureHost(c.Host)
 		brewGitCfgPath := path.Join(brewPrefix, ".git", "config")
 		if brewPrefix == "/usr/local" {
 			brewGitCfgPath = "/usr/local/Homebrew/.git/config"
 		}
 		brewGitRaw, brewGitErr := c.Host.ReadFile(brewGitCfgPath, MaxConfigBytes)
-		analyticsDisabled, analyticsKnown := parseHomebrewAnalytics(string(brewGitRaw), brewGitErr == nil, !isMemory)
+		analyticsDisabled, analyticsKnown := parseHomebrewAnalytics(string(brewGitRaw), brewGitErr == nil, !fixture)
 		if analyticsKnown {
 			emit(obsBool(hostID, "macos.software.homebrew.analytics_disabled", analyticsDisabled, brewGitCfgPath, cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.software.homebrew.analytics_disabled", brewGitCfgPath, cid, "Homebrew analytics setting not observable", brewGitErr, now))
 		}
-		if !isMemory && os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "" {
+		if !fixture && os.Getenv("HOMEBREW_NO_AUTO_UPDATE") != "" {
 			emit(obsBool(hostID, "macos.software.homebrew.autoupdate_enabled", false, "env:HOMEBREW_NO_AUTO_UPDATE", cid, now))
 		} else if brewGitErr == nil {
 			// Homebrew enables auto-update by default unless HOMEBREW_NO_AUTO_UPDATE is set.
@@ -596,6 +625,7 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 	}
 
 	// Read /Library/Preferences/com.apple.SoftwareUpdate.plist RecommendedUpdates for offline
+	resetGaps(c.Host)
 	// pending macOS security updates, Safari updates, and Xcode CLT updates.
 	suDict, suSrc, _ := readPlistWithManaged(
 		c.Host,
@@ -642,6 +672,7 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		}
 	}
 
+	resetGaps(c.Host)
 	// Xcode Command Line Tools.
 	_, cltErr := c.Host.Stat("/Library/Developer/CommandLineTools")
 	cltInstalled := cltErr == nil
@@ -656,6 +687,7 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 		emit(obsNA(hostID, "macos.software.xcode_clt.up_to_date", "xcode_clt_not_installed", "/Library/Developer/CommandLineTools", cid, now))
 	}
 
+	resetGaps(c.Host)
 	// Alternative package managers (MacPorts / Nix).
 	_, mpErr := c.Host.Stat("/opt/local")
 	_, nixErr := c.Host.Stat("/nix")
@@ -686,6 +718,7 @@ func (c CertsLogsMDMSoftwareCollector) collectSoftware(b *domain.Batch, hostID, 
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now time.Time, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// Safari managed/user preferences (NEVER reading history/bookmarks/cookies!).
 	safDict, safSrc, safErr := readPlistHierarchy(c.Host, "com.apple.Safari")
 	if v, ok := plistBoolAny(safDict, "AutoOpenSafeDownloads"); ok {
@@ -716,6 +749,7 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 		emit(obsUnknown(hostID, "macos.browser.safari.show_full_url", safSrc, cid, "Safari ShowFullURLInSmartSearchField preference not observed", safErr, now))
 	}
 
+	resetGaps(c.Host)
 	// Third-party browsers (Chrome, Firefox, Edge, Brave).
 	chromeInstalled := pathExists(c.Host, "/Applications/Google Chrome.app")
 	firefoxInstalled := pathExists(c.Host, "/Applications/Firefox.app")
@@ -737,6 +771,7 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 		emit(obsUnknown(hostID, "macos.browser.third_party.security_policy_compliant", "/Library/Managed Preferences/com.google.Chrome.plist", cid, "third-party browser managed security policies not observed", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// Browser extensions & password autofill policies.
 	if chromeDict != nil {
 		if _, hasBlock := chromeDict["ExtensionInstallBlocklist"]; hasBlock {
@@ -757,6 +792,7 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 		emit(obsUnknown(hostID, "macos.browser.password_autofill_restricted", safSrc, cid, "browser password autofill policy not observed", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// Download quarantine preservation & Mail remote content blocking (prefs only, never reading Mail!).
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
@@ -783,6 +819,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 ) {
 	homes, homesErr := userHomeDirs(c.Host)
 
+	resetGaps(c.Host)
 	// 1. Container runtime detection (Docker / OrbStack / Colima).
 	var candidateSockets = []string{"/var/run/docker.sock"}
 	for _, h := range homes {
@@ -862,6 +899,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		}
 	}
 
+	resetGaps(c.Host)
 	// 2. Local SQL / NoSQL / CI runner detection from process table + live sockets.
 	workloadSocks, workloadSockErr := completeSockets(c.Host)
 	if procsOK {
@@ -915,6 +953,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		emit(obsUnknown(hostID, "macos.workloads.dev_http.non_loopback_count", "xnu:sockets", cid, "dev HTTP server listener addresses require socket table inspection", workloadSockErr, now))
 	}
 
+	resetGaps(c.Host)
 	// 3. SSH client ForwardAgent & ~/.ssh permissions (NEVER reading private keys!).
 	fwdAgentGlobal := false
 	sshCfgChecked := false
@@ -959,6 +998,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		emit(obsUnknown(hostID, "macos.workloads.ssh.global_forward_agent_enabled", "/etc/ssh/ssh_config", cid, "SSH client configuration unreadable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// ~/.ssh private key & directory permissions, ~/.aws, ~/.kube/config, ~/.gitconfig, dev secrets.
 	if homesErr == nil {
 		sshKeyIssues := 0
@@ -1032,14 +1072,11 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 				}
 			}
 
-			// ~/.gitconfig (only extract [credential] helper = <name>, never secrets!)
 			if raw, err := c.Host.ReadFile(path.Join(h, ".gitconfig"), MaxConfigBytes); err == nil {
+				gitHelper = combineGitHelpers(gitHelper, parseGitCredentialHelper(string(raw)))
 				gitChecked = true
-				if helper := parseGitCredentialHelper(string(raw)); helper != "" {
-					if gitHelper == "" || helper == "store" {
-						gitHelper = helper
-					}
-				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				gitHelper = combineGitHelpers(gitHelper, opaqueHelper)
 			}
 
 			// Dev secret files in home root (stat only, NEVER read contents!).
@@ -1072,12 +1109,13 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 			emit(obsNA(hostID, "macos.workloads.kubeconfig.perm_issues", "no_kubeconfig", "~/.kube/config", cid, now))
 		}
 
-		if gitHelper != "" {
-			emit(obsObserved(hostID, "macos.workloads.git.credential_helper", gitHelper, "~/.gitconfig", cid, now))
-		} else if gitChecked {
-			emit(obsObserved(hostID, "macos.workloads.git.credential_helper", "none", "~/.gitconfig", cid, now))
+		if gitChecked && gitHelper != opaqueHelper {
+			if gitHelper == "" {
+				gitHelper = "none"
+			}
+			emit(obsObserved(hostID, domain.GitHelperKey, gitHelper, "~/.gitconfig", cid, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.git.credential_helper", "~/.gitconfig", cid, "no ~/.gitconfig credential helper observed", nil, now))
+			emit(obsUnknown(hostID, domain.GitHelperKey, "~/.gitconfig", cid, "Git helper configuration was unavailable or could not be classified safely.", nil, now))
 		}
 
 		if devSecretChecked {
@@ -1100,6 +1138,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 }
 
 func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now time.Time, procs []darwinplat.ProcessEntry, procsOK bool, procSet map[string]bool, emit func(domain.Observation)) {
+	resetGaps(c.Host)
 	// 1. /etc/hosts hijack check.
 	if raw, err := c.Host.ReadFile("/etc/hosts", MaxConfigBytes); err == nil {
 		unexpected := countUnexpectedHostsEntries(string(raw))
@@ -1108,6 +1147,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.integrity.hosts.unexpected_entries_count", "/etc/hosts", cid, "/etc/hosts unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 2. Network proxy check (/Library/Preferences/SystemConfiguration/preferences.plist).
 	if prefDict, err := c.Host.ReadPlist("/Library/Preferences/SystemConfiguration/preferences.plist"); err == nil {
 		proxies := countActiveSystemProxies(prefDict)
@@ -1116,11 +1156,12 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.integrity.proxy.unexpected_config_count", "/Library/Preferences/SystemConfiguration/preferences.plist", cid, "SystemConfiguration preferences unreadable", err, now))
 	}
 
+	resetGaps(c.Host)
 	// 3. Hidden executables in /Users/Shared and /private/tmp.
 	suspicious := 0
 	checked := 0
 	for _, d := range []string{"/Users/Shared", "/private/tmp"} {
-		entries, _, err := c.Host.ReadDir(d, 256)
+		entries, _, err := c.Host.ReadDir(d, darwinplat.DefaultMaxDirEntries)
 		if err != nil {
 			continue
 		}
@@ -1140,6 +1181,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.integrity.shared_tmp.suspicious_count", "/Users/Shared", cid, "/Users/Shared and /private/tmp unavailable", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 4. Local bin unsigned Mach-O binaries (/usr/local/bin, /opt/homebrew/bin bounded).
 	unsignedBin := 0
 	binChecked := 0
@@ -1172,6 +1214,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 		emit(obsUnknown(hostID, "macos.integrity.local_bin.unsigned_count", "/usr/local/bin", cid, "local bin directories not present", nil, now))
 	}
 
+	resetGaps(c.Host)
 	// 5. Running processes executing from deleted binaries (using native proc_pidpath + Stat).
 	if procsOK {
 		deletedExecs := 0
@@ -1313,27 +1356,6 @@ func isEOLHomebrewFormula(name string) bool {
 func pathExists(host darwinplat.HostReader, p string) bool {
 	_, err := host.Stat(p)
 	return err == nil
-}
-
-func parseGitCredentialHelper(content string) string {
-	inCred := false
-	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
-			section := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
-			inCred = section == "credential" || strings.HasPrefix(section, "credential ")
-			continue
-		}
-		if inCred {
-			if k, v, ok := strings.Cut(line, "="); ok && strings.EqualFold(strings.TrimSpace(k), "helper") {
-				return strings.TrimSpace(v)
-			}
-		}
-	}
-	return ""
 }
 
 func countUnexpectedHostsEntries(content string) int {

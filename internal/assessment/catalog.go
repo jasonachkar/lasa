@@ -196,6 +196,15 @@ func appSudoInstalled(c *EvalContext) (bool, string) {
 func appSystemdPresent(c *EvalContext) (bool, string) {
 	return checkBoolPresence(c, "svc.systemd_present", "systemd is not present on this host")
 }
+func appJournaldPresent(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "journald.present", "systemd-journald is not present on this host")
+}
+func appPAMPwquality(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "auth.pam_pwquality", "PAM password quality enforcement is not enabled on this host")
+}
+func appPAMFaillock(c *EvalContext) (bool, string) {
+	return checkBoolPresence(c, "auth.pam_faillock", "PAM account lockout is not enabled on this host")
+}
 func appCronPresent(c *EvalContext) (bool, string) {
 	return checkBoolPresence(c, "cron.present", "cron is not installed on this host")
 }
@@ -301,7 +310,8 @@ func evalIntMax(key string, maxVal int) func(*EvalContext) evalOutcome {
 		if !ok {
 			return evalOutcome{Status: domain.ControlUnknown, Actual: val, Reason: fmt.Sprintf("observed non-integer %s=%q", key, val), ReasonCode: domain.ReasonParseError, Confidence: "low", Evidence: evIDs}
 		}
-		if n <= maxVal {
+		inRange := n <= maxVal && (maxVal < 0 || n >= 0)
+		if inRange {
 			return evalOutcome{Status: domain.ControlPass, Actual: val, Reason: fmt.Sprintf("observed %s=%d (<= %d)", key, n, maxVal), Confidence: "high", Evidence: evIDs}
 		}
 		return evalOutcome{Status: domain.ControlFail, Actual: val, Reason: fmt.Sprintf("observed %s=%d, expected <= %d", key, n, maxVal), Confidence: "high", Evidence: evIDs}
@@ -1984,7 +1994,7 @@ func baseCatalog() []ControlSpec {
 			Remediation:  "Set 'Storage=persistent' in /etc/systemd/journald.conf and restart systemd-journald.",
 			Verification: "ls -ld /var/log/journal",
 			References:   []string{"https://www.freedesktop.org/software/systemd/man/journald.conf.html"},
-			MandatoryIn:  serverHardened, Applicable: appSystemdPresent,
+			MandatoryIn:  serverHardened, Applicable: appJournaldPresent,
 			Evaluate: evalBoolIs("log.journald_persistent", true),
 		},
 		{

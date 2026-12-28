@@ -678,7 +678,7 @@ func extendedCatalog() []ControlSpec {
 			Explanation:  "Audits Redis and Memcached configs for protected-mode no or unauthenticated 0.0.0.0 network binding.",
 			Impact:       "Unauthenticated network-exposed Redis or Memcached frequently leads to remote code execution or cache poisoning.",
 			Remediation:  "Bind Redis/Memcached to 127.0.0.1, enable protected-mode yes, and configure ACL/requirepass authentication.",
-			Verification: "grep -iE '^(bind|protected-mode|requirepass|aclfile)' /etc/redis/redis.conf 2>/dev/null",
+			Verification: "Review the cache binding, protected mode and access policy locally. Keep authentication values private.",
 			References:   []string{"https://redis.io/docs/latest/operate/oss_and_stack/management/security/"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
@@ -789,13 +789,8 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -iE 'ssh_pwauth|disable_root' /etc/cloud/cloud.cfg",
 			References:   []string{"https://cloudinit.readthedocs.io/"},
 			MandatoryIn:  serverHardened,
-			Applicable: func(c *EvalContext) (bool, string) {
-				if v, ok, _ := c.obsBool("cloud.cloud_init_present"); !ok || !v {
-					return false, "/etc/cloud/cloud.cfg not present"
-				}
-				return true, ""
-			},
-			Evaluate: evalBoolIs("cloud.cloud_init_insecure_ssh", false),
+			Applicable:   appObsPresent("cloud.cloud_init_present", "cloud-init"),
+			Evaluate:     evalBoolIs("cloud.cloud_init_insecure_ssh", false),
 		},
 		{
 			ID: "LASA-DSK-001", Version: "1", Domain: "desktop", Severity: "high",
@@ -807,13 +802,8 @@ func extendedCatalog() []ControlSpec {
 			Verification: "grep -rnE 'AutomaticLogin|autologin' /etc/gdm3 /etc/lightdm /etc/sddm.conf 2>/dev/null",
 			References:   []string{"https://help.gnome.org/admin/system-admin-guide/stable/login-automatic.html.en"},
 			MandatoryIn:  allBaselines,
-			Applicable: func(c *EvalContext) (bool, string) {
-				if v, ok, _ := c.obsBool("desktop.display_manager_present"); !ok || !v {
-					return false, "no graphical display manager configuration present"
-				}
-				return true, ""
-			},
-			Evaluate: evalBoolIs("desktop.autologin_enabled", false),
+			Applicable:   appObsPresent("desktop.display_manager_present", "desktop display manager"),
+			Evaluate:     evalBoolIs("desktop.autologin_enabled", false),
 		},
 		{
 			ID: "LASA-DSK-002", Version: "1", Domain: "desktop", Severity: "low",
