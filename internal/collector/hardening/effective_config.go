@@ -29,7 +29,8 @@ const (
 
 func configStyleForPath(relPath string) effectiveConfigStyle {
 	low := strings.ToLower(relPath)
-	if strings.Contains(low, "sshd_config") {
+	// MIT Kerberos also keeps the first value of a single-valued relation.
+	if strings.Contains(low, "sshd_config") || strings.HasSuffix(low, "krb5.conf") {
 		return styleFirstWins
 	}
 	return styleLastWins
@@ -100,7 +101,7 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 			}
 
 			// Handle Include / include / @includedir / #includedir directives.
-			if kw == "include" || (isSudo && (kw == "@includedir" || kw == "#includedir" || kw == "@include" || kw == "#include")) {
+			if kw == "include" || kw == "includedir" || (isSudo && (kw == "@includedir" || kw == "#includedir" || kw == "@include" || kw == "#include")) {
 				if len(fields) >= 2 {
 					pattern := strings.Trim(strings.Join(fields[1:], " "), `"'`)
 					if err := expandInclude(root, path.Dir(curRel), pattern, depth+1, &filesRead, visited, parseFile); err != nil && includeErr == nil {
