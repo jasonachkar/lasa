@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -201,6 +202,14 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			modeOK := meta.UID == 0 && (uint64(meta.Mode.Perm())&^maxMode == 0)
 			emit(it.Key, strconv.FormatBool(modeOK), "/"+it.Path, domain.Observed, nil)
 
+		case controlspec.LinuxUnitEnabled:
+			enabled, err := unitEnabled(c.Root, it.Path, strings.Split(it.Target, ","))
+			if err != nil {
+				emit(it.Key, "", "/"+it.Path, domain.Unknown, err)
+				continue
+			}
+			emit(it.Key, strconv.FormatBool(enabled), "/"+it.Path, domain.Observed, nil)
+
 		case controlspec.LinuxSysFile:
 			if c.Sys == nil {
 				emit(it.Key, "", "/sys/"+it.Path, domain.Unknown, os.ErrNotExist)
@@ -229,6 +238,32 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 	return b
+}
+
+// unitEnabled reports whether systemctl enable has linked any of the units into
+// a boot target. It needs a readable unit directory to say no.
+func unitEnabled(root linux.Reader, dir string, units []string) (bool, error) {
+	if _, _, err := root.Names(dir, 4096); err != nil {
+		return false, err
+	}
+	for _, target := range []string{"multi-user.target.wants", "sysinit.target.wants"} {
+		names, truncated, err := root.Names(dir+"/"+target, 4096)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, name := range names {
+			if slices.Contains(units, name) {
+				return true, nil
+			}
+		}
+		if truncated {
+			return false, workloads.ErrIncludeBudget
+		}
+	}
+	return false, nil
 }
 
 func linuxOptionalFileModePath(path string) bool {

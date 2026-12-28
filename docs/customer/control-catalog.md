@@ -248,7 +248,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-FS-010` | `low` | `server`, `hardened` | /etc/issue login banner file is owned by root and mode 0644 or stricter | `fs.etc_issue.perm_valid = 1` |
 | `LASA-FS-011` | `medium` | `server`, `hardened` | /etc/crontab is owned by root and mode 0600 or stricter | `fs.etc_crontab.perm_valid = 1` |
 | `LASA-FS-012` | `medium` | `server`, `hardened` | /etc/cron.d is owned by root and mode 0700 or stricter | `fs.etc_cron_d.perm_valid = 1` |
-| `LASA-LNX-SYS-0638` | `low` | `hardened` | ext4 metadata checksums supported by kernel | `lnx4.sys.fs_ext4_features_metadata_csum != Vulnerable` |
+| `LASA-LNX-SYS-0638` | `low` | `hardened` | ext4 metadata checksums supported by kernel | `lnx4.sys.fs_ext4_features_metadata_csum = supported` |
 
 ## Domain: `integrity`
 
@@ -330,7 +330,7 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-KRN-059` | `medium` | `server`, `hardened` | TIPC network protocol kernel module is disabled | `kernel.modprobe.tipc_disabled = 1` |
 | `LASA-KRN-060` | `low` | `hardened` | FireWire DMA kernel module (firewire-core) is disabled | `kernel.modprobe.firewire_core_disabled = 1` |
 | `LASA-KRN-061` | `low` | `hardened` | Thunderbolt DMA kernel module is disabled on servers | `kernel.modprobe.thunderbolt_disabled = 1` |
-| `LASA-LNX-KRN-0001` | `low` | `hardened` | Process accounting sysctl kernel.acct is configured | `lnx4.sysctl.kernel.acct >= 0` |
+| `LASA-LNX-KRN-0001` | `low` | `hardened` | Process accounting service is enabled | `lnx4.service.process_accounting_enabled = true` |
 | `LASA-LNX-KRN-0002` | `low` | `hardened` | Automatic SysV IPC message queue sizing is bounded | `lnx4.sysctl.kernel.auto_msgmni = 0` |
 | `LASA-LNX-KRN-0003` | `low` | `server`, `hardened` | Core dump helper pipe concurrency is bounded | `lnx4.sysctl.kernel.core_pipe_limit <= 4` |
 | `LASA-LNX-KRN-0004` | `medium` | `server`, `hardened` | Core dump pattern does not write bare core files to working directory | `lnx4.sysctl.kernel.core_pattern != core` |
@@ -556,15 +556,15 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-LNX-SYS-0626` | `medium` | `hardened` | GhostWrite mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_ghostwrite != Vulnerable` |
 | `LASA-LNX-SYS-0627` | `medium` | `hardened` | TSX async abort mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_tsx_async_abort != Vulnerable` |
 | `LASA-LNX-SYS-0628` | `medium` | `hardened` | ITS mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_indirect_target_selection != Vulnerable` |
-| `LASA-LNX-SYS-0633` | `medium` | `hardened` | Kernel init_on_alloc zeroes heap allocations | `lnx4.sys.module_kernel_parameters_init_on_alloc != Vulnerable` |
-| `LASA-LNX-SYS-0634` | `medium` | `hardened` | Kernel init_on_free zeroes freed memory | `lnx4.sys.module_kernel_parameters_init_on_free != Vulnerable` |
-| `LASA-LNX-SYS-0635` | `low` | `hardened` | Kernel page allocator randomization enabled | `lnx4.sys.module_kernel_parameters_page_alloc_shuffle != Vulnerable` |
+| `LASA-LNX-SYS-0633` | `medium` | `hardened` | Kernel init_on_alloc zeroes heap allocations | `lnx4.sys.module_kernel_parameters_init_on_alloc = Y` |
+| `LASA-LNX-SYS-0634` | `medium` | `hardened` | Kernel init_on_free zeroes freed memory | `lnx4.sys.module_kernel_parameters_init_on_free = Y` |
+| `LASA-LNX-SYS-0635` | `low` | `hardened` | Kernel page allocator randomization enabled | `lnx4.sys.module_kernel_parameters_page_alloc_shuffle = Y` |
 | `LASA-LNX-SYS-0636` | `low` | `hardened` | Kernel SLUB allocator debug parameter present | `lnx4.sys.module_slab_parameters_slub_debug != Vulnerable` |
 | `LASA-LNX-SYS-0637` | `low` | `hardened` | Transparent hugepages setting explicitly reviewed | `lnx4.sys.kernel_mm_transparent_hugepage_enabled != Vulnerable` |
 | `LASA-LNX-SYS-0639` | `low` | `hardened` | UEFI runtime efivars interface exposed | `lnx4.sys.firmware_efi_efivars != Vulnerable` |
-| `LASA-LNX-SYS-0640` | `low` | `hardened` | IOMMU isolation groups directory exposed | `lnx4.sys.kernel_iommu_groups != Vulnerable` |
-| `LASA-LNX-SYS-0641` | `medium` | `hardened` | debugfs is not mounted/exposed | `lnx4.sys.kernel_debug != Vulnerable` |
-| `LASA-LNX-SYS-0642` | `low` | `hardened` | tracefs exposure reviewed | `lnx4.sys.kernel_tracing != Vulnerable` |
+| `LASA-LNX-SYS-0640` | `low` | `hardened` | IOMMU isolation groups directory exposed | `lnx4.sys.kernel_iommu_groups = present` |
+| `LASA-LNX-SYS-0641` | `medium` | `hardened` | debugfs is not mounted/exposed | `lnx4.sys.kernel_debug = absent` |
+| `LASA-LNX-SYS-0642` | `low` | `hardened` | tracefs exposure reviewed | `lnx4.sys.kernel_tracing = absent` |
 
 ## Domain: `logging`
 
@@ -628,10 +628,10 @@ Missing or inaccessible evidence never produces `PASS`.
 | `LASA-MAC-008` | `medium` | `server`, `hardened` | Yama ptrace-restriction LSM is stacked in the running kernel | `mac.yama_enabled = 1` |
 | `LASA-LNX-FS-0604` | `high` | `general`, `workstation`, `server`, `hardened` | /etc/apparmor.d is root-owned with mode <= 0755 | `lnx4.fmode.etc_apparmor_d = true` |
 | `LASA-LNX-SYS-0613` | `high` | `server`, `hardened` | Spectre v1 mitigation active | `lnx4.sys.devices_system_cpu_vulnerabilities_spectre_v1 != Vulnerable` |
-| `LASA-LNX-SYS-0629` | `medium` | `hardened` | IMA integrity measurement architecture is enabled | `lnx4.sys.kernel_security_ima_enabled != Vulnerable` |
-| `LASA-LNX-SYS-0630` | `medium` | `hardened` | EVM extended verification module is enabled | `lnx4.sys.kernel_security_evm != Vulnerable` |
-| `LASA-LNX-SYS-0631` | `high` | `server`, `hardened` | AppArmor kernel parameter is enabled | `lnx4.sys.module_apparmor_parameters_enabled != Vulnerable` |
-| `LASA-LNX-SYS-0632` | `high` | `server`, `hardened` | SELinux kernel parameter enforcing=1 | `lnx4.sys.module_selinux_parameters_enforcing != Vulnerable` |
+| `LASA-LNX-SYS-0629` | `medium` | `hardened` | IMA integrity measurement architecture is enabled | `lnx4.sys.kernel_security_ima_enabled = 1` |
+| `LASA-LNX-SYS-0630` | `medium` | `hardened` | EVM extended verification module is enabled | `lnx4.sys.kernel_security_evm = 1` |
+| `LASA-LNX-SYS-0631` | `high` | `server`, `hardened` | AppArmor kernel parameter is enabled | `lnx4.sys.module_apparmor_parameters_enabled = Y` |
+| `LASA-LNX-SYS-0632` | `high` | `server`, `hardened` | SELinux kernel parameter enforcing=1 | `lnx4.sys.module_selinux_parameters_enforcing = 1` |
 
 ## Domain: `macos-accounts`
 

@@ -15,6 +15,7 @@ const (
 	LinuxConfigPresence SourceKind = "linux_config_presence" // /etc/... credential directive presence only (configured/absent)
 	LinuxFileMode       SourceKind = "linux_file_mode"       // /etc/... or /var/... max octal mode + root owner check
 	LinuxSysFile        SourceKind = "linux_sys_file"        // /sys/... read-only attribute check
+	LinuxUnitEnabled    SourceKind = "linux_unit_enabled"    // systemd enablement link for any of the comma-separated units
 
 	// Windows sources
 	WinRegDWORD  SourceKind = "win_reg_dword"  // HKLM/HKCU DWORD policy value
