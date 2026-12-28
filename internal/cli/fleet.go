@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -206,6 +207,7 @@ func fleetCommand() *cobra.Command {
 	scheduleCmd := fleetScheduleCommand(&statePath)
 	var loop bool
 	var loopInterval time.Duration
+	var secureObsCLI string
 	runCmd := &cobra.Command{
 		Use:   "run",
 		Short: "Run queued fleet assessments without resolving offline findings",
@@ -217,6 +219,13 @@ func fleetCommand() *cobra.Command {
 			for {
 				if err := fleet.RunCycle(c.Context(), statePath); err != nil {
 					return failure("CONFIG_INVALID", "fleet run", "--state", err)
+				}
+				// A failed upload is recorded and retried on the next cycle; it must
+				// not stop local assessment.
+				if st, err := fleet.Load(statePath); err == nil && st.SyncEnabled && st.Sync.Auto {
+					if err := uploadFleet(c.Context(), statePath, secureObsCLI, st.Sync); err != nil {
+						c.PrintErrln("SecureObs sync failed and will be retried:", err)
+					}
 				}
 				if !loop {
 					return write(c, []byte("Fleet run completed. Check fleet history and fleet doctor for evidence gaps.\n"), "")
@@ -236,6 +245,7 @@ func fleetCommand() *cobra.Command {
 			}
 		},
 	}
+	runCmd.Flags().StringVar(&secureObsCLI, "secureobs-cli", "", "absolute path of the SecureObs CLI used for automatic sync")
 	runCmd.Flags().BoolVar(&loop, "loop", false, "keep scheduling and running assessments until canceled")
 	runCmd.Flags().DurationVar(&loopInterval, "interval", 15*time.Minute, "maximum idle delay between fleet checks (1m to 24h)")
 
@@ -255,10 +265,11 @@ func fleetCommand() *cobra.Command {
 	driftCmd := readView("drift", "Show fleet posture and enrollment changes")
 	doctorCmd := readView("doctor", "Report credential, freshness and availability diagnostics")
 	var syncOutput string
-	var syncEnable, syncDisable bool
+	var syncEnable, syncDisable, upload, auto, register bool
+	var projectID, environment string
 	syncCmd := &cobra.Command{
 		Use:   "sync",
-		Short: "Prepare a redacted fleet export for authorized SecureObs ingestion",
+		Short: "Upload or save the redacted fleet report for SecureObs",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if syncEnable && syncDisable {
@@ -288,23 +299,82 @@ func fleetCommand() *cobra.Command {
 					return failure("OUTPUT_WRITE_FAILED", "fleet sync", syncOutput, err)
 				}
 			}
-			msg := "Local SecureObs export is enabled. Pass --output to save a redacted report."
+			if upload {
+				to := st.Sync
+				flags := c.Flags()
+				if flags.Changed("project-id") {
+					to.ProjectID = projectID
+				}
+				if flags.Changed("environment") {
+					to.Environment = environment
+				}
+				if flags.Changed("register-asset") {
+					to.RegisterAsset = register
+				}
+				if flags.Changed("auto") {
+					to.Auto = auto
+				}
+				if err := uploadFleet(c.Context(), statePath, secureObsCLI, to); err != nil {
+					return failure("SYNC_FAILED", "fleet sync", "--upload", err)
+				}
+				return write(c, []byte("Uploaded the redacted fleet report to SecureObs.\n"), "")
+			}
+			msg := "SecureObs synchronization is enabled. Pass --upload to send the redacted report, or --output to save it."
 			if syncOutput != "" {
-				msg = "Saved a redacted report locally. Transfer it with an authorized SecureObs ingestion path."
+				msg = "Saved a redacted report locally. No data was uploaded."
 			}
-			if strings.TrimSpace(os.Getenv("SECUREOBS_TOKEN")) == "" {
-				msg += " The SecureObs credential is missing."
+			msg += " Uploading needs a SecureObs credential: `secureobs auth login` or SECUREOBS_API_KEY."
+			if st.Sync.LastError != "" {
+				msg += " Last upload failed: " + st.Sync.LastError
+			} else if !st.Sync.LastUploadAt.IsZero() {
+				msg += " Last upload: " + st.Sync.LastUploadAt.Format(time.RFC3339) + "."
 			}
-			msg += " No data was uploaded."
 			return write(c, []byte(msg+"\n"), "")
 		},
 	}
+	syncCmd.Flags().BoolVar(&upload, "upload", false, "upload the redacted report with the SecureObs CLI (secureobs)")
+	syncCmd.Flags().BoolVar(&auto, "auto", false, "with --upload, also upload after every `fleet run` cycle")
+	syncCmd.Flags().StringVar(&projectID, "project-id", "", "SecureObs destination project ID (default: the CLI's selected project)")
+	syncCmd.Flags().StringVar(&environment, "environment", "", "environment label for the SecureObs asset")
+	syncCmd.Flags().BoolVar(&register, "register-asset", false, "map this fleet to the project on its first upload")
+	syncCmd.Flags().StringVar(&secureObsCLI, "secureobs-cli", "", "absolute path of the SecureObs CLI (default: found on PATH)")
 	syncCmd.Flags().StringVar(&syncOutput, "output", "", "write a redacted SecureObs network export")
 	syncCmd.Flags().BoolVar(&syncEnable, "enable", false, "opt in to local SecureObs export preparation")
 	syncCmd.Flags().BoolVar(&syncDisable, "disable", false, "keep fleet assessment local")
 
 	root.AddCommand(fleetIssueCommand(&statePath), statusCmd, enrollCmd, revokeCmd, rotateCmd, initCmd, listCmd, assessCmd, scheduleCmd, runCmd, historyCmd, driftCmd, doctorCmd, syncCmd)
 	return root
+}
+
+// uploadFleet sends the redacted fleet report and records the outcome.
+func uploadFleet(ctx context.Context, statePath, executable string, to fleet.SyncSettings) error {
+	cli, err := fleet.FindSecureObsCLI(executable)
+	if err != nil {
+		return err
+	}
+	st, err := fleet.Load(statePath)
+	if err != nil {
+		return err
+	}
+	raw, err := report.RenderSecureObsNetworkJSON(fleetEnvironment(st, time.Now().UTC()), false)
+	if err != nil {
+		return err
+	}
+	// The upload runs outside the registry lock.
+	uploadErr := fleet.Uploader{Executable: cli}.Upload(ctx, raw, to)
+	to.LastAttemptAt, to.LastError = time.Now().UTC(), ""
+	if uploadErr != nil {
+		to.LastError = uploadErr.Error()
+	} else {
+		to.LastUploadAt, to.RegisterAsset = to.LastAttemptAt, false
+	}
+	if err := fleet.Update(ctx, statePath, func(current *fleet.State) error {
+		current.Sync = to
+		return nil
+	}); err != nil {
+		return err
+	}
+	return uploadErr
 }
 
 func simpleFleetCmd(use, short string, statePath *string, mutate func(*cobra.Command, *fleet.State) error) *cobra.Command {

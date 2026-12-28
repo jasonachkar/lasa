@@ -71,6 +71,7 @@ var cliHints = map[string]string{
 	"INTERACTIVE_REQUIRED":    "Run --interactive in an interactive terminal without --plain, --output, or non-terminal --format.",
 	"UPDATE_UNAVAILABLE":      "Inspect `lasa update --check` or follow https://lasa.secureobs.com/current/installation/.",
 	"UPDATE_FAILED":           "Existing LASA configuration and reports were preserved. Review the error above and retry.",
+	"SYNC_FAILED":             "Install the SecureObs CLI, sign in with `secureobs auth login` or set SECUREOBS_API_KEY, then run `lasa fleet sync --upload` again.",
 	"DB_UPDATE_FAILED":        "Verify network connectivity to the configured HTTPS OSV feed and writable permissions on the database cache directory.",
 	"BASELINE_POLICY_INVALID": "Verify apiVersion: lasa.baseline/v1 and required fields in your --baseline-file YAML policy.",
 }

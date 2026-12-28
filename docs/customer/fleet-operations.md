@@ -42,7 +42,14 @@ lasa fleet sync --enable --output fleet.secureobs.json
 lasa fleet revoke --asset host:srv-01
 ```
 
-`lasa fleet sync` does not upload reports. Synchronization stays disabled until `lasa fleet sync --enable`. After that, `--output` writes a redacted `lasa.network.report/v1` export of enrolled assets. A missing `SECUREOBS_TOKEN` is reported explicitly. Upload the export with the SecureObs CLI:
+Synchronization stays off until `lasa fleet sync --enable`. LASA uploads through the SecureObs CLI (`secureobs`), which holds the sign-in: run `secureobs auth login`, or set `SECUREOBS_API_KEY` for a service.
+
+```bash
+lasa fleet sync --upload --register-asset --project-id <project-id>   # first upload
+lasa fleet sync --upload --auto                                       # then after every `lasa fleet run` cycle
+```
+
+An unreachable server is retried up to three times. A failed automatic upload does not stop assessment: `lasa fleet sync` shows the error and the next cycle tries again. `--output` saves the redacted `lasa.network.report/v1` report without sending it. To upload a saved report yourself:
 
 ```sh
 secureobs findings upload fleet.secureobs.json

@@ -73,6 +73,7 @@ type State struct {
 	Invitations       []Invitation     `json:"invitations,omitempty"`
 	OrganizationScope string           `json:"organization_scope,omitempty"`
 	SyncEnabled       bool             `json:"sync_enabled"`
+	Sync              SyncSettings     `json:"sync,omitzero"`
 	Devices           []EnrolledDevice `json:"devices"`
 	Drift             []DriftEvent     `json:"drift,omitempty"`
 	ScheduleCursor    int              `json:"schedule_cursor,omitempty"`

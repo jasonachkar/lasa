@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `lasa fleet sync --upload` sends the redacted fleet report through the SecureObs CLI, with retries; `--auto` repeats it after each `fleet run` cycle.
+
 - A policy or preference that is not configured is now reported as `NOT_CONFIGURED` instead of missing evidence.
 
 - `lasa db update --threat-intel` downloads CISA KEV and FIRST EPSS for offline prioritization. Scans still make no network requests.
