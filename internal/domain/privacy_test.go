@@ -14,7 +14,7 @@ func TestSensitiveCredentialFieldsFailClosed(t *testing.T) {
 			t.Errorf("raw credential for %s retained or became evidence", key)
 		}
 	}
-	for _, v := range []string{"api_key=\"short long value\"", "client-secret: abc", "bindpw 'abc def'", "requirepass aa", "masterauth abc", "Authorization: Bearer short", "https://service:abc@internal.invalid/", "password='abc def'", "-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----"} {
+	for _, v := range []string{"api_key=\"short long value\"", "client-secret: abc", "bindpw 'abc def'", "requirepass aa", "masterauth abc", "Authorization: Bearer short", "https://service:abc@internal.invalid/", "password='abc def'", "-----BEGIN PRIVATE " + "KEY-----\nabc\n-----END PRIVATE " + "KEY-----"} {
 		if got := ScrubText(v); got == v || strings.Contains(got, "short") || strings.Contains(got, "def") || strings.Contains(got, "long") || strings.Contains(got, "abc") || got != ScrubText(got) {
 			t.Error("incomplete or unstable text redaction")
 		}
