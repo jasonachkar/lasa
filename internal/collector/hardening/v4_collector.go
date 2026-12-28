@@ -144,6 +144,10 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 		case controlspec.LinuxConfigKV, controlspec.LinuxConfigPresence:
 			ce := resolveCached(it.Path)
+			if errors.Is(ce.err, os.ErrNotExist) && softwareAbsent(c.Root, it.Path) {
+				emit(it.Key, "", ce.source, domain.NotApplicable, nil)
+				continue
+			}
 			if ce.err != nil {
 				emit(it.Key, "", ce.source, domain.Unknown, ce.err)
 				continue
