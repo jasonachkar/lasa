@@ -39,7 +39,7 @@ func TestDocumentedDefaultsApplyOnlyWhenNothingSetsTheValue(t *testing.T) {
 	for key, want := range map[string]string{
 		"lnx4.ssh.passwordauthentication": "yes",
 		"lnx4.ssh.permitemptypasswords":   "no",
-		"lnx4.cfg.ldap_conf.tls_reqcert":              "demand",
+		"lnx4.cfg.ldap_conf.tls_reqcert":  "demand",
 	} {
 		if o := absent[key]; o.State != domain.Observed || o.Value != want || !o.Derived || len(o.Limitations) == 0 {
 			t.Errorf("%s = %+v, want the documented default %q", key, o, want)
