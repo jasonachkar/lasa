@@ -72,6 +72,10 @@ func (c PlatformBootCollector) Collect(ctx context.Context) domain.Batch {
 			Environment:    "native",
 			PackageManager: "windows-uninstall",
 		}
+		// Scans at different privilege levels see different things, so record which this was.
+		if p, ok := c.Provider.(interface{ Elevated() bool }); ok {
+			b.Platform.IsHostRoot = p.Elevated()
+		}
 		recordObs(&b, obsBool(hostID, "win.platform.is_server", osInfo.IsServer,
 			`HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProductName`, cid, at))
 		if osInfo.BuildNumber > 0 {

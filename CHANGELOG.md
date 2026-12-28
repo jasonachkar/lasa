@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Windows reports record whether the scan ran elevated, so results from different privilege levels are not compared.
 - On macOS releases with no Application Firewall settings file, the firewall controls report an unsupported platform feature, not an unreadable file. They remain UNKNOWN.
 - Targeted reassessment now says how to proceed when the privilege level differs from the original report.
 - Passive topology no longer treats loopback listeners, unresolved neighbors or Windows virtual switches as network exposure, and counterfactual filters apply only to the selected assets.

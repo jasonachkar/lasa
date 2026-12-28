@@ -887,6 +887,11 @@ func (p *NativeProvider) GetFileSD(path string) ([]byte, error) {
 	return readNamedSecurityDescriptor(cleaned, syswin.SE_FILE_OBJECT)
 }
 
+// Elevated reports whether this scan runs with an elevated token.
+func (p *NativeProvider) Elevated() bool {
+	return syswin.GetCurrentProcessToken().IsElevated()
+}
+
 // GetOSInfo collects Windows version, build, UBR, MachineGuid, and host identity
 // via RtlGetNtVersionNumbers and read-only Registry queries.
 func (p *NativeProvider) GetOSInfo() (OSInfo, error) {
