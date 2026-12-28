@@ -656,6 +656,24 @@
       "reason": "addresses inside a synthetic JSON report fixture; nothing binds a socket",
       "owner": "jasonachkar",
       "expires": "2027-06-30"
+    },
+    {
+      "path": "internal/fleet/upload.go",
+      "tool": "gosec",
+      "rule": "G204",
+      "count": 1,
+      "reason": "absolute SecureObs CLI path chosen by the operator; argv only, no shell",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
+    },
+    {
+      "path": "test/refenv/apply_darwin.go",
+      "tool": "gosec",
+      "rule": "G204",
+      "count": 1,
+      "reason": "CI-only tool passing catalog constants to /usr/bin/defaults; argv only, no shell",
+      "owner": "jasonachkar",
+      "expires": "2027-06-30"
     }
   ]
 }

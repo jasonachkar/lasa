@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -58,14 +60,19 @@ func directive(it controlspec.V4Item) string {
 }
 
 // write puts the hardened directives where each format gives them precedence:
-// first for OpenSSH, last everywhere else.
+// first for OpenSSH, last everywhere else. All access stays beneath /etc.
 func write(rel string, directives []string) error {
-	path := filepath.Join("/", rel)
-	old, err := os.ReadFile(path) // #nosec G304 -- catalog constant
-	if err != nil && !os.IsNotExist(err) {
+	root, err := os.OpenRoot("/etc")
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	defer func() { _ = root.Close() }()
+	name := strings.TrimPrefix(rel, "etc/")
+	old, err := root.ReadFile(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := root.MkdirAll(filepath.Dir(name), 0o750); err != nil {
 		return err
 	}
 	block := strings.Join(directives, "\n") + "\n"
@@ -77,10 +84,10 @@ func write(rel string, directives []string) error {
 		text = block + string(old)
 	}
 	mode := os.FileMode(0o644)
-	if info, err := os.Stat(path); err == nil {
+	if info, err := root.Stat(name); err == nil {
 		mode = info.Mode().Perm()
 	} else if rel == "etc/sudoers" {
 		mode = 0o440
 	}
-	return os.WriteFile(path, []byte(text), mode)
+	return root.WriteFile(name, []byte(text), mode)
 }

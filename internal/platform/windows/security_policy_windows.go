@@ -116,7 +116,7 @@ func (p *NativeProvider) PrivilegeRights(rights []string) (map[string]string, er
 	var policy uintptr
 	if status, _, _ := procLsaOpenPolicy.Call(0, uintptr(unsafe.Pointer(&attrs)),
 		policyViewLocal|policyLookupNames, uintptr(unsafe.Pointer(&policy))); status != 0 {
-		return nil, fmt.Errorf("LsaOpenPolicy: status 0x%08X", uint32(status))
+		return nil, fmt.Errorf("LsaOpenPolicy: status %#x", status)
 	}
 	defer func() { _, _, _ = procLsaClose.Call(policy) }()
 
@@ -130,7 +130,7 @@ func (p *NativeProvider) PrivilegeRights(rights []string) (map[string]string, er
 		var count uint32
 		status, _, _ := procLsaEnumerateAccountsWithUserRight.Call(policy, uintptr(unsafe.Pointer(name)),
 			uintptr(unsafe.Pointer(&buffer)), uintptr(unsafe.Pointer(&count)))
-		switch uint32(status) {
+		switch status & 0xFFFFFFFF { // NTSTATUS is 32 bits
 		case 0:
 		case statusNoMoreEntries:
 			out[strings.ToLower(right)] = ""
@@ -138,7 +138,7 @@ func (p *NativeProvider) PrivilegeRights(rights []string) (map[string]string, er
 		case statusNoSuchPrivilege:
 			continue
 		default:
-			return nil, fmt.Errorf("LsaEnumerateAccountsWithUserRight %s: status 0x%08X", right, uint32(status))
+			return nil, fmt.Errorf("LsaEnumerateAccountsWithUserRight %s: status %#x", right, status)
 		}
 		if count > maxUserRightPrincipals {
 			_, _, _ = procLsaFreeMemory.Call(uintptr(unsafe.Pointer(buffer)))
@@ -175,7 +175,7 @@ func (p *NativeProvider) AuditSubcategories() (map[string]int, error) {
 	var info *auditPolicyInformation
 	ok, _, callErr := procAuditQuerySystemPolicy.Call(uintptr(unsafe.Pointer(&guids[0])),
 		uintptr(len(guids)), uintptr(unsafe.Pointer(&info)))
-	if byte(ok) == 0 || info == nil {
+	if ok&0xFF == 0 || info == nil {
 		return nil, fmt.Errorf("AuditQuerySystemPolicy: %w", callErr)
 	}
 	defer func() { _, _, _ = procAuditFree.Call(uintptr(unsafe.Pointer(info))) }()

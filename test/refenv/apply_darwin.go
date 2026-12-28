@@ -23,7 +23,7 @@ func apply() (int, []string) {
 		} else if _, err := strconv.Atoi(value); err == nil {
 			kind = "-int"
 		}
-		err := os.MkdirAll(filepath.Dir(it.Path), 0o755)
+		err := os.MkdirAll(filepath.Dir(it.Path), 0o750)
 		if err == nil {
 			// #nosec G204 -- catalog constants on a disposable CI machine
 			err = exec.Command("/usr/bin/defaults", "write", it.Path, it.Target, kind, value).Run()
