@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jasonachkar/lasa/internal/controlspec"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/netsec"
 )
@@ -178,7 +179,7 @@ func redactTerminalIdentifiers(s string) string {
 func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([]byte, error) {
 	exported := netsec.ExportEnvironment(env, netsec.ExportOptions{IncludeTopology: includeTopology})
 	sum := netsec.SummarizePosture(exported, netsec.PostureFilter{})
-	// Keep the v1 SecureObs projection closed to newly added local fields.
+	// Keep the v1 SecureObs posture closed to newly added local fields.
 	// Coverage has already been calculated with all unresolved outcomes.
 	sum.Errors, sum.NotAssessed, sum.NotApplicable = 0, 0, 0
 	scope := strings.TrimSpace(exported.Scope)
@@ -209,6 +210,10 @@ func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([
 		"segmentation_findings":     exported.SegmentationFindings,
 		"missing_visibility_hints":  exported.MissingVisibilityHints,
 	}
+	// Additive to v1: older SecureObs CLIs ignore it.
+	if results := secureObsCrossAsset(exported.CrossAssetResults); len(results) > 0 {
+		doc["cross_asset_results"] = results
+	}
 	if includeTopology {
 		doc["connections"] = exported.Connections
 		doc["relationships"] = exported.Relationships
@@ -221,6 +226,27 @@ func RenderSecureObsNetworkJSON(env netsec.Environment, includeTopology bool) ([
 		return nil, err
 	}
 	return raw, nil
+}
+
+// secureObsCrossAsset adds the catalog's title, severity and remediation to each
+// redacted outcome, so SecureObs can raise a finding without its own catalog.
+func secureObsCrossAsset(results []netsec.CrossAssetResult) []map[string]any {
+	specs := make(map[string]controlspec.CrossAssetControlSpec, len(controlspec.CrossAssetControls))
+	for _, spec := range controlspec.CrossAssetControls {
+		specs[spec.ID] = spec
+	}
+	out := make([]map[string]any, 0, len(results))
+	for _, r := range results {
+		spec, ok := specs[r.ControlID]
+		if !ok {
+			continue
+		}
+		out = append(out, map[string]any{
+			"control_id": r.ControlID, "status": r.Status, "reason": r.Reason, "asset_ids": r.AssetIDs,
+			"severity": spec.Severity, "title": spec.Title, "remediation": spec.Remediation,
+		})
+	}
+	return out
 }
 
 func sarifLevel(severity string) string {
