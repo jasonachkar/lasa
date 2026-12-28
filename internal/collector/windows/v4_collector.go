@@ -78,6 +78,10 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 			}
 		}
 		if errors.Is(err, winplat.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			if unregisteredChannel(c.Provider, it.Root, path) {
+				recordObs(&b, obsNA(host, it.Key, "event_channel_not_registered", src, "windows-hardening-v4", at))
+				continue
+			}
 			recordObs(&b, obsNotConfigured(host, it, src, windowsBuild, at))
 			continue
 		}

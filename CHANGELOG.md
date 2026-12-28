@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Windows RC2, RC4 and DES cipher settings, and several event channel settings, were read from registry keys Windows does not use. `EnableDCOM` is now read as text.
 - Windows settings left unconfigured are judged against the documented default for UAC, Schannel protocols (by Windows build), Netlogon, NTLM, Defender and Windows LAPS. A setting made outside policy takes precedence over the default.
 - Office policies are reported as not applicable when the application is not installed.
 - Fixed: the Windows LAPS controls read a registry key Windows does not use, so configured LAPS policy was never seen.

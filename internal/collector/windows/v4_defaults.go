@@ -69,3 +69,13 @@ var localPreference = map[string]string{
 	"LASA-WIN-V4-DEF-0048": `SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Network Protection`,
 	"LASA-WIN-V4-DEF-0052": `SOFTWARE\Microsoft\Windows Defender\Windows Defender Exploit Guard\Controlled Folder Access`,
 }
+
+// unregisteredChannel reports that an event channel does not exist, as for a
+// product that is not installed.
+func unregisteredChannel(r winplat.RegistryReader, root, path string) bool {
+	if !strings.Contains(path, `\WINEVT\Channels\`) {
+		return false
+	}
+	values, err := r.EnumValues(root, path)
+	return errors.Is(err, winplat.ErrNotFound) || err == nil && len(values) == 0
+}

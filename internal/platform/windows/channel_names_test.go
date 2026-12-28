@@ -12,3 +12,10 @@ func TestEventChannelNamesKeepTheirSlash(t *testing.T) {
 		t.Errorf("ordinary path = %q", got)
 	}
 }
+
+func TestCipherNamesKeepTheirSlash(t *testing.T) {
+	want := `SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Ciphers\RC4 40/128`
+	if got := normalizeRegSubkey(want); got != want {
+		t.Errorf("cipher key = %q", got)
+	}
+}
