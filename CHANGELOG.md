@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `lasa db update --threat-intel` downloads CISA KEV and FIRST EPSS for offline prioritization. Scans still make no network requests.
+
 - Windows reports record whether the scan ran elevated, so results from different privilege levels are not compared.
 - On macOS releases with no Application Firewall settings file, the firewall controls report an unsupported platform feature, not an unreadable file. They remain UNKNOWN.
 - Targeted reassessment now says how to proceed when the privilege level differs from the original report.

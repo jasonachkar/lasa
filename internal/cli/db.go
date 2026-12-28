@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -48,16 +49,37 @@ func resolveDBPlatform(platform string) (string, error) {
 func dbUpdateCommand() *cobra.Command {
 	var dest, source, format, platform string
 	var ecosystems, vendorFeeds []string
-	var skipOSV, allowPartial bool
+	var skipOSV, allowPartial, threatIntel bool
 	var maxReleases int
 	c := &cobra.Command{
 		Use:     "update",
 		Short:   "Download and atomically verify official distribution advisories for offline scans",
-		Example: "  lasa db update\n  lasa db update --ecosystems Ubuntu,Debian\n  lasa db update --platform windows\n  lasa db update --platform macos\n  lasa db update --vendor-feed debian-security-tracker=https://security-tracker.debian.org/tracker/data/json",
+		Example: "  lasa db update\n  lasa db update --ecosystems Ubuntu,Debian\n  lasa db update --platform windows\n  lasa db update --platform macos\n  lasa db update --threat-intel\n  lasa db update --vendor-feed debian-security-tracker=https://security-tracker.debian.org/tracker/data/json",
 		Args:    cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
 			if format != "terminal" && format != "json" {
 				return failure("CONFIG_INVALID", "validate", "--format", fmt.Errorf("expected terminal or json"))
+			}
+			if threatIntel {
+				dir := ""
+				if dest != "" {
+					dir = filepath.Dir(dest)
+				}
+				got, err := vuln.UpdateThreatIntel(c.Context(), vuln.IntelFetchOptions{DestDir: dir})
+				if err != nil {
+					return failure("DB_UPDATE_FAILED", "update", "threat intelligence", err)
+				}
+				if format == "json" {
+					b, err := json.MarshalIndent(got, "", "  ")
+					if err != nil {
+						return err
+					}
+					return write(c, b, "")
+				}
+				return show(c, "Threat Intelligence Update", "KEV and EPSS saved", report.TerminalSection{Title: "Offline threat intelligence updated", Items: []report.TerminalItem{
+					{Status: "PASS", Title: "CISA KEV", Detail: fmt.Sprintf("%d entries, released %s", got.KEVCount, got.KEVDate.Format(time.DateOnly))},
+					{Status: "PASS", Title: "FIRST EPSS", Detail: fmt.Sprintf("%d scores, scored %s", got.EPSSCount, got.EPSSDate.Format(time.DateOnly))},
+				}})
 			}
 			plat, perr := resolveDBPlatform(platform)
 			if perr != nil {
@@ -162,6 +184,7 @@ func dbUpdateCommand() *cobra.Command {
 	c.Flags().BoolVar(&skipOSV, "skip-osv", false, "skip OSV bundle download and use only explicitly configured --vendor-feed sources")
 	c.Flags().BoolVar(&allowPartial, "allow-partial", false, "save database with explicit feed_errors if one optional feed fails")
 	c.Flags().StringVar(&format, "format", "terminal", "terminal or json")
+	c.Flags().BoolVar(&threatIntel, "threat-intel", false, "download CISA KEV and FIRST EPSS prioritization data instead of advisories (--output names the advisory database they sit beside)")
 	return c
 }
 
