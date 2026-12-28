@@ -174,7 +174,12 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
 	emitBoolDWORD("win.auth.netlogon_machine_pwd_change_enabled", [][3]string{{winplat.HKLM, netlogon, "DisablePasswordChange"}}, func(v uint32) bool { return v == 0 }, false, "")
 	emitIntDWORD("win.auth.netlogon_max_pwd_age_days", [][3]string{{winplat.HKLM, netlogon, "MaximumPasswordAge"}})
 	emitBoolDWORD("win.auth.null_session_fallback_disabled", [][3]string{{winplat.HKLM, msv10, "AllowNullSessionFallback"}}, func(v uint32) bool { return v == 0 }, false, "")
-	emitBoolDWORD("win.auth.loopback_check_enabled", [][3]string{{winplat.HKLM, lsaKey, "DisableLoopbackCheck"}}, func(v uint32) bool { return v == 0 }, false, "")
+	// The loopback check is on unless DisableLoopbackCheck turns it off.
+	if _, _, err := readRegDWORD(p, [][3]string{{winplat.HKLM, lsaKey, "DisableLoopbackCheck"}}); isNotExistError(err) && parentKeyReadable(p, winplat.HKLM, lsaKey) {
+		recordObs(&b, obsBool(hostID, "win.auth.loopback_check_enabled", true, `HKLM\`+lsaKey, cid, at))
+	} else {
+		emitBoolDWORD("win.auth.loopback_check_enabled", [][3]string{{winplat.HKLM, lsaKey, "DisableLoopbackCheck"}}, func(v uint32) bool { return v == 0 }, false, "")
+	}
 	emitIntDWORD("win.auth.ntlm_audit_incoming", [][3]string{{winplat.HKLM, msv10, "AuditReceivingNTLMTraffic"}})
 	emitIntDWORD("win.auth.ntlm_audit_domain", [][3]string{{winplat.HKLM, netlogon, "AuditNTLMInDomain"}})
 	emitBoolDWORD("win.auth.cred_delegation_default_disabled", [][3]string{{winplat.HKLM, credDel, "AllowDefaultCredentials"}}, func(v uint32) bool { return v == 0 }, false, "")

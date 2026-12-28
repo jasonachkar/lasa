@@ -1112,7 +1112,7 @@ func (p *NativeProvider) ListEventChannels() ([]EventChannelInfo, error) {
 	if len(subkeys) > maxEventChannels {
 		subkeys = subkeys[:maxEventChannels]
 	}
-	out := make([]EventChannelInfo, 0, len(subkeys))
+	out := p.classicEventLogs()
 	for _, name := range subkeys {
 		sub := channelsKey + `\` + name
 		ch := EventChannelInfo{Name: name}
@@ -1135,6 +1135,25 @@ func (p *NativeProvider) ListEventChannels() ([]EventChannelInfo, error) {
 		out = append(out, ch)
 	}
 	return out, nil
+}
+
+// classicEventLogs reports the sizes of the Security, System and Application
+// logs, which are configured outside the channel list. Policy sizes are in KB
+// and override the service sizes, which are in bytes.
+func (p *NativeProvider) classicEventLogs() []EventChannelInfo {
+	var out []EventChannelInfo
+	for _, name := range []string{"Security", "System", "Application"} {
+		ch := EventChannelInfo{Name: name, Enabled: true}
+		if v, err := p.ReadValue(HKLM, `SOFTWARE\Policies\Microsoft\Windows\EventLog\`+name, "MaxSize"); err == nil {
+			ch.MaxSizeBytes = uint64(v.DWORD) * 1024
+		} else if v, err := p.ReadValue(HKLM, `SYSTEM\CurrentControlSet\Services\EventLog\`+name, "MaxSize"); err == nil {
+			ch.MaxSizeBytes = uint64(v.DWORD)
+		} else {
+			continue
+		}
+		out = append(out, ch)
+	}
+	return out
 }
 
 // Snapshot collects a normalized point-in-time host snapshot across all native readers.

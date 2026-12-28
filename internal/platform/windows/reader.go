@@ -286,7 +286,15 @@ func NormalizeRegRoot(root string) string {
 }
 
 func normalizeRegSubkey(subkey string) string {
-	s := strings.ReplaceAll(strings.TrimSpace(subkey), "/", `\`)
+	s := strings.TrimSpace(subkey)
+	// Event channel key names contain "/" (".../Operational"), so it is not a
+	// separator after the Channels key.
+	const channels = `\winevt\channels\`
+	if i := strings.Index(strings.ToLower(s), channels); i >= 0 {
+		end := i + len(channels)
+		return normalizeRegSubkey(s[:end-1]) + `\` + s[end:]
+	}
+	s = strings.ReplaceAll(s, "/", `\`)
 	for strings.Contains(s, `\\`) {
 		s = strings.ReplaceAll(s, `\\`, `\`)
 	}

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed: Windows event channels whose names contain `/` (such as Defender's Operational log) were looked up under the wrong registry key and read as disabled, and the Security, System and Application log sizes were not found.
 - Fixed: live Linux scans could not read `/proc/mounts` or the user-namespace map (both are behind symlinks), leaving mount checks unknown. An audit rules directory with no rules is now reported as having none, not as unreadable.
 - Windows scans read the effective audit, account and user-rights policy from the operating system instead of relying on Group Policy files.
 - `lasa fleet sync --upload` sends the redacted fleet report through the SecureObs CLI, with retries; `--auto` repeats it after each `fleet run` cycle.

@@ -268,6 +268,9 @@ func (c HardeningStorageServicesCollector) collectFSStorageSoftwarePolicy(_ cont
 	// Software policy (win.pkg.*).
 	if v, src, err := readRegDWORD(p, [][3]string{{winplat.HKLM, instPolKey, "AlwaysInstallElevated"}}); err == nil {
 		recordObs(b, obsBool(hostID, "win.pkg.always_install_elevated_disabled", v == 0, src, cid, at))
+	} else if isNotExistError(err) && parentKeyReadable(p, winplat.HKLM, `SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`) {
+		// Windows Installer elevates only when this value is set to 1.
+		recordObs(b, obsBool(hostID, "win.pkg.always_install_elevated_disabled", true, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.pkg.always_install_elevated_disabled", src, cid, "AlwaysInstallElevated not observed", err, at))
 	}
