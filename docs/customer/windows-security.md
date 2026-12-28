@@ -8,18 +8,20 @@ LASA provides a native, read-only, zero-subprocess security assessment engine fo
 
 Download and inspect the official installer script, then run it:
 
+<!-- lasa:platform windows -->
 ```powershell
 Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
 # Inspect install-lasa.ps1 before running
 powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
 ```
 
-WinGet package `jasonachkar.LASA` has also been submitted to `microsoft/winget-pkgs` (PR #512716); once accepted by Microsoft, install and upgrade natively with `winget install jasonachkar.LASA`.
+WinGet is not available yet: the `jasonachkar.LASA` package is still in Microsoft's review queue.
 
-See [Install LASA](installation.md) for checksum verification, archive installation, and WinGet details.
+See [Install LASA](installation.md) for checksum verification, and archive installation.
 
 ## Run a Windows scan
 
+<!-- lasa:platform windows -->
 ```powershell
 # Optional: sync Microsoft MSRC CVRF v3.0 advisories for offline CVE matching
 lasa db update --platform windows

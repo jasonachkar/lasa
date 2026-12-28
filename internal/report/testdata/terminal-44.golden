@@ -62,12 +62,10 @@
 │              and findmnt).               │
 │ Remediation  Restrict write              │
 │              access.\x1b[9m              │
-│ Verify       Re-run lasa scan and        │
-│              compare with lasa diff      │
-│              old.json new.json to        │
-│              confirm the finding         │
-│              resolves under complete     │
-│              filesystem coverage.        │
+│ Verify       Rescan the same host with   │
+│              the same profile; the       │
+│              finding should be resolved  │
+│              with complete coverage.     │
 │ Unknown      ACL visibility is           │
 │              incomplete.                 │
 ╰──────────────────────────────────────────╯
@@ -89,6 +87,8 @@
 │              tcp 0.0.0.0:6379; no        │
 │              seccomp filter; NoNewPrivs  │
 │              off                         │
+│ Finding      Local listener matched the  │
+│              recorded evidence.          │
 │ Investigate  Inspect process             │
 │              /usr/bin/redis (PID 812),   │
 │              its service unit, listening │
@@ -96,13 +96,10 @@
 │              capabilities before         │
 │              changing runtime            │
 │              privileges.                 │
-│ Remediation  Review and harden the       │
-│              affected resource.          │
-│ Verify       Restart or reload the       │
-│              service if changed, re-run  │
-│              lasa scan, and verify       │
-│              resolution with lasa diff   │
-│              old.json new.json.          │
+│ Verify       Rescan the same host with   │
+│              the same profile; the       │
+│              finding should be resolved  │
+│              with complete coverage.     │
 ╰──────────────────────────────────────────╯
 
 COLLECTOR COVERAGE ──────────── 0/1 complete

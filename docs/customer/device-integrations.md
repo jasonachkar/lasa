@@ -1,5 +1,7 @@
 # Device Integration Support Matrix
 
+[Documentation home](../../README.md) · [Network security](network-security.md) · [Fleet operations](fleet-operations.md)
+
 LASA assesses network devices only after an administrator records an explicit authorization. Passive discovery never enrolls a neighbor and never contacts a management endpoint.
 
 Every integration is read-only. Unsupported operations return an error. Missing credentials, expired grants, or insufficient evidence leave the device assessment unknown.

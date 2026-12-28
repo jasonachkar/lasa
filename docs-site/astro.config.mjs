@@ -1,5 +1,6 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import { readFileSync } from 'node:fs';
 import focusableCodeBlocks from './plugins/focusable-code-blocks.mjs';
 
 const version = process.env.LASA_DOCS_VERSION;
@@ -17,6 +18,7 @@ export default defineConfig({
     title: 'LASA',
     description: 'Install LASA, scan a Linux, Windows, or macOS system, and review the findings and collection coverage.',
     disable404Route: true,
+    head: [{ tag: 'script', content: readFileSync(new URL('./src/os-select.js', import.meta.url), 'utf8') }],
     logo: { src: './src/assets/logo.svg', replacesTitle: false },
     favicon: '/assets/logo.svg',
     customCss: ['./src/styles/custom.css'],
@@ -43,6 +45,8 @@ export default defineConfig({
         { label: 'macOS security', slug: 'macos-security' },
         { label: 'WSL security', slug: 'wsl-security' },
         { label: 'Runtime sensor', slug: 'runtime-sensor' },
+        { label: 'Network security', slug: 'network-security' },
+        { label: 'Device integrations', slug: 'device-integrations' },
         { label: 'Custom scan configuration', slug: 'custom-scan-configuration' },
       ] },
       { label: 'Security assessment', items: [
@@ -63,6 +67,7 @@ export default defineConfig({
       { label: 'Operate and extend', items: [
         { label: 'CLI reference', slug: 'cli-reference' },
         { label: 'Operate and deploy', slug: 'operations' },
+        { label: 'Fleet operations', slug: 'fleet-operations' },
         { label: 'Write custom rules', slug: 'custom-rules' },
         { label: 'Troubleshoot', slug: 'troubleshooting' },
       ] },

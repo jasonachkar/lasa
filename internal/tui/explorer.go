@@ -17,6 +17,7 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/explain"
 	"github.com/jasonachkar/lasa/internal/report"
 )
 
@@ -92,6 +93,13 @@ type ExplorerModel struct {
 	nodeLabels  map[string]string
 	processByID map[string]domain.Process
 	fileByID    map[string]domain.File
+
+	service      *explain.Service
+	cache        map[string][]string
+	controlSel   int
+	unknownSel   int
+	focusControl string // control shown in detail and path views; empty means the selected finding
+	edgeSel      int
 }
 
 // NewModel builds an interactive explorer state for the given snapshot.
@@ -108,6 +116,7 @@ func NewModel(s domain.Snapshot, opts Options) ExplorerModel {
 		processByID: make(map[string]domain.Process, len(s.Processes)),
 		fileByID:    make(map[string]domain.File, len(s.Files)),
 	}
+	m.service, m.cache = explain.New(s), map[string][]string{}
 	for _, o := range s.Observations {
 		m.obsByID[o.ID] = o
 	}
@@ -215,31 +224,45 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.showHelp = true
 		case "/":
 			m.searchActive = true
-			m.tab = tabFindings
+			if m.tab != tabControls && m.tab != tabUnknowns {
+				m.tab = tabFindings
+			}
 		case "tab":
-			m.tab = viewTab((int(m.tab) + 1) % len(tabNames))
-			m.detailScroll = 0
+			m.switchTab(viewTab((int(m.tab) + 1) % len(tabNames)))
 		case "shift+tab":
-			m.tab = viewTab((int(m.tab) + len(tabNames) - 1) % len(tabNames))
-			m.detailScroll = 0
-		case "1":
-			m.tab = tabFindings
-			m.detailScroll = 0
-		case "2":
-			m.tab = tabAttackPath
-			m.detailScroll = 0
-		case "3":
-			m.tab = tabCoverage
-			m.detailScroll = 0
-		case "4":
-			m.tab = tabDiagnostics
-			m.detailScroll = 0
-		case "5":
-			m.tab = tabControls
-			m.detailScroll = 0
-		case "6":
-			m.tab = tabVulnerabilities
-			m.detailScroll = 0
+			m.switchTab(viewTab((int(m.tab) + len(tabNames) - 1) % len(tabNames)))
+		case "1", "2", "3", "4", "5", "6", "7":
+			m.switchTab(viewTab(key[0] - '1'))
+		case "n":
+			if m.tab == tabAttackPath {
+				if d, ok := m.current(); ok && m.edgeSel < len(d.Graph.Edges)-1 {
+					m.edgeSel++
+				}
+			}
+		case "p":
+			if m.tab == tabAttackPath && m.edgeSel > 0 {
+				m.edgeSel--
+			}
+		case "a":
+			if _, ok := m.current(); ok {
+				m.switchTab(tabAttackPath)
+			}
+		case "b":
+			if m.tab == tabAttackPath {
+				if m.focusControl != "" {
+					m.switchTab(tabControls)
+				} else {
+					m.switchTab(tabFindings)
+				}
+			} else {
+				m.detailFocus = false
+				m.detailScroll = 0
+			}
+		case "v", "w", "r", "x":
+			if m.tab == tabFindings || (m.tab == tabControls || m.tab == tabUnknowns) && m.focusControl != "" {
+				m.detailFocus = true
+				m.jump(jumps[key])
+			}
 		case "f":
 			m.sevIdx = (m.sevIdx + 1) % len(severityFilters)
 			m.applyFilters()
@@ -253,6 +276,10 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.tab == tabFindings && len(m.filtered) > 0 {
 				m.detailFocus = !m.detailFocus
 				m.detailScroll = 0
+			} else if items, selected, ok := m.listTab(); ok && len(items) > 0 {
+				m.detailFocus = !m.detailFocus || m.focusControl != items[selected].ID
+				m.focusControl = items[selected].ID
+				m.detailScroll, m.edgeSel = 0, 0
 			}
 		case "esc":
 			if m.detailFocus {
@@ -265,20 +292,24 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.applyFilters()
 			}
 		case "up", "k":
-			if m.tab == tabFindings && !m.detailFocus {
+			if _, _, ok := m.listTab(); ok && !m.detailFocus {
+				m.moveControl(-1)
+			} else if m.tab == tabFindings && !m.detailFocus {
 				if m.selected > 0 {
 					m.selected--
-					m.detailScroll = 0
+					m.detailScroll, m.edgeSel = 0, 0
 					m.ensureSelectionVisible()
 				}
 			} else if m.detailScroll > 0 {
 				m.detailScroll--
 			}
 		case "down", "j":
-			if m.tab == tabFindings && !m.detailFocus {
+			if _, _, ok := m.listTab(); ok && !m.detailFocus {
+				m.moveControl(1)
+			} else if m.tab == tabFindings && !m.detailFocus {
 				if m.selected < len(m.filtered)-1 {
 					m.selected++
-					m.detailScroll = 0
+					m.detailScroll, m.edgeSel = 0, 0
 					m.ensureSelectionVisible()
 				}
 			} else {
@@ -289,7 +320,9 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "pgdown", "ctrl+d":
 			m.detailScroll += 8
 		case "home", "g":
-			if m.tab == tabFindings && !m.detailFocus {
+			if _, _, ok := m.listTab(); ok && !m.detailFocus {
+				m.moveControl(-len(m.snapshot.ControlResults))
+			} else if m.tab == tabFindings && !m.detailFocus {
 				m.selected = 0
 				m.listScroll = 0
 				m.detailScroll = 0
@@ -297,14 +330,33 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.detailScroll = 0
 			}
 		case "end", "G":
-			if m.tab == tabFindings && !m.detailFocus && len(m.filtered) > 0 {
+			if _, _, ok := m.listTab(); ok && !m.detailFocus {
+				m.moveControl(len(m.snapshot.ControlResults))
+			} else if m.tab == tabFindings && !m.detailFocus && len(m.filtered) > 0 {
 				m.selected = len(m.filtered) - 1
 				m.detailScroll = 0
 				m.ensureSelectionVisible()
 			}
 		}
+		if lines := m.detailLines(m.detailWidth()); lines != nil {
+			m.detailScroll = min(m.detailScroll, max(0, len(lines)-1))
+		}
 	}
 	return m, nil
+}
+
+// switchTab keeps each list's selection; only the scroll position resets.
+func (m *ExplorerModel) switchTab(tab viewTab) {
+	m.tab, m.detailScroll, m.detailFocus = tab, 0, false
+	switch tab {
+	case tabFindings:
+		m.focusControl = ""
+	case tabControls, tabUnknowns:
+		m.focusControl = ""
+		if items, selected, _ := m.listTab(); len(items) > 0 {
+			m.focusControl = items[selected].ID
+		}
+	}
 }
 
 func (m *ExplorerModel) applyFilters() {
@@ -361,6 +413,12 @@ func (m *ExplorerModel) applyFilters() {
 	m.listScroll = 0
 	m.detailScroll = 0
 	m.ensureSelectionVisible()
+	if items, selected, ok := m.listTab(); ok {
+		m.focusControl = ""
+		if len(items) > 0 {
+			m.focusControl = items[selected].ID
+		}
+	}
 }
 
 func (m *ExplorerModel) ensureSelectionVisible() {
@@ -566,6 +624,10 @@ func (m ExplorerModel) renderTabs(p tuiPalette) string {
 		filterParts = append(filterParts, "search:"+m.searchQuery)
 	}
 	tabLine := strings.Join(items, " ")
+	// A narrow terminal names the open view and its number instead of clipping.
+	if lipgloss.Width(tabLine) > m.width {
+		tabLine = fmt.Sprintf("View %d/%d: %s  (Tab or 1-%d)", int(m.tab)+1, len(tabNames), tabNames[m.tab], len(tabNames))
+	}
 	filterLine := p.fg(p.accent, false, strings.Join(filterParts, " · "))
 	row := tabLine
 	if lipgloss.Width(tabLine)+lipgloss.Width(filterLine)+2 <= m.width {
@@ -635,7 +697,7 @@ func (m ExplorerModel) renderFindingsListPane(p tuiPalette, width, height int, f
 		}
 		prefixW := 2 + 5 + 4 + len(id) + 2
 		titleW := max(8, innerW-prefixW)
-		titleText := truncateSimple(report.Safe(f.Title)+suppTag, titleW)
+		titleText := truncateCells(report.Safe(f.Title)+suppTag, titleW)
 		row := fmt.Sprintf("%s%s %3d %s %s", cursor, sev, f.Priority, p.fg(p.muted, false, id), titleText)
 		if i == m.selected && p.hasColor {
 			row = lipgloss.NewStyle().Background(p.selectBg).Foreground(p.text).Bold(true).Width(innerW).Render(row)
@@ -658,67 +720,11 @@ func (m ExplorerModel) renderFindingDetailPane(p tuiPalette, width, height int, 
 	if len(m.filtered) == 0 || m.selected >= len(m.filtered) {
 		return ""
 	}
-	f := m.filtered[m.selected]
-	innerW := max(24, width-2)
-	innerH := max(2, height)
-
-	var obs []domain.Observation
-	for _, id := range f.Evidence {
-		if o, ok := m.obsByID[id]; ok {
-			obs = append(obs, o)
-		}
-	}
-	var evals []domain.Evaluation
-	for _, e := range m.snapshot.Evaluations {
-		if e.RuleID == f.RuleID && e.Subject == f.Subject {
-			evals = append(evals, e)
-		}
-	}
-	rendered := string(report.RenderExplanation(m.snapshot, f, obs, evals, m.reportOpts(innerW)))
-	allLines := strings.Split(strings.TrimRight(rendered, "\n"), "\n")
-	maxScroll := max(0, len(allLines)-innerH)
-	scroll := min(m.detailScroll, maxScroll)
-	end := min(len(allLines), scroll+innerH)
-	content := strings.Join(allLines[scroll:end], "\n")
-
-	// RenderExplanation already draws clean rounded panels; avoid double-nested borders
-	// by using a crisp left accent border only when focused or in split view.
-	leftBdr := lipgloss.NormalBorder()
-	if m.opts.ASCII {
-		leftBdr = lipgloss.ASCIIBorder()
-	}
-	box := lipgloss.NewStyle().Border(leftBdr, false, false, false, true).PaddingLeft(1).Width(width).Height(height)
-	if p.hasColor {
-		bc := p.border
-		if focused {
-			bc = p.brand
-		}
-		box = box.BorderForeground(bc)
-	}
-	return box.Render(content)
+	return m.detailPane(p, width, height, focused)
 }
 
 func (m ExplorerModel) renderAttackPathView(p tuiPalette, height int) string {
-	innerW := max(20, m.width-4)
-	innerH := max(2, height-2)
-	var content string
-	if len(m.filtered) == 0 {
-		content = p.fg(p.muted, false, "No finding selected.")
-	} else {
-		f := m.filtered[m.selected]
-		raw := string(report.RenderAttackPath(m.snapshot, f, m.reportOpts(innerW)))
-		head := p.fg(p.brand, true, fmt.Sprintf("ATTACK PATH · %s (%s)", report.Safe(f.Title), report.Safe(f.RuleID)))
-		allLines := append([]string{head, ""}, strings.Split(strings.TrimRight(raw, "\n"), "\n")...)
-		maxScroll := max(0, len(allLines)-innerH)
-		scroll := min(m.detailScroll, maxScroll)
-		end := min(len(allLines), scroll+innerH)
-		content = strings.Join(allLines[scroll:end], "\n")
-	}
-	box := lipgloss.NewStyle().Border(p.bdr).Padding(0, 1).Width(m.width).Height(height)
-	if p.hasColor {
-		box = box.BorderForeground(p.brand)
-	}
-	return box.Render(content)
+	return m.pathView(p, height)
 }
 
 func (m ExplorerModel) renderCoverageView(p tuiPalette, height int) string {
@@ -779,38 +785,16 @@ func (m ExplorerModel) renderDiagnosticsView(p tuiPalette, height int) string {
 }
 
 func (m ExplorerModel) renderControlsView(p tuiPalette, height int) string {
-	innerW := max(24, m.width-4)
-	innerH := max(3, height-2)
 	if len(m.snapshot.ControlResults) == 0 {
-		return m.scrollableBox(p, p.fg(p.muted, false, "No security baseline controls were evaluated in this snapshot."), m.width, height, innerH)
+		return m.scrollableBox(p, p.fg(p.muted, false, "No security baseline controls were evaluated in this snapshot."), m.width, height, max(3, height-2))
 	}
-	subtitle := fmt.Sprintf("%d controls", len(m.snapshot.ControlResults))
-	if m.snapshot.Assessment != nil {
-		a := m.snapshot.Assessment
-		subtitle = fmt.Sprintf("Baseline: %s · Verdict: %s (%d pass, %d fail, %d unknown, %d n/a)", a.Baseline, a.Verdict, a.Passed, a.Failed, a.Unknown+a.Errors+a.NotAssessed, a.NotApplicable)
+	items, _, _ := m.listTab()
+	title := fmt.Sprintf("Security Controls (%d of %d)", len(items), len(m.snapshot.ControlResults))
+	heading := []string{p.fg(p.brand, true, title)}
+	if a := m.snapshot.Assessment; a != nil {
+		heading = append(heading, p.fg(p.muted, false, truncateCells(fmt.Sprintf("%s: %d pass, %d fail, %d unknown, %d n/a", report.Safe(a.Baseline), a.Passed, a.Failed, a.Unknown+a.Errors+a.NotAssessed, a.NotApplicable), max(16, m.width/2))))
 	}
-	rows := make([][]string, 0, len(m.snapshot.ControlResults))
-	for _, cr := range m.snapshot.ControlResults {
-		req := "opt"
-		if cr.Mandatory {
-			req = "req"
-		}
-		obs := cr.Actual
-		if obs == "" {
-			obs = cr.Reason
-		}
-		rows = append(rows, []string{cr.ID, string(cr.Status), req, cr.Domain, cr.Title, obs})
-	}
-	sections := []report.TerminalSection{{
-		Title: "Security Controls",
-		Table: &report.TerminalTable{
-			Headers:   []string{"ID", "Status", "Scope", "Domain", "Control", "Observed"},
-			Rows:      rows,
-			StatusCol: 1,
-		},
-	}}
-	raw := string(report.RenderText("Security Controls", subtitle, sections, m.reportOpts(innerW)))
-	return m.scrollableBox(p, raw, m.width, height, innerH)
+	return m.controlView(p, heading, height)
 }
 
 func (m ExplorerModel) renderVulnerabilitiesView(p tuiPalette, height int) string {
@@ -878,11 +862,14 @@ func (m ExplorerModel) renderHelp(p tuiPalette, height int) string {
 		"",
 		"  ↑/↓ or j/k       Move selection or scroll detail pane",
 		"  PgUp / PgDn      Scroll detail view faster (or Ctrl+u / Ctrl+d)",
-		"  Enter            Toggle detail pane focus / expand finding",
+		"  Enter            Open or close the selected finding or control",
 		"  Esc              Back to list / clear active search or filters",
-		"  Tab / Shift+Tab  Switch views (Findings, Attack Path, Coverage, Diagnostics, Controls, Vulnerabilities)",
-		"  1 .. 6           Jump directly to view tab",
-		"  /                Live search across findings, resources, and evidence",
+		"  Tab / Shift+Tab  Switch views (seven views)",
+		"  1 .. 7           Jump directly to view tab",
+		"  v w r x          Jump to evidence, decision, risk or fix in a detail",
+		"  a / b            Open the attack path / go back",
+		"  n / p            Select the next or previous step of a path",
+		"  /                Search findings, or controls on the Controls and Unknowns tabs",
 		"  f                Cycle severity filter (All, Critical, High+, Medium+, Low+)",
 		"  s                Cycle sort order (Priority, Severity, Rule ID)",
 		"  u                Cycle suppression filter (All, Active, Suppressed)",
@@ -902,9 +889,9 @@ func (m ExplorerModel) renderFooter(p tuiPalette) string {
 	if m.searchActive {
 		return p.fg(p.brand, true, "Search: ") + report.Safe(m.searchQuery) + p.fg(p.muted, false, "  (Enter to apply · Esc to clear)")
 	}
-	help := "↑/↓ move · Enter detail · / search · f sev · s sort · u supp · Tab views · ? help · q quit"
+	help := "↑/↓ move · Enter detail · r risk · x fix · a path · / search · Tab/1-7 views · ? help · q quit"
 	if m.width < 88 {
-		help = "↑/↓ move · Enter · / search · f/s/u filter · Tab · ? help · q quit"
+		help = "↑/↓ · Enter · r x a · / · Tab · ? help · q quit"
 	}
 	return lipgloss.NewStyle().MaxWidth(m.width).Render(p.fg(p.muted, false, help))
 }
@@ -953,18 +940,4 @@ func severityRank(sev string) int {
 	default:
 		return 0
 	}
-}
-
-func truncateSimple(s string, maxLen int) string {
-	if maxLen <= 0 {
-		return ""
-	}
-	runes := []rune(s)
-	if len(runes) <= maxLen {
-		return s
-	}
-	if maxLen <= 2 {
-		return string(runes[:maxLen])
-	}
-	return string(runes[:maxLen-1]) + "~"
 }

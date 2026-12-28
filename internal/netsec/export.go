@@ -59,6 +59,11 @@ func exportPolicyFor(env Environment, opt ExportOptions) exportPolicy {
 	return p
 }
 
+// ViewLabels maps each asset ID to the label this disclosure boundary shows.
+func ViewLabels(env Environment, opt ExportOptions) map[string]string {
+	return exportPolicyFor(env, opt).assets
+}
+
 // ResolveViewAsset accepts an original ID or the disclosure-safe label from
 // this inventory view. Labels are local to a filtered snapshot, never identity
 // evidence. Refuse ambiguity even if a supplied ID exactly matches a label.

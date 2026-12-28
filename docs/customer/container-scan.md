@@ -6,6 +6,7 @@ The `container` profile records explicitly in the report metadata that LASA ran 
 
 ## Run a container scan
 
+<!-- lasa:platform linux -->
 ```sh
 lasa scan --profile container
 lasa scan --profile container --roots /etc/sudoers.d,/app/bin --strict
@@ -13,6 +14,7 @@ lasa scan --profile container --roots /etc/sudoers.d,/app/bin --strict
 
 Using the minimal scratch container image:
 
+<!-- lasa:platform linux -->
 ```sh
 docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges lasa:local
 ```

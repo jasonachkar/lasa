@@ -250,56 +250,6 @@ func readPlistHierarchy(host darwinplat.HostReader, domainName string, extraSyst
 	return nil, path.Join("/Library/Preferences", domainName+".plist"), lastErr
 }
 
-// readPowerManagementDict loads and merges macOS PowerManagement plists,
-// including host-UUID-qualified plists under /Library/Preferences.
-func readPowerManagementDict(host darwinplat.HostReader) (map[string]any, string, error) {
-	var paths []string
-	if entries, _, err := host.ReadDir("/Library/Preferences", 512); err == nil {
-		for _, name := range entries {
-			if strings.HasPrefix(name, "com.apple.PowerManagement.") && strings.HasSuffix(name, ".plist") && name != "com.apple.PowerManagement.plist" {
-				paths = append(paths, path.Join("/Library/Preferences", name))
-			}
-		}
-	}
-	paths = append(paths,
-		"/Library/Preferences/com.apple.PowerManagement.plist",
-		"/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist",
-		"/Library/Managed Preferences/com.apple.PowerManagement.plist",
-	)
-
-	var merged map[string]any
-	var src string
-	var lastErr error
-	for _, p := range paths {
-		d, err := host.ReadPlist(p)
-		if err != nil || d == nil {
-			if err != nil {
-				lastErr = err
-			}
-			continue
-		}
-		if merged == nil {
-			merged = make(map[string]any, len(d))
-		}
-		for k, v := range d {
-			if subNew, ok := v.(map[string]any); ok {
-				if subOld, okOld := merged[k].(map[string]any); okOld {
-					for sk, sv := range subNew {
-						subOld[sk] = sv
-					}
-					continue
-				}
-			}
-			merged[k] = v
-		}
-		src = p
-	}
-	if merged != nil {
-		return merged, src, nil
-	}
-	return nil, "/Library/Preferences/SystemConfiguration/com.apple.PowerManagement.plist", lastErr
-}
-
 // toAuthzFileMeta converts a darwinplat.FileStat into a darwinauthz.FileMeta
 // without fabricating missing ACL or SIP state.
 func toAuthzFileMeta(st darwinplat.FileStat, sipUnknown bool) darwinauthz.FileMeta {

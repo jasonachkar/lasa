@@ -1,0 +1,21 @@
+<select class="os-select" data-os-select aria-label="Commands for">
+  <option value="auto">Commands: Automatic</option>
+  <option value="windows">Commands: Windows</option>
+  <option value="macos">Commands: macOS</option>
+  <option value="linux">Commands: Linux</option>
+</select>
+
+<style>
+  select {
+    color: var(--sl-color-gray-2);
+    background: var(--sl-color-bg-nav);
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.375rem;
+    font: inherit;
+    font-size: var(--sl-text-sm);
+    padding: 0.25rem;
+    min-height: 1.75rem;
+    max-width: 12rem;
+  }
+  :global(html:not(.os-js)) select { display: none; }
+</style>

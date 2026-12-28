@@ -6,12 +6,11 @@ import (
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
-	"github.com/jasonachkar/lasa/internal/report"
 )
 
 // renderUnknownsView displays grouped UNKNOWN control outcomes by reason code
 // and domain so operators can plan targeted reassessment or grant minimal read access.
-func (m ExplorerModel) renderUnknownsView(_ tuiPalette, bodyH int) string {
+func (m ExplorerModel) renderUnknownsView(p tuiPalette, bodyH int) string {
 	byReason := map[string]int{}
 	var unknowns []domain.ControlResult
 	for _, cr := range m.snapshot.ControlResults {
@@ -52,19 +51,6 @@ func (m ExplorerModel) renderUnknownsView(_ tuiPalette, bodyH int) string {
 		fmt.Fprintf(&sb, "%s=%d", r.code, r.count)
 	}
 	sb.WriteString("\n\n")
-	limit := bodyH - 4
-	if limit < 5 {
-		limit = 5
-	}
-	if limit > len(unknowns) {
-		limit = len(unknowns)
-	}
-	for i := 0; i < limit; i++ {
-		cr := unknowns[i]
-		fmt.Fprintf(&sb, "  %-24s %-18s %-18s %s\n", report.Safe(cr.ID), report.Safe(cr.Domain), report.Safe(string(cr.ReasonCode)), report.Safe(cr.Title))
-	}
-	if len(unknowns) > limit {
-		fmt.Fprintf(&sb, "  … and %d more (use `lasa reassess --only-unknown` to re-evaluate targeted controls)\n", len(unknowns)-limit)
-	}
-	return sb.String()
+	heading := strings.Split(strings.TrimRight(sb.String(), "\n"), "\n")
+	return m.controlView(p, wrapAll(strings.Join(heading, "\n"), max(16, m.listWidth()-4)), bodyH)
 }

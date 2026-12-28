@@ -29,9 +29,28 @@ Existing exit codes remain unchanged for script compatibility (`0` completed, `1
 
 To fail a CI pipeline or host compliance check whenever the baseline verdict is `FAIL` or `INCONCLUSIVE`, pass `--enforce-baseline` (exits `4` after writing the report):
 
-```bash
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --baseline windows-server --enforce-baseline
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+sudo lasa scan --profile deep --baseline macos-enterprise --enforce-baseline
+```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
 sudo lasa scan --profile deep --baseline server --enforce-baseline
 ```
+<!-- lasa:endos -->
 
 ## Assessed security domains
 

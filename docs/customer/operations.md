@@ -8,9 +8,26 @@ Start with a scoped scan as an ordinary user. Keep the scanner version, profile,
 
 ## Daemon lifecycle
 
-```sh
-lasa daemon --state-dir /path/to/private/lasa --interval 15m --retention 96
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa daemon --state-dir "$env:LOCALAPPDATA\LASA\state" --interval 15m --retention 96
 ```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+lasa daemon --state-dir "$HOME/Library/Application Support/LASA/state" --interval 15m --retention 96
+```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+lasa daemon --state-dir "$HOME/.local/state/lasa" --interval 15m --retention 96
+```
+<!-- lasa:endos -->
 
 LASA creates missing state directories without following symlinks and requires the final directory to be private. An advisory exclusive lock prevents two LASA daemons from using the same state directory. Each scheduled scan finishes before the interval timer for the next scan starts. This avoids overlapping work even when scanning takes longer than expected.
 
@@ -35,6 +52,7 @@ Two example units are supplied:
 
 Example installation for the ordinary-user unit, after reviewing the file:
 
+<!-- lasa:platform linux -->
 ```sh
 getent passwd lasa >/dev/null || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin lasa
 sudo install -m 0755 bin/lasa /usr/local/bin/lasa
@@ -52,6 +70,7 @@ The examples are deployment starting points, not verified unit compatibility on 
 
 Build the architecture-matching binary, then the optional minimal image:
 
+<!-- lasa:platform linux -->
 ```sh
 make build
 docker build -f deploy/container/Dockerfile -t lasa:local .

@@ -1625,7 +1625,7 @@ func windowsCatalogPart2() []ControlSpec {
 			References:   []string{"https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/sfc", "https://attack.mitre.org/techniques/T1554/"},
 			Limitations:  []string{"Targets high-value core System32 binaries rather than scanning all files to keep runtime bounded."},
 			SupportedOS:  winSupportedOS, MandatoryIn: winAllBaselines, Applicable: winAppAlways,
-			Evaluate: winEvalZero("win.int.unsigned_system32_binaries_count"),
+			Evaluate: winEvalItems("win.int.unsigned_system32_binaries_count", winEvalZero("win.int.unsigned_system32_binaries_count")),
 		},
 		{
 			ID: "LASA-WIN-INT-002", Version: "1", Domain: "win-integrity", Severity: "high",

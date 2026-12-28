@@ -53,7 +53,7 @@ Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -
 powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
 ```
 
-WinGet package `jasonachkar.LASA` has also been submitted to `microsoft/winget-pkgs` (once approved: `winget install jasonachkar.LASA`). On Windows you can also install the Linux package inside a supported WSL2 distribution.
+WinGet is not available yet: the `jasonachkar.LASA` package is still in Microsoft's review queue. On Windows you can also install the Linux package inside a supported WSL2 distribution.
 
 ## Quickstart
 
@@ -161,7 +161,7 @@ make coverage                      # >=85% overall and >=95% core security engin
 make fuzz reproducible release-binaries sbom
 ```
 
-The scanner has no required external services. Dependency installation, `lasa db update`, and `lasa update` need network access; scans do not. Do not run privileged tests on a workstation or a shared CI runner. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+The scanner has no required external services. Dependency installation, `lasa db update`, `lasa update`, `lasa fleet sync --upload` and enrolled device providers need network access; scans do not. Do not run privileged tests on a workstation or a shared CI runner. See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 

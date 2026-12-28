@@ -31,16 +31,16 @@
     {
       "os": "windows",
       "arch": "amd64",
-      "enabled": false,
-      "formats": ["binary", "zip", "winget", "sbom"],
-      "note": "Planned future target; LASA does not currently support native Windows scanning."
+      "enabled": true,
+      "formats": ["binary", "zip"],
+      "note": "Released. The WinGet submission is not yet accepted."
     },
     {
       "os": "windows",
       "arch": "arm64",
       "enabled": false,
       "formats": ["binary", "zip", "winget", "sbom"],
-      "note": "Planned future target; LASA does not currently support native Windows scanning."
+      "note": "Not released."
     }
   ]
 }

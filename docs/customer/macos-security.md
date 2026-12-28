@@ -8,6 +8,7 @@ LASA provides a native, read-only, zero-subprocess security assessment engine fo
 
 Install via Homebrew or the verified universal installer:
 
+<!-- lasa:platform macos -->
 ```bash
 # Homebrew tap (recommended)
 brew install jasonachkar/lasa/lasa
@@ -15,6 +16,7 @@ brew install jasonachkar/lasa/lasa
 
 Or download, inspect, and run the universal installer (uses Homebrew if present, or verified standalone binary download):
 
+<!-- lasa:platform macos -->
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh \
   https://lasa.secureobs.com/install.sh

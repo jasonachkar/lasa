@@ -285,14 +285,14 @@ func TestExplorerNoColorASCIIEmptyAndHelpers(t *testing.T) {
 		_ = m2.View()
 	}
 
-	// severityRank and truncateSimple edge cases
+	// severityRank and cell-width truncation edge cases
 	if severityRank("critical") != 5 || severityRank("high") != 4 || severityRank("medium") != 3 ||
 		severityRank("low") != 2 || severityRank("informational") != 1 || severityRank("other") != 0 {
 		t.Fatal("unexpected severityRank values")
 	}
-	if truncateSimple("abcdef", 0) != "" || truncateSimple("ab", 5) != "ab" ||
-		truncateSimple("abcdef", 2) != "ab" || truncateSimple("abcdef", 4) != "abc~" {
-		t.Fatal("unexpected truncateSimple results")
+	if truncateCells("abcdef", 0) != "" || truncateCells("ab", 5) != "ab" ||
+		truncateCells("abcdef", 4) != "abc~" || truncateCells("漢字漢字", 5) != "漢字~" {
+		t.Fatal("unexpected truncateCells results")
 	}
 
 	// subjectLabel fallback branches
