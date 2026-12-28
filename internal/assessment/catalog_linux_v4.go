@@ -218,11 +218,29 @@ func appPkgManagers(want ...string) func(*EvalContext) (bool, string) {
 
 func evalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
 	return evalObs(key, func(val string) (bool, string) {
-		if val == forbidden {
+		if containsForbidden(val, forbidden) {
 			return false, "observed forbidden " + key + "=" + val
 		}
 		return true, "observed " + key + "=" + val + " (not " + forbidden + ")"
 	})
+}
+
+// containsForbidden reports whether forbidden is the value or one of its
+// entries: an algorithm list ("a,b", "+a", "^a"; "-a" only removes) or a
+// kernel status line ("KVM: Vulnerable", "Vulnerable: ...").
+func containsForbidden(value, forbidden string) bool {
+	if value == forbidden {
+		return true
+	}
+	if strings.HasPrefix(value, "-") {
+		return false
+	}
+	for _, entry := range strings.FieldsFunc(value, func(r rune) bool { return strings.ContainsRune(",;: \t", r) }) {
+		if strings.TrimLeft(entry, "+^") == forbidden {
+			return true
+		}
+	}
+	return false
 }
 
 func evalCredentialPresence(key string) func(*EvalContext) evalOutcome {

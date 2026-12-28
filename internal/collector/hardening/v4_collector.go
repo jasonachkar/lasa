@@ -208,6 +208,16 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			raw, err := c.Sys.Read(it.Path)
 			if err != nil {
+				// A directory is present only when it exposes something: an
+				// unmounted debugfs leaves an empty mount point behind.
+				if names, _, listErr := c.Sys.Names(it.Path, 1); listErr == nil && (it.Target == "present" || it.Target == "absent") {
+					value := "absent"
+					if len(names) > 0 {
+						value = "present"
+					}
+					emit(it.Key, value, "/sys/"+it.Path, domain.Observed, nil)
+					continue
+				}
 				if errors.Is(err, os.ErrNotExist) && it.Target == "absent" {
 					emit(it.Key, "absent", "/sys/"+it.Path, domain.Observed, nil)
 					continue

@@ -74,5 +74,8 @@ jobs:
               bash -c '"$0" && "$@" && chown "$SUDO_UID" "$PWD/coverage/report.json"' "$refenv" "$lasa" "${scan[@]}"
           fi
           python="$([[ "$RUNNER_OS" == Windows ]] && echo python || echo python3)"
-          "$python" scripts/ci/reference_coverage.py coverage/report.json
+          # macOS has not been measured on a hardened runner yet, so it is not gated.
+          gate=()
+          if [[ "$RUNNER_OS" != macOS ]]; then gate=(--minimum 90); fi
+          "$python" scripts/ci/reference_coverage.py ${gate[@]+"${gate[@]}"} coverage/report.json
           rm -rf coverage
