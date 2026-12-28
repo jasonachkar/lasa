@@ -110,9 +110,23 @@
                 {{if and .Finding.Description (ne .Finding.Description .Why) (ne .Finding.Description .Finding.Path.ConditionalStep)}}
                   <dt>Description</dt><dd>{{safe .Finding.Description}}</dd>
                 {{end}}
+                {{if not .Baseline}}
                 {{if .Finding.Path.ConditionalStep}}<dt>Conditional risk</dt><dd>{{safe .Finding.Path.ConditionalStep}}</dd>{{end}}
                 {{if .Impact}}<dt>Potential impact</dt><dd>{{safe .Impact}}</dd>{{end}}
                 {{if .Finding.Prerequisites}}<dt>Prerequisites</dt><dd><ul>{{range .Finding.Prerequisites}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
+                {{end}}
+                <dt>What LASA found</dt><dd>{{safe .Detail.Lead}}</dd>
+                {{if .Detail.Steps}}<dt>How LASA decided</dt><dd><ol>{{range .Detail.Steps}}<li>{{safe .Text}}</li>{{end}}</ol></dd>{{end}}
+                {{with .Detail.Risk.Access}}<dt>Access needed</dt><dd>{{safe .}}</dd>{{end}}
+                {{with .Detail.Risk.Consequence}}<dt>Impact if exploited</dt><dd>{{safe .}}</dd>{{end}}
+                {{if and .Baseline .Detail.Risk.Conditions}}<dt>Conditions</dt><dd><ul>{{range .Detail.Risk.Conditions}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
+                {{if .Detail.Risk.Unknowns}}<dt>Not established</dt><dd><ul>{{range .Detail.Risk.Unknowns}}<li>{{safe .Missing}} {{safe .Effect}} {{safe .Resolve}}</li>{{end}}</ul></dd>{{end}}
+                {{if .Detail.Graph.Edges}}<dt>Conditional path</dt><dd><ol class="path">{{$graph := .Detail.Graph}}{{range .Detail.Graph.Edges}}<li><span class="path-node">{{safe ($graph.Label .From)}}</span><span class="path-link {{.State}}"><strong>{{safe .State}}</strong> {{safe .Verb}}</span><span class="path-node">{{safe ($graph.Label .To)}}</span><span class="path-why">{{safe .Reason}}</span></li>{{end}}</ol>{{with .Detail.Graph.NoPath}}<p>{{safe .}}</p>{{end}}</dd>{{end}}
+                {{if .Detail.Fix.Check}}<dt>Check (read-only)</dt><dd>{{range .Detail.Fix.Check}}<code>{{safe .}}</code> {{end}}</dd>{{end}}
+                {{if .Detail.Fix.Manual}}<dt>Review</dt><dd><ul>{{range .Detail.Fix.Manual}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
+                {{if .Detail.Fix.Change}}<dt>Change</dt><dd><ul>{{range .Detail.Fix.Change}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
+                {{with .Detail.Fix.Rollback}}<dt>Roll back</dt><dd>{{safe .}}</dd>{{end}}
+                {{if .Detail.Fix.Verify}}<dt>Verify</dt><dd><ul>{{range .Detail.Fix.Verify}}<li>{{safe .}}</li>{{end}}</ul></dd>{{end}}
                 <dt>Assessment</dt><dd>Confidence {{safe .Finding.Confidence}} · exposure {{safe .Exposure}}</dd>
                 <dt>Rule</dt><dd><code>{{safe .Finding.RuleID}} v{{safe .Finding.RuleVersion}}</code></dd>
                 <dt>Fingerprint</dt><dd><code>{{safe .Finding.ID}}</code></dd>

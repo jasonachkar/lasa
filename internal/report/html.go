@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/explain"
 )
 
 //go:embed html_report.gohtml
@@ -27,6 +28,10 @@ type htmlFinding struct {
 	Impact                                    string
 	Caveats                                   []string
 	Evidence                                  []domain.Observation
+	Detail                                    explain.Detail
+	// Baseline is set for control findings, whose detail replaces the
+	// generic scenario, impact and prerequisite fields.
+	Baseline bool
 }
 
 type severityCount struct {
@@ -98,8 +103,11 @@ func html(s domain.Snapshot) ([]byte, error) {
 	if !s.Started.IsZero() {
 		data.Started = s.Started.UTC().Format("02 Jan 2006, 15:04 UTC")
 	}
+	service := explain.New(s)
 	for index, f := range sortedFindings(s.Findings) {
 		h := htmlFinding{Index: index + 1, Finding: f, Short: ids[f.ID], Subject: v.subject(f), Why: v.why(f), Suggestion: v.suggestion(f), Exposure: v.exposure(f)}
+		h.Detail = service.Finding(f)
+		h.Baseline = f.ScoreVersion == "lasa.control/v1"
 		if f.Path.PotentialImpact != f.Description && f.Path.PotentialImpact != f.Path.ConditionalStep {
 			h.Impact = f.Path.PotentialImpact
 		}

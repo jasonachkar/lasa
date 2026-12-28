@@ -16,9 +16,39 @@ To build from source, use Go **1.27.5**. Release binaries disable CGO and Linux 
 
 ## Quick install (Linux, macOS, and Windows)
 
-Download the official installer, inspect it according to your organization's policy, and run it.
+Download the official installer, inspect it according to your organization's policy, and run it. Installing LASA never starts a scan or enables a service. Downloading is an online step; scans are not.
 
-**Linux & macOS (`install.sh`):** Detects your OS, distribution, architecture, and native package manager (APT, DNF, Zypper, Pacman, APK, Homebrew, or signed standalone), pins and verifies LASA's signing key fingerprint before trusting any repository, and installs LASA cleanly.
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+`install.ps1` downloads the release archive over TLS 1.2+, verifies its SHA-256 against LASA's release manifest, installs `lasa.exe` and updates your user `PATH`.
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
+# Inspect install-lasa.ps1 before running
+powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+Use the Homebrew tap:
+
+```bash
+brew install jasonachkar/lasa/lasa
+```
+
+Or use `install.sh`, which uses Homebrew if present and otherwise the signed standalone archive:
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
+less install-lasa.sh
+bash install-lasa.sh
+```
+<!-- lasa:os:linux -->
+**Linux**
+
+`install.sh` detects the distribution, architecture and package manager, and verifies LASA's signing key fingerprint before trusting a repository.
 
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
@@ -26,21 +56,7 @@ less install-lasa.sh
 bash install-lasa.sh
 ```
 
-**macOS & Linux via Homebrew tap:**
-
-```bash
-brew install jasonachkar/lasa/lasa
-```
-
-**Windows (`install.ps1`):** Downloads the release archive over TLS 1.2+, verifies its SHA-256 against LASA's release manifest, installs `lasa.exe`, and updates your user `PATH`.
-
-```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
-# Inspect install-lasa.ps1 before running
-powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
-```
-
-Useful installer options:
+Useful options:
 
 ```bash
 bash install-lasa.sh --check          # Detect distribution, architecture and method without installing
@@ -49,13 +65,74 @@ bash install-lasa.sh --yes            # Proceed noninteractively
 bash install-lasa.sh --method standalone
 ```
 
-The installer never silently switches installation methods and never disables GPG, APK, or TLS verification. Installing LASA never starts a scan or enables a systemd service.
+The installer never switches installation methods silently and never disables GPG, APK or TLS verification.
+<!-- lasa:endos -->
+
+Then confirm the installation. Both commands read only; `doctor` lists what this account can and cannot see:
+
+```sh
+lasa version
+lasa doctor
+```
 
 ## Install by distribution
 
 <div id="apt-and-homebrew-packages" class="legacy-heading-anchor"></div>
 
 Native commands such as `sudo apt install lasa` or `sudo dnf install lasa` require the one-time trusted repository registration below (LASA is hosted in signed repositories at `https://lasa.secureobs.com` while official distribution archive inclusion is tracked separately).
+
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+Supported: Windows 10/11 and Windows Server (`amd64`).
+
+**1. Official PowerShell installer (SHA-256 verified over TLS):**
+
+```powershell
+Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
+# Inspect install-lasa.ps1 before running
+powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
+lasa doctor
+```
+
+**2. WinGet is not available yet.** The `jasonachkar.LASA` package is still in Microsoft's review queue, so `winget install` does not find it.
+
+**3. Portable ZIP archive (manual verification):**
+
+Download `lasa-<VERSION>-windows-amd64.zip` and `SHA256SUMS` from GitHub Releases, verify the SHA-256 with `Get-FileHash`, extract `lasa.exe`, and add its directory to `PATH`.
+
+See [Windows security assessment](windows-security.md) for elevated vs. standard visibility, baselines, and `lasa db update --platform windows`.
+<!-- lasa:os:macos -->
+**macOS**
+
+Supported: macOS on Apple Silicon (`arm64`). Intel macOS (`x86_64`) is unsupported.
+
+**1. Homebrew tap (recommended — updates automatically on every release):**
+
+```bash
+brew install jasonachkar/lasa/lasa
+lasa doctor
+```
+
+**2. Universal installer (uses Homebrew if present, or signed standalone archive):**
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
+less install-lasa.sh
+bash install-lasa.sh
+```
+
+**3. Upgrade and uninstall:**
+
+```bash
+brew upgrade jasonachkar/lasa/lasa
+brew uninstall lasa
+```
+
+See [macOS security assessment](macos-security.md) for TCC/SIP visibility boundaries and `lasa db update --platform macos`.
+<!-- lasa:os:linux -->
+**Linux**
 
 <!-- lasa:tabs -->
 <!-- lasa:tab:Ubuntu / Debian -->
@@ -189,85 +266,6 @@ sudo apk add lasa
 sudo apk del lasa
 ```
 
-<!-- lasa:tab:macOS -->
-### macOS
-
-Supported: macOS on Apple Silicon (`arm64`). Intel macOS (`x86_64`) is unsupported.
-
-**1. Homebrew tap (recommended — updates automatically on every release):**
-
-```bash
-brew install jasonachkar/lasa/lasa
-lasa doctor
-```
-
-**2. Universal installer (uses Homebrew if present, or signed standalone archive):**
-
-```bash
-curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
-less install-lasa.sh
-bash install-lasa.sh
-```
-
-**3. Upgrade and uninstall:**
-
-```bash
-brew upgrade jasonachkar/lasa/lasa
-brew uninstall lasa
-```
-
-See [macOS security assessment](macos-security.md) for TCC/SIP visibility boundaries and `lasa db update --platform macos`.
-
-<!-- lasa:tab:Windows -->
-### Windows
-
-Supported: Windows 10/11 and Windows Server (`amd64`).
-
-**1. Official PowerShell installer (SHA-256 verified over TLS):**
-
-```powershell
-Invoke-WebRequest -UseBasicParsing -Uri https://lasa.secureobs.com/install.ps1 -OutFile install-lasa.ps1
-# Inspect install-lasa.ps1 before running
-powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
-lasa doctor
-```
-
-**2. WinGet (community package index):**
-
-Package `jasonachkar.LASA` has been submitted to `microsoft/winget-pkgs` (PR #512716). Once Microsoft completes review and merges the package, install and upgrade natively with:
-
-```powershell
-winget install jasonachkar.LASA
-winget upgrade jasonachkar.LASA
-```
-
-**3. Portable ZIP archive (manual verification):**
-
-Download `lasa-<VERSION>-windows-amd64.zip` and `SHA256SUMS` from GitHub Releases, verify the SHA-256 with `Get-FileHash`, extract `lasa.exe`, and add its directory to `PATH`.
-
-See [Windows security assessment](windows-security.md) for elevated vs. standard visibility, baselines, and `lasa db update --platform windows`.
-
-<!-- lasa:tab:Homebrew -->
-### Homebrew
-
-Supported on **macOS (Apple Silicon `arm64`)** and **Linux (`amd64` and `arm64`)**. Never run Homebrew as root.
-
-**Install:**
-
-```bash
-brew install jasonachkar/lasa/lasa
-lasa doctor
-```
-
-**Upgrade and uninstall:**
-
-```bash
-brew upgrade jasonachkar/lasa/lasa
-brew uninstall lasa
-```
-
-The formula verifies exact archive SHA-256 checksums and installs the `lasa(1)` manual page, bash/zsh/fish shell completions, and documentation.
-
 <!-- lasa:tab:Standalone -->
 ### Standalone
 
@@ -288,7 +286,29 @@ sudo bash install-lasa.sh --method standalone --system
 
 The standalone installer authenticates `https://lasa.secureobs.com/releases/stable.json` using its detached OpenPGP signature (`stable.json.asc`) against the pinned primary fingerprint, checks the archive SHA-256 digest, refuses to overwrite any binary owned by a package manager, and verifies `lasa version`.
 
+<!-- lasa:tab:Homebrew -->
+### Homebrew
+
+Homebrew also works on Linux (`amd64` and `arm64`). Never run Homebrew as root.
+
+**Install:**
+
+```bash
+brew install jasonachkar/lasa/lasa
+lasa doctor
+```
+
+**Upgrade and uninstall:**
+
+```bash
+brew upgrade jasonachkar/lasa/lasa
+brew uninstall lasa
+```
+
+The formula verifies exact archive SHA-256 checksums and installs the `lasa(1)` manual page, bash/zsh/fish shell completions, and documentation.
+
 <!-- lasa:endtabs -->
+<!-- lasa:endos -->
 
 ## Update LASA
 
@@ -322,6 +342,30 @@ All official LASA repositories and release manifests are signed under primary Op
 
 Verify a downloaded GitHub Release archive and checksum manifest with GitHub build provenance attestations:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+gh attestation verify SHA256SUMS --repo jasonachkar/lasa --signer-workflow jasonachkar/lasa/.github/workflows/release.yml --source-ref refs/heads/main --deny-self-hosted-runners
+Get-FileHash .\lasa-<VERSION>-windows-amd64.zip -Algorithm SHA256
+Select-String -Path .\SHA256SUMS -Pattern 'windows-amd64.zip'
+```
+
+The two hashes must match.
+<!-- lasa:os:macos -->
+**macOS**
+
+```bash
+gh attestation verify SHA256SUMS --repo jasonachkar/lasa \
+  --signer-workflow jasonachkar/lasa/.github/workflows/release.yml \
+  --source-ref refs/heads/main \
+  --deny-self-hosted-runners
+shasum -a 256 -c --ignore-missing SHA256SUMS
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```bash
 gh attestation verify SHA256SUMS --repo jasonachkar/lasa \
   --signer-workflow jasonachkar/lasa/.github/workflows/release.yml \
@@ -329,9 +373,11 @@ gh attestation verify SHA256SUMS --repo jasonachkar/lasa \
   --deny-self-hosted-runners
 sha256sum -c --ignore-missing SHA256SUMS
 ```
+<!-- lasa:endos -->
 
 Verify the signed release manifest directly with `gpgv`:
 
+<!-- lasa:platform linux macos -->
 ```bash
 curl --proto '=https' --tlsv1.2 -fsSLo lasa-signing-key.asc https://lasa.secureobs.com/apt/lasa-signing-key.asc
 curl --proto '=https' --tlsv1.2 -fsSLo stable.json https://lasa.secureobs.com/releases/stable.json
@@ -343,6 +389,7 @@ gpgv --keyring ./lasa-keyring.gpg stable.json.asc stable.json
 
 ## Build from source
 
+<!-- lasa:platform linux macos -->
 ```sh
 go version                         # should report go1.27.5
 make build
@@ -356,6 +403,7 @@ Module versions and checksums are pinned in `go.mod` and `go.sum`. Installation 
 
 An administrator may install a reviewed build:
 
+<!-- lasa:platform linux macos -->
 ```sh
 sudo install -m 0755 bin/lasa /usr/local/bin/lasa
 lasa doctor
@@ -366,20 +414,62 @@ This command installs the binary; the scanner itself never invokes sudo. Do not 
 
 ## First private report
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+New-Item -ItemType Directory -Force "$HOME\LASA reports"
+lasa scan --format json --output "$HOME\LASA reports\first.report.json"
+lasa report --input "$HOME\LASA reports\first.report.json" --interactive
+lasa report --input "$HOME\LASA reports\first.report.json" --format html --output "$HOME\LASA reports\first.report.html"
+```
+<!-- lasa:os:macos -->
+**macOS**
+
 ```sh
 mkdir -m 0700 ./reports
 lasa scan --format json --output ./reports/first.report.json
-lasa report --input ./reports/first.report.json --format terminal
+lasa report --input ./reports/first.report.json --interactive
 lasa report --input ./reports/first.report.json --format html --output ./reports/first.report.html
 ```
+<!-- lasa:os:linux -->
+**Linux**
 
-Report parents must already exist. LASA rejects symlinks in report paths and uses mode `0600` with atomic replacement. The HTML file is self-contained; it does not load fonts, scripts, images, or other resources from a remote service. Protect HTML and JSON equally because both may expose infrastructure metadata.
+```sh
+mkdir -m 0700 ./reports
+lasa scan --format json --output ./reports/first.report.json
+lasa report --input ./reports/first.report.json --interactive
+lasa report --input ./reports/first.report.json --format html --output ./reports/first.report.html
+```
+<!-- lasa:endos -->
+
+The scan prints where the report was written. The explorer lists findings, every control result and the unknowns; `q` exits.
+
+Report parents must already exist. LASA rejects symlinks in report paths and replaces files atomically. On Linux and macOS it uses mode `0600`; on Windows the directory's access control list applies. The HTML file is self-contained; it does not load fonts, scripts, images, or other resources from a remote service. Protect HTML and JSON equally because both may expose infrastructure metadata.
 
 ## Narrowing collection
+
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa scan --roots "$env:ProgramFiles,$env:ProgramData\ssh" --max-files 2048 --timeout 20s
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+lasa scan --roots /usr/local/bin,/Library/LaunchDaemons --max-files 2048 --timeout 20s
+```
+<!-- lasa:os:linux -->
+**Linux**
 
 ```sh
 lasa scan --roots /usr/local/bin,/etc/systemd/system --max-files 2048 --timeout 20s
 ```
+<!-- lasa:endos -->
 
 `--roots` replaces the default file roots. It does not change process or socket collection. Inspection is limited to metadata and two directory levels beneath each explicit root; it does not promise an exhaustive recursive crawl. Use separate, narrowly scoped roots for deeper relevant directories.
 
@@ -387,12 +477,34 @@ lasa scan --roots /usr/local/bin,/etc/systemd/system --max-files 2048 --timeout 
 
 First inspect `lasa doctor` and the unprivileged report. Run a deep scan only in a host context and with authorization appropriate to your organization:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --format json --output "$HOME\LASA reports\deep.report.json"
+lasa report --input "$HOME\LASA reports\deep.report.json"
+```
+<!-- lasa:os:macos -->
+**macOS**
+
 ```sh
 mkdir -m 0700 -p ~/reports
 sudo lasa scan --profile deep --format json --output ~/reports/deep.report.json
 lasa report --input ~/reports/deep.report.json
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+mkdir -m 0700 -p ~/reports
+sudo lasa scan --profile deep --format json --output ~/reports/deep.report.json
+lasa report --input ~/reports/deep.report.json
+```
+<!-- lasa:endos -->
 
 When a scan runs through sudo and the destination directory is a private directory of the invoking user, the report is written with mode `0600` and assigned to that user, so it can be read without sudo. Directories that other users can write to are refused. Without sudo, root-owned reports remain private to root. Procfs hidepid, ptrace policy, user namespaces, and container restrictions can still limit root's view. An elevated scan does not certify that the entire host was observed.
 
-Use `--profile container` when scanning inside a container. It reports that limited scope rather than silently presenting the result as a host audit. See [operations](operations.md) before exposing additional host namespaces or mounts.
+`--profile container` is Linux-only. Use it when scanning inside a container. It reports that limited scope rather than silently presenting the result as a host audit. See [operations](operations.md) before exposing additional host namespaces or mounts.

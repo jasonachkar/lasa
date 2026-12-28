@@ -477,31 +477,27 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 
 func (c ExtendedHardeningCollector) collectStorageDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
 	resetGaps(c.Host)
-	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
-	if v, ok := findPMSettingInt(pmDict, "Display Sleep Timer"); ok {
-		emit(obsInt(hostID, "macos.storage.pmset.display_sleep_min", int(v), pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.display_sleep_min", pmSrc, cid, "Display Sleep Timer not observed", pmErr, now))
-	}
-	if v, ok := findPMSettingInt(pmDict, "System Sleep Timer"); ok {
-		emit(obsBool(hostID, "macos.storage.pmset.system_sleep_configured", v > 0, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.system_sleep_configured", pmSrc, cid, "System Sleep Timer not observed", pmErr, now))
-	}
-	if v, ok := findPMSettingBool(pmDict, "Standby Enabled"); ok {
-		emit(obsBool(hostID, "macos.storage.pmset.standby_enabled", v, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.standby_enabled", pmSrc, cid, "Standby Enabled not observed", pmErr, now))
-	}
-	if v, ok := findPMSettingBool(pmDict, "TCPKeepAlivePref"); ok {
-		emit(obsBool(hostID, "macos.storage.pmset.tcp_keepalive_off", !v, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.tcp_keepalive_off", pmSrc, cid, "TCPKeepAlivePref not observed", pmErr, now))
-	}
-	if v, ok := findPMSettingBool(pmDict, "PrioritizeNetworkReachabilityOverSleep"); ok {
-		emit(obsBool(hostID, "macos.storage.pmset.prioritize_net_sleep_off", !v, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.prioritize_net_sleep_off", pmSrc, cid, "PrioritizeNetworkReachabilityOverSleep not observed", pmErr, now))
+	power := readPowerConfig(c.Host)
+	powerInt := func(v int64) string { return strconv.FormatInt(v, 10) }
+	enabledIsWeak := func(a, b int64) bool { return a != 0 && b == 0 }
+	disabledIsWeak := func(a, b int64) bool { return a == 0 && b != 0 }
+	for _, setting := range []struct {
+		key, name string
+		normalize func(int64) string
+		worse     func(a, b int64) bool
+		weak      func(int64) bool
+	}{
+		{"display_sleep_min", "Display Sleep Timer", powerInt,
+			func(a, b int64) bool { return (a < 1 || a > 15) && b >= 1 && b <= 15 }, func(v int64) bool { return v < 1 || v > 15 }},
+		{"system_sleep_configured", "System Sleep Timer", func(v int64) string { return strconv.FormatBool(v > 0) },
+			func(a, b int64) bool { return a <= 0 && b > 0 }, func(v int64) bool { return v <= 0 }},
+		{"standby_enabled", "Standby Enabled", boolSetting, disabledIsWeak, func(v int64) bool { return v == 0 }},
+		{"tcp_keepalive_off", "TCPKeepAlivePref", invertedBoolSetting, enabledIsWeak, func(v int64) bool { return v != 0 }},
+		{"prioritize_net_sleep_off", "PrioritizeNetworkReachabilityOverSleep", invertedBoolSetting, enabledIsWeak, func(v int64) bool { return v != 0 }},
+	} {
+		for _, o := range powerObservations(power, hostID, "macos.storage.pmset."+setting.key, setting.name, cid, now, setting.normalize, setting.worse, setting.weak) {
+			emit(o)
+		}
 	}
 
 	if mounts, err := c.Host.Mounts(); err == nil && len(mounts) > 0 {

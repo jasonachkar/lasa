@@ -54,7 +54,8 @@ Traversal is bounded to two directory levels under each root, a global entry bud
 - No network payloads, packet capture, authentication attempts, active vulnerability probes or exploitation.
 - No Docker/containerd API requests or control socket connection for baseline analysis.
 - No automatic remediation, host policy modification, privilege escalation or installation-time kernel enforcement.
-- No remote telemetry, report upload, SecureObs authentication or background outbound connectivity.
+- No remote telemetry. Scans and report review make no network requests and upload nothing.
+- A report leaves the host only if you enable fleet synchronization and run `lasa fleet sync --upload`; adding `--auto` repeats the upload after each `lasa fleet run` cycle. SecureObs sign-in is held by the separate `secureobs` command.
 
 Metadata can still be sensitive. Executable paths, process names, UNIX socket paths, interfaces, mount paths, identity numbers and service names reveal system structure. A command name can itself contain a sensitive string chosen by its owner. Omitting arguments and hashing selected identifiers is not a guarantee of anonymity. Review report handling under your own data classification policy.
 

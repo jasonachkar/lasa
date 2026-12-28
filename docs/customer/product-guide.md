@@ -18,6 +18,32 @@ Use a scan to review host or workload posture, evaluate against OS security base
 
 There is no network reconnaissance or outbound discovery request. Local socket information is read from the kernel; LASA does not try connecting to each service. The optional sensor observes a finite event window and is requested explicitly through the sensor profile.
 
+## Your first investigation
+
+The same commands work in Windows PowerShell, macOS Terminal and a Linux shell. Each one reads only.
+
+<!-- lasa:platform windows macos linux -->
+```sh
+lasa version
+lasa doctor
+lasa scan --format json --output host.json
+lasa report --input host.json --interactive
+lasa doctor --report host.json
+```
+
+You should see the version, then what this account can and cannot inspect. The scan writes `host.json`. The explorer opens on the findings; its Controls and Unknowns views explain every other result. The last command groups unknown results by the reason they are unknown. `--interactive` needs a terminal.
+
+To follow one result, use its control ID. This example is for a macOS report that contains it:
+
+<!-- lasa:platform macos -->
+```sh
+lasa explain LASA-MACOS-STOR-004 --report host.json
+lasa reassess --from host.json --controls LASA-MACOS-STOR-004 --output refreshed.json
+lasa diff host.json refreshed.json
+```
+
+`explain` shows the evidence, the decision, what is not established and how to check and change the setting. `reassess` collects that control again and keeps the other results with their original collection time. `diff` shows what changed; a result that is missing or could not be collected again does not count as fixed. If more than one finding shares a control ID, `explain` lists the finding IDs to choose from.
+
 ## Facts, deductions and scenarios
 
 A fact might establish that a process owns a TCP listener or that a file has a particular permission mode. A deduction may associate a conventional management port with that process. A scenario explains a possible consequence **if** an attacker first obtains the necessary access or control.
@@ -28,10 +54,10 @@ Those are different kinds of statements. A wildcard listener is potentially reac
 
 | Profile | Intended use | Privilege behavior |
 | --- | --- | --- |
-| `standard` | Safe baseline in the current visible Linux namespaces | Ordinary user; no elevation |
-| `deep` | Explicitly authorized higher-visibility host metadata inspection | Requires effective UID 0; still subject to capabilities and policy |
-| `container` | An explicitly acknowledged container view | Does not add host access |
-| `sensor` | Static snapshot plus a finite eBPF metadata event window | Requires separately authorized kernel prerequisites; failures remain visible |
+| `standard` | Safe baseline of what the current account can see | Ordinary user; no elevation |
+| `deep` | Explicitly authorized higher-visibility host metadata inspection | Linux requires effective UID 0; on macOS use `sudo`, on Windows an Administrator terminal. Privacy controls and policy still apply |
+| `container` | Linux only: an explicitly acknowledged container view | Does not add host access |
+| `sensor` | Linux only: static snapshot plus a finite eBPF metadata event window | Requires separately authorized kernel prerequisites; failures remain visible |
 
 Deep does not turn off security controls, connect to runtime sockets, read credentials or recursively crawl the whole filesystem. Root in a restricted container does not become host root merely by selecting a profile.
 

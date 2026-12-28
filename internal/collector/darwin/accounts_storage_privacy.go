@@ -386,20 +386,14 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 
 	// Power management (DestroyFVKeyOnStandby, Hibernate Mode), including host-UUID plists
 	// and top-level "AC Power" / "Battery Power" profiles used by modern macOS.
-	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
-	if dfv, ok := findPMSettingBool(pmDict, "DestroyFVKeyOnStandby"); ok {
-		emit(obsBool(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", dfv, pmSrc, cid, now))
-	} else if pmDict != nil && hasPowerProfiles(pmDict) {
-		// When PowerManagement profiles are readable and DestroyFVKeyOnStandby is omitted,
-		// macOS defaults to 0 (false = FileVault key retained during standby; insecure default).
-		emit(obsBool(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", false, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.destroy_fv_key_on_standby", pmSrc, cid, "DestroyFVKeyOnStandby not observed in PowerManagement plist", pmErr, now))
+	power := readPowerConfig(c.Host)
+	for _, o := range powerObservations(power, hostID, "macos.storage.pmset.destroy_fv_key_on_standby", "DestroyFVKeyOnStandby", cid, now,
+		boolSetting, func(a, b int64) bool { return a == 0 && b != 0 }, func(v int64) bool { return v == 0 }) {
+		emit(o)
 	}
-	if hmode, ok := findPMSettingInt(pmDict, "Hibernate Mode"); ok {
-		emit(obsObserved(hostID, "macos.storage.pmset.hibernate_mode", strconv.FormatInt(hmode, 10), pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.storage.pmset.hibernate_mode", pmSrc, cid, "Hibernate Mode not observed in PowerManagement plist", pmErr, now))
+	for _, o := range powerObservations(power, hostID, "macos.storage.pmset.hibernate_mode", "Hibernate Mode", cid, now,
+		func(v int64) string { return strconv.FormatInt(v, 10) }, func(a, b int64) bool { return a != 25 && b == 25 }, func(v int64) bool { return v != 25 }) {
+		emit(o)
 	}
 
 	// Time Machine (/Library/Preferences/com.apple.TimeMachine.plist).
@@ -619,77 +613,4 @@ func isRootAccountEnabled(dict map[string]any) bool {
 		return false
 	}
 	return shellActive
-}
-
-func hasPowerProfiles(dict map[string]any) bool {
-	if dict == nil {
-		return false
-	}
-	for _, k := range []string{"AC Power", "Battery Power", "Custom Profile"} {
-		if _, ok := darwinplat.PlistDict(dict, k); ok {
-			return true
-		}
-	}
-	return false
-}
-
-func findPMSettingBool(dict map[string]any, key string) (bool, bool) {
-	if dict == nil {
-		return false, false
-	}
-	if v, ok := plistBoolAny(dict, key); ok {
-		return v, true
-	}
-	// Modern macOS stores top-level "AC Power" and "Battery Power" profiles directly.
-	var found bool
-	var anyTrue bool
-	for _, profileKey := range []string{"AC Power", "Battery Power"} {
-		if m, ok := darwinplat.PlistDict(dict, profileKey); ok {
-			if v, ok := plistBoolAny(m, key); ok {
-				found = true
-				if v {
-					anyTrue = true
-				}
-			}
-		}
-	}
-	if found {
-		return anyTrue, true
-	}
-	if custom, ok := darwinplat.PlistDict(dict, "Custom Profile"); ok {
-		for _, prof := range custom {
-			if m, ok := prof.(map[string]any); ok {
-				if v, ok := plistBoolAny(m, key); ok {
-					return v, true
-				}
-			}
-		}
-	}
-	return false, false
-}
-
-func findPMSettingInt(dict map[string]any, key string) (int64, bool) {
-	if dict == nil {
-		return 0, false
-	}
-	if v, ok := darwinplat.PlistInt(dict, key); ok {
-		return v, true
-	}
-	for _, profileKey := range []string{"AC Power", "Battery Power"} {
-		if m, ok := darwinplat.PlistDict(dict, profileKey); ok {
-			if v, ok := darwinplat.PlistInt(m, key); ok {
-				return v, true
-			}
-		}
-	}
-	if custom, ok := darwinplat.PlistDict(dict, "Custom Profile"); ok {
-		for _, prof := range custom {
-			if m, ok := prof.(map[string]any); ok {
-				if v, ok := darwinplat.PlistInt(m, key); ok {
-					return v, true
-				}
-			}
-		}
-	}
-	return 0, false
 }

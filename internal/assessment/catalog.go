@@ -20,6 +20,7 @@ type EvalContext struct {
 	MaxFreshnessHours int
 	appEvidence       []string
 	appUnknown        *evalOutcome
+	trace             *Trace
 }
 
 // ControlSpec defines one original, evidence-backed Linux security control.
@@ -108,7 +109,7 @@ func (e *EvalContext) env() string {
 	if e.Snapshot != nil && e.Snapshot.Platform != nil && e.Snapshot.Platform.Environment != "" {
 		return e.Snapshot.Platform.Environment
 	}
-	if o, ok := e.Obs["platform.environment"]; ok && o.State == domain.Observed {
+	if o, ok := e.read("platform.environment"); ok && o.State == domain.Observed {
 		return o.Value
 	}
 	return "native"
@@ -125,7 +126,7 @@ func (e *EvalContext) isWSL() bool {
 }
 
 func (e *EvalContext) obsBool(key string) (val bool, observed bool, obs domain.Observation) {
-	o, ok := e.Obs[key]
+	o, ok := e.read(key)
 	if !ok {
 		return false, false, domain.Observation{}
 	}
@@ -137,14 +138,14 @@ func (e *EvalContext) obsBool(key string) (val bool, observed bool, obs domain.O
 }
 
 func (e *EvalContext) obsVal(key string) string {
-	if o, ok := e.Obs[key]; ok && o.State == domain.Observed {
+	if o, ok := e.read(key); ok && o.State == domain.Observed {
 		return strings.TrimSpace(o.Value)
 	}
 	return ""
 }
 
 func (e *EvalContext) obsInt(key string) (val int, observed bool, obs domain.Observation) {
-	o, ok := e.Obs[key]
+	o, ok := e.read(key)
 	if !ok {
 		return 0, false, domain.Observation{}
 	}
@@ -218,7 +219,7 @@ func appGrubPresent(c *EvalContext) (bool, string) {
 // Generic evidence-backed evaluators that NEVER return PASS when evidence is missing!
 func evalObsStrict(key string, check func(val string, evIDs []string) evalOutcome) func(*EvalContext) evalOutcome {
 	return func(ctx *EvalContext) evalOutcome {
-		o, ok := ctx.Obs[key]
+		o, ok := ctx.read(key)
 		if !ok {
 			if ctx != nil && ctx.Conflicts != nil {
 				if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
@@ -266,6 +267,10 @@ func evalObs(key string, check func(val string) (bool, string)) func(*EvalContex
 }
 
 func evalEq(key, want string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", evalEqRule(key, want), want)
+}
+
+func evalEqRule(key, want string) func(*EvalContext) evalOutcome {
 	_, wantIsInt := parseStrictInt(want)
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		if wantIsInt {
@@ -281,6 +286,10 @@ func evalEq(key, want string) func(*EvalContext) evalOutcome {
 }
 
 func evalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome {
+	return compare(key, "one_of", evalOneOfRule(key, allowed...), allowed...)
+}
+
+func evalOneOfRule(key string, allowed ...string) func(*EvalContext) evalOutcome {
 	return evalObs(key, func(val string) (bool, string) {
 		for _, a := range allowed {
 			if strings.EqualFold(val, a) {
@@ -292,6 +301,10 @@ func evalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome {
 }
 
 func evalIntMin(key string, minVal int) func(*EvalContext) evalOutcome {
+	return compare(key, ">=", evalIntMinRule(key, minVal), itoa(minVal))
+}
+
+func evalIntMinRule(key string, minVal int) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -305,6 +318,10 @@ func evalIntMin(key string, minVal int) func(*EvalContext) evalOutcome {
 }
 
 func evalIntMax(key string, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "<=", evalIntMaxRule(key, maxVal), itoa(maxVal))
+}
+
+func evalIntMaxRule(key string, maxVal int) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -319,6 +336,10 @@ func evalIntMax(key string, maxVal int) func(*EvalContext) evalOutcome {
 }
 
 func evalIntRange(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "between", evalIntRangeRule(key, minVal, maxVal), itoa(minVal), itoa(maxVal))
+}
+
+func evalIntRangeRule(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -332,6 +353,10 @@ func evalIntRange(key string, minVal, maxVal int) func(*EvalContext) evalOutcome
 }
 
 func evalZero(key string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", evalZeroRule(key), "0")
+}
+
+func evalZeroRule(key string) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictNonNegInt(val)
 		if !ok {
@@ -345,6 +370,10 @@ func evalZero(key string) func(*EvalContext) evalOutcome {
 }
 
 func evalBoolIs(key string, want bool) func(*EvalContext) evalOutcome {
+	return compare(key, "=", evalBoolIsRule(key, want), strconv.FormatBool(want))
+}
+
+func evalBoolIsRule(key string, want bool) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		got, ok := parseStrictBool(val)
 		if !ok {
@@ -591,7 +620,7 @@ func baseCatalog() []ControlSpec {
 			Limitations:  []string{"Disabling user namespaces breaks rootless containers and some desktop sandboxes; only mandatory in the hardened profile."},
 			MandatoryIn:  hardenedOnly, Applicable: appNativeHost,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
-				if o, ok := ctx.Obs["kernel.unprivileged_userns_clone"]; ok && o.State == domain.Observed {
+				if o, ok := ctx.read("kernel.unprivileged_userns_clone"); ok && o.State == domain.Observed {
 					return evalEq("kernel.unprivileged_userns_clone", "0")(ctx)
 				}
 				return evalEq("user.max_user_namespaces", "0")(ctx)
@@ -1404,6 +1433,7 @@ func baseCatalog() []ControlSpec {
 			References:   []string{"https://refspecs.linuxfoundation.org/FHS_3.0/fhs/index.html"},
 			MandatoryIn:  allBaselines, Applicable: appAlways,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
+				ctx.inventory("files")
 				if len(ctx.Snapshot.Files) == 0 {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 files scanned", Reason: "filesystem collector recorded no files", Confidence: "low"}
 				}
@@ -1439,6 +1469,7 @@ func baseCatalog() []ControlSpec {
 			References:   []string{"https://man7.org/linux/man-pages/man7/capabilities.7.html"},
 			MandatoryIn:  hostBaselines, Applicable: appAlways,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
+				ctx.inventory("files")
 				if len(ctx.Snapshot.Files) == 0 {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 files scanned", Reason: "filesystem collector recorded no files", Confidence: "low"}
 				}
@@ -1469,6 +1500,7 @@ func baseCatalog() []ControlSpec {
 			References:   []string{"https://docs.docker.com/engine/security/"},
 			MandatoryIn:  allBaselines, Applicable: appAlways,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
+				ctx.inventory("files")
 				if len(ctx.Snapshot.Files) == 0 {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 files scanned", Reason: "filesystem collector recorded no files", Confidence: "low"}
 				}
@@ -1658,6 +1690,7 @@ func baseCatalog() []ControlSpec {
 			Limitations:  []string{"Requires a fresh local advisory DB populated via 'lasa db update'; ordinary scans remain strictly offline."},
 			MandatoryIn:  allBaselines, Applicable: appAlways,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
+				ctx.inventory("vulnerability_database")
 				st := ctx.Snapshot.VulnDB
 				if st == nil || !st.Available {
 					reason := "offline vulnerability database is not available; run 'lasa db update'"
@@ -1676,10 +1709,11 @@ func baseCatalog() []ControlSpec {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "distro uncovered", Reason: st.Reason, Confidence: "low"}
 				}
 				var pkgEv []string
-				if o, ok := ctx.Obs["pkg.count"]; ok && o.State == domain.Observed && o.ID != "" {
+				if o, ok := ctx.read("pkg.count"); ok && o.State == domain.Observed && o.ID != "" {
 					pkgEv = []string{o.ID}
 				}
 				var affected []string
+				ctx.inventory("vulnerabilities")
 				for _, v := range ctx.Snapshot.Vulnerabilities {
 					if v.Severity == "critical" || v.Severity == "high" {
 						affected = append(affected, fmt.Sprintf("%s (%s %s)", v.ID, v.Package, v.InstalledVersion))
@@ -1695,6 +1729,7 @@ func baseCatalog() []ControlSpec {
 					}
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "vulndb partial coverage", Reason: reason, Confidence: "low", Evidence: pkgEv}
 				}
+				ctx.inventory("packages")
 				if len(ctx.Snapshot.Packages) == 0 {
 					return evalOutcome{Status: domain.ControlUnknown, Actual: "0 packages collected", Reason: "no installed packages were collected; cannot confirm absence of vulnerabilities", Confidence: "low", Evidence: pkgEv}
 				}
@@ -1896,7 +1931,7 @@ func baseCatalog() []ControlSpec {
 			References:   []string{"https://selinuxproject.org/"},
 			MandatoryIn:  nativeHostBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["mac.selinux_config"]; !ok {
+				if _, ok := c.read("mac.selinux_config"); !ok {
 					return false, "SELinux configuration file (/etc/selinux/config) is not present"
 				}
 				return appNativeHost(c)
@@ -2135,6 +2170,7 @@ func baseCatalog() []ControlSpec {
 			MandatoryIn:  containerOnly, Applicable: appContainerOnly,
 			Evaluate: func(ctx *EvalContext) evalOutcome {
 				var found []string
+				ctx.inventory("files")
 				for _, f := range ctx.Snapshot.Files {
 					if strings.HasSuffix(f.Path, "/docker.sock") ||
 						strings.HasSuffix(f.Path, "/containerd.sock") ||
@@ -2258,8 +2294,8 @@ func baseCatalog() []ControlSpec {
 			Limitations:  []string{"Unsigned JSON manifests verify against the supplied local baseline without external cryptographic provenance."},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["fim.baseline_mismatch_count"]; !ok {
-					if _, ok2 := c.Obs["fim.baseline_complete"]; !ok2 {
+				if _, ok := c.read("fim.baseline_mismatch_count"); !ok {
+					if _, ok2 := c.read("fim.baseline_complete"); !ok2 {
 						return false, "no --integrity-baseline manifest was supplied"
 					}
 				}

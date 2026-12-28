@@ -4,6 +4,8 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 export ASTRO_TELEMETRY_DISABLED=1
 
+PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_docs_markup.py
+
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 git init -q --bare "$temp/remote"

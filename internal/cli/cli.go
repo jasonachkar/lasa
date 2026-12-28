@@ -20,6 +20,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/diagnostics"
 	"github.com/jasonachkar/lasa/internal/domain"
 	"github.com/jasonachkar/lasa/internal/evidence"
+	"github.com/jasonachkar/lasa/internal/explain"
 	"github.com/jasonachkar/lasa/internal/remediation"
 	"github.com/jasonachkar/lasa/internal/report"
 	"github.com/jasonachkar/lasa/internal/rules"
@@ -590,7 +591,7 @@ func reportCommand() *cobra.Command {
 }
 func explainCommand() *cobra.Command {
 	var input, format string
-	c := &cobra.Command{Use: "explain <finding-id>", Short: "Explain a finding and its recorded evidence", Long: "Explain a finding and its recorded evidence.\n\nThe finding can be named by its full fingerprint, a unique prefix of at least 6 characters (as shown by lasa report), or its rule ID when the report has exactly one finding for that rule. Use --report - to read the report from standard input.", Example: "  lasa explain 5601ae00 --report host.report.json\n  lasa explain LASA-013 --report host.report.json --format json", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
+	c := &cobra.Command{Use: "explain <finding-or-control-id>", Short: "Explain a finding or control result and its recorded evidence", Long: "Explain a finding or control result and its recorded evidence.\n\nName a finding by its full fingerprint, a unique prefix of at least 6 characters (as shown by lasa report), or its rule ID when the report has exactly one finding for that rule. A control ID with no finding, such as a passing or unknown control, explains its recorded result. Use --report - to read the report from standard input.", Example: "  lasa explain 5601ae00 --report host.report.json\n  lasa explain LASA-013 --report host.report.json --format json", Args: cobra.ExactArgs(1), RunE: func(c *cobra.Command, args []string) error {
 		s, e := readReport(c, input)
 		if e != nil {
 			return e
@@ -598,6 +599,10 @@ func explainCommand() *cobra.Command {
 		s = domain.SanitizeSnapshot(s)
 		f, e := findFinding(s, args[0], input)
 		if e != nil {
+			// A control without a finding still has a recorded result.
+			if d, ok := controlDetail(s, args[0]); ok {
+				return writeControlDetail(c, d, format)
+			}
 			return e
 		}
 		{
@@ -834,6 +839,38 @@ func daemonCommand() *cobra.Command {
 	c.Flags().StringVar(&custom, "rules", "", "explicit local custom rule pack")
 	c.Flags().StringVar(&policy, "suppressions", "", "local suppression policy, loaded at startup")
 	return c
+}
+
+// controlDetail explains a control result selected by its ID. A rule with
+// several findings stays ambiguous rather than falling through to here.
+func controlDetail(s domain.Snapshot, query string) (explain.Detail, bool) {
+	q := strings.TrimSpace(query)
+	for _, f := range s.Findings {
+		if strings.EqualFold(f.RuleID, q) {
+			return explain.Detail{}, false
+		}
+	}
+	for _, r := range s.ControlResults {
+		if strings.EqualFold(r.ID, q) {
+			return explain.New(s).Control(r.ID)
+		}
+	}
+	return explain.Detail{}, false
+}
+
+func writeControlDetail(c *cobra.Command, d explain.Detail, format string) error {
+	switch format {
+	case "json":
+		// A separate schema leaves the finding form of lasa.explanation/v1 unchanged.
+		b, e := json.MarshalIndent(map[string]any{"schema": "lasa.control-explanation/v1", "control": d}, "", "  ")
+		if e != nil {
+			return e
+		}
+		return write(c, b, "")
+	case "terminal":
+		return write(c, report.RenderDetail(d, terminalOptions(c)), "")
+	}
+	return fmt.Errorf("explain format must be terminal or json")
 }
 
 // findFinding resolves a full fingerprint, a unique case-insensitive prefix of

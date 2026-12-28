@@ -30,60 +30,8 @@ type Options struct {
 // BaselineAssessment verdict, and optionally synthesizes findings for
 // critical/high control failures and matched critical/high package CVEs.
 func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, domain.BaselineAssessment, []domain.Finding) {
-	// Build host observation lookup, conflict provenance, and known observation ID set.
-	// Conflicting Observed values for the same subject+key (or host-level key)
-	// degrade to Unknown and preserve ALL conflicting observation IDs.
-	// Observations scoped to a different subject/resource are excluded from host obs.
-	obs := make(map[string]domain.Observation, len(snap.Observations))
-	obsIDs := make(map[string]bool, len(snap.Observations))
-	byID := make(map[string]domain.Observation, len(snap.Observations))
-	conflicts := make(map[string][]string)
-	for _, o := range snap.Observations {
-		if o.ID != "" {
-			obsIDs[o.ID] = true
-			byID[o.ID] = o
-		}
-		if hostScopeMismatch(o, snap.Host) {
-			continue
-		}
-		if cids, conflicted := conflicts[o.Key]; conflicted {
-			if o.ID != "" && !containsString(cids, o.ID) {
-				conflicts[o.Key] = append(cids, o.ID)
-			}
-			continue
-		}
-		prev, exists := obs[o.Key]
-		if !exists {
-			obs[o.Key] = o
-			continue
-		}
-		sameOrHost := prev.Subject == o.Subject ||
-			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
-		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
-			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
-				var cids []string
-				if prev.ID != "" {
-					cids = append(cids, prev.ID)
-				}
-				if o.ID != "" && o.ID != prev.ID {
-					cids = append(cids, o.ID)
-				}
-				conflicts[o.Key] = cids
-				obs[o.Key] = domain.Observation{
-					ID:         prev.ID,
-					Subject:    prev.Subject,
-					Key:        o.Key,
-					State:      domain.Unknown,
-					Source:     prev.Source,
-					ReasonCode: domain.ReasonConflictingEvidence,
-				}
-			}
-			continue
-		}
-		if prev.State != domain.Observed && o.State == domain.Observed {
-			obs[o.Key] = o
-		}
-	}
+	obsIDs, byID := indexObservations(snap)
+	obs, conflicts := hostObservations(snap)
 
 	reqBaseline := opts.Baseline
 	if opts.Policy != nil && opts.Policy.Extends != "" && (reqBaseline == "" || reqBaseline == "auto") {
@@ -129,14 +77,7 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 	if opts.Policy != nil {
 		maxFreshness = opts.Policy.MaxFreshnessHours
 	}
-	ctx := &EvalContext{
-		Snapshot:          snap,
-		Obs:               obs,
-		Conflicts:         conflicts,
-		Baseline:          baseline,
-		EvalTime:          now,
-		MaxFreshnessHours: maxFreshness,
-	}
+	ctx := &EvalContext{Snapshot: snap, Obs: obs, Conflicts: conflicts, Baseline: baseline, EvalTime: now, MaxFreshnessHours: maxFreshness}
 
 	strict := withoutPartial(ctx)
 	specs := CatalogForOS(snap.Host.OS)
@@ -781,4 +722,74 @@ func withoutPartial(ctx *EvalContext) *EvalContext {
 		return nil
 	}
 	return &strict
+}
+
+func indexObservations(snap *domain.Snapshot) (map[string]bool, map[string]domain.Observation) {
+	ids := make(map[string]bool, len(snap.Observations))
+	byID := make(map[string]domain.Observation, len(snap.Observations))
+	for _, o := range snap.Observations {
+		if o.ID != "" {
+			ids[o.ID] = true
+			byID[o.ID] = o
+		}
+	}
+	return ids, byID
+}
+
+// hostObservations builds the host observation lookup with conflict
+// provenance. Conflicting Observed values for the same subject and key (or host
+// level key) degrade to Unknown and keep every conflicting observation ID.
+// Observations scoped to another subject are excluded.
+func hostObservations(snap *domain.Snapshot) (map[string]domain.Observation, map[string][]string) {
+	obs := make(map[string]domain.Observation, len(snap.Observations))
+	conflicts := make(map[string][]string)
+	for _, o := range snap.Observations {
+		if hostScopeMismatch(o, snap.Host) {
+			continue
+		}
+		if cids, conflicted := conflicts[o.Key]; conflicted {
+			if o.ID != "" && !containsString(cids, o.ID) {
+				conflicts[o.Key] = append(cids, o.ID)
+			}
+			continue
+		}
+		prev, exists := obs[o.Key]
+		if !exists {
+			obs[o.Key] = o
+			continue
+		}
+		sameOrHost := prev.Subject == o.Subject ||
+			((prev.Subject == "" || prev.Subject == snap.Host.ID) && (o.Subject == "" || o.Subject == snap.Host.ID))
+		if sameOrHost && prev.State == domain.Observed && o.State == domain.Observed {
+			if strings.TrimSpace(prev.Value) != strings.TrimSpace(o.Value) {
+				var cids []string
+				if prev.ID != "" {
+					cids = append(cids, prev.ID)
+				}
+				if o.ID != "" && o.ID != prev.ID {
+					cids = append(cids, o.ID)
+				}
+				conflicts[o.Key] = cids
+				obs[o.Key] = domain.Observation{
+					ID:         prev.ID,
+					Subject:    prev.Subject,
+					Key:        o.Key,
+					State:      domain.Unknown,
+					Source:     prev.Source,
+					ReasonCode: domain.ReasonConflictingEvidence,
+				}
+			}
+			continue
+		}
+		if prev.State != domain.Observed && o.State == domain.Observed {
+			obs[o.Key] = o
+		}
+	}
+
+	return obs, conflicts
+}
+
+func newEvalContext(snap *domain.Snapshot, baseline string, now time.Time, maxFreshness int) *EvalContext {
+	obs, conflicts := hostObservations(snap)
+	return &EvalContext{Snapshot: snap, Obs: obs, Conflicts: conflicts, Baseline: baseline, EvalTime: now, MaxFreshnessHours: maxFreshness}
 }

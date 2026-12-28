@@ -9,6 +9,8 @@ import shutil
 import subprocess  # nosec B404 # subprocess runs fixed tools with argument lists
 import unicodedata
 
+from docs_markup import MarkupError, convert
+
 root = Path(__file__).resolve().parent.parent
 site = root / "docs-site"
 content = site / "src/content/docs"
@@ -35,43 +37,6 @@ def site_links(text):
     return re.sub(r"\]\(([a-z0-9-]+)\.md(?=[)#])", rf"]({base}\1/", text)
 
 
-def convert_tabs(markdown: str) -> tuple[str, bool]:
-    """Convert <!-- lasa:tabs --> blocks into Starlight <Tabs>/<TabItem> MDX."""
-    if "<!-- lasa:tabs -->" not in markdown:
-        return markdown, False
-
-    out = []
-    lines = markdown.splitlines(keepends=True)
-    in_tabs = False
-    in_item = False
-    for line in lines:
-        stripped = line.strip()
-        if stripped == "<!-- lasa:tabs -->":
-            out.append("<Tabs>\n")
-            in_tabs = True
-            in_item = False
-            continue
-        if in_tabs and stripped.startswith("<!-- lasa:tab:") and stripped.endswith("-->"):
-            label = stripped[len("<!-- lasa:tab:"):-len("-->")].strip()
-            if in_item:
-                out.append("</TabItem>\n")
-            out.append(f'<TabItem label={json.dumps(label)}>\n\n')
-            in_item = True
-            continue
-        if in_tabs and stripped == "<!-- lasa:endtabs -->":
-            if in_item:
-                out.append("</TabItem>\n")
-                in_item = False
-            out.append("</Tabs>\n")
-            in_tabs = False
-            continue
-        # Skip duplicate ### heading right after a tab marker so the tab label isn't repeated.
-        if in_item and stripped.startswith("### "):
-            continue
-        out.append(line)
-    return "".join(out), True
-
-
 for path in (pages, public):
     if path.exists():
         shutil.rmtree(path)
@@ -94,7 +59,10 @@ for source in sorted((root / "docs/customer").glob("*.md")):
         for heading in ("lasa explain <finding-id> --report <path>", "lasa report --input <path> --format <format>"):
             marker = f"\n## `{heading}`\n"
             markdown = markdown.replace(marker, "\n" + legacy_anchor(legacy_heading(heading)) + marker)
-    markdown, has_tabs = convert_tabs(markdown)
+    try:
+        markdown, has_tabs = convert(markdown)
+    except MarkupError as error:
+        raise SystemExit(f"{source}: {error}") from error
     frontmatter = f"---\ntitle: {json.dumps(title)}\nslug: {source.stem}\n---\n"
     imports = "import { Tabs, TabItem } from '@astrojs/starlight/components';\n\n" if has_tabs else ""
     dest_name = f"{source.stem}.mdx" if has_tabs else source.name

@@ -10,10 +10,29 @@ Run `lasa --help` or `lasa COMMAND --help` for command options. Fatal errors go 
 
 Packages install the `lasa(1)` manual page and bash, zsh and fish completions. With other installation methods, generate completions yourself:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa completion powershell | Out-String | Invoke-Expression
+lasa version
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+lasa completion zsh > _lasa
+lasa version
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```sh
 lasa completion bash > lasa-completion.bash
 lasa version
 ```
+<!-- lasa:endos -->
 
 ## `lasa scan`
 
@@ -90,6 +109,35 @@ Fatal errors take precedence. When both strict incompleteness and a severity thr
 
 Shell example that preserves the scanner's status:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa scan --strict --fail-on high --format json --output host.report.json
+switch ($LASTEXITCODE) {
+  0 { 'scan completed within selected acceptance policy' }
+  1 { 'review severity threshold findings' }
+  3 { 'review incomplete coverage before interpreting findings' }
+  default { Write-Error "command failed with status $LASTEXITCODE" }
+}
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+rc=0
+lasa scan --strict --fail-on high --format json --output host.report.json || rc=$?
+case "$rc" in
+  0) echo 'scan completed within selected acceptance policy' ;;
+  1) echo 'review severity threshold findings' ;;
+  3) echo 'review incomplete coverage before interpreting findings' ;;
+  *) echo "command failed with rc $rc" >&2; exit "$rc" ;;
+esac
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```sh
 status=0
 lasa scan --strict --fail-on high --format json --output host.report.json || status=$?
@@ -100,6 +148,7 @@ case "$status" in
   *) echo "command failed with status $status" >&2; exit "$status" ;;
 esac
 ```
+<!-- lasa:endos -->
 
 ## `lasa doctor`
 
@@ -118,10 +167,19 @@ Pass `--report` to classify UNKNOWN and NOT_APPLICABLE controls from a saved sca
 ```sh
 lasa explain 5601ae00 --report host.report.json
 lasa explain LASA-013 --report host.report.json --format json
+lasa explain LASA-MACOS-STOR-004 --report host.report.json
+```
+
+On Linux and macOS, `explain` can also read a report from standard input:
+
+<!-- lasa:platform linux macos -->
+```sh
 lasa scan --format json | lasa explain 5601ae00 --report -
 ```
 
-Pass the full fingerprint, a unique prefix of at least six characters (the ID shown by `lasa report`), or a rule ID with exactly one matching finding. The explanation shows the saved finding, observations, rule evaluation and collector coverage. No match produces `FINDING_NOT_FOUND`. Multiple matches produce `FINDING_AMBIGUOUS` with the candidate IDs. JSON output uses `lasa.explanation/v1`.
+Pass the full finding fingerprint, a unique prefix of at least six characters (the ID shown by `lasa report`), or a control or rule ID. When a rule ID matches more than one finding, the command returns `FINDING_AMBIGUOUS` with the candidate IDs; pass one of those instead. A control ID also works when the control passed or is unknown and so has no finding.
+
+The explanation says what LASA found, how it decided, what the risk depends on and what is still unknown, then gives a read-only check, the change to consider, how to roll it back and how to verify it. Nothing is run or changed. JSON output for a finding uses `lasa.explanation/v1`. A control without a finding uses `lasa.control-explanation/v1`.
 
 ## `lasa diff <previous-report> <current-report>`
 
@@ -204,9 +262,26 @@ Evaluates a declarative, non-executing YAML policy (`lasa.policy/v1`) offline ag
 
 ## `lasa monitor fim`
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa monitor fim --paths "$env:ProgramData\ssh" --duration 30s --output fim.json
+```
+<!-- lasa:os:macos -->
+**macOS**
+
 ```sh
 lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --duration 30s --output fim.json
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+lasa monitor fim --paths /etc/ssh,/etc/sudoers.d --duration 30s --output fim.json
+```
+<!-- lasa:endos -->
 
 Opt-in bounded native file integrity monitor (`inotify` on Linux, `kqueue` `EVFILT_VNODE` on macOS, `ReadDirectoryChangesW` on Windows). Never runs during ordinary `lasa scan` invocations. Explicitly records `queue_overflow` and `gap_detected` when kernel event overflows or watch/event caps occur.
 
@@ -247,6 +322,38 @@ Network inventory, devices, posture, topology, connections, impact and counterfa
 
 ## `lasa fleet`
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa fleet init --scope org:prod
+lasa keys export-public --dir "$HOME\.lasa\keys" --output host.pub.json
+lasa fleet enroll --asset host:srv-01 --class linux_server --scope org:prod --identity-key host.pub.json
+lasa scan --format json --output host.report.json --signing-key-dir "$HOME\.lasa\keys"
+lasa fleet assess --asset host:srv-01 --report host.report.json --nonce unique-nonce
+lasa fleet rotate --asset host:srv-01
+lasa fleet run
+lasa fleet doctor
+lasa fleet sync --enable --output fleet.secureobs.json
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+lasa fleet init --scope org:prod
+lasa keys export-public --dir ~/.lasa/keys --output host.pub.json
+lasa fleet enroll --asset host:mac-01 --class macos_workstation --scope org:prod --identity-key host.pub.json
+lasa scan --format json --output host.report.json --signing-key-dir ~/.lasa/keys
+lasa fleet assess --asset host:mac-01 --report host.report.json --nonce unique-nonce
+lasa fleet rotate --asset host:mac-01
+lasa fleet run
+lasa fleet doctor
+lasa fleet sync --enable --output fleet.secureobs.json
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```sh
 lasa fleet init --scope org:prod
 lasa keys export-public --dir ~/.lasa/keys --output host.pub.json
@@ -258,8 +365,9 @@ lasa fleet run
 lasa fleet doctor
 lasa fleet sync --enable --output fleet.secureobs.json
 ```
+<!-- lasa:endos -->
 
-Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units. `lasa fleet sync` does not upload reports. `--enable` opts in to local export preparation, and `--output` writes a redacted SecureObs network export.
+Enrollment tokens are read from an environment variable, never from the command line. Host enrollment also requires the host Ed25519 public key. A matching token alone is not treated as proof that a submitted report came from that host. Discovered neighbors are not enrolled automatically. `lasa fleet run --loop` repeats scheduling until canceled and is the entry point for the packaged systemd, launchd and Windows scheduled-task units. `lasa fleet sync` sends nothing unless you ask. `--enable` opts in, `--output` saves a redacted SecureObs network export, `--upload` sends it with the SecureObs CLI, and `--upload --auto` also sends it after every `lasa fleet run` cycle. A failed upload is retried and recorded. See [fleet operations](fleet-operations.md).
 
 ## `lasa update`
 
@@ -287,5 +395,5 @@ Ownership detection queries native package databases (`dpkg-query`, `rpm`, `pacm
 - **Holds, pins, and locks**: Respects APT holds (`apt-mark hold`), DNF versionlocks, Zypper locks, Alpine `/etc/apk/world` pins, Homebrew pins, and active package-manager locks.
 - **Arch Linux partial-upgrade safety**: When other system packages are pending updates, `lasa update` refuses an unsupported partial upgrade and instructs you to run `sudo pacman -Syu`.
 - **Standalone verification**: Authenticates `https://lasa.secureobs.com/releases/stable.json` via detached OpenPGP signature (`stable.json.asc`) against the embedded pinned keyring, verifies archive and binary SHA-256 digests, stages on the same filesystem, replaces atomically, verifies `lasa version`, and restores the previous known-good binary if verification fails.
-- **Offline scanning**: Only `lasa update` makes network requests. `lasa scan`, `lasa report`, `lasa explain`, `lasa diff`, and `lasa daemon` remain offline by default. Opt-in cached update notices (`LASA_UPDATE_NOTICE=1`) read local cache only and never appear in JSON, SARIF, or redirected output.
+- **Offline scanning**: `lasa scan`, `lasa report`, `lasa explain`, `lasa reassess`, `lasa diff`, and `lasa daemon` make no network requests. The deliberate online operations are `lasa update`, `lasa db update`, `lasa fleet sync --upload` (and `--auto`), and reads from device providers you enroll for `lasa fleet run`. Opt-in cached update notices (`LASA_UPDATE_NOTICE=1`) read local cache only and never appear in JSON, SARIF, or redirected output.
 - **Daemons**: Existing configuration, suppression policies, and saved reports are preserved. Restart any running `lasa daemon` after updating so it runs the new executable.

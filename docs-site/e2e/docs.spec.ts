@@ -167,8 +167,9 @@ test('the version picker opens the same page in a previous release', async ({ pa
 test('wide examples scroll locally and the code copy control works', async ({ page, context, viewport }) => {
   test.skip(viewport!.width !== 390);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
-  await page.goto(root + 'installation/');
-  const example = page.locator('.expressive-code pre').first();
+  // Pin the platform so the example does not depend on the machine running the test.
+  await page.goto(root + 'installation/?os=linux');
+  const example = page.locator('.expressive-code pre:visible').first();
   await expect(example).toHaveAttribute('tabindex', '0');
   expect(await example.evaluate(pre => pre.scrollWidth > pre.clientWidth)).toBe(true);
   await page.getByRole('button', { name: 'Copy to clipboard' }).first().click();
@@ -177,7 +178,7 @@ test('wide examples scroll locally and the code copy control works', async ({ pa
   await expect(fedoraTab).toBeVisible();
   await fedoraTab.click();
   await expect(fedoraTab).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('tabpanel')).toContainText('sudo dnf install lasa');
+  await expect(page.getByRole('tabpanel').filter({ visible: true })).toContainText('sudo dnf install lasa');
   await page.goto(root + 'troubleshooting/');
   const table = page.locator('.sl-markdown-content table').first();
   await expect(table).toBeVisible();

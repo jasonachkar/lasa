@@ -2,7 +2,7 @@
 
 [Documentation home](../../README.md) · [Deep scan](deep-scan.md) · [CLI reference](cli-reference.md)
 
-The `standard` profile is LASA's default read-only host scan. It runs as an ordinary unprivileged user, makes no network requests, and inspects only the processes, sockets, kernel controls, and configured filesystem roots visible in your current Linux namespaces.
+The `standard` profile is LASA's default read-only host scan. It runs as an ordinary unprivileged user, makes no network requests, and inspects only the processes, sockets, kernel controls, and configured filesystem roots visible to your account. On Linux that means your current namespaces; on macOS, what privacy controls (TCC) allow; on Windows, what your token and the access control lists allow.
 
 ## Run a standard scan
 

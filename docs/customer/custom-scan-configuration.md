@@ -12,9 +12,26 @@ Every scan profile provides safe, bounded defaults that you can tailor with expl
 
 ## Scoping filesystem roots
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa scan --roots "$env:ProgramData\ssh,$env:ProgramFiles"
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+lasa scan --roots /etc/ssh,/usr/local/bin,/Library/LaunchDaemons
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```sh
 lasa scan --roots /etc/sudoers.d,/etc/ssh,/usr/local/bin
 ```
+<!-- lasa:endos -->
 
 - `--roots` replaces the profile's default root list.
 - Each root must be narrower than `/`. LASA never follows symbolic links (`O_NOFOLLOW`) and traverses at most two directory levels from each configured root.

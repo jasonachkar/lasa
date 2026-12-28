@@ -12,7 +12,7 @@ import { Aside, Card, CardGrid, LinkCard } from '@astrojs/starlight/components';
 
 ## Install LASA
 
-Install LASA on **Linux** (APT, DNF, Zypper, Pacman, APK, Homebrew, or standalone), **macOS** (Homebrew tap or `install.sh`), or **Windows** (`install.ps1` or WinGet).
+Install LASA on **Linux** (APT, DNF, Zypper, Pacman, APK, Homebrew, or standalone), **macOS** (Homebrew tap or `install.sh`), or **Windows** (`install.ps1`).
 
 ```bash title="Linux — universal installer (inspect before running)"
 curl --proto '=https' --tlsv1.2 -fsSLo install-lasa.sh https://lasa.secureobs.com/install.sh
@@ -41,21 +41,21 @@ powershell -ExecutionPolicy Bypass -File .\install-lasa.ps1
   </Card>
 </CardGrid>
 
-```bash title="Get started and stay updated"
+```sh title="All platforms"
+lasa version
 lasa doctor
-lasa db update --platform auto
-lasa scan
-lasa scan --format json --output first.report.json
-lasa report --input first.report.json --interactive
-lasa update --check
+lasa scan --format json --output host.json
+lasa report --input host.json --interactive
 ```
+
+`lasa db update` and `lasa update --check` are the optional online steps.
 
 ## Choose your next step
 
 <CardGrid>
-  <LinkCard title="Install by OS & distribution" description="Linux (APT/DNF/Zypper/Pacman/APK), macOS (Homebrew/install.sh), Windows (install.ps1/WinGet), and standalone." href="./installation/#install-by-distribution" />
-  <LinkCard title="Windows security" description="380 LASA-WIN-* controls, 11 native zero-subprocess collectors, NTFS ACL engine, and MSRC CVE matching." href="./windows-security/" />
-  <LinkCard title="macOS security" description="380 LASA-MACOS-* controls, 7 native collectors, XNU SIP/sockets/ACL engine, Gatekeeper/XProtect, and Apple GDMF matching." href="./macos-security/" />
+  <LinkCard title="Install by OS & distribution" description="Linux (APT/DNF/Zypper/Pacman/APK), macOS (Homebrew/install.sh), Windows (install.ps1), and standalone." href="./installation/#install-by-distribution" />
+  <LinkCard title="Windows security" description="Native zero-subprocess collectors, NTFS ACL engine, and MSRC CVE matching. See the control catalog for current counts." href="./windows-security/" />
+  <LinkCard title="macOS security" description="Native collectors, XNU SIP/sockets/ACL engine, Gatekeeper/XProtect, and Apple GDMF matching. See the control catalog for current counts." href="./macos-security/" />
   <LinkCard title="Offline vulnerability scanning" description="Sync Linux OSV, Windows MSRC CVRF v3.0, and macOS GDMF v2 databases for offline scans." href="./vulnerability-scanning/" />
   <LinkCard title="Interactive explorer" description="Keyboard-driven terminal dashboard, search, and attack-path diagrams." href="./interactive-explorer/" />
   <LinkCard title="Attack-path visualization" description="Evidence-backed graphs separating observed facts from conditional risk." href="./attack-path-visualization/" />

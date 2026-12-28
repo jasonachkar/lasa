@@ -3,6 +3,7 @@ import Default from '@astrojs/starlight/components/Header.astro';
 import ThemeSelect from '@astrojs/starlight/components/ThemeSelect.astro';
 import { Icon } from '@astrojs/starlight/components';
 import VersionSelect from './VersionSelect.astro';
+import OsSelect from './OsSelect.astro';
 
 const { hasSidebar } = Astro.locals.starlightRoute;
 ---
@@ -14,6 +15,7 @@ const { hasSidebar } = Astro.locals.starlightRoute;
       <button aria-label="Display settings" popovertarget="lasa-display-settings"><Icon name="setting" /></button>
       <div id="lasa-display-settings" popover>
         <VersionSelect />
+        <OsSelect />
         <ThemeSelect />
       </div>
     </div>

@@ -167,7 +167,7 @@ func linuxV4PresenceCheck(it controlspec.V4Item) func(*EvalContext) (bool, strin
 
 func appPkgManagers(want ...string) func(*EvalContext) (bool, string) {
 	return func(c *EvalContext) (bool, string) {
-		o, ok := c.Obs["pkg.manager"]
+		o, ok := c.read("pkg.manager")
 		if !ok {
 			if cids, conflicted := c.Conflicts["pkg.manager"]; conflicted && len(cids) > 0 {
 				c.appUnknown = &evalOutcome{
@@ -217,6 +217,10 @@ func appPkgManagers(want ...string) func(*EvalContext) (bool, string) {
 }
 
 func evalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
+	return compare(key, "!=", evalNotEqRule(key, forbidden), forbidden)
+}
+
+func evalNotEqRule(key, forbidden string) func(*EvalContext) evalOutcome {
 	return evalObs(key, func(val string) (bool, string) {
 		if containsForbidden(val, forbidden) {
 			return false, "observed forbidden " + key + "=" + val
@@ -244,6 +248,10 @@ func containsForbidden(value, forbidden string) bool {
 }
 
 func evalCredentialPresence(key string) func(*EvalContext) evalOutcome {
+	return compare(key, "presence", evalCredentialPresenceRule(key), domain.PresenceConfigured)
+}
+
+func evalCredentialPresenceRule(key string) func(*EvalContext) evalOutcome {
 	return evalObsStrict(key, func(v string, ids []string) evalOutcome {
 		out := evalOutcome{Evidence: ids, Confidence: "high", Actual: v}
 		switch v {

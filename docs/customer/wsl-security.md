@@ -17,6 +17,7 @@ In addition to Linux kernel, account, SSH, sudo, filesystem, package, and integr
 
 ## Recommended WSL assessment commands
 
+<!-- lasa:platform linux -->
 ```bash
 # Update offline advisories first if you want package CVE coverage
 lasa db update --ecosystems Ubuntu,Debian
