@@ -55,6 +55,7 @@ const (
 	ReasonAPIUnavailable      ReasonCode = "API_UNAVAILABLE"
 	ReasonProtectedResource   ReasonCode = "PROTECTED_RESOURCE"
 	ReasonIntegrityFailure    ReasonCode = "INTEGRITY_FAILURE"
+	ReasonNotConfigured       ReasonCode = "NOT_CONFIGURED"
 	ReasonPartialEvidence     ReasonCode = "PARTIAL_EVIDENCE"
 )
 

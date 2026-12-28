@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A policy or preference that is not configured is now reported as `NOT_CONFIGURED` instead of missing evidence.
+
 - `lasa db update --threat-intel` downloads CISA KEV and FIRST EPSS for offline prioritization. Scans still make no network requests.
 
 - Windows reports record whether the scan ran elevated, so results from different privilege levels are not compared.

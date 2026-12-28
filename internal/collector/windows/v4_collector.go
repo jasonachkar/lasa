@@ -2,6 +2,8 @@ package windows
 
 import (
 	"context"
+	"errors"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -54,6 +56,10 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 			continue
 		}
 		v, err := c.Provider.ReadValue(it.Root, it.Path, it.Target)
+		if errors.Is(err, winplat.ErrNotFound) || errors.Is(err, os.ErrNotExist) {
+			recordObs(&b, obsNotConfigured(host, it, src, at))
+			continue
+		}
 		if err != nil {
 			recordObs(&b, obsUnknown(host, it.Key, src, "windows-hardening-v4", "policy value not observed", err, at))
 			continue
@@ -74,4 +80,17 @@ func (c V4Collector) Collect(ctx context.Context) domain.Batch {
 	}
 	collector.Finish(&b)
 	return b
+}
+
+// obsNotConfigured reports a policy value that is positively absent.
+func obsNotConfigured(host string, it controlspec.V4Item, src string, at time.Time) domain.Observation {
+	if d, ok := controlspec.Defaults[it.ID]; ok {
+		o := obsObserved(host, it.Key, d.Value, src, "windows-hardening-v4", at)
+		o.Derived, o.Assurance = true, domain.AssuranceDeclaredConfig
+		o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
+		return o
+	}
+	o := obsUnknown(host, it.Key, src, "windows-hardening-v4", controlspec.NotConfiguredUnknown, nil, at)
+	o.ReasonCode = domain.ReasonNotConfigured
+	return o
 }

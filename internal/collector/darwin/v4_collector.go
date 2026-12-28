@@ -146,13 +146,16 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 					emit(obsNA(hostID, it.Key, "afp_service_not_configured", it.Path, "darwin-hardening-v4", at))
 					continue
 				}
+				if errors.Is(ce.err, os.ErrNotExist) {
+					emit(obsDarwinNotConfigured(hostID, it, it.Path, at))
+					continue
+				}
 				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "plist unavailable or protected", ce.err, at))
 				continue
 			}
 			raw, exists := ce.dict[it.Target]
 			if !exists {
-				// If a browser policy plist exists without this key, still keep honest Unknown.
-				emit(obsUnknown(hostID, it.Key, usedPath, "darwin-hardening-v4", "preference key not explicitly configured", nil, at))
+				emit(obsDarwinNotConfigured(hostID, it, usedPath, at))
 				continue
 			}
 			val := formatPlistScalar(raw)
@@ -244,4 +247,17 @@ func formatPlistScalar(v any) string {
 	default:
 		return ""
 	}
+}
+
+// obsDarwinNotConfigured reports a preference that is positively absent.
+func obsDarwinNotConfigured(hostID string, it controlspec.V4Item, src string, at time.Time) domain.Observation {
+	if d, ok := controlspec.Defaults[it.ID]; ok {
+		o := obsObserved(hostID, it.Key, d.Value, src, "darwin-hardening-v4", at)
+		o.Derived, o.Assurance = true, domain.AssuranceDeclaredConfig
+		o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
+		return o
+	}
+	o := obsUnknown(hostID, it.Key, src, "darwin-hardening-v4", controlspec.NotConfiguredUnknown, nil, at)
+	o.ReasonCode = domain.ReasonNotConfigured
+	return o
 }

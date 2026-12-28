@@ -150,7 +150,21 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			wantKey := strings.ToLower(it.Target)
 			val, found := ce.dirs[wantKey]
 			if !found {
-				emit(it.Key, "", ce.source, domain.Unknown, nil)
+				b.Coverage.Attempted++
+				o := domain.Fact(c.HostID, it.Key, "", ce.source, "hardening-v4", domain.Unknown, at)
+				o.OSScope = "linux"
+				if d, ok := controlspec.Defaults[it.ID]; ok {
+					o.Value, o.State, o.Derived = d.Value, domain.Observed, true
+					o.Confidence, o.Assurance = "high", domain.AssuranceDeclaredConfig
+					o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
+					b.Coverage.Successful++
+				} else {
+					o.ReasonCode = domain.ReasonNotConfigured
+					o.Limitations = []string{controlspec.NotConfiguredUnknown}
+					b.Coverage.Inconclusive++
+				}
+				domain.SanitizeObservation(&o)
+				b.Observations = append(b.Observations, o)
 				continue
 			}
 			// Centralized defense-in-depth: never emit raw credential values.
