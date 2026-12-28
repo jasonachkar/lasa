@@ -36,3 +36,6 @@ func apply() (int, []string) {
 	}
 	return applied, failed
 }
+
+// restore is only needed on Windows; the Unix runners keep reporting.
+func restore() (int, []string) { return 0, nil }

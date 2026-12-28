@@ -68,6 +68,7 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then
             "$refenv"
             "$lasa" "${scan[@]}"
+            "$refenv" restore
           else
             # One root shell: the reference sudoers entries must not lock out a later sudo.
             sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" LASA_APPLY_REFERENCE="$LASA_APPLY_REFERENCE" \

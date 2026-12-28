@@ -17,8 +17,12 @@ func main() {
 		fmt.Fprintln(os.Stderr, "refenv only runs on a disposable CI machine; see the file comment")
 		os.Exit(2)
 	}
-	applied, failed := apply()
-	fmt.Printf("reference settings applied=%d failed=%d\n", applied, len(failed))
+	action, run := "applied", apply
+	if len(os.Args) > 1 && os.Args[1] == "restore" {
+		action, run = "restored", restore
+	}
+	applied, failed := run()
+	fmt.Printf("reference settings %s=%d failed=%d\n", action, applied, len(failed))
 	for _, f := range failed {
 		fmt.Println("  " + f)
 	}

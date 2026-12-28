@@ -91,3 +91,6 @@ func write(rel string, directives []string) error {
 	}
 	return root.WriteFile(name, []byte(text), mode)
 }
+
+// restore is only needed on Windows; the Unix runners keep reporting.
+func restore() (int, []string) { return 0, nil }
