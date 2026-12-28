@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"strconv"
 
@@ -36,7 +37,7 @@ func apply() (int, []string) {
 		if err == nil {
 			value := compliant(it)
 			before := saved{ID: it.ID}
-			if n, typ, gerr := key.GetIntegerValue(it.Target); gerr == nil && typ == registry.DWORD {
+			if n, typ, gerr := key.GetIntegerValue(it.Target); gerr == nil && typ == registry.DWORD && n <= math.MaxUint32 {
 				before.Existed, before.Type, before.Number = true, typ, uint32(n)
 			} else if s, styp, serr := key.GetStringValue(it.Target); serr == nil {
 				before.Existed, before.Type, before.Text = true, styp, s
