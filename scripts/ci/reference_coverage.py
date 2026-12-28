@@ -17,7 +17,8 @@ def main():
                         help="fail when applicable conclusive coverage is below this percentage")
     args = parser.parse_args()
     with open(args.report, encoding="utf-8") as handle:
-        results = json.load(handle)["control_results"]
+        report = json.load(handle)
+    results = report["control_results"]
 
     counts = collections.Counter(item["status"] for item in results)
     applicable = [item for item in results if item["status"] != "NOT_APPLICABLE"]
@@ -28,6 +29,9 @@ def main():
     undecided = [item for item in applicable if item["status"] not in CONCLUSIVE]
     for code, count in collections.Counter(i.get("reason_code", "") for i in undecided).most_common():
         print(f"reason {code or '(none)'}: {count}")
+    for entry in (report.get("diagnostics") or [])[:40]:
+        text = json.dumps(entry, sort_keys=True)
+        print(f"diagnostic {text[:300]}")
     for item in sorted(undecided, key=lambda i: i["id"]):
         print(f"{item['id']}\t{item['status']}\t{item.get('reason_code', '')}\t{item.get('reason', '')[:220]}")
     return 1 if percent < args.minimum else 0

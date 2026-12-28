@@ -225,20 +225,6 @@ func (c WorkloadsVirtAccountsCollector) collectServicePathsAndRecovery(ctx conte
 }
 
 func (c WorkloadsVirtAccountsCollector) collectAuditSubcategories(b *domain.Batch, host, sysRoot string, now time.Time) {
-	candidates := []string{
-		sysRoot + `\System32\GroupPolicy\Machine\Microsoft\Windows NT\Audit\audit.csv`,
-		sysRoot + `\security\audit\audit.csv`,
-	}
-	var raw []byte
-	var src string
-	var err error
-	for _, p := range candidates {
-		raw, err = c.Provider.ReadFileBounded(p, MaxConfigFileBytes)
-		if err == nil {
-			src = p
-			break
-		}
-	}
 	keys := []string{
 		"win.aud.logon_logoff_audited",
 		"win.aud.account_logon_audited",
@@ -248,14 +234,37 @@ func (c WorkloadsVirtAccountsCollector) collectAuditSubcategories(b *domain.Batc
 		"win.aud.policy_change_audited",
 		"win.aud.system_integrity_audited",
 	}
-	if err != nil {
-		for _, k := range keys {
-			recordObs(b, obsUnknown(host, k, candidates[0], c.ID(), "GPO audit.csv not found; live audit subcategory query requires AuditQuerySystemPolicy", err, now))
+	// Prefer the effective policy; the GPO file only reflects what Group Policy wrote.
+	var subcats map[string]int
+	src := "AuditQuerySystemPolicy"
+	if native, ok := c.Provider.(winplat.SecurityPolicyProvider); ok {
+		if got, err := native.AuditSubcategories(); err == nil {
+			subcats = got
 		}
-		return
+	}
+	if subcats == nil {
+		candidates := []string{
+			sysRoot + `\System32\GroupPolicy\Machine\Microsoft\Windows NT\Audit\audit.csv`,
+			sysRoot + `\security\audit\audit.csv`,
+		}
+		var raw []byte
+		var err error
+		for _, p := range candidates {
+			raw, err = c.Provider.ReadFileBounded(p, MaxConfigFileBytes)
+			if err == nil {
+				src = p
+				break
+			}
+		}
+		if err != nil {
+			for _, k := range keys {
+				recordObs(b, obsUnknown(host, k, candidates[0], c.ID(), "effective audit policy unavailable and no GPO audit.csv", err, now))
+			}
+			return
+		}
+		subcats = parseAuditCSV(string(raw))
 	}
 
-	subcats := parseAuditCSV(string(raw))
 	hasSF := func(name string) bool { return subcats[strings.ToLower(name)] == 3 }
 	hasAny := func(name string) bool { return subcats[strings.ToLower(name)] > 0 }
 
@@ -324,35 +333,31 @@ func (c WorkloadsVirtAccountsCollector) collectAccountsAndUserRights(b *domain.B
 			"Effective local Administrators group membership requires native NetLocalGroupGetMembers API binding", nil, now))
 	}
 
-	if err != nil {
-		for _, k := range []string{
-			"win.acct.builtin_admin_name",
-			"win.acct.builtin_admin_disabled",
-			"win.acct.guest_disabled",
-			"win.acct.password_complexity",
-			"win.acct.min_password_length",
-			"win.acct.max_password_age_days",
-			"win.acct.min_password_age_days",
-			"win.acct.password_history_size",
-			"win.acct.lockout_threshold",
-			"win.acct.lockout_duration_mins",
-			"win.acct.lockout_window_mins",
-			"win.acct.excessive_debug_tcb_principals",
-			"win.acct.excessive_impersonate_principals",
-			"win.acct.excessive_privileged_rights_count",
-		} {
-			recordObs(b, obsUnknown(host, k, gptPath, c.ID(),
-				"SecEdit GptTmpl.inf not present; live account/user-rights policy requires NetUserModalsGet/LsaEnumerateAccountsWithUserRight without SAM/SECURITY access", err, now))
-		}
-		return
+	sysAccess, privRights := map[string]string{}, map[string]string{}
+	accessSrc, rightsSrc := gptPath, gptPath
+	if err == nil {
+		sysAccess, privRights = parseSecEditINF(decodePossibleUTF16LE(raw))
 	}
-
-	sysAccess, privRights := parseSecEditINF(decodePossibleUTF16LE(raw))
+	// The effective values override the GPO file; settings the APIs do not
+	// expose (password complexity) still come from the file.
+	if native, ok := c.Provider.(winplat.SecurityPolicyProvider); ok {
+		if got, gerr := native.SystemAccess(); gerr == nil {
+			for k, v := range got {
+				sysAccess[k] = v
+			}
+			accessSrc = "NetUserModalsGet/NetUserEnum"
+		}
+		if got, gerr := native.PrivilegeRights(assessedRights); gerr == nil {
+			privRights = got
+			rightsSrc = "LsaEnumerateAccountsWithUserRight"
+		}
+	}
+	missing := "not available from the account policy APIs or GptTmpl.inf"
 
 	if name, ok := sysAccess["newadministratorname"]; ok && strings.Trim(name, `" `) != "" {
-		recordObs(b, obsObserved(host, "win.acct.builtin_admin_name", strings.Trim(name, `" `), gptPath, c.ID(), now))
+		recordObs(b, obsObserved(host, "win.acct.builtin_admin_name", strings.Trim(name, `" `), accessSrc, c.ID(), now))
 	} else {
-		recordObs(b, obsUnknown(host, "win.acct.builtin_admin_name", gptPath, c.ID(), "NewAdministratorName not configured in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, "win.acct.builtin_admin_name", accessSrc, c.ID(), "NewAdministratorName "+missing, nil, now))
 	}
 
 	emitSecBool := func(infKey, obsKey string, invert bool) {
@@ -363,20 +368,20 @@ func (c WorkloadsVirtAccountsCollector) collectAccountsAndUserRights(b *domain.B
 				if invert {
 					val = n == 0
 				}
-				recordObs(b, obsBool(host, obsKey, val, gptPath, c.ID(), now))
+				recordObs(b, obsBool(host, obsKey, val, accessSrc, c.ID(), now))
 				return
 			}
 		}
-		recordObs(b, obsUnknown(host, obsKey, gptPath, c.ID(), infKey+" not configured in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, obsKey, accessSrc, c.ID(), infKey+" "+missing, nil, now))
 	}
 	emitSecInt := func(infKey, obsKey string) {
 		if v, ok := sysAccess[infKey]; ok {
 			if n, perr := strconv.Atoi(strings.TrimSpace(v)); perr == nil {
-				recordObs(b, obsInt(host, obsKey, n, gptPath, c.ID(), now))
+				recordObs(b, obsInt(host, obsKey, n, accessSrc, c.ID(), now))
 				return
 			}
 		}
-		recordObs(b, obsUnknown(host, obsKey, gptPath, c.ID(), infKey+" not configured in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, obsKey, accessSrc, c.ID(), infKey+" "+missing, nil, now))
 	}
 
 	emitSecBool("enableadminaccount", "win.acct.builtin_admin_disabled", true)
@@ -424,20 +429,25 @@ func (c WorkloadsVirtAccountsCollector) collectAccountsAndUserRights(b *domain.B
 	}
 
 	if n, ok := countExcessive([]string{"SeDebugPrivilege", "SeTcbPrivilege"}, adminAllow); ok {
-		recordObs(b, obsInt(host, "win.acct.excessive_debug_tcb_principals", n, gptPath, c.ID(), now))
+		recordObs(b, obsInt(host, "win.acct.excessive_debug_tcb_principals", n, rightsSrc, c.ID(), now))
 	} else {
-		recordObs(b, obsUnknown(host, "win.acct.excessive_debug_tcb_principals", gptPath, c.ID(), "SeDebugPrivilege/SeTcbPrivilege not present in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, "win.acct.excessive_debug_tcb_principals", rightsSrc, c.ID(), "SeDebugPrivilege/SeTcbPrivilege not present in GptTmpl.inf", nil, now))
 	}
 	if n, ok := countExcessive([]string{"SeImpersonatePrivilege", "SeAssignPrimaryTokenPrivilege"}, impersonateAllow); ok {
-		recordObs(b, obsInt(host, "win.acct.excessive_impersonate_principals", n, gptPath, c.ID(), now))
+		recordObs(b, obsInt(host, "win.acct.excessive_impersonate_principals", n, rightsSrc, c.ID(), now))
 	} else {
-		recordObs(b, obsUnknown(host, "win.acct.excessive_impersonate_principals", gptPath, c.ID(), "SeImpersonatePrivilege not present in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, "win.acct.excessive_impersonate_principals", rightsSrc, c.ID(), "SeImpersonatePrivilege not present in GptTmpl.inf", nil, now))
 	}
 	if n, ok := countExcessive([]string{"SeLoadDriverPrivilege", "SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege"}, adminAllow); ok {
-		recordObs(b, obsInt(host, "win.acct.excessive_privileged_rights_count", n, gptPath, c.ID(), now))
+		recordObs(b, obsInt(host, "win.acct.excessive_privileged_rights_count", n, rightsSrc, c.ID(), now))
 	} else {
-		recordObs(b, obsUnknown(host, "win.acct.excessive_privileged_rights_count", gptPath, c.ID(), "privileged rights not present in GptTmpl.inf", nil, now))
+		recordObs(b, obsUnknown(host, "win.acct.excessive_privileged_rights_count", rightsSrc, c.ID(), "privileged rights not present in GptTmpl.inf", nil, now))
 	}
+}
+
+var assessedRights = []string{
+	"SeDebugPrivilege", "SeTcbPrivilege", "SeImpersonatePrivilege", "SeAssignPrimaryTokenPrivilege",
+	"SeLoadDriverPrivilege", "SeBackupPrivilege", "SeRestorePrivilege", "SeTakeOwnershipPrivilege",
 }
 
 func decodePossibleUTF16LE(raw []byte) string {
