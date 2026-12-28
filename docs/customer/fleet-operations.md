@@ -55,7 +55,7 @@ An unreachable server is retried up to three times. A failed automatic upload do
 secureobs findings upload fleet.secureobs.json
 ```
 
-The first upload must also register the asset with your project; the SecureObs CLI error message names the option to add. The export carries the asset inventory, segmentation findings and cross-asset control results. SecureObs CLI releases newer than 0.2.0 raise a finding for a failed cross-asset control that no segmentation finding already covers; older releases ignore those results. An upload never resolves an earlier finding.
+The first upload must also register the asset with your project; the SecureObs CLI error message names the option to add. The export carries the asset inventory, segmentation findings and cross-asset control results. SecureObs CLI 0.3.0 or later raises a finding for a failed cross-asset control that no segmentation finding already covers; older releases ignore those results. An upload never resolves an earlier finding.
 
 Scheduled assessment uses local authenticated reports for hosts and authorized read-only providers for enrolled network devices. A device that becomes unavailable keeps its previous verdict. Findings resolve only after a fresh authenticated reassessment. Provider collection remains unverified until an independent receipt is checked, so a successful API response does not become a verified PASS.
 
