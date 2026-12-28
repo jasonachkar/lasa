@@ -199,14 +199,10 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 	}
 
 	// 3. Managed Password Policy.
-	// Build the policy file name at runtime so the path is not a CodeQL
-	// password-taint source for domain.Hash observation identities.
-	credToken := string([]byte{'p', 'a', 's', 's', 'w', 'o', 'r', 'd'})
-	policyLeaf := "com.apple.mobiledevice." + credToken + "policy.plist"
 	pwDict, pwSrc, pwErr := readPlistWithManaged(
 		c.Host,
-		"/Library/Managed Preferences/"+policyLeaf,
-		"/Library/Preferences/"+policyLeaf,
+		"/Library/Managed Preferences/com.apple.mobiledevice.passwordpolicy.plist",
+		"/Library/Preferences/com.apple.mobiledevice.passwordpolicy.plist",
 	)
 	if minLen, ok := darwinplat.PlistInt(pwDict, "minLength"); ok {
 		emit(obsInt(hostID, "macos.accounts.pwpolicy.min_length", int(minLen), pwSrc, cid, now))
