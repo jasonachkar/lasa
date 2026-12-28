@@ -473,7 +473,10 @@ func (c Collector) collectSystemdDeep(fact func(string, string, string, domain.S
 func (c Collector) collectAuditDeep(fact func(string, string, string, domain.State)) {
 	var all strings.Builder
 	readable := false
-	if names, _, err := c.Root.Names("etc/audit/rules.d", 128); err == nil {
+	if names, truncated, err := c.Root.Names("etc/audit/rules.d", 128); err == nil {
+		// A directory listed in full with every rule file read is evidence,
+		// even when it holds no rules.
+		complete := !truncated
 		sort.Strings(names)
 		for _, n := range names {
 			if strings.HasSuffix(n, ".rules") {
@@ -481,9 +484,12 @@ func (c Collector) collectAuditDeep(fact func(string, string, string, domain.Sta
 					readable = true
 					all.WriteString(t)
 					all.WriteByte('\n')
+				} else {
+					complete = false
 				}
 			}
 		}
+		readable = readable || complete
 	}
 	if t, ok := c.readTextOK("etc/audit/audit.rules"); ok {
 		readable = true
@@ -552,7 +558,7 @@ func (c Collector) collectMountsDeep(fact func(string, string, string, domain.St
 	var text string
 	var src string
 	if c.Proc != nil {
-		if raw, err := c.Proc.Read("mounts"); err == nil {
+		if raw, err := linux.ReadSelf(c.Proc, "mounts"); err == nil {
 			text = string(raw)
 			src = "/proc/mounts"
 		}

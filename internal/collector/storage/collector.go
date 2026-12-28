@@ -72,7 +72,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	mounts := map[string]mountInfo{}
 	drvfsCount := 0
 	netFSCount := 0
-	if raw, err := c.Root.Read("proc/mounts"); err == nil {
+	if raw, err := linux.ReadMountTable(c.Root); err == nil {
 		b.Coverage.Successful++
 		for _, line := range strings.Split(string(raw), "\n") {
 			fields := strings.Fields(line)
