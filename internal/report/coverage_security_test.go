@@ -325,8 +325,8 @@ func TestTerminalTextDiffAssessmentAndAttackPathBranches(t *testing.T) {
 		t.Fatalf("expected empty factors message")
 	}
 	minimalFinding.Path.EntryConditions = nil
-	if out := RenderExplanation(s, minimalFinding, nil, nil, TerminalOptions{Width: 70}); !strings.Contains(string(out), "no specific prerequisites") {
-		t.Fatalf("expected missing prerequisites fallback")
+	if out := RenderExplanation(s, minimalFinding, nil, nil, TerminalOptions{Width: 70}); strings.Contains(string(out), "Unknown (no") {
+		t.Fatalf("empty risk rows must be hidden, got:\n%s", out)
 	}
 
 	// RenderText across all title badges, plain mode, narrow table, copyable/non-copyable items, empty section.

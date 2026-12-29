@@ -269,7 +269,7 @@ func obsEvidenceIDs(ctx *EvalContext, key string, o domain.Observation) []string
 // evidence sets ctx.appUnknown so Evaluate surfaces UNKNOWN instead of hiding
 // missing visibility behind NOT_APPLICABLE.
 func checkBoolPresence(ctx *EvalContext, key, absentReason string) (bool, string) {
-	o, ok := ctx.Obs[key]
+	o, ok := ctx.read(key)
 	if !ok {
 		if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
 			ctx.appUnknown = &evalOutcome{
@@ -320,7 +320,7 @@ func checkBoolPresence(ctx *EvalContext, key, absentReason string) (bool, string
 }
 
 func checkObsNotEqual(ctx *EvalContext, key, want, absentReason string) (bool, string) {
-	o, ok := ctx.Obs[key]
+	o, ok := ctx.read(key)
 	if !ok {
 		return true, ""
 	}

@@ -1,5 +1,7 @@
 # Network Security Posture, Trust Graph & Cross-Machine Risk
 
+[Documentation home](../../README.md) · [Device integrations](device-integrations.md) · [Fleet operations](fleet-operations.md)
+
 LASA extends single-host assessment with strictly defensive, passive/offline network posture, device capability, connection security, topology/segmentation, hypothetical compromise-impact, and counterfactual simulation.
 
 ## Three Separated Operating Modes
@@ -32,11 +34,32 @@ LASA checks signed evidence against an independently trusted key and an authoriz
 
 Use `--signed` for a LASA evidence envelope from an authorized collector. Repeat the flag for each device or policy file. Keep independent trust settings in a private directory, separate from inputs and outputs. Verify the publisher's public key fingerprint through a trusted channel before adding it. These example commands use fixture files.
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+```powershell
+lasa keys trust --dir "$HOME\.lasa\network-keys" --public-key collector-public.json
+lasa network posture --trust-dir "$HOME\.lasa\network-keys" \
+  --signed router-envelope.json --signed policy-envelope.json --format json
+```
+<!-- lasa:os:macos -->
+**macOS**
+
 ```sh
 lasa keys trust --dir "$HOME/.lasa/network-keys" --public-key collector-public.json
 lasa network posture --trust-dir "$HOME/.lasa/network-keys" \
   --signed router-envelope.json --signed policy-envelope.json --format json
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+lasa keys trust --dir "$HOME/.lasa/network-keys" --public-key collector-public.json
+lasa network posture --trust-dir "$HOME/.lasa/network-keys" \
+  --signed router-envelope.json --signed policy-envelope.json --format json
+```
+<!-- lasa:endos -->
 
 Before running the second command, create an owner-only `network-grants.json` in that directory. On Unix use permissions `0700` for the directory and `0600` for the file. This fixture shows the grant structure. Replace the example times, scope, IDs and key fingerprints with the authorized values.
 

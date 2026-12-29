@@ -21,6 +21,38 @@ LASA baselines are original, evidence-backed security policies inspired by offic
 
 ## Selecting a baseline
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+# Auto-detect the environment baseline
+lasa scan --profile deep
+
+# Evaluate against the server baseline and enforce a passing verdict (exit 4 on FAIL/INCONCLUSIVE)
+lasa scan --profile deep --baseline windows-server --enforce-baseline
+
+# Evaluate against the hardened baseline
+lasa scan --profile deep --baseline hardened
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```bash
+# Auto-detect the environment baseline
+sudo lasa scan --profile deep
+
+# Evaluate against the server baseline and enforce a passing verdict (exit 4 on FAIL/INCONCLUSIVE)
+sudo lasa scan --profile deep --baseline macos-enterprise --enforce-baseline
+
+# Evaluate against the hardened baseline
+sudo lasa scan --profile deep --baseline hardened
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```bash
 # Auto-detect the environment baseline
 sudo lasa scan --profile deep
@@ -31,6 +63,7 @@ sudo lasa scan --profile deep --baseline server --enforce-baseline
 # Evaluate against the hardened baseline
 sudo lasa scan --profile deep --baseline hardened
 ```
+<!-- lasa:endos -->
 
 To inspect which controls are mandatory under any baseline:
 
@@ -57,8 +90,27 @@ exclude:
 
 Run a scan with the custom policy:
 
-```bash
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --baseline-file acme-server.yaml --enforce-baseline
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
 sudo lasa scan --profile deep --baseline-file acme-server.yaml --enforce-baseline
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+sudo lasa scan --profile deep --baseline-file acme-server.yaml --enforce-baseline
+```
+<!-- lasa:endos -->
 
 Every `exclude` entry requires a non-empty `reason`. Excluded controls are recorded with status `NOT_ASSESSED` and are never silently reported as `PASS`.

@@ -149,3 +149,13 @@ footer { border-top: 1px solid var(--line); padding: .95rem 0 1.85rem; font-size
   #all-evidence:not(:has(details[open])) { display: none }
   .table-scroll table { min-width: 0 }
 }
+/* Each path step: a line style per state, which also appears as text. */
+.path { list-style: none; margin: 0; padding: 0; display: grid; gap: .8rem }
+.path li { display: grid; justify-items: start }
+.path-node { border: 1px solid var(--line); border-radius: .4rem; background: var(--soft); padding: .3rem .6rem; overflow-wrap: anywhere; max-width: 100% }
+.path-link { border-inline-start: 3px solid var(--accent); margin-inline-start: 1rem; padding: .35rem 0 .35rem .7rem }
+.path-link.derived { border-inline-start-style: double; border-inline-start-width: 5px }
+.path-link.conditional { border-inline-start-style: dashed; border-inline-start-color: var(--medium) }
+.path-link.blocked { border-inline-start-width: 6px; border-inline-start-color: var(--info) }
+.path-link.unknown { border-inline-start-style: dotted; border-inline-start-color: var(--high) }
+.path-why { color: var(--muted); font-size: .86rem }

@@ -26,6 +26,8 @@ package assessment
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -115,7 +117,7 @@ func winAppIfTrue(key, feature string) func(*EvalContext) (bool, string) {
 
 func winAppIfObserved(key, feature string) func(*EvalContext) (bool, string) {
 	return func(c *EvalContext) (bool, string) {
-		o, ok := c.Obs[key]
+		o, ok := c.read(key)
 		if !ok {
 			c.appUnknown = &evalOutcome{
 				Status:     domain.ControlUnknown,
@@ -149,7 +151,7 @@ func winAppIfObserved(key, feature string) func(*EvalContext) (bool, string) {
 // permission-denied evidence ALWAYS produces ControlUnknown (never PASS).
 func winEvalObsStrict(key string, check func(val string, evIDs []string) evalOutcome) func(*EvalContext) evalOutcome {
 	return func(ctx *EvalContext) evalOutcome {
-		o, ok := ctx.Obs[key]
+		o, ok := ctx.read(key)
 		if !ok {
 			if ctx != nil && ctx.Conflicts != nil {
 				if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
@@ -197,6 +199,10 @@ func winEvalObs(key string, check func(val string) (bool, string)) func(*EvalCon
 }
 
 func winEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
+	return compare(key, "=", winEvalBoolRule(key, want), strconv.FormatBool(want))
+}
+
+func winEvalBoolRule(key string, want bool) func(*EvalContext) evalOutcome {
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		got, ok := parseStrictBool(val)
 		if !ok {
@@ -210,6 +216,10 @@ func winEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
 }
 
 func winEvalZero(key string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", winEvalZeroRule(key), "0")
+}
+
+func winEvalZeroRule(key string) func(*EvalContext) evalOutcome {
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictNonNegInt(val)
 		if !ok {
@@ -223,6 +233,10 @@ func winEvalZero(key string) func(*EvalContext) evalOutcome {
 }
 
 func winEvalMinInt(key string, minVal int) func(*EvalContext) evalOutcome {
+	return compare(key, ">=", winEvalMinIntRule(key, minVal), itoa(minVal))
+}
+
+func winEvalMinIntRule(key string, minVal int) func(*EvalContext) evalOutcome {
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -236,6 +250,10 @@ func winEvalMinInt(key string, minVal int) func(*EvalContext) evalOutcome {
 }
 
 func winEvalMaxInt(key string, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "<=", winEvalMaxIntRule(key, maxVal), itoa(maxVal))
+}
+
+func winEvalMaxIntRule(key string, maxVal int) func(*EvalContext) evalOutcome {
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -249,6 +267,10 @@ func winEvalMaxInt(key string, maxVal int) func(*EvalContext) evalOutcome {
 }
 
 func winEvalRangeInt(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "between", winEvalRangeIntRule(key, minVal, maxVal), itoa(minVal), itoa(maxVal))
+}
+
+func winEvalRangeIntRule(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -262,6 +284,10 @@ func winEvalRangeInt(key string, minVal, maxVal int) func(*EvalContext) evalOutc
 }
 
 func winEvalEq(key, want string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", winEvalEqRule(key, want), want)
+}
+
+func winEvalEqRule(key, want string) func(*EvalContext) evalOutcome {
 	_, wantIsInt := parseStrictInt(want)
 	return winEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		if wantIsInt {
@@ -277,6 +303,10 @@ func winEvalEq(key, want string) func(*EvalContext) evalOutcome {
 }
 
 func winEvalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome {
+	return compare(key, "one_of", winEvalOneOfRule(key, allowed...), allowed...)
+}
+
+func winEvalOneOfRule(key string, allowed ...string) func(*EvalContext) evalOutcome {
 	return winEvalObs(key, func(val string) (bool, string) {
 		for _, a := range allowed {
 			if strings.EqualFold(val, a) {
@@ -288,6 +318,10 @@ func winEvalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome 
 }
 
 func winEvalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
+	return compare(key, "!=", winEvalNotEqRule(key, forbidden), forbidden)
+}
+
+func winEvalNotEqRule(key, forbidden string) func(*EvalContext) evalOutcome {
 	return winEvalObs(key, func(val string) (bool, string) {
 		if strings.EqualFold(val, forbidden) {
 			return false, fmt.Sprintf("observed forbidden value %s=%s", key, val)
@@ -297,6 +331,10 @@ func winEvalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
 }
 
 func winEvalNoMatch(key string, forbidden ...string) func(*EvalContext) evalOutcome {
+	return compare(key, "none_of", winEvalNoMatchRule(key, forbidden...), forbidden...)
+}
+
+func winEvalNoMatchRule(key string, forbidden ...string) func(*EvalContext) evalOutcome {
 	return winEvalObs(key, func(val string) (bool, string) {
 		low := strings.ToLower(val)
 		for _, f := range forbidden {
@@ -1979,5 +2017,40 @@ func windowsCatalogPart1() []ControlSpec {
 			SupportedOS:  winSupportedOS, MandatoryIn: winEnterpriseServerBaselines, Applicable: winAppAlways,
 			Evaluate: winEvalZero("win.svc.unnecessary_discovery_services_count"),
 		},
+	}
+}
+
+// winEvalItems adds one resource outcome for each file the collector recorded
+// under key+".item.". The count evaluator still decides the verdict.
+func winEvalItems(key string, evaluate func(*EvalContext) evalOutcome) func(*EvalContext) evalOutcome {
+	return func(ctx *EvalContext) evalOutcome {
+		out := evaluate(ctx)
+		prefix := key + ".item."
+		var names []string
+		for name := range ctx.Obs {
+			if strings.HasPrefix(name, prefix) {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			o, _ := ctx.read(name)
+			file := strings.TrimPrefix(name, prefix)
+			ro := domain.ResourceOutcome{ResourceID: "file:" + o.Source, ResourceType: "file", ResourceName: file, Actual: o.Value, Evidence: []string{o.ID}}
+			switch {
+			case o.State == domain.Observed && o.Value == "signed":
+				ro.Status = domain.ControlPass
+			case o.State == domain.Observed && o.Value == "unsigned":
+				ro.Status, ro.Reason = domain.ControlFail, "signature verification failed"
+			default:
+				ro.Status, ro.Reason = domain.ControlUnknown, "not verified"
+			}
+			out.ResourceOutcomes = append(out.ResourceOutcomes, ro)
+			out.Evidence = append(out.Evidence, o.ID)
+		}
+		if n := len(out.ResourceOutcomes); n > 0 {
+			out.ResourceCoverage = &domain.ResourceCoverage{Discovered: n, Applicable: n, Evaluated: n}
+		}
+		return out
 	}
 }

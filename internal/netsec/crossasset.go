@@ -139,21 +139,7 @@ func connectionControl(r CrossAssetResult, env Environment, assets map[string]As
 	applicable, unknown := 0, false
 	for _, c := range env.Connections {
 		src, dst := assets[c.SourceAssetID], assets[c.DestAssetID]
-		relevant := false
-		switch r.ControlID {
-		case "LASA-XNET-SEG-0002":
-			relevant = c.IsAdminPlane && (untrustedZone(src, segments) || c.Direction == "bidirectional" && untrustedZone(dst, segments))
-		case "LASA-XNET-SEG-0004":
-			relevant = guestToInternal(src, dst, segments) || c.Direction == "bidirectional" && guestToInternal(dst, src, segments)
-		case "LASA-XNET-TRUST-0001":
-			relevant = c.IsAdminPlane
-		case "LASA-XNET-TRUST-0002":
-			relevant = c.Kind == ConnHostToStorage
-		case "LASA-XNET-TRUST-0003":
-			relevant = c.Kind == ConnGuestToHost && c.IsAdminPlane
-		case "LASA-XNET-EXP-0001":
-			relevant = IsLegacyCleartextService(c.DestPort, c.Service)
-		}
+		relevant := relevantConnection(r.ControlID, c, src, dst, segments)
 		if !relevant {
 			continue
 		}
@@ -328,4 +314,54 @@ func failFromFindings(id string, findings []SegmentationFinding) CrossAssetResul
 
 func attachCrossAssetResults(env *Environment) {
 	env.CrossAssetResults = EvaluateCrossAssetControls(*env)
+}
+
+// relevantConnection selects the relationships one predicate is about.
+func relevantConnection(id string, c ConnectionRecord, src, dst Asset, segments map[string]NetworkSegment) bool {
+	switch id {
+	case "LASA-XNET-SEG-0002":
+		return c.IsAdminPlane && (untrustedZone(src, segments) || c.Direction == "bidirectional" && untrustedZone(dst, segments))
+	case "LASA-XNET-SEG-0004":
+		return guestToInternal(src, dst, segments) || c.Direction == "bidirectional" && guestToInternal(dst, src, segments)
+	case "LASA-XNET-TRUST-0001":
+		return c.IsAdminPlane
+	case "LASA-XNET-TRUST-0002":
+		return c.Kind == ConnHostToStorage
+	case "LASA-XNET-TRUST-0003":
+		return c.Kind == ConnGuestToHost && c.IsAdminPlane
+	case "LASA-XNET-EXP-0001":
+		return IsLegacyCleartextService(c.DestPort, c.Service)
+	}
+	return false
+}
+
+// RelevantConnection is a connection one cross-asset control considered, with
+// whether its record carries current verification.
+type RelevantConnection struct {
+	Connection ConnectionRecord
+	Verified   bool
+}
+
+// RelevantConnections lists what EvaluateCrossAssetControls considered for a
+// connection control. It decides nothing.
+func RelevantConnections(env Environment, controlID string) []RelevantConnection {
+	now := env.GeneratedAt
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	assets := make(map[string]Asset, len(env.Assets))
+	segments := make(map[string]NetworkSegment, len(env.Segments))
+	for _, a := range env.Assets {
+		assets[a.ID] = a
+	}
+	for _, s := range env.Segments {
+		segments[s.ID] = s
+	}
+	var out []RelevantConnection
+	for _, c := range env.Connections {
+		if relevantConnection(controlID, c, assets[c.SourceAssetID], assets[c.DestAssetID], segments) {
+			out = append(out, RelevantConnection{c, c.verified(now)})
+		}
+	}
+	return out
 }

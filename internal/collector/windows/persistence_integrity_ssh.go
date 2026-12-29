@@ -529,9 +529,25 @@ func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *do
 		Discovered:      len(sys32Candidates),
 	}
 	var sigErr error
+	// Each checked binary is recorded so that a confirmed failure can be told
+	// apart from a binary that could not be checked.
+	var items []string
+	item := func(bin, outcome string) {
+		name := bin[strings.LastIndex(bin, `\`)+1:]
+		key := "win.int.unsigned_system32_binaries_count.item." + name
+		var o domain.Observation
+		if outcome == "" {
+			o = obsUnknown(host, key, bin, c.ID(), "The signature could not be verified.", nil, now)
+		} else {
+			o = obsObserved(host, key, outcome, bin, c.ID(), now)
+		}
+		items = append(items, o.ID)
+		recordObs(b, o)
+	}
 	for _, bin := range sys32Candidates {
 		st, err := ext.VerifyFileSignature(bin)
 		if err != nil {
+			item(bin, "")
 			vc.Unavailable++
 			if sigErr == nil {
 				sigErr = err
@@ -540,6 +556,7 @@ func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *do
 		}
 		unsigned, incomplete := classifySignatureEvidence(st)
 		if incomplete {
+			item(bin, "")
 			vc.Unavailable++
 			if sigErr == nil {
 				sigErr = errIncompleteSignature
@@ -548,7 +565,10 @@ func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *do
 		}
 		vc.Verified++
 		if unsigned {
+			item(bin, "unsigned")
 			vc.Failed++
+		} else {
+			item(bin, "signed")
 		}
 	}
 	vc.ComputeComplete()

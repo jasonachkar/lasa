@@ -1,5 +1,7 @@
 # Authorized Fleet Operations
 
+[Documentation home](../../README.md) · [Network security](network-security.md) · [Device integrations](device-integrations.md)
+
 LASA's fleet subsystem (`lasa fleet`) manages explicitly enrolled devices and authorized read-only integrations with strict local state privacy (`0700` directory, `0600` file permissions).
 
 ## Guarantees
@@ -23,6 +25,7 @@ You can still use `lasa evidence verify` to verify a v2 signature over remediati
 
 ## Commands
 
+<!-- lasa:platform linux -->
 ```bash
 lasa fleet init --scope org:prod
 lasa fleet status
@@ -51,6 +54,7 @@ lasa fleet sync --upload --auto                                       # then aft
 
 An unreachable server is retried up to three times. A failed automatic upload does not stop assessment: `lasa fleet sync` shows the error and the next cycle tries again. `--output` saves the redacted `lasa.network.report/v1` report without sending it. To upload a saved report yourself:
 
+<!-- lasa:platform linux macos windows -->
 ```sh
 secureobs findings upload fleet.secureobs.json
 ```

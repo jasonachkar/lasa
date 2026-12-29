@@ -283,7 +283,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://dbus.freedesktop.org/doc/dbus-daemon.1.html"},
 			MandatoryIn:  serverHardened,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["priv.dbus_broad_default_policies"]; !ok {
+				if _, ok := c.read("priv.dbus_broad_default_policies"); !ok {
 					return false, "/etc/dbus-1/system.d not present"
 				}
 				return true, ""
@@ -440,7 +440,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://uefi.org/specifications"},
 			MandatoryIn:  hardenedOnly,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["boot.uefi_setup_mode"]; !ok {
+				if _, ok := c.read("boot.uefi_setup_mode"); !ok {
 					return false, "UEFI SetupMode variable not present on this system"
 				}
 				return true, ""
@@ -530,7 +530,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://man7.org/linux/man-pages/man8/ld.so.8.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["pkg.ldso_unsafe_paths_count"]; !ok {
+				if _, ok := c.read("pkg.ldso_unsafe_paths_count"); !ok {
 					return false, "/etc/ld.so.conf not present"
 				}
 				return true, ""
@@ -646,7 +646,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://ssl-config.mozilla.org/"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.web_proxy_issues_count"]; !ok {
+				if _, ok := c.read("workload.web_proxy_issues_count"); !ok {
 					return false, "no web/proxy workload configuration collected"
 				}
 				return true, ""
@@ -664,7 +664,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://www.postgresql.org/docs/current/auth-pg-hba-conf.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.database_issues_count"]; !ok {
+				if _, ok := c.read("workload.database_issues_count"); !ok {
 					return false, "no database workload configuration collected"
 				}
 				return true, ""
@@ -682,7 +682,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://redis.io/docs/latest/operate/oss_and_stack/management/security/"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.cache_issues_count"]; !ok {
+				if _, ok := c.read("workload.cache_issues_count"); !ok {
 					return false, "no cache workload configuration collected"
 				}
 				return true, ""
@@ -700,7 +700,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://www.elastic.co/guide/en/elasticsearch/reference/current/security-minimal-setup.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.search_broker_issues_count"]; !ok {
+				if _, ok := c.read("workload.search_broker_issues_count"); !ok {
 					return false, "no search/broker workload configuration collected"
 				}
 				return true, ""
@@ -718,7 +718,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://man7.org/linux/man-pages/man5/exports.5.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.fileshare_issues_count"]; !ok {
+				if _, ok := c.read("workload.fileshare_issues_count"); !ok {
 					return false, "no file-sharing workload configuration collected"
 				}
 				return true, ""
@@ -736,7 +736,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://www.postfix.org/TLS_README.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.dns_mail_issues_count"]; !ok {
+				if _, ok := c.read("workload.dns_mail_issues_count"); !ok {
 					return false, "no DNS/Mail workload configuration collected"
 				}
 				return true, ""
@@ -754,7 +754,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://docs.gitlab.com/runner/security/"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.obs_cicd_issues_count"]; !ok {
+				if _, ok := c.read("workload.obs_cicd_issues_count"); !ok {
 					return false, "no observability/CI workload configuration collected"
 				}
 				return true, ""
@@ -772,7 +772,7 @@ func extendedCatalog() []ControlSpec {
 			References:   []string{"https://libvirt.org/auth.html"},
 			MandatoryIn:  allBaselines,
 			Applicable: func(c *EvalContext) (bool, string) {
-				if _, ok := c.Obs["workload.virtualization_issues_count"]; !ok {
+				if _, ok := c.read("workload.virtualization_issues_count"); !ok {
 					return false, "no virtualization workload configuration collected"
 				}
 				return true, ""

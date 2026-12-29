@@ -469,11 +469,9 @@ func (c NetworkSharingSSHCollector) collectSharing(
 
 	resetGaps(c.Host)
 	// Wake on LAN (inspects PowerManagement.plist & UUID plists including top-level AC/Battery Power).
-	pmDict, pmSrc, pmErr := readPowerManagementDict(c.Host)
-	if wol, ok := findPMSettingBool(pmDict, "Wake On LAN"); ok {
-		emit(obsBool(hostID, "macos.sharing.wake_on_lan_enabled", wol, pmSrc, cid, now))
-	} else {
-		emit(obsUnknown(hostID, "macos.sharing.wake_on_lan_enabled", pmSrc, cid, "Wake On LAN setting not observed in PowerManagement plist", pmErr, now))
+	for _, o := range powerObservations(readPowerConfig(c.Host), hostID, "macos.sharing.wake_on_lan_enabled", "Wake On LAN", cid, now,
+		boolSetting, func(a, b int64) bool { return a != 0 && b == 0 }, func(v int64) bool { return v != 0 }) {
+		emit(o)
 	}
 
 	resetGaps(c.Host)

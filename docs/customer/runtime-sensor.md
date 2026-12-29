@@ -20,6 +20,7 @@ Required host prerequisites for `--profile sensor`:
 
 ## Run a sensor scan
 
+<!-- lasa:platform linux -->
 ```sh
 sudo lasa scan --profile sensor --sensor-duration 5s
 sudo lasa scan --profile sensor --sensor-duration 10s --format json --output sensor.report.json

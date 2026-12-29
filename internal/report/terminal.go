@@ -7,6 +7,7 @@ import (
 
 	"github.com/clipperhouse/displaywidth"
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/explain"
 )
 
 // TerminalOptions controls presentation without changing the report data.
@@ -69,6 +70,7 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 		observations[item.ID] = item
 	}
 	common := commonWarnings(matching[:shown])
+	service := explain.New(s)
 	for idx, finding := range matching[:shown] {
 		var fObs []domain.Observation
 		for _, id := range finding.Evidence {
@@ -76,7 +78,7 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 				fObs = append(fObs, o)
 			}
 		}
-		blocks = append(blocks, t.renderVerboseFinding(s, v, finding, ids[finding.ID], idx+1, shown, fObs, common))
+		blocks = append(blocks, t.renderVerboseFinding(service, s, v, finding, ids[finding.ID], idx+1, shown, fObs, common))
 	}
 	if covPanel := t.renderCoverageSection("Collector coverage", s.Coverage, false); covPanel != "" {
 		blocks = append(blocks, covPanel)
@@ -93,9 +95,15 @@ func renderTerminal(s domain.Snapshot, options TerminalOptions) []byte {
 // RenderExplanation renders one finding with all 11 operator questions answered
 // from saved evidence, plus its conditional attack-path diagram and collector coverage.
 func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domain.Observation, evaluations []domain.Evaluation, options TerminalOptions) []byte {
+	return RenderFindingExplanation(explain.New(s), s, f, observations, evaluations, options)
+}
+
+// RenderFindingExplanation is RenderExplanation for a caller that keeps one
+// explanation service for many findings.
+func RenderFindingExplanation(service *explain.Service, s domain.Snapshot, f domain.Finding, observations []domain.Observation, _ []domain.Evaluation, options TerminalOptions) []byte {
 	s = domain.SanitizeSnapshot(s)
-	detail := domain.SanitizeSnapshot(domain.Snapshot{ScanID: s.ScanID, Findings: []domain.Finding{f}, Observations: observations, Evaluations: evaluations})
-	f, observations, evaluations = detail.Findings[0], detail.Observations, detail.Evaluations
+	detail := domain.SanitizeSnapshot(domain.Snapshot{ScanID: s.ScanID, Findings: []domain.Finding{f}, Observations: observations})
+	f, observations = detail.Findings[0], detail.Observations
 	t := newTheme(options)
 	v := newView(s)
 
@@ -119,74 +127,25 @@ func RenderExplanation(s domain.Snapshot, f domain.Finding, observations []domai
 	}
 	blocks = append(blocks, t.renderBanner("Finding Explanation · "+Safe(f.Title), scannerVersion(s), strings.ToUpper(Safe(f.Severity)), meta))
 
-	// 2. What was detected & Affected resource
-	innerW := max(24, t.width-4)
-	if t.plain {
-		innerW = t.width
-	}
-	detectPairs := []kvPair{
-		{Label: "Affected", Value: v.subject(f)},
-	}
+	d := service.Finding(f)
+	// A baseline finding's subject is the host; the finding keeps its identity
+	// and the detail carries every affected resource.
+	extra := []kvPair{{Label: "Affected", Value: v.subject(f)}}
 	if why := v.why(f); why != "" {
-		detectPairs = append(detectPairs, kvPair{Label: "Observed", Value: why})
+		extra = append(extra, kvPair{Label: "Observed", Value: why})
 	}
-	if f.Description != "" {
-		detectPairs = append(detectPairs, kvPair{Label: "What", Value: f.Description})
-	}
-	blocks = append(blocks, t.renderPanel("Detection & Affected Resource", "What was detected", t.renderKVList(detectPairs, innerW), t.width, t.border))
-
-	// 3. Supporting Evidence Table
+	blocks = append(blocks, t.detailFound(d, extra, t.width))
 	blocks = append(blocks, t.renderEvidenceSection(observations))
-
-	// 4. Why it matters, Exploitable conditions, Impact & Unknowns
-	var contextPairs []kvPair
-	if len(f.Prerequisites) > 0 {
-		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: strings.Join(f.Prerequisites, "; ")})
-	} else if len(f.Path.EntryConditions) > 0 {
-		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: strings.Join(f.Path.EntryConditions, "; ")})
+	blocks = append(blocks, t.detailDecision(d, t.width))
+	blocks = append(blocks, t.detailRisk(d, t.width))
+	// A finding with a recorded graph path keeps that drawing.
+	if d.Strategy.Source == "finding_record" {
+		blocks = append(blocks, t.renderAttackPath(s, v, f, t.width))
 	} else {
-		contextPairs = append(contextPairs, kvPair{Label: "Conditions", Value: "Unknown (no specific prerequisites recorded)"})
+		blocks = append(blocks, t.detailGraph(d, -1, t.width))
 	}
-	if f.Path.ConditionalStep != "" {
-		contextPairs = append(contextPairs, kvPair{Label: "Scenario", Value: f.Path.ConditionalStep})
-	}
-	if f.Path.PotentialImpact != "" {
-		contextPairs = append(contextPairs, kvPair{Label: "Impact", Value: f.Path.PotentialImpact})
-	} else {
-		contextPairs = append(contextPairs, kvPair{Label: "Impact", Value: "Unknown (no separate impact statement recorded)"})
-	}
-	unknowns := append([]string(nil), f.Warnings...)
-	for _, o := range observations {
-		if o.State == domain.Unknown {
-			unknowns = append(unknowns, fmt.Sprintf("%s is unknown (%s)", o.Key, o.Source))
-		}
-	}
-	if len(unknowns) > 0 {
-		contextPairs = append(contextPairs, kvPair{Label: "Unknowns", Value: strings.Join(unknowns, " | ")})
-	} else {
-		contextPairs = append(contextPairs, kvPair{Label: "Unknowns", Value: "Upstream network controls and runtime exploitability are not proven by static metadata."})
-	}
-	if len(evaluations) > 0 {
-		evalParts := make([]string, 0, len(evaluations))
-		for _, e := range evaluations {
-			line := string(e.State)
-			if e.Reason != "" {
-				line += ": " + e.Reason
-			}
-			evalParts = append(evalParts, line)
-		}
-		contextPairs = append(contextPairs, kvPair{Label: "Evaluation", Value: strings.Join(evalParts, "; ")})
-	}
-	blocks = append(blocks, t.renderPanel("Risk Context & Unknowns", "Why it matters · conditions · impact", t.renderKVList(contextPairs, innerW), t.width, t.border))
-
-	// 5. Conditional Attack-Path Diagram
-	blocks = append(blocks, t.renderAttackPath(s, v, f, t.width))
-
-	// 6. Priority Calculation Breakdown
 	blocks = append(blocks, t.renderPriorityBreakdown(f, t.width))
-
-	// 7. Investigation, Remediation & Verification
-	blocks = append(blocks, t.renderInvestigationAndRemediation(v, f, t.width))
+	blocks = append(blocks, t.detailFix(d, v.suggestion(f), t.width))
 
 	// 8. Relevant Collector Coverage
 	collectors := map[string]bool{}
@@ -329,27 +288,7 @@ func (t uiTheme) renderPriorityBreakdown(f domain.Finding, width int) string {
 	return t.renderPanel("Priority Calculation", "Transparent factor breakdown", strings.Join(lines, "\n"), width, t.border)
 }
 
-func (t uiTheme) renderInvestigationAndRemediation(v view, f domain.Finding, width int) string {
-	innerW := max(24, width-4)
-	if t.plain {
-		innerW = width
-	}
-	investigate := investigationGuidance(v, f)
-	verify := verificationGuidance(v, f)
-	pairs := []kvPair{
-		{Label: "Investigate", Value: investigate},
-		{Label: "Remediation", Value: nonEmptyStr(f.Remediation, "Review the affected resource and apply least-privilege controls.")},
-		{Label: "Verify", Value: verify},
-	}
-	body := t.renderKVList(pairs, innerW)
-	if cmd := v.suggestion(f); cmd != "" {
-		// Commands are kept unwrapped on their own line so operators can copy them intact.
-		body += "\n\n" + t.styled(t.warnFg, true, "Review before running (LASA never executes remediation):") + "\n  " + t.styled(t.brandSub, true, cmd)
-	}
-	return t.renderPanel("Investigation, Remediation & Verification", "Operator guidance", body, width, t.border)
-}
-
-func (t uiTheme) renderVerboseFinding(s domain.Snapshot, v view, f domain.Finding, shortID string, index, total int, obs []domain.Observation, common map[string]bool) string {
+func (t uiTheme) renderVerboseFinding(service *explain.Service, s domain.Snapshot, v view, f domain.Finding, shortID string, index, total int, obs []domain.Observation, common map[string]bool) string {
 	innerW := max(24, t.width-4)
 	if t.plain {
 		innerW = t.width
@@ -376,18 +315,36 @@ func (t uiTheme) renderVerboseFinding(s domain.Snapshot, v view, f domain.Findin
 	if f.Description != "" && f.Description != f.Path.ConditionalStep {
 		pairs = append(pairs, kvPair{Label: "What", Value: f.Description})
 	}
-	if len(f.Prerequisites) > 0 {
-		pairs = append(pairs, kvPair{Label: "Conditions", Value: strings.Join(f.Prerequisites, "; ")})
+	d := service.Finding(f)
+	if d.Lead != f.Description {
+		pairs = pair(pairs, "Finding", d.Lead)
 	}
-	if f.Path.ConditionalStep != "" {
-		pairs = append(pairs, kvPair{Label: "Scenario", Value: f.Path.ConditionalStep})
+	if d.Strategy.Source != "finding_record" {
+		pairs = pair(pairs, "Impact", d.Risk.Consequence)
 	}
-	if f.Path.PotentialImpact != "" && f.Path.PotentialImpact != f.Description && f.Path.PotentialImpact != f.Path.ConditionalStep {
-		pairs = append(pairs, kvPair{Label: "Impact", Value: f.Path.PotentialImpact})
+	// A recorded rule keeps its own scenario; its caveats are listed below.
+	recorded := d.Strategy.Source == "finding_record"
+	if recorded {
+		pairs = pair(pairs, "Scenario", f.Path.ConditionalStep)
+		pairs = pair(pairs, "Impact", f.Path.PotentialImpact)
 	}
-	pairs = append(pairs, kvPair{Label: "Investigate", Value: investigationGuidance(v, f)})
-	pairs = append(pairs, kvPair{Label: "Remediation", Value: nonEmptyStr(f.Remediation, "Review and harden the affected resource.")})
-	pairs = append(pairs, kvPair{Label: "Verify", Value: verificationGuidance(v, f)})
+	for _, c := range d.Risk.Conditions {
+		pairs = pair(pairs, "Condition", c)
+	}
+	for _, g := range d.Risk.Unknowns {
+		if !recorded {
+			pairs = pair(pairs, "Not proven", g.Missing)
+		}
+	}
+	for _, c := range append(append([]string(nil), d.Fix.Check...), d.Fix.Manual...) {
+		pairs = pair(pairs, "Investigate", c)
+	}
+	for _, c := range d.Fix.Change {
+		pairs = pair(pairs, "Remediation", c)
+	}
+	for _, c := range d.Fix.Verify {
+		pairs = pair(pairs, "Verify", c)
+	}
 
 	for _, factor := range f.Factors {
 		pairs = append(pairs, kvPair{Label: "Score", Value: fmt.Sprintf("%+d %s · %s", factor.Contribution, factor.Name, factor.Reason)})
@@ -432,26 +389,6 @@ func (t uiTheme) renderVerboseFinding(s domain.Snapshot, v view, f domain.Findin
 		panel += "\n" + t.styled(t.warnFg, true, "  Suggested command (review before running):") + "\n  " + t.styled(t.brandSub, true, cmd)
 	}
 	return panel
-}
-
-func investigationGuidance(v view, f domain.Finding) string {
-	if file, ok := v.files[f.Subject]; ok {
-		return fmt.Sprintf("Inspect ownership, permissions, ACLs and mount options on %s (for example with stat, getfacl and findmnt).", Safe(file.Path))
-	}
-	if p, ok := v.process[f.Subject]; ok {
-		return fmt.Sprintf("Inspect process %s (PID %d), its service unit, listening sockets and effective capabilities before changing runtime privileges.", Safe(nonEmptyStr(p.Executable, p.Name)), p.PID)
-	}
-	return "Review the recorded observations, service configuration and host access controls for the affected subject."
-}
-
-func verificationGuidance(v view, f domain.Finding) string {
-	if _, ok := v.files[f.Subject]; ok {
-		return "Re-run lasa scan and compare with lasa diff old.json new.json to confirm the finding resolves under complete filesystem coverage."
-	}
-	if _, ok := v.process[f.Subject]; ok {
-		return "Restart or reload the service if changed, re-run lasa scan, and verify resolution with lasa diff old.json new.json."
-	}
-	return "Re-run lasa scan after remediation and verify with lasa diff old.json new.json."
 }
 
 func scanScope(s domain.Snapshot) string {

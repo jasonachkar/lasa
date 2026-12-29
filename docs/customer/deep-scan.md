@@ -24,22 +24,81 @@ LASA never elevates privileges on its own. Running `--profile deep` without effe
 
 Run an elevated interactive deep scan:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep
+```
+<!-- lasa:os:macos -->
+**macOS**
+
 ```sh
 sudo lasa scan --profile deep
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+sudo lasa scan --profile deep
+```
+<!-- lasa:endos -->
 
 Inspect every finding with full recorded evidence and diagnostics:
+
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --verbose --limit 0
+```
+<!-- lasa:os:macos -->
+**macOS**
 
 ```sh
 sudo lasa scan --profile deep --verbose --limit 0
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+sudo lasa scan --profile deep --verbose --limit 0
+```
+<!-- lasa:endos -->
 
 Export a machine-readable JSON snapshot and generate an offline HTML report:
+
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --format json --output deep.report.json
+lasa report --input deep.report.json --format html --output deep.report.html
+```
+<!-- lasa:os:macos -->
+**macOS**
 
 ```sh
 sudo lasa scan --profile deep --format json --output deep.report.json
 lasa report --input deep.report.json --format html --output deep.report.html
 ```
+<!-- lasa:os:linux -->
+**Linux**
+
+```sh
+sudo lasa scan --profile deep --format json --output deep.report.json
+lasa report --input deep.report.json --format html --output deep.report.html
+```
+<!-- lasa:endos -->
 
 Inspect a saved deep-scan snapshot interactively as an ordinary unprivileged user (separating privileged collection from interactive UI rendering):
 
@@ -78,9 +137,28 @@ Missing roots (such as `/run/crio/crio.sock` on a host without CRI-O) are record
 
 Replace the default root list when auditing a specific service or staging mount:
 
+<!-- lasa:os -->
+<!-- lasa:os:windows -->
+**Windows**
+
+From a terminal opened with **Run as administrator**:
+
+```powershell
+lasa scan --profile deep --roots "$env:ProgramData\ssh,$env:ProgramFiles" --timeout 60s
+```
+<!-- lasa:os:macos -->
+**macOS**
+
+```sh
+sudo lasa scan --profile deep --roots /etc/ssh,/Library/LaunchDaemons,/usr/local/bin --timeout 60s
+```
+<!-- lasa:os:linux -->
+**Linux**
+
 ```sh
 sudo lasa scan --profile deep --roots /etc/sudoers.d,/etc/systemd/system,/opt/service/bin --timeout 60s
 ```
+<!-- lasa:endos -->
 
 `--roots` rejects `/` and any relative or non-normalized path to prevent accidental full-filesystem traversal.
 

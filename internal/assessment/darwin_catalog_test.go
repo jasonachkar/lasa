@@ -595,6 +595,9 @@ func TestDarwinCatalogStructureAndMetadata(t *testing.T) {
 		if c.ID == "LASA-MACOS-WKL-001" || c.ID == "LASA-MACOS-WKL-002" || c.ID == "LASA-MACOS-WKL-009" {
 			wantVersion = "2"
 		}
+		if key, _, _ := strings.Cut(c.Expected, " "); powerProfileKeys[key] {
+			wantVersion = "2"
+		}
 		if c.Version != wantVersion {
 			t.Errorf("control %s: expected Version=%s, got %q", c.ID, wantVersion, c.Version)
 		}

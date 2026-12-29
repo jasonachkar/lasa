@@ -2,6 +2,8 @@ package assessment
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -377,7 +379,88 @@ func DarwinCatalog() []ControlSpec {
 	out = append(out, p2...)
 	out = append(out, p3...)
 	out = append(out, p4...)
-	return out
+	return withPowerProfiles(out)
+}
+
+// powerProfileKeys are observations that are configured per power source.
+var powerProfileKeys = map[string]bool{
+	"macos.storage.pmset.destroy_fv_key_on_standby": true,
+	"macos.storage.pmset.hibernate_mode":            true,
+	"macos.storage.pmset.display_sleep_min":         true,
+	"macos.storage.pmset.system_sleep_configured":   true,
+	"macos.storage.pmset.standby_enabled":           true,
+	"macos.storage.pmset.tcp_keepalive_off":         true,
+	"macos.storage.pmset.prioritize_net_sleep_off":  true,
+	"macos.sharing.wake_on_lan_enabled":             true,
+}
+
+// withPowerProfiles reports one resource outcome per power source. Version 2
+// of these rules requires every applicable profile to comply.
+func withPowerProfiles(specs []ControlSpec) []ControlSpec {
+	for i := range specs {
+		key, _, _ := strings.Cut(specs[i].Expected, " ")
+		if powerProfileKeys[key] {
+			specs[i].Version = "2"
+			specs[i].Evaluate = macEvalPower(key, specs[i].Evaluate)
+		}
+	}
+	return specs
+}
+
+func macEvalPower(key string, evaluate func(*EvalContext) evalOutcome) func(*EvalContext) evalOutcome {
+	return func(ctx *EvalContext) evalOutcome {
+		out := evaluate(ctx)
+		prefix := key + ".profile."
+		var names []string
+		for name := range ctx.Obs {
+			if strings.HasPrefix(name, prefix) {
+				names = append(names, name)
+			}
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			o, _ := ctx.read(name)
+			scoped := *ctx
+			scoped.Obs = map[string]domain.Observation{key: o}
+			scoped.Conflicts = nil
+			scoped.trace = nil
+			res := evaluate(&scoped)
+			if o.State != domain.Observed && len(o.Limitations) > 0 {
+				res.Reason = o.Limitations[0]
+			}
+			slug := strings.TrimPrefix(name, prefix)
+			profile := PowerProfileName(slug)
+			out.ResourceOutcomes = append(out.ResourceOutcomes, domain.ResourceOutcome{
+				ResourceID: "power-profile:" + slug, ResourceType: "power_profile", ResourceName: profile,
+				Status: res.Status, Actual: res.Actual, Reason: res.Reason, Evidence: []string{o.ID},
+			})
+			out.Evidence = append(out.Evidence, o.ID)
+		}
+		if n := len(out.ResourceOutcomes); n > 0 {
+			out.ResourceCoverage = &domain.ResourceCoverage{Discovered: n, Applicable: n, Evaluated: n}
+		}
+		return out
+	}
+}
+
+// PowerProfileName names the macOS power source behind a profile key suffix.
+func PowerProfileName(slug string) string {
+	switch slug {
+	case "ac_power":
+		return "AC Power"
+	case "battery_power":
+		return "Battery Power"
+	case "ups_power":
+		return "UPS Power"
+	}
+	return "All power sources"
+}
+
+func appMacHardware(c *EvalContext) (bool, string) {
+	if c.env() == "vm" {
+		return false, "this Mac is a virtual machine; standby key handling belongs to the virtualization host"
+	}
+	return true, ""
 }
 
 // macApplicableIfObserved returns NOT_APPLICABLE when key is explicitly observed
@@ -397,7 +480,7 @@ func macApplicableIfObserved(key, want, reason string) func(*EvalContext) (bool,
 // missing, empty, unknown, or TCC-denied observations NEVER produce PASS.
 func macEvalObsStrict(key string, check func(val string, evIDs []string) evalOutcome) func(*EvalContext) evalOutcome {
 	return func(ctx *EvalContext) evalOutcome {
-		o, ok := ctx.Obs[key]
+		o, ok := ctx.read(key)
 		if !ok {
 			if ctx != nil && ctx.Conflicts != nil {
 				if cids, conflicted := ctx.Conflicts[key]; conflicted && len(cids) > 0 {
@@ -445,6 +528,10 @@ func macEvalObs(key string, check func(val string) (bool, string)) func(*EvalCon
 }
 
 func macEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
+	return compare(key, "=", macEvalBoolRule(key, want), strconv.FormatBool(want))
+}
+
+func macEvalBoolRule(key string, want bool) func(*EvalContext) evalOutcome {
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		got, ok := parseStrictBool(val)
 		if !ok {
@@ -458,6 +545,10 @@ func macEvalBool(key string, want bool) func(*EvalContext) evalOutcome {
 }
 
 func macEvalZero(key string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", macEvalZeroRule(key), "0")
+}
+
+func macEvalZeroRule(key string) func(*EvalContext) evalOutcome {
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictNonNegInt(val)
 		if !ok {
@@ -471,6 +562,10 @@ func macEvalZero(key string) func(*EvalContext) evalOutcome {
 }
 
 func macEvalMinInt(key string, minVal int) func(*EvalContext) evalOutcome {
+	return compare(key, ">=", macEvalMinIntRule(key, minVal), itoa(minVal))
+}
+
+func macEvalMinIntRule(key string, minVal int) func(*EvalContext) evalOutcome {
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -484,6 +579,10 @@ func macEvalMinInt(key string, minVal int) func(*EvalContext) evalOutcome {
 }
 
 func macEvalMaxInt(key string, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "<=", macEvalMaxIntRule(key, maxVal), itoa(maxVal))
+}
+
+func macEvalMaxIntRule(key string, maxVal int) func(*EvalContext) evalOutcome {
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -497,6 +596,10 @@ func macEvalMaxInt(key string, maxVal int) func(*EvalContext) evalOutcome {
 }
 
 func macEvalRangeInt(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
+	return compare(key, "between", macEvalRangeIntRule(key, minVal, maxVal), itoa(minVal), itoa(maxVal))
+}
+
+func macEvalRangeIntRule(key string, minVal, maxVal int) func(*EvalContext) evalOutcome {
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		n, ok := parseStrictInt(val)
 		if !ok {
@@ -510,6 +613,10 @@ func macEvalRangeInt(key string, minVal, maxVal int) func(*EvalContext) evalOutc
 }
 
 func macEvalEq(key, want string) func(*EvalContext) evalOutcome {
+	return compare(key, "=", macEvalEqRule(key, want), want)
+}
+
+func macEvalEqRule(key, want string) func(*EvalContext) evalOutcome {
 	_, wantIsInt := parseStrictInt(want)
 	return macEvalObsStrict(key, func(val string, evIDs []string) evalOutcome {
 		if wantIsInt {
@@ -537,6 +644,10 @@ var macGitHelper = macEvalObsStrict(domain.GitHelperKey, func(val string, ids []
 })
 
 func macEvalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
+	return compare(key, "!=", macEvalNotEqRule(key, forbidden), forbidden)
+}
+
+func macEvalNotEqRule(key, forbidden string) func(*EvalContext) evalOutcome {
 	return macEvalObs(key, func(val string) (bool, string) {
 		if !strings.EqualFold(val, forbidden) {
 			return true, fmt.Sprintf("observed %s=%s (not %s)", key, val, forbidden)
@@ -546,6 +657,10 @@ func macEvalNotEq(key, forbidden string) func(*EvalContext) evalOutcome {
 }
 
 func macEvalOneOf(key string, allowed ...string) func(*EvalContext) evalOutcome {
+	return compare(key, "one_of", macEvalOneOfRule(key, allowed...), allowed...)
+}
+
+func macEvalOneOfRule(key string, allowed ...string) func(*EvalContext) evalOutcome {
 	return macEvalObs(key, func(val string) (bool, string) {
 		for _, a := range allowed {
 			if strings.EqualFold(val, a) {
@@ -1248,13 +1363,13 @@ func darwinCatalogPart1() []ControlSpec {
 			ID: "LASA-MACOS-STOR-004", Version: "1", Domain: "macos-storage", Severity: "high",
 			Title:        "FileVault key is evicted from memory on standby (DestroyFVKeyOnStandby)",
 			Expected:     "macos.storage.pmset.destroy_fv_key_on_standby = true",
-			Explanation:  "Inspects pmset -g custom for DestroyFVKeyOnStandby=1 so volume encryption keys do not remain resident in RAM during deep sleep.",
-			Impact:       "Retaining FileVault keys in RAM during standby exposes keys to physical DMA or cold-boot attacks on susceptible hardware.",
-			Remediation:  "Enable standby key destruction: sudo pmset -a destroyfvkeyonstandby 1.",
-			Verification: "pmset -g | grep -i DestroyFVKeyOnStandby",
+			Explanation:  "Checks DestroyFVKeyOnStandby for each power source in the PowerManagement preference files. LASA reads the files; it does not run pmset or observe where keys are held.",
+			Impact:       "With the setting off, macOS is not asked to discard the FileVault key on standby. Whether that exposes key material depends on physical possession of the Mac, its actual standby behavior and its hardware protections.",
+			Remediation:  "Change the source that governs the failing power source. Where managed preferences set it, change the MDM power settings. Otherwise set that source only with pmset (-b battery, -c power adapter, -u UPS). Unlocking from standby will then ask for the password.",
+			Verification: "pmset -g custom",
 			References:   []string{"https://support.apple.com/guide/security/volume-encryption-with-filevault-sec4c6dc1b6e/web", "https://pages.nist.gov/macos_security/"},
-			Limitations:  []string{"Some desktop Macs or Apple Silicon models handle standby differently; macOS VMs report not applicable."},
-			SupportedOS:  darwinOS, MandatoryIn: macHighSecurityOnly, Applicable: appAlways,
+			Limitations:  []string{"Exposure depends on the Mac model. Apple silicon and T2 Macs protect volume keys with the Secure Enclave, so this setting alone does not show that keys are accessible in memory.", "Virtual machines are not applicable."},
+			SupportedOS:  darwinOS, MandatoryIn: macHighSecurityOnly, Applicable: appMacHardware,
 			Evaluate: macEvalBool("macos.storage.pmset.destroy_fv_key_on_standby", true),
 		},
 		{
