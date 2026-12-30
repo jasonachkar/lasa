@@ -81,6 +81,9 @@ func ReadSQLiteDB(rootPath string, root linux.Reader) ([]byte, string, error) {
 		if root != nil {
 			raw, err := root.Read(cand)
 			if err == nil {
+				if int64(len(raw)) > MaxDBBytes {
+					return nil, "", errors.New("rpmdb.sqlite exceeds 128 MiB read budget")
+				}
 				return raw, "/" + cand, nil
 			}
 			if !errors.Is(err, os.ErrNotExist) {
@@ -166,11 +169,13 @@ func ParsePackageMeta(blob []byte) (PackageMeta, bool) {
 	if off+8 > len(blob) {
 		return PackageMeta{}, false
 	}
-	nindex := int(binary.BigEndian.Uint32(blob[off : off+4]))
-	hsize := int(binary.BigEndian.Uint32(blob[off+4 : off+8]))
-	if nindex <= 0 || nindex > 2048 || hsize <= 0 || off+8+nindex*16+hsize > len(blob) {
+	nindexU := uint64(binary.BigEndian.Uint32(blob[off : off+4]))
+	hsizeU := uint64(binary.BigEndian.Uint32(blob[off+4 : off+8]))
+	if nindexU == 0 || nindexU > 2048 || hsizeU == 0 || hsizeU > MaxDBBytes || uint64(off)+8+nindexU*16+hsizeU > uint64(len(blob)) {
 		return PackageMeta{}, false
 	}
+	nindex := int(nindexU)
+	hsize := int(hsizeU)
 	indexStart := off + 8
 	store := blob[indexStart+nindex*16 : indexStart+nindex*16+hsize]
 

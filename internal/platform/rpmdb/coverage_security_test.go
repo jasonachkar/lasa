@@ -604,4 +604,10 @@ func TestParsePackageMetaAndCStrHelpers(t *testing.T) {
 	if len(arr) != 3 || arr[0] != "alpha" || arr[1] != "beta" || arr[2] != "gamma" {
 		t.Fatalf("ReadCStrArray unexpected: %#v", arr)
 	}
+	// Oversized hsize header must return false without overflow.
+	hugeHsize := append([]byte(nil), blob...)
+	binary.BigEndian.PutUint32(hugeHsize[12:16], 0xffffffff)
+	if _, ok := ParsePackageMeta(hugeHsize); ok {
+		t.Fatal("expected oversized hsize header to be rejected")
+	}
 }
