@@ -188,6 +188,9 @@ func TestVulnDBFutureTimestampRollbackZipBombAndPartialFeed(t *testing.T) {
 	if CompareSemVer("1.2.3-alpha.1", "1.2.3") >= 0 || CompareSemVer("1.2.3-beta", "1.2.3-alpha.9") <= 0 || CompareSemVer("1.2.3+build1", "1.2.3+build2") != 0 {
 		t.Fatal("CompareSemVer precedence failed")
 	}
+	if CompareSemVer("1.2.3-alpha.01", "1.2.3-alpha.1") != 0 || CompareSemVer("1.2.3-alpha.1", "1.2.3-alpha.01") != 0 {
+		t.Fatal("CompareSemVer numeric pre-release equality violated antisymmetry")
+	}
 }
 
 func FuzzParseOSVRecord(f *testing.F) {

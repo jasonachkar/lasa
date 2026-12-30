@@ -60,6 +60,9 @@ func CompareSemVer(a, b string) int {
 		na, ea := strconv.Atoi(sa[i])
 		nb, eb := strconv.Atoi(sb[i])
 		if ea == nil && eb == nil {
+			if na == nb {
+				continue
+			}
 			if na < nb {
 				return -1
 			}
