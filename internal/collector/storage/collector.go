@@ -174,18 +174,32 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 3. Secure Boot state via EFI efivars
 	b.Coverage.Attempted++
 	if names, _, err := c.Root.Names("sys/firmware/efi/efivars", 128); err == nil {
-		b.Coverage.Successful++
 		found := false
+		var readErr error
 		for _, n := range names {
 			if strings.HasPrefix(n, "SecureBoot-") {
-				if raw, rerr := c.Root.Read("sys/firmware/efi/efivars/" + n); rerr == nil && len(raw) >= 5 {
+				raw, rerr := c.Root.Read("sys/firmware/efi/efivars/" + n)
+				if rerr == nil && len(raw) >= 5 {
 					found = true
 					fact("boot.secure_boot", bool01(raw[4] == 1), "/sys/firmware/efi/efivars", domain.Observed)
+				} else if rerr != nil {
+					readErr = rerr
 				}
 				break
 			}
 		}
-		if !found {
+		switch {
+		case found:
+			b.Coverage.Successful++
+		case readErr != nil && !errors.Is(readErr, os.ErrNotExist):
+			b.Coverage.Inconclusive++
+			o := domain.Fact(c.HostID, "boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", "storage", domain.Unknown, at)
+			if errors.Is(readErr, os.ErrPermission) {
+				o.ErrorCode = "PERMISSION_DENIED"
+			}
+			b.Observations = append(b.Observations, o)
+		default:
+			b.Coverage.Successful++
 			fact("boot.secure_boot", "unknown", "/sys/firmware/efi/efivars", domain.NotObserved)
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
@@ -220,9 +234,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("boot.grub_present", "1", "/"+rel, domain.Observed)
 		fact("boot.grub_perms_ok", bool01(uid == 0 && mode&0o077 == 0), "/"+rel, domain.Observed)
 		if raw, rerr := c.Root.Read(rel); rerr == nil {
-			txt := string(raw)
-			hasPW := strings.Contains(txt, "password_pbkdf2") || strings.Contains(txt, "set superusers")
-			fact("boot.grub_password_set", bool01(hasPW), "/"+rel, domain.Observed)
+			fact("boot.grub_password_set", bool01(parseGRUBPasswordSet(string(raw))), "/"+rel, domain.Observed)
 		} else {
 			obs := domain.Fact(c.HostID, "boot.grub_password_set", "unknown", "/"+rel, "storage", domain.Unknown, at)
 			obs.ErrorCode = "PERMISSION_DENIED"
@@ -273,6 +285,30 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	c.collectStorageAndHardwareExtensions(&b, at)
 
 	return b
+}
+
+func parseGRUBPasswordSet(text string) bool {
+	hasSuperusers := false
+	hasPassword := false
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if idx := strings.Index(line, " #"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		} else if idx := strings.Index(line, "\t#"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "set" && strings.HasPrefix(fields[1], "superusers=") && strings.Trim(strings.TrimPrefix(fields[1], "superusers="), `"'`) != "" {
+			hasSuperusers = true
+		}
+		if len(fields) >= 3 && fields[0] == "password_pbkdf2" {
+			hasPassword = true
+		}
+	}
+	return hasSuperusers && hasPassword
 }
 
 func fileUID(fi os.FileInfo) uint32 {

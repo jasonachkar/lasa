@@ -73,3 +73,50 @@ func TestStorageCollectorMountsBootAndEncryption(t *testing.T) {
 		t.Fatalf("expected mitigations_off=0, got %+v", obs["boot.cmdline_mitigations_off"])
 	}
 }
+
+type deniedEFIReader struct {
+	memReader
+	deny map[string]error
+}
+
+func (d deniedEFIReader) Read(p string) ([]byte, error) {
+	if err, ok := d.deny[p]; ok {
+		return nil, err
+	}
+	return d.memReader.Read(p)
+}
+
+func TestGRUBPasswordCommentsAndSecureBootDenied(t *testing.T) {
+	if parseGRUBPasswordSet("# set superusers=\"admin\"\n# password_pbkdf2 admin hash\n") {
+		t.Fatal("commented GRUB password lines must not count as configured")
+	}
+	if parseGRUBPasswordSet("set superusers=\"admin\"\n") {
+		t.Fatal("superusers without password_pbkdf2 must not count as configured")
+	}
+	if parseGRUBPasswordSet("set superusers=\"\"\npassword_pbkdf2 admin hash\n") {
+		t.Fatal("empty superusers must not count as configured")
+	}
+	if !parseGRUBPasswordSet("set superusers=\"admin\" # boot auth\npassword_pbkdf2 admin grub.pbkdf2.sha512.10000.REDACTED\n") {
+		t.Fatal("valid superusers + password_pbkdf2 should count as configured")
+	}
+
+	const efiVar = "sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+	r := deniedEFIReader{
+		memReader: memReader{
+			dirs: map[string][]string{
+				"sys/firmware/efi/efivars": {"SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"},
+			},
+		},
+		deny: map[string]error{efiVar: os.ErrPermission},
+	}
+	b := (Collector{Root: r, Stat: func(string) (os.FileInfo, error) { return nil, fs.ErrNotExist }, HostID: "h1"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "boot.secure_boot" {
+			if o.State != domain.Unknown || o.ErrorCode != "PERMISSION_DENIED" {
+				t.Fatalf("expected Unknown(PERMISSION_DENIED) for denied SecureBoot efivar, got %+v", o)
+			}
+			return
+		}
+	}
+	t.Fatal("missing boot.secure_boot observation")
+}
