@@ -263,7 +263,7 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 			if idx := strings.IndexByte(line, '#'); idx >= 0 {
 				line = strings.TrimSpace(line[:idx])
 			}
-			if !strings.HasPrefix(line, "deb ") && !strings.HasPrefix(line, "deb-src ") {
+			if !strings.HasPrefix(line, "deb ") && !strings.HasPrefix(line, "deb\t") && !strings.HasPrefix(line, "deb-src ") && !strings.HasPrefix(line, "deb-src\t") {
 				continue
 			}
 			repoCount++
@@ -272,7 +272,7 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 				unsignedCount++
 				unsignedList = append(unsignedList, "/"+rel)
 			}
-			if strings.Contains(low, " http://") {
+			if strings.Contains(low, "http://") {
 				httpCount++
 			}
 		}
@@ -905,8 +905,11 @@ func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP in
 		case "gpgcheck":
 			gpgOn = v == "1" || v == "true" || v == "yes"
 		case "baseurl", "mirrorlist", "metalink":
-			if strings.HasPrefix(v, "http://") {
-				hasHTTP = true
+			for _, tok := range strings.Fields(v) {
+				if strings.HasPrefix(tok, "http://") {
+					hasHTTP = true
+					break
+				}
 			}
 		}
 	}
@@ -951,12 +954,17 @@ func parseAPTConfFlags(raw string) (allowUnauth, autoUpgrade bool) {
 		if idx := strings.Index(s, " #"); idx >= 0 {
 			s = strings.TrimSpace(s[:idx])
 		}
-		fields := strings.Fields(strings.ToLower(strings.TrimRight(s, "; \t")))
-		if len(fields) < 2 {
+		trimmed := strings.ToLower(strings.TrimRight(s, "; \t"))
+		var key, val string
+		if fields := strings.Fields(trimmed); len(fields) >= 2 {
+			key = fields[0]
+			val = strings.Trim(fields[len(fields)-1], `"' ;`)
+		} else if k, v, ok := strings.Cut(trimmed, "="); ok {
+			key = strings.TrimSpace(k)
+			val = strings.Trim(strings.TrimSpace(v), `"' ;`)
+		} else {
 			continue
 		}
-		key := fields[0]
-		val := strings.Trim(fields[len(fields)-1], `"' ;`)
 		if strings.Contains(key, "allowunauthenticated") {
 			switch val {
 			case "true", "1", "yes":

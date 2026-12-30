@@ -113,3 +113,38 @@ func TestPackagesCollectorAPKPacmanAndRPM(t *testing.T) {
 		t.Fatalf("unexpected RPM packages: %+v", br.Packages)
 	}
 }
+
+func TestPackagesRepoTrustEdgeCases(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	root := memReader{
+		files: map[string]string{
+			"etc/os-release":              "ID=debian\nVERSION_ID=\"12\"\n",
+			"var/lib/dpkg/status":         "Package: curl\nStatus: install ok installed\nVersion: 7.88.1\n",
+			"etc/apt/sources.list":        "deb\thttp://mirror1.example/debian bookworm main\ndeb [arch=amd64]http://mirror2.example/debian bookworm main\n",
+			"etc/apt/apt.conf.d/99custom": "APT::Get::AllowUnauthenticated=\"true\";\nAPT::Periodic::Unattended-Upgrade=\"1\";\n",
+		},
+		dirs: map[string][]string{"etc/apt/apt.conf.d": {"99custom"}},
+	}
+	b := (Collector{Root: root, HostID: "h-edge", Now: func() time.Time { return now }}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["pkg.repo_count"].Value != "2" {
+		t.Errorf("pkg.repo_count = %q, want \"2\"", obs["pkg.repo_count"].Value)
+	}
+	if obs["pkg.repo_insecure_http_count"].Value != "2" {
+		t.Errorf("pkg.repo_insecure_http_count = %q, want \"2\"", obs["pkg.repo_insecure_http_count"].Value)
+	}
+	if obs["pkg.repo_unsigned_count"].Value != "1" {
+		t.Errorf("pkg.repo_unsigned_count = %q, want \"1\"", obs["pkg.repo_unsigned_count"].Value)
+	}
+	if obs["pkg.auto_updates_enabled"].Value != "1" {
+		t.Errorf("pkg.auto_updates_enabled = %q, want \"1\"", obs["pkg.auto_updates_enabled"].Value)
+	}
+
+	_, _, httpCount := parseINIRepos("[base]\nbaseurl=https://good.example http://bad.example\n", true)
+	if httpCount != 1 {
+		t.Errorf("parseINIRepos multi-URL httpCount = %d, want 1", httpCount)
+	}
+}
