@@ -352,3 +352,17 @@ func FuzzOpenPGPVerify(f *testing.F) {
 		_, _ = kr.VerifyDetached(data, sig, checkTime)
 	})
 }
+
+func TestValidateTrustedURLRejectsNonDefaultPorts(t *testing.T) {
+	if err := validateTrustedURL("https://lasa.secureobs.com:443/releases/stable.json", DefaultAllowedHosts); err != nil {
+		t.Errorf("explicit :443 should be allowed, got %v", err)
+	}
+	for _, raw := range []string{
+		"https://lasa.secureobs.com:8443/releases/stable.json",
+		"https://github.com:9999/jasonachkar/lasa",
+	} {
+		if err := validateTrustedURL(raw, DefaultAllowedHosts); err == nil {
+			t.Errorf("validateTrustedURL(%q) = nil, want error for non-443 port", raw)
+		}
+	}
+}

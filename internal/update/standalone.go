@@ -263,6 +263,9 @@ func extractBinaryFromZip(archive []byte) ([]byte, error) {
 		if clean != "bin/lasa.exe" && clean != "lasa.exe" {
 			continue
 		}
+		if !f.FileInfo().Mode().IsRegular() {
+			return nil, fmt.Errorf("archive entry %q is not a regular file", f.Name)
+		}
 		if binary != nil {
 			return nil, fmt.Errorf("archive contains duplicate lasa.exe entries")
 		}

@@ -190,6 +190,13 @@ func TestExtractBinaryFromZipRejectsUnsafeAndMalformed(t *testing.T) {
 			}),
 			wantErr: "symlink",
 		},
+		{
+			name: "named pipe entry",
+			archive: buildTestZip(t, []testZipEntry{
+				{name: "bin/lasa.exe", body: payload, mode: os.ModeNamedPipe | 0o644},
+			}),
+			wantErr: "not a regular file",
+		},
 	}
 
 	for _, tc := range cases {

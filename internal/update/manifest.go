@@ -201,6 +201,9 @@ func validateTrustedURL(raw string, allowedHosts []string) error {
 	if host == "" {
 		return fmt.Errorf("URL missing host")
 	}
+	if port := u.Port(); port != "" && port != "443" {
+		return fmt.Errorf("URL port %q is not allowed (expected 443)", port)
+	}
 	if len(allowedHosts) == 0 {
 		allowedHosts = DefaultAllowedHosts
 	}
