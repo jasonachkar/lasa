@@ -520,6 +520,11 @@ func TestPlanSecurityAndPolicyComprehensive(t *testing.T) {
 		{"missing_ctrl", func(p *Plan, _ *ApplyOptions) { p.Actions[0].ControlID = "" }},
 		{"dup_target", func(p *Plan, _ *ApplyOptions) { a2 := p.Actions[0]; a2.ID = "REM-2"; p.Actions = append(p.Actions, a2) }},
 		{"bad_dep", func(p *Plan, _ *ApplyOptions) { p.Actions[0].Dependencies = []string{"NOPE"} }},
+		{"dep_cycle", func(p *Plan, _ *ApplyOptions) {
+			a2 := Action{ID: "REM-2", Platform: "linux", Operation: OpRecommendationOnly, RecommendationOnly: true, Dependencies: []string{p.Actions[0].ID}}
+			p.Actions[0].Dependencies = []string{"REM-2"}
+			p.Actions = append(p.Actions, a2)
+		}},
 		{"bad_conflict", func(p *Plan, _ *ApplyOptions) { p.Actions[0].Conflicts = []string{"NOPE"} }},
 		{"active_conflict", func(p *Plan, _ *ApplyOptions) {
 			a2 := Action{ID: "REM-2", Platform: "linux", Operation: OpRecommendationOnly, RecommendationOnly: true}

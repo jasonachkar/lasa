@@ -429,13 +429,15 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			}
 		}
 	}
-	// Validate dependency and conflict references point to real action IDs without self-cycles.
+	// Validate dependency and conflict references point to real action IDs without cycles.
+	depsByID := make(map[string][]string, len(p.Actions))
 	for _, a := range p.Actions {
 		for _, dep := range a.Dependencies {
 			if dep == a.ID || !seenIDs[dep] {
 				return fmt.Errorf("action %s references invalid dependency %q", a.ID, dep)
 			}
 		}
+		depsByID[a.ID] = a.Dependencies
 		for _, conf := range a.Conflicts {
 			if conf == a.ID || !seenIDs[conf] {
 				return fmt.Errorf("action %s references invalid conflict %q", a.ID, conf)
@@ -443,6 +445,28 @@ func ValidatePlan(p Plan, opts ApplyOptions) error {
 			if a.Executable {
 				return fmt.Errorf("action %s declares active conflict with %q; resolve conflicts before execution", a.ID, conf)
 			}
+		}
+	}
+	visitState := make(map[string]uint8, len(p.Actions)) // 0=unvisited, 1=visiting, 2=visited
+	var hasCycle func(string) bool
+	hasCycle = func(id string) bool {
+		visitState[id] = 1
+		for _, dep := range depsByID[id] {
+			switch visitState[dep] {
+			case 1:
+				return true
+			case 0:
+				if hasCycle(dep) {
+					return true
+				}
+			}
+		}
+		visitState[id] = 2
+		return false
+	}
+	for _, a := range p.Actions {
+		if visitState[a.ID] == 0 && hasCycle(a.ID) {
+			return fmt.Errorf("dependency cycle detected involving action %q", a.ID)
 		}
 	}
 	return nil
