@@ -129,7 +129,7 @@ func ExtractSQLiteHeaderBlobs(ctx context.Context, db []byte) ([][]byte, error) 
 		typ, _ := cols[0].(string)
 		name, _ := cols[1].(string)
 		if typ == "table" && name == "Packages" {
-			if rp, ok := cols[3].(int64); ok && rp > 0 {
+			if rp, ok := cols[3].(int64); ok && rp > 0 && rp <= int64(totalPages) {
 				packagesRoot = int(rp)
 				break
 			}
@@ -310,7 +310,10 @@ func walkSQLiteTable(ctx context.Context, db []byte, pageSize, usableSize, rootP
 					continue
 				}
 				rec, err := readSQLiteLeafCell(db, page, cOff, pageSize, usableSize)
-				if err == nil && len(rec) > 0 {
+				if err != nil {
+					return nil, fmt.Errorf("read SQLite leaf cell on page %d: %w", pg, err)
+				}
+				if len(rec) > 0 {
 					records = append(records, rec)
 				}
 			}
