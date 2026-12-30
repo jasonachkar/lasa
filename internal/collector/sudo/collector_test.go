@@ -101,3 +101,24 @@ func TestHasNoPasswdAllAccuracy(t *testing.T) {
 		t.Error("expected Defaults and Defaults:alice to be recognized")
 	}
 }
+
+func TestIsUnrestrictedDoasPermit(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"permit nopass :wheel", true},
+		{"permit\tnopass\talice as root", true},
+		{"permit nopass alice # not cmd restricted", true},
+		{"permit nopass alice cmd /usr/bin/reboot", false},
+		{"permit nopassuser as root", false},
+		{"permit persist alice as root", false},
+		{"deny nopass bob", false},
+		{"# permit nopass alice", false},
+	}
+	for _, tc := range cases {
+		if got := isUnrestrictedDoasPermit(tc.line); got != tc.want {
+			t.Errorf("isUnrestrictedDoasPermit(%q) = %v, want %v", tc.line, got, tc.want)
+		}
+	}
+}

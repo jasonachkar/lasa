@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -32,12 +33,7 @@ func (c Collector) collectPrivilegeExtensions(b *domain.Batch, statFn func(strin
 		fact("priv.doas_installed", "1", src, domain.Observed)
 		unrestrictedRoot := 0
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
-				continue
-			}
-			low := strings.ToLower(s)
-			if strings.HasPrefix(low, "permit ") && strings.Contains(low, "nopass") && !strings.Contains(low, " cmd ") {
+			if isUnrestrictedDoasPermit(line) {
 				unrestrictedRoot++
 			}
 		}
@@ -133,4 +129,15 @@ func (c Collector) collectPrivilegeExtensions(b *domain.Batch, statFn func(strin
 			fact("priv.root_equiv_group_members_detail", strings.Join(members[:min(12, len(members))], ","), "/etc/group", domain.Observed)
 		}
 	}
+}
+
+// isUnrestrictedDoasPermit reports whether a doas.conf line is a `permit` rule
+// granting `nopass` without restricting execution via a `cmd` clause.
+func isUnrestrictedDoasPermit(raw string) bool {
+	line, _, _ := strings.Cut(raw, "#")
+	fields := strings.Fields(strings.ToLower(line))
+	if len(fields) < 2 || fields[0] != "permit" {
+		return false
+	}
+	return slices.Contains(fields[1:], "nopass") && !slices.Contains(fields[1:], "cmd")
 }
