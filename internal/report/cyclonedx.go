@@ -88,7 +88,7 @@ func RenderCycloneDX(s domain.Snapshot) ([]byte, error) {
 			},
 			Component: &CycloneDXSubject{
 				Type:    "operating-system",
-				Name:    cdxOrDefault(s.Host.Distribution, "linux"),
+				Name:    cdxOrDefault(s.Host.Distribution, cdxOrDefault(s.Host.OS, "linux")),
 				Version: s.Host.Kernel,
 			},
 		},
@@ -100,7 +100,16 @@ func RenderCycloneDX(s domain.Snapshot) ([]byte, error) {
 		if pkgs[i].Name != pkgs[j].Name {
 			return pkgs[i].Name < pkgs[j].Name
 		}
-		return pkgs[i].Version < pkgs[j].Version
+		if pkgs[i].Version != pkgs[j].Version {
+			return pkgs[i].Version < pkgs[j].Version
+		}
+		if pkgs[i].Manager != pkgs[j].Manager {
+			return pkgs[i].Manager < pkgs[j].Manager
+		}
+		if pkgs[i].Arch != pkgs[j].Arch {
+			return pkgs[i].Arch < pkgs[j].Arch
+		}
+		return pkgs[i].Distro < pkgs[j].Distro
 	})
 
 	pkgRefs := map[string]string{}
@@ -130,7 +139,17 @@ func RenderCycloneDX(s domain.Snapshot) ([]byte, error) {
 		})
 	}
 
-	for _, v := range s.Vulnerabilities {
+	vulns := append([]domain.Vulnerability(nil), s.Vulnerabilities...)
+	sort.Slice(vulns, func(i, j int) bool {
+		if vulns[i].ID != vulns[j].ID {
+			return vulns[i].ID < vulns[j].ID
+		}
+		if vulns[i].Package != vulns[j].Package {
+			return vulns[i].Package < vulns[j].Package
+		}
+		return vulns[i].InstalledVersion < vulns[j].InstalledVersion
+	})
+	for _, v := range vulns {
 		cv := CycloneDXVulnerability{
 			ID:          v.ID,
 			Description: v.Summary,
@@ -173,10 +192,18 @@ func buildPURL(p domain.Package) string {
 		if ns == "" {
 			ns = "arch"
 		}
+	case "homebrew", "brew":
+		typ = "brew"
+	case "pip", "pypi":
+		typ = "pypi"
+	case "npm":
+		typ = "npm"
+	case "go", "golang":
+		typ = "golang"
 	default:
 		typ = "generic"
 	}
-	base := fmt.Sprintf("pkg:%s/%s/%s@%s", typ, ns, name, ver)
+	base := fmt.Sprintf("pkg:%s/%s/%s@%s", typ, url.PathEscape(ns), name, ver)
 	if ns == "" {
 		base = fmt.Sprintf("pkg:%s/%s@%s", typ, name, ver)
 	}
