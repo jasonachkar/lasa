@@ -268,6 +268,8 @@ func TestCustomBaselineValidationHardening(t *testing.T) {
 		{"relative-path", `{"files":{"usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}}`, "invalid"},
 		{"traversal-path", `{"files":{"/usr/../etc/passwd":"` + strings.Repeat("a", 64) + `"}}`, "invalid"},
 		{"bad-hex", `{"files":{"/usr/bin/sudo":"not-a-valid-sha256"}}`, "invalid"},
+		{"trailing-json", `{"files":{"/usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}} {"extra":1}`, "trailing"},
+		{"trailing-bracket", `{"files":{"/usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}} ]`, "trailing"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

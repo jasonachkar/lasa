@@ -55,6 +55,11 @@ func verifyCustomBaseline(ctx context.Context, manifestPath string, verifier Fil
 		sum.Error = fmt.Sprintf("decode integrity baseline: %v", err)
 		return sum
 	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		sum.Error = "decode integrity baseline: trailing JSON content"
+		return sum
+	}
 	if bf.Schema != "" && bf.Schema != "lasa.integrity-baseline/v1" {
 		sum.Error = fmt.Sprintf("unsupported baseline schema %q", bf.Schema)
 		return sum
