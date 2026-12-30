@@ -53,7 +53,7 @@ func TestIsUnsafeSearchPathRegressions(t *testing.T) {
 			t.Errorf("expected %q to be classified unsafe", bad)
 		}
 	}
-	for _, good := range []string{"$ORIGIN", "$ORIGIN/lib", "${ORIGIN}", "${ORIGIN}/lib", "/usr/lib", "/usr/lib64"} {
+	for _, good := range []string{"$ORIGIN", "$ORIGIN/lib", "${ORIGIN}", "${ORIGIN}/lib", "/usr/lib", "/usr/lib64", "/opt/lib..v2"} {
 		if isUnsafeSearchPath(good) {
 			t.Errorf("expected %q to be classified safe", good)
 		}

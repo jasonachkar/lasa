@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -355,7 +356,7 @@ func parseGNUProperties(desc []byte, class elf.Class, order binary.ByteOrder, ma
 
 func isUnsafeSearchPath(entry string) bool {
 	e := strings.TrimSpace(entry)
-	if e == "" || e == "." || strings.HasPrefix(e, "./") || strings.Contains(e, "..") {
+	if e == "" || e == "." || strings.HasPrefix(e, "./") || slices.Contains(strings.Split(e, "/"), "..") {
 		return true
 	}
 	isOrigin := e == "$ORIGIN" || strings.HasPrefix(e, "$ORIGIN/") ||
