@@ -91,3 +91,56 @@ func TestExtendedHardeningClassifiesSysctlOIDAbsenceAndPermissionErrors(t *testi
 		t.Fatalf("permission-denied sysctl must stay unknown, got %+v", o)
 	}
 }
+
+func TestExtendedHardeningCommentAndDirectiveParsingAccuracy(t *testing.T) {
+	mh := darwinplat.NewMemoryHost()
+	mh.Files["/etc/pf.conf"] = []byte("scrubbing = bad\nantispoofing = bad\n")
+	mh.Files["/etc/pam.d/sudo"] = []byte("auth required pam_opendirectory.so # pam_permit.so\n")
+	mh.Stats["/etc/pam.d/sudo"] = darwinplat.FileStat{Path: "/etc/pam.d/sudo", UID: 0, Mode: 0o100644, IsRegular: true}
+	mh.Stats["/etc/pam.d/authorization"] = darwinplat.FileStat{Path: "/etc/pam.d/authorization", UID: 0, Mode: 0o100644, IsRegular: true}
+	mh.Dirs["/etc/pam.d"] = []string{"login"}
+	mh.Files["/etc/pam.d/login"] = []byte("auth required pam_opendirectory.so # nullok\n")
+	mh.Files["/etc/sudoers"] = []byte("Defaults_extra logfile=/var/log/fake.log\nDefaults use_pty # !use_pty\nDefaults env_reset_extra # logfile=/var/log/sudo.log\n")
+	mh.Files["/etc/asl.conf"] = []byte("# ttl=30 all_max=50M\n> system.log mode=0640\n")
+
+	b := (ExtendedHardeningCollector{Host: mh, HostID: "mac-parse"}).Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+
+	checks := map[string]string{
+		"macos.firewall.pf.scrub_configured":     "false",
+		"macos.firewall.pf.antispoof_configured": "false",
+		"macos.pam.no_pam_permit_in_sudo":        "true",
+		"macos.pam.no_nullok_in_auth":            "true",
+		"macos.accounts.sudo_use_pty":            "true",
+		"macos.accounts.sudo_logfile_configured": "false",
+		"macos.accounts.sudo_env_reset":          "false",
+		"macos.logging.asl_retention_configured": "false",
+	}
+	for k, want := range checks {
+		if o := byKey[k]; o.State != domain.Observed || o.Value != want {
+			t.Errorf("%s = (%s, %q), want (observed, %q)", k, o.State, o.Value, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"60", 60},
+		{"2m", 120},
+		{"1m30s", 90},
+		{"1h", 3600},
+		{"1d", 86400},
+		{"1w", 604800},
+		{"-5", -1},
+		{"0", 0},
+		{"", -1},
+	} {
+		if got := parseDurationSec(tc.in); got != tc.want {
+			t.Errorf("parseDurationSec(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
