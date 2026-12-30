@@ -11,9 +11,10 @@ package anomalies
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -53,25 +54,40 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	// 1. /etc/ld.so.preload presence (configuration_deviation / observed_anomaly)
 	preloadEntries := []string{}
+	preloadKnown := false
+	preloadDenied := false
 	if c.Root != nil {
 		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/ld.so.preload"); err == nil {
 			b.Coverage.Successful++
+			preloadKnown = true
 			for _, line := range strings.Split(string(raw), "\n") {
 				s := strings.TrimSpace(line)
 				if s != "" && !strings.HasPrefix(s, "#") {
 					preloadEntries = append(preloadEntries, s)
 				}
 			}
-		} else if os.IsNotExist(err) {
+		} else if errors.Is(err, os.ErrNotExist) {
 			b.Coverage.Successful++
+			preloadKnown = true
 		} else {
 			b.Coverage.Inconclusive++
+			if errors.Is(err, os.ErrPermission) {
+				preloadDenied = true
+			}
 		}
 	}
-	fact("anomaly.ld_so_preload_entries", strconv.Itoa(len(preloadEntries)), "/etc/ld.so.preload", domain.Observed)
-	if len(preloadEntries) > 0 {
-		fact("anomaly.ld_so_preload_detail", strings.Join(preloadEntries[:min(8, len(preloadEntries))], ","), "/etc/ld.so.preload", domain.Observed)
+	if preloadKnown {
+		fact("anomaly.ld_so_preload_entries", strconv.Itoa(len(preloadEntries)), "/etc/ld.so.preload", domain.Observed)
+		if len(preloadEntries) > 0 {
+			fact("anomaly.ld_so_preload_detail", strings.Join(preloadEntries[:min(8, len(preloadEntries))], ","), "/etc/ld.so.preload", domain.Observed)
+		}
+	} else {
+		o := domain.Fact(c.HostID, "anomaly.ld_so_preload_entries", "", "/etc/ld.so.preload", "anomalies", domain.Unknown, at)
+		if preloadDenied {
+			o.ErrorCode = "PERMISSION_DENIED"
+		}
+		b.Observations = append(b.Observations, o)
 	}
 
 	// 2. Processes executing from temporary/volatile directories or memfd (/tmp, /var/tmp, /dev/shm, memfd:)
@@ -82,7 +98,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			continue
 		}
 		if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") || strings.HasPrefix(exe, "/dev/shm/") || strings.HasPrefix(exe, "/memfd:") || strings.Contains(exe, "memfd:") {
-			volatileExecs = append(volatileExecs, fmt.Sprintf("observed_anomaly:%s(pid=%d):%s", p.Name, p.PID, filepath.Clean(exe)))
+			volatileExecs = append(volatileExecs, fmt.Sprintf("observed_anomaly:%s(pid=%d):%s", p.Name, p.PID, path.Clean(exe)))
 		}
 	}
 	sort.Strings(volatileExecs)

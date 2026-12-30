@@ -4,6 +4,8 @@ package packages
 
 import (
 	"encoding/json"
+	"os"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -122,15 +124,16 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 	unsafeLD := []string{}
 	checkLD := func(raw []byte, src string) {
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(strings.ToLower(s), "include ") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" || strings.HasPrefix(strings.ToLower(s), "include ") {
 				continue
 			}
-			if !strings.HasPrefix(s, "/") || strings.Contains(s, "..") || strings.HasPrefix(s, "/tmp") || strings.HasPrefix(s, "/var/tmp") || strings.HasPrefix(s, "/dev/shm") {
+			if isUnsafeLDSOPath(s) {
 				unsafeLD = append(unsafeLD, src+":"+s)
 				continue
 			}
-			if fi, err := c.stat(strings.TrimPrefix(s, "/")); err == nil && fi.Mode().Perm()&0o002 != 0 {
+			if fi, err := c.stat(strings.TrimPrefix(s, "/")); err == nil && fi.Mode()&os.ModeSymlink == 0 && fi.Mode().Perm()&0o002 != 0 {
 				unsafeLD = append(unsafeLD, src+":"+s+"(world-writable)")
 			}
 		}
@@ -160,9 +163,30 @@ func (c Collector) collectSupplyChainAndLinkerExtensions(b *domain.Batch, at tim
 	}
 }
 
+func isUnsafeLDSOPath(s string) bool {
+	if !strings.HasPrefix(s, "/") {
+		return true
+	}
+	clean := path.Clean(s)
+	if clean != s && clean+"/" != s {
+		return true
+	}
+	for _, seg := range strings.Split(s, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	for _, prefix := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+		if clean == prefix || strings.HasPrefix(clean, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func parsePythonDistInfoMetadata(raw string) (name, version string) {
 	for _, line := range strings.Split(raw, "\n") {
-		if line == "" {
+		if strings.TrimSpace(line) == "" {
 			break // headers end at blank line
 		}
 		if k, v, ok := strings.Cut(line, ":"); ok {

@@ -58,3 +58,16 @@ func TestSecondaryEcosystemInventoryAndUnsafeLDSoConf(t *testing.T) {
 		t.Fatalf("expected 1 unsafe ld.so.conf path, got %q", got["pkg.ldso_unsafe_paths_count"])
 	}
 }
+
+func TestLDSOPathBoundariesAndCRLFDistInfo(t *testing.T) {
+	if !isUnsafeLDSOPath("/tmp") || !isUnsafeLDSOPath("/tmp/evil") || !isUnsafeLDSOPath("/opt/../tmp/x") || !isUnsafeLDSOPath("relative/lib") {
+		t.Fatal("expected unsafe ld.so paths to be flagged")
+	}
+	if isUnsafeLDSOPath("/tmpdata/lib") || isUnsafeLDSOPath("/opt/lib..v2") || isUnsafeLDSOPath("/usr/local/lib") {
+		t.Fatal("expected benign ld.so paths not to be flagged")
+	}
+	name, ver := parsePythonDistInfoMetadata("Metadata-Version: 2.1\r\nName: urllib3\r\nVersion: 2.2.3\r\n\r\nName: ignored\r\n")
+	if name != "urllib3" || ver != "2.2.3" {
+		t.Fatalf("parsePythonDistInfoMetadata CRLF = (%q, %q), want (urllib3, 2.2.3)", name, ver)
+	}
+}
