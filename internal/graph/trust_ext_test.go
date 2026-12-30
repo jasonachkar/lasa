@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package graph
 
@@ -207,5 +207,25 @@ func TestGraphEnforcingMACConditionalEdgesAndMountNamespaceIsolation(t *testing.
 	}
 	if foundOther {
 		t.Error("CRITICAL: cross-mount-namespace canWrite edge emitted across mnt:[1] -> mnt:[2]!")
+	}
+}
+
+func TestBuildAuthzFileMetaMountPrefixNormalization(t *testing.T) {
+	mounts := []domain.Mount{
+		{Target: "", Options: []string{"noexec"}},
+		{Target: "/", Options: []string{"rw"}},
+		{Target: "/var/tmp/", Options: []string{"ro", "noexec"}},
+	}
+
+	// Unnormalized file path //var/tmp/x should match normalized /var/tmp/ mount.
+	m1 := buildAuthzFileMeta(domain.File{Path: "//var/tmp/x"}, mounts)
+	if m1.Mount == nil || !m1.Mount.ReadOnly || !m1.Mount.NoExec {
+		t.Fatalf("expected //var/tmp/x to match /var/tmp/ (ro,noexec), got %+v", m1.Mount)
+	}
+
+	// Sibling prefix /var/tmp2/x must match "/" instead of "/var/tmp/".
+	m2 := buildAuthzFileMeta(domain.File{Path: "/var/tmp2/x"}, mounts)
+	if m2.Mount == nil || m2.Mount.Target != "/" || m2.Mount.ReadOnly || m2.Mount.NoExec {
+		t.Fatalf("expected /var/tmp2/x to match /, got %+v", m2.Mount)
 	}
 }
