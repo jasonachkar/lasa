@@ -7,6 +7,8 @@ const (
 	lapsDoc     = "https://learn.microsoft.com/en-us/windows-server/identity/laps/laps-management-policy-settings"
 	defenderDoc = "https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-defender"
 	policyDoc   = "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/security-policy-settings/"
+	tcpipDoc    = "https://learn.microsoft.com/en-us/troubleshoot/windows-server/networking/registry-entries-for-tcp-ip"
+	smbDoc      = "https://learn.microsoft.com/en-us/windows-server/storage/file-server/smb-security"
 )
 
 const (
@@ -60,8 +62,28 @@ func init() {
 		"LASA-WIN-V4-POL-0575":  {Value: "1", Source: lapsDoc},
 		"LASA-WIN-V4-DEF-0012":  {Value: "0", Source: defenderDoc},
 		"LASA-WIN-V4-DEF-0013":  {Value: "0", Source: defenderDoc},
+		"LASA-WIN-V4-DEF-0014":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0015":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0017":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0024":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0025":  {Value: "1", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0026":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0027":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
+		"LASA-WIN-V4-DEF-0028":  {Value: "0", Source: defenderDoc, MinBuild: build1607},
 		"LASA-WIN-V4-DEF-0048":  {Value: "0", Source: defenderDoc},
 		"LASA-WIN-V4-DEF-0052":  {Value: "0", Source: defenderDoc},
+		"LASA-WIN-V4-AUTH-0128": {Value: "1", Source: uacDoc, MinBuild: build1607},
+		"LASA-WIN-V4-AUTH-0131": {Value: "0", Source: uacDoc, MinBuild: build1607},
+		"LASA-WIN-V4-AUTH-0132": {Value: "1", Source: uacDoc, MinBuild: build1607},
+		"LASA-WIN-V4-AUTH-0137": {Value: "0", Source: uacDoc, MinBuild: build1607},
+		"LASA-WIN-V4-NET-0202":  {Value: "1", Source: tcpipDoc, MinBuild: build1607},
+		"LASA-WIN-V4-NET-0203":  {Value: "1", Source: tcpipDoc, MinBuild: build1607},
+		"LASA-WIN-V4-NET-0204":  {Value: "1", Source: tcpipDoc, MinBuild: build1607},
+		"LASA-WIN-V4-NET-0205":  {Value: "1", Source: tcpipDoc, MinBuild: build1607},
+		"LASA-WIN-V4-NET-0206":  {Value: "7200000", Source: tcpipDoc, MinBuild: build1607},
+		"LASA-WIN-V4-REM-0262":  {Value: "0", Source: smbDoc, MinBuild: build1607},
+		"LASA-WIN-V4-REM-0264":  {Value: "1", Source: smbDoc, MinBuild: build1607},
+		"LASA-WIN-V4-REM-0265":  {Value: "1", Source: smbDoc, MinBuild: build1607},
 	} {
 		Defaults[id] = d
 	}

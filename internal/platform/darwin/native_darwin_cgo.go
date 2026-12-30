@@ -673,12 +673,19 @@ func (h *LiveHost) TrustStoreAudit() (TrustStoreInfo, error) {
 		if entries == nil || count == 0 {
 			continue
 		}
-		slice := unsafe.Slice(entries, int(count))
+		const (
+			maxTrustCerts   = 4096
+			maxCertDERBytes = 1 << 20
+		)
+		if count > maxTrustCerts {
+			count = maxTrustCerts
+		}
+		slice := unsafe.Slice(entries, count)
 		for _, e := range slice {
-			if e.der == nil || e.der_len == 0 {
+			if e.der == nil || e.der_len == 0 || e.der_len > maxCertDERBytes {
 				continue
 			}
-			der := C.GoBytes(unsafe.Pointer(e.der), C.int(e.der_len))
+			der := append([]byte(nil), unsafe.Slice((*byte)(unsafe.Pointer(e.der)), e.der_len)...)
 			cert, err := x509.ParseCertificate(der)
 			if err != nil {
 				continue

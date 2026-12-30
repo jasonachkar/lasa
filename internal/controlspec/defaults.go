@@ -46,10 +46,40 @@ var Defaults = map[string]Default{
 	"LASA-LNX-CFG-0463":  {Value: "1", Source: "https://dnf.readthedocs.io/en/latest/conf_ref.html"},
 	"LASA-LNX-CFG-0474":  {Value: "false", Source: "https://web.mit.edu/kerberos/krb5-latest/doc/admin/conf_files/krb5_conf.html"},
 	"LASA-LNX-CFG-0475":  {Value: "demand", Source: "https://man7.org/linux/man-pages/man5/ldap.conf.5.html"},
-	"LASA-LNX-SUDO-0672": {Value: "0", Source: "https://www.sudo.ws/docs/man/sudoers.man/"},
+	"LASA-LNX-CFG-0390":  {Value: "5", Source: loginDefsManual},
+	"LASA-LNX-CFG-0391":  {Value: "60", Source: loginDefsManual},
+	"LASA-LNX-CFG-0397":  {Value: "no", Source: loginDefsManual},
+	"LASA-LNX-CFG-0398":  {Value: "no", Source: loginDefsManual},
+	"LASA-LNX-CFG-0402":  {Value: "yes", Source: loginDefsManual},
+	"LASA-LNX-CFG-0422":  {Value: "no", Source: journaldManual},
+	"LASA-LNX-CFG-0423":  {Value: "yes", Source: journaldManual},
+	"LASA-LNX-CFG-0424":  {Value: "1month", Source: journaldManual},
+	"LASA-LNX-CFG-0425":  {Value: "30s", Source: journaldManual},
+	"LASA-LNX-CFG-0426":  {Value: "10000", Source: journaldManual},
+	"LASA-LNX-CFG-0427":  {Value: "yes", Source: journaldManual},
+	"LASA-LNX-CFG-0432":  {Value: "yes", Source: coredumpManual},
+	"LASA-LNX-SUDO-0659": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0661": {Value: "1", Source: sudoersManual},
+	"LASA-LNX-SUDO-0662": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0663": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0664": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0665": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0667": {Value: "1", Source: sudoersManual},
+	"LASA-LNX-SUDO-0671": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0672": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0673": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0675": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0676": {Value: "0", Source: sudoersManual},
+	"LASA-LNX-SUDO-0677": {Value: "0", Source: sudoersManual},
 }
 
-const sshdManual = "https://man.openbsd.org/sshd_config"
+const (
+	sshdManual      = "https://man.openbsd.org/sshd_config"
+	loginDefsManual = "https://man7.org/linux/man-pages/man5/login.defs.5.html"
+	journaldManual  = "https://www.freedesktop.org/software/systemd/man/latest/journald.conf.html"
+	coredumpManual  = "https://www.freedesktop.org/software/systemd/man/latest/coredump.conf.html"
+	sudoersManual   = "https://www.sudo.ws/docs/man/sudoers.man/"
+)
 
 const (
 	// NotConfiguredDefault explains a result that rests on a vendor default.

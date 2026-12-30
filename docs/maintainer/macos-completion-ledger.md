@@ -2,6 +2,13 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
+Status on `features/complete-cross-platform-coverage` (PR #79, 29 December 2026). Latest additions:
+- Added `internal/platform/darwin/native.go`, `native_darwin_cgo.go` (`//go:build darwin && cgo`), and `native_darwin_nocgo.go` linking `-framework Security -framework IOKit -framework CoreFoundation -lsqlite3` for Apple Silicon LocalPolicy / Secure Boot (`BootSecurity`), `SIPStatus` fallback, FileVault/APFS volume encryption, `PFStatus` (`/dev/pf` `EACCES`-accurate probe; returns `ErrNativeUnavailable` because public macOS SDK omits `net/pfvar.h`), public X.509 trust-store audit (never Keychain secrets), `InspectGatekeeperDB`, `InspectAuthDB`, `InspectTCCDB`, and scalar-only `ReadPreference` (`CFPreferences` with privacy-domain blocklist).
+- Added `internal/controlspec/darwin_defaults.go` with 29 Apple-documented macOS defaults applied only when `OSProductVersion >= 13` (empty test fixtures stay `UNKNOWN`; insecure defaults honestly evaluate to `FAIL`). Resolved host-UUID `com.apple.PowerManagement.*.plist`, Safari container plists, and absent `com.apple.security.audit.plist` (`NotApplicable`).
+- Live unprivileged macOS scan improved vs `origin/main` (`5f85fe4`): `UNKNOWN` `173 -> 134` (−39), `PASS` `353 -> 374` (+21), `FAIL` `78 -> 95` (+17 real findings), `NOT_APPLICABLE` `158 -> 159`.
+- Added `native_cgo_probes` and `offline_vuln_db` checks to `lasa doctor` on macOS, plus `build-darwin-cgo`, `release-darwin-cgo`, and `cross-platform-packages-darwin-cgo` `Makefile` targets and a pure-Go `CGO_ENABLED=0` fallback check in `.github/workflows/cross-platform.yml`.
+- Bounded `TrustStoreAudit()` CGo slice/DER conversions (`maxTrustCerts = 4096`, `maxCertDERBytes = 1 MiB`) to eliminate the `gosec` G115 finding in `native_darwin_cgo.go`.
+
 Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions across Rounds 1 & 2:
 - Fixed all macOS-side `gosec` G115 integer-overflow findings (`internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with overflow-safe conversions and zero `#nosec` suppressions; confirmed **15/15 CI checks green** on `396cc93`.
 - Wired **`lasa db update --platform macos`** and **`lasa db status --platform macos`** (`internal/vuln/fetch_crossplatform.go`, `internal/cli/db.go`) supporting Apple's public **GDMF v2 PMV** feed (`https://gdmf.apple.com/v2/pmv`) and structured Apple advisory JSON feeds with atomic `.sha256` sidecars and rollback protection, plus `FuzzParseAppleAdvisories` (125,828 local execs, 0 crashes).
