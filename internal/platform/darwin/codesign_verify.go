@@ -135,6 +135,9 @@ func VerifyMachOSignature(binaryPath, bundleRoot string) (SignatureVerification,
 	if err != nil {
 		return v, err
 	}
+	if !st.Mode().IsRegular() {
+		return v, errors.New("nested target is not a regular file")
+	}
 	if st.Size() < 28 || st.Size() > MaxMachOSize {
 		return v, fmt.Errorf("file size %d outside Mach-O bounds", st.Size())
 	}
@@ -463,8 +466,13 @@ func verifyNestedBundleBinaries(bundleRoot string) NestedVerification {
 				continue
 			}
 			seen++
+			resolved, ok := resolveBundleBinaryPath(bundleRoot, binPath)
+			if !ok {
+				nv.Failed++
+				continue
+			}
 			// Verify nested CodeDirectory page hashes without recursive nested walk.
-			res, err := verifySingleMachOLight(binPath, nestedRoot)
+			res, err := verifySingleMachOLight(resolved, nestedRoot)
 			if err != nil {
 				nv.Skipped++
 				continue
@@ -478,6 +486,69 @@ func verifyNestedBundleBinaries(bundleRoot string) NestedVerification {
 	return nv
 }
 
+const maxBundleSealFileBytes = 16 << 20
+
+// resolveBundleBinaryPath resolves intra-bundle symlinks (such as standard
+// .framework/Name -> Versions/Current/Name links) while rejecting any path
+// that escapes bundleRoot or does not refer to a regular file.
+func resolveBundleBinaryPath(bundleRoot, candidate string) (string, bool) {
+	absRoot, err := filepath.Abs(bundleRoot)
+	if err != nil {
+		return "", false
+	}
+	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = realRoot
+	}
+	absCand, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", false
+	}
+	realCand, err := filepath.EvalSymlinks(absCand)
+	if err != nil {
+		return "", false
+	}
+	rel, err := filepath.Rel(absRoot, realCand)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", false
+	}
+	st, err := os.Lstat(realCand)
+	if err != nil || !st.Mode().IsRegular() {
+		return "", false
+	}
+	return realCand, true
+}
+
+func readBundleFileBounded(bundleRoot, relPath string, limit int64) ([]byte, error) {
+	root, err := os.OpenRoot(bundleRoot)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(relPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() {
+		return nil, errors.New("bundle seal file is not a regular file")
+	}
+	if st.Size() > limit {
+		return nil, fmt.Errorf("bundle seal file exceeds %d byte limit", limit)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("bundle seal file exceeds %d byte limit", limit)
+	}
+	return data, nil
+}
+
 func verifySingleMachOLight(binaryPath, bundleRoot string) (SignatureVerification, error) {
 	v := SignatureVerification{Path: binaryPath}
 	f, err := os.Open(binaryPath) // #nosec G304 -- bounded nested bundle Mach-O verification
@@ -488,6 +559,9 @@ func verifySingleMachOLight(binaryPath, bundleRoot string) (SignatureVerificatio
 	st, err := f.Stat()
 	if err != nil {
 		return v, err
+	}
+	if !st.Mode().IsRegular() {
+		return v, errors.New("nested target is not a regular file")
 	}
 	if st.Size() < 28 || st.Size() > MaxMachOSize {
 		return v, fmt.Errorf("nested file size %d outside Mach-O bounds", st.Size())
@@ -614,7 +688,7 @@ func verifyCodeDirectoryHashes(v *SignatureVerification, sr io.ReaderAt, cd []by
 			slotOff := int(hashOff) - int(CSSlotInfoSlot)*hashSize
 			exp := cd[slotOff : slotOff+hashSize]
 			if !isAllZero(exp) {
-				if raw, err := os.ReadFile(filepath.Join(bundleRoot, "Contents", "Info.plist")); err == nil { // #nosec G304
+				if raw, err := readBundleFileBounded(bundleRoot, filepath.Join("Contents", "Info.plist"), maxBundleSealFileBytes); err == nil {
 					v.InfoPlistSealValid = bytes.Equal(digestBytes(hashType, hashSize, raw), exp)
 				}
 			}
@@ -624,7 +698,7 @@ func verifyCodeDirectoryHashes(v *SignatureVerification, sr io.ReaderAt, cd []by
 			exp := cd[slotOff : slotOff+hashSize]
 			if !isAllZero(exp) {
 				v.ResourceSealPresent = true
-				if raw, err := os.ReadFile(filepath.Join(bundleRoot, "Contents", "_CodeSignature", "CodeResources")); err == nil { // #nosec G304
+				if raw, err := readBundleFileBounded(bundleRoot, filepath.Join("Contents", "_CodeSignature", "CodeResources"), maxBundleSealFileBytes); err == nil {
 					v.ResourceSealValid = bytes.Equal(digestBytes(hashType, hashSize, raw), exp)
 				}
 			}
