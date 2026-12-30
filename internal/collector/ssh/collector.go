@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -228,12 +228,21 @@ func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited
 }
 
 func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[string]bool, opts map[string]string, matchCount *int) {
-	clean := strings.TrimPrefix(pattern, "/")
-	if !strings.HasPrefix(clean, "etc/ssh/") {
-		clean = filepath.ToSlash(filepath.Join("etc/ssh", clean))
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return
 	}
-	dir := filepath.Dir(clean)
-	base := filepath.Base(clean)
+	var clean string
+	if strings.HasPrefix(p, "/") {
+		clean = strings.TrimPrefix(path.Clean(p), "/")
+	} else {
+		clean = path.Clean(path.Join("etc/ssh", p))
+	}
+	if !strings.HasPrefix(clean, "etc/ssh/") {
+		return
+	}
+	dir := path.Dir(clean)
+	base := path.Base(clean)
 	if !strings.ContainsAny(base, "*?[") {
 		if raw, err := root.Read(clean); err == nil {
 			parseSSHDConfig(root, clean, string(raw), depth, visited, opts, matchCount)
@@ -246,8 +255,8 @@ func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if matched, _ := filepath.Match(base, name); matched {
-			target := filepath.ToSlash(filepath.Join(dir, name))
+		if matched, _ := path.Match(base, name); matched {
+			target := path.Join(dir, name)
 			if raw, err := root.Read(target); err == nil {
 				parseSSHDConfig(root, target, string(raw), depth, visited, opts, matchCount)
 			}
@@ -286,7 +295,12 @@ func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 		}
 		for _, tok := range strings.Split(strings.ToLower(list), ",") {
 			tok = strings.TrimSpace(tok)
-			if strings.HasPrefix(tok, "-") {
+			if tok == "" || strings.HasPrefix(tok, "-") {
+				continue
+			}
+			tok = strings.TrimLeft(tok, "+^")
+			if tok == "none" {
+				weak = append(weak, kind+":"+tok)
 				continue
 			}
 			for _, b := range bad {
@@ -297,8 +311,8 @@ func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 			}
 		}
 	}
-	check("cipher", ciphers, []string{"cbc", "arcfour", "3des", "blowfish", "cast128", "none"})
-	check("mac", macs, []string{"hmac-md5", "hmac-sha1", "umac-64", "hmac-ripemd160", "none"})
+	check("cipher", ciphers, []string{"cbc", "arcfour", "3des", "blowfish", "cast128"})
+	check("mac", macs, []string{"hmac-md5", "hmac-sha1", "umac-64", "hmac-ripemd160"})
 	check("kex", kex, []string{"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1", "gss-group1-sha1"})
 	sort.Strings(weak)
 	return weak

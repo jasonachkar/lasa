@@ -101,3 +101,23 @@ func TestCollectDeepExtensionsBlankAuthorizedKeysCommand(t *testing.T) {
 		t.Fatalf("expected ssh.client_weak_trust_count=1 after blank AuthorizedKeysCommand, got %+v", b.Observations)
 	}
 }
+
+func TestSSHIncludeTraversalAndWeakCryptoTokens(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/passwd": "PermitRootLogin yes\n",
+		},
+	}
+	opts := map[string]string{}
+	matchCount := 0
+	expandSSHInclude(root, "/etc/ssh/../passwd", 1, map[string]bool{}, opts, &matchCount)
+	expandSSHInclude(root, "../../etc/passwd", 1, map[string]bool{}, opts, &matchCount)
+	if _, leaked := opts["permitrootlogin"]; leaked {
+		t.Fatalf("expandSSHInclude traversed outside etc/ssh/: %+v", opts)
+	}
+
+	got := detectWeakSSHCrypto("+aes128-cbc,-3des-cbc,none-custom,^none", "hmac-sha1,-hmac-md5", "")
+	if len(got) != 3 || got[0] != "cipher:aes128-cbc" || got[1] != "cipher:none" || got[2] != "mac:hmac-sha1" {
+		t.Fatalf("detectWeakSSHCrypto = %v, want [cipher:aes128-cbc cipher:none mac:hmac-sha1]", got)
+	}
+}
