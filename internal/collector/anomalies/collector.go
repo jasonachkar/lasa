@@ -93,12 +93,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 2. Processes executing from temporary/volatile directories or memfd (/tmp, /var/tmp, /dev/shm, memfd:)
 	volatileExecs := []string{}
 	for _, p := range c.Processes {
-		exe := p.Executable
-		if exe == "" {
+		if p.Executable == "" {
 			continue
 		}
-		if strings.HasPrefix(exe, "/tmp/") || strings.HasPrefix(exe, "/var/tmp/") || strings.HasPrefix(exe, "/dev/shm/") || strings.HasPrefix(exe, "/memfd:") || strings.Contains(exe, "memfd:") {
-			volatileExecs = append(volatileExecs, fmt.Sprintf("observed_anomaly:%s(pid=%d):%s", p.Name, p.PID, path.Clean(exe)))
+		if clean, ok := isVolatileExecPath(p.Executable); ok {
+			volatileExecs = append(volatileExecs, fmt.Sprintf("observed_anomaly:%s(pid=%d):%s", p.Name, p.PID, clean))
 		}
 	}
 	sort.Strings(volatileExecs)
@@ -108,4 +107,21 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	return b
+}
+
+func isVolatileExecPath(exe string) (string, bool) {
+	trimmed := strings.TrimSpace(exe)
+	if trimmed == "" {
+		return "", false
+	}
+	if strings.HasPrefix(trimmed, "/memfd:") || strings.HasPrefix(trimmed, "memfd:") {
+		return trimmed, true
+	}
+	clean := path.Clean(trimmed)
+	for _, pref := range []string{"/tmp/", "/var/tmp/", "/dev/shm/", "/run/shm/"} {
+		if strings.HasPrefix(clean, pref) {
+			return clean, true
+		}
+	}
+	return "", false
 }

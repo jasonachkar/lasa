@@ -64,3 +64,26 @@ func TestAnomaliesDeniedPreloadStaysUnknown(t *testing.T) {
 	}
 	t.Fatal("missing anomaly.ld_so_preload_entries")
 }
+
+func TestIsVolatileExecPath(t *testing.T) {
+	cases := []struct {
+		exe  string
+		want bool
+	}{
+		{"/tmp/dropper", true},
+		{"/var/tmp/stage", true},
+		{"/dev/shm/run", true},
+		{"/run/shm/run", true},
+		{"/memfd:stage (deleted)", true},
+		{"memfd:stage", true},
+		{"/tmp/../usr/bin/sshd", false},
+		{"/opt/app/memfd:notes", false},
+		{"/usr/sbin/sshd", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if _, got := isVolatileExecPath(tc.exe); got != tc.want {
+			t.Errorf("isVolatileExecPath(%q) = %v, want %v", tc.exe, got, tc.want)
+		}
+	}
+}
