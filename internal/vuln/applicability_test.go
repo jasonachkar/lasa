@@ -80,6 +80,21 @@ func TestAssessApplicabilityAndRPI(t *testing.T) {
 	if len(stopped.PriorityChangers) == 0 {
 		t.Fatal("priority explanation must state which evidence could change the priority")
 	}
+
+	// Uppercase / padded severity, criticality, and confidence must match identically to lowercase.
+	upper := AssessApplicabilityAndRPI(ApplicabilityInput{
+		VersionMatched:     true,
+		BuildMatched:       true,
+		EvidenceConfidence: " HIGH ",
+		Severity:           " CRITICAL ",
+		AssetCriticality:   " CRITICAL ",
+		ServiceExposed:     true,
+		Intel:              IntelMetadata{CISAKEV: true, EPSSScore: 0.9, IntelUpdatedAt: now},
+		EvaluatedAt:        now,
+	})
+	if upper.Applicability != kev.Applicability || upper.Score != kev.Score {
+		t.Fatalf("uppercase inputs produced (%s, score=%d), want (%s, score=%d)", upper.Applicability, upper.Score, kev.Applicability, kev.Score)
+	}
 }
 
 func boolPtr(v bool) *bool { return &v }

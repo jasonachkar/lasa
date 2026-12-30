@@ -2,6 +2,7 @@ package vuln
 
 import (
 	"math"
+	"strings"
 	"time"
 )
 
@@ -87,7 +88,7 @@ func AssessApplicabilityAndRPI(in ApplicabilityInput) RiskPrioritizationIndex {
 		rpi.Rationale = append(rpi.Rationale, "distribution backport or superseding patch addresses advisory")
 		rpi.Score = 0
 		return rpi
-	} else if in.VersionMatched && in.BuildMatched && in.EvidenceConfidence == "high" && (in.ServiceRunning == nil || *in.ServiceRunning) {
+	} else if in.VersionMatched && in.BuildMatched && strings.EqualFold(strings.TrimSpace(in.EvidenceConfidence), "high") && (in.ServiceRunning == nil || *in.ServiceRunning) {
 		rpi.Applicability = ApplicabilityConfirmedAffected
 		rpi.Rationale = append(rpi.Rationale, "product version, build, and high-confidence inventory match advisory")
 	} else if in.VersionMatched && in.ServiceRunning != nil && !*in.ServiceRunning {
@@ -163,7 +164,7 @@ func priorityChangers(in ApplicabilityInput, status ApplicabilityStatus) []strin
 	if !in.ControlMitigated {
 		out = append(out, "verified defensive control that blocks the relevant attack path")
 	}
-	if in.EvidenceConfidence != "high" || !in.BuildMatched {
+	if !strings.EqualFold(strings.TrimSpace(in.EvidenceConfidence), "high") || !in.BuildMatched {
 		out = append(out, "high-confidence package revision and vendor build evidence")
 	}
 	if in.Intel.IntelUpdatedAt.IsZero() {
@@ -173,7 +174,7 @@ func priorityChangers(in ApplicabilityInput, status ApplicabilityStatus) []strin
 }
 
 func severityBasePoints(sev string) float64 {
-	switch sev {
+	switch strings.ToLower(strings.TrimSpace(sev)) {
 	case "critical":
 		return 40
 	case "high":
@@ -188,7 +189,7 @@ func severityBasePoints(sev string) float64 {
 }
 
 func criticalityBonus(c string) float64 {
-	switch c {
+	switch strings.ToLower(strings.TrimSpace(c)) {
 	case "critical":
 		return 10
 	case "high":
