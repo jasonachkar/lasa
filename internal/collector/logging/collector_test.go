@@ -71,3 +71,43 @@ func TestLoggingCollectorAuditsAllServices(t *testing.T) {
 		}
 	}
 }
+
+func TestLoggingCollectorInlineCommentsAndExactImmutableFlag(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/audit/auditd.conf":          "max_log_file_action = keep_logs # keep\n",
+			"etc/audit/rules.d/50-sec.rules": "-e 20\n-w /var/log/auth.log -p r # init_module not audited\n",
+			"etc/systemd/journald.conf":      "[Journal]\nStorage=persistent # keep logs\nCompress=no # disabled\n",
+		},
+		dirs: map[string][]string{"etc/audit/rules.d": {"50-sec.rules"}},
+	}
+	stat := func(rel string) (os.FileInfo, error) {
+		switch rel {
+		case "etc/audit/auditd.conf":
+			return fakeFI{mode: 0o640}, nil
+		default:
+			return nil, fs.ErrNotExist
+		}
+	}
+	procs := []domain.Process{{Name: "auditd"}, {Name: "systemd-journald"}}
+	b := (Collector{Root: root, Stat: stat, Processes: procs, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["audit.max_log_file_action"].Value != "keep_logs" {
+		t.Errorf("audit.max_log_file_action = %q, want \"keep_logs\"", obs["audit.max_log_file_action"].Value)
+	}
+	if obs["audit.immutable"].Value != "0" {
+		t.Errorf("audit.immutable with -e 20 = %q, want \"0\"", obs["audit.immutable"].Value)
+	}
+	if obs["audit.covers_modules"].Value != "0" {
+		t.Errorf("audit.covers_modules from inline comment = %q, want \"0\"", obs["audit.covers_modules"].Value)
+	}
+	if obs["log.journald_persistent"].Value != "1" {
+		t.Errorf("log.journald_persistent = %q, want \"1\"", obs["log.journald_persistent"].Value)
+	}
+	if obs["log.journald_compress"].Value != "0" {
+		t.Errorf("log.journald_compress = %q, want \"0\"", obs["log.journald_compress"].Value)
+	}
+}
