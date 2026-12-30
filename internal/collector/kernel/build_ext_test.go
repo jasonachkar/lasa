@@ -75,3 +75,24 @@ func TestKernelHardeningBuildConfigAndModules(t *testing.T) {
 		}
 	}
 }
+
+func TestReadKernelBuildConfigRejectsOversizedGzip(t *testing.T) {
+	var gzBuf bytes.Buffer
+	gw := gzip.NewWriter(&gzBuf)
+	_, _ = gw.Write(bytes.Repeat([]byte("A"), maxKernelConfigBytes+10))
+	_ = gw.Close()
+
+	c := Collector{
+		Proc: fakeFS{
+			"config.gz":            gzBuf.Bytes(),
+			"sys/kernel/osrelease": []byte("6.8.0\n"),
+		},
+		Root: fakeFS{
+			"boot/config-6.8.0": []byte("CONFIG_RANDOMIZE_BASE=y\n"),
+		},
+	}
+	cfg, src := c.readKernelBuildConfig()
+	if src != "/boot/config-6.8.0" || cfg != "CONFIG_RANDOMIZE_BASE=y\n" {
+		t.Fatalf("expected fallback to /boot/config-6.8.0, got src=%q cfg=%q", src, cfg)
+	}
+}
