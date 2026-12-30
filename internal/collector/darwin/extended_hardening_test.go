@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"testing"
 
@@ -183,5 +184,67 @@ func TestExtendedHardeningCUPSListenAndXProtectPermissionDenied(t *testing.T) {
 	}
 	if o := byOK["macos.software.xprotect_daemon_present"]; o.State != domain.Observed || o.Value != "false" {
 		t.Errorf("missing XProtect.app stat got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+}
+
+type wrappedNotExistHost struct {
+	*darwinplat.MemoryHost
+	readErrs map[string]error
+	dirErrs  map[string]error
+}
+
+func (h wrappedNotExistHost) ReadFile(p string, maxBytes int64) ([]byte, error) {
+	if err, ok := h.readErrs[p]; ok {
+		return nil, err
+	}
+	return h.MemoryHost.ReadFile(p, maxBytes)
+}
+
+func (h wrappedNotExistHost) ReadDir(p string, maxEntries int) ([]string, bool, error) {
+	if err, ok := h.dirErrs[p]; ok {
+		return nil, false, err
+	}
+	return h.MemoryHost.ReadDir(p, maxEntries)
+}
+
+func TestExtendedHardeningAppSymlinkEscapeAndWrappedNotExist(t *testing.T) {
+	mh := darwinplat.NewMemoryHost()
+	mh.Dirs["/Applications"] = []string{"Rel.app", "Trav.app", "PrivVar.app", "Exact.app", "Safe.app"}
+	mh.Stats["/Applications/Rel.app"] = darwinplat.FileStat{IsSymlink: true, SymlinkTarget: "../tmp/evil.app"}
+	mh.Stats["/Applications/Trav.app"] = darwinplat.FileStat{IsSymlink: true, SymlinkTarget: "/Applications/../tmp/evil.app"}
+	mh.Stats["/Applications/PrivVar.app"] = darwinplat.FileStat{IsSymlink: true, SymlinkTarget: "/private/var/tmp/evil.app"}
+	mh.Stats["/Applications/Exact.app"] = darwinplat.FileStat{IsSymlink: true, SymlinkTarget: "/tmp"}
+	mh.Stats["/Applications/Safe.app"] = darwinplat.FileStat{IsSymlink: true, SymlinkTarget: "/System/Applications/Safe.app"}
+	mh.StatErrors = map[string]error{
+		"/Library/Apple/usr/libexec/oah/libRosettaRuntime": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		"/cores": fmt.Errorf("wrap: %w", os.ErrNotExist),
+	}
+	host := wrappedNotExistHost{
+		MemoryHost: mh,
+		readErrs: map[string]error{
+			"/etc/asl.conf": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+		dirErrs: map[string]error{
+			"/etc/newsyslog.d": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+	}
+
+	b := (ExtendedHardeningCollector{Host: host, HostID: "mac-sym-wrap"}).Collect(context.Background())
+	by := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		by[o.Key] = o
+	}
+	if o := by["macos.apps.applications_symlink_escape_count"]; o.State != domain.Observed || o.Value != "4" {
+		t.Errorf("applications_symlink_escape_count got (%s, %q), want (observed, \"4\")", o.State, o.Value)
+	}
+	for _, key := range []string{
+		"macos.storage.cores_dir_not_world_writable",
+		"macos.logging.newsyslog_d_perm_valid",
+		"macos.logging.asl_retention_configured",
+		"macos.software.rosetta_runtime_perm_valid",
+	} {
+		if o := by[key]; o.State != domain.NotApplicable {
+			t.Errorf("%s with wrapped ErrNotExist got (%s, %q), want not_applicable", key, o.State, o.Value)
+		}
 	}
 }

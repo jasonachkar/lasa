@@ -240,7 +240,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 func (c ExtendedHardeningCollector) emitPermCheck(hostID, cid string, now time.Time, p, key string, badMask uint32, optional bool, emit func(domain.Observation)) {
 	st, err := c.Host.Stat(p)
 	if err != nil {
-		if optional && os.IsNotExist(err) {
+		if optional && errors.Is(err, os.ErrNotExist) {
 			emit(obsNA(hostID, key, "not_present", p, cid, now))
 		} else {
 			emit(obsUnknown(hostID, key, p, cid, p+" stat unavailable", err, now))
@@ -659,7 +659,7 @@ func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now t
 			}
 		}
 		emit(obsBool(hostID, "macos.logging.newsyslog_d_perm_valid", ww == 0, "/etc/newsyslog.d", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.logging.newsyslog_d_perm_valid", "not_present", "/etc/newsyslog.d", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.logging.newsyslog_d_perm_valid", "/etc/newsyslog.d", cid, "/etc/newsyslog.d unreadable", err, now))
@@ -674,7 +674,7 @@ func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now t
 			}
 		}
 		emit(obsBool(hostID, "macos.logging.asl_retention_configured", hasRetention, "/etc/asl.conf", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.logging.asl_retention_configured", "asl_removed", "/etc/asl.conf", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.logging.asl_retention_configured", "/etc/asl.conf", cid, "/etc/asl.conf unreadable", err, now))
@@ -837,7 +837,7 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 				continue
 			}
 			if st, serr := c.Host.Stat(path.Join("/Applications", n)); serr == nil && st.IsSymlink {
-				if strings.HasPrefix(st.SymlinkTarget, "/tmp/") || strings.HasPrefix(st.SymlinkTarget, "/var/tmp/") || strings.HasPrefix(st.SymlinkTarget, "/private/tmp/") {
+				if isTempSymlinkTarget("/Applications", st.SymlinkTarget) {
 					escapes++
 				}
 			}
@@ -876,7 +876,7 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 
 	if st, err := c.Host.Stat("/Library/Apple/usr/libexec/oah/libRosettaRuntime"); err == nil {
 		emit(obsBool(hostID, "macos.software.rosetta_runtime_perm_valid", st.UID == 0 && (st.Mode&0o022) == 0, "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.software.rosetta_runtime_perm_valid", "rosetta_not_installed", "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.software.rosetta_runtime_perm_valid", "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, "Rosetta runtime stat unavailable", err, now))
@@ -919,4 +919,21 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 		emit(obsNA(hostID, "macos.software.python_eol_absent", "homebrew_not_installed", brewSrc, cid, now))
 		emit(obsNA(hostID, "macos.software.node_eol_absent", "homebrew_not_installed", brewSrc, cid, now))
 	}
+}
+
+func isTempSymlinkTarget(linkDir, target string) bool {
+	if target == "" {
+		return false
+	}
+	resolved := target
+	if !strings.HasPrefix(resolved, "/") {
+		resolved = path.Join(linkDir, resolved)
+	}
+	resolved = path.Clean(resolved)
+	for _, prefix := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"} {
+		if resolved == prefix || strings.HasPrefix(resolved, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }
