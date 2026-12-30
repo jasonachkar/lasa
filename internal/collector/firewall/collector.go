@@ -257,8 +257,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	if c.Root != nil {
 		if names, _, err := c.Root.Names("sys/fs/bpf", 32); err == nil && len(names) > 0 {
 			for _, n := range names {
-				low := strings.ToLower(n)
-				if strings.Contains(low, "xdp") || strings.Contains(low, "tc") || strings.Contains(low, "cilium") || strings.Contains(low, "calico") || strings.Contains(low, "cgroup") || strings.Contains(low, "fw") {
+				if isOpaqueBPFArtifact(n) {
 					pa.OpaqueBPFPresent = true
 					pa.OpaqueBPFDetails = append(pa.OpaqueBPFDetails, "/sys/fs/bpf/"+n)
 				}
@@ -349,7 +348,11 @@ func (c Collector) collectPersistentConfig(b *domain.Batch) PersistentConfig {
 		p.FirewalldPresent = true
 		p.DetectedBackends = append(p.DetectedBackends, "firewalld")
 		for _, line := range strings.Split(string(raw), "\n") {
-			k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+			s := stripFWInlineComment(line)
+			if s == "" {
+				continue
+			}
+			k, v, ok := strings.Cut(s, "=")
 			if ok && strings.EqualFold(strings.TrimSpace(k), "DefaultZone") {
 				p.FirewalldDefaultZone = strings.TrimSpace(v)
 			}
@@ -417,10 +420,52 @@ func errCodeForRuleset(rs Ruleset) string {
 	}
 }
 
+func isOpaqueBPFArtifact(name string) bool {
+	low := strings.ToLower(name)
+	for _, kw := range []string{"xdp", "cilium", "calico", "cgroup", "fw"} {
+		if strings.Contains(low, kw) {
+			return true
+		}
+	}
+	for _, tok := range strings.FieldsFunc(low, func(r rune) bool {
+		return r == '_' || r == '-' || r == '.' || r == '/' || r == ' '
+	}) {
+		if tok == "tc" {
+			return true
+		}
+	}
+	return false
+}
+
+func stripFWInlineComment(line string) string {
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") {
+		return ""
+	}
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if ch == '#' && i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return s
+}
+
 func parseUFWEnabled(text string) bool {
 	for _, line := range strings.Split(text, "\n") {
-		s := strings.TrimSpace(line)
-		if s == "" || strings.HasPrefix(s, "#") {
+		s := stripFWInlineComment(line)
+		if s == "" {
 			continue
 		}
 		k, v, ok := strings.Cut(s, "=")
@@ -433,8 +478,8 @@ func parseUFWEnabled(text string) bool {
 
 func parseUFWDefaultInput(text string) string {
 	for _, line := range strings.Split(text, "\n") {
-		s := strings.TrimSpace(line)
-		if s == "" || strings.HasPrefix(s, "#") {
+		s := stripFWInlineComment(line)
+		if s == "" {
 			continue
 		}
 		k, v, ok := strings.Cut(s, "=")
@@ -474,13 +519,24 @@ func parseNftConfInputDrop(text string) bool {
 }
 
 func parseSavedIPTablesInputDrop(text string) bool {
+	table := "filter"
 	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := stripFWInlineComment(rawLine)
+		if line == "" {
 			continue
 		}
-		if strings.HasPrefix(line, ":INPUT DROP") || strings.HasPrefix(line, ":INPUT REJECT") ||
-			strings.HasPrefix(line, "-P INPUT DROP") || strings.HasPrefix(line, "-P INPUT REJECT") {
+		if strings.HasPrefix(line, "*") {
+			table = strings.ToLower(strings.TrimSpace(line[1:]))
+			continue
+		}
+		if table != "filter" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == ":INPUT" && (fields[1] == "DROP" || fields[1] == "REJECT") {
+			return true
+		}
+		if len(fields) >= 3 && fields[0] == "-P" && fields[1] == "INPUT" && (fields[2] == "DROP" || fields[2] == "REJECT") {
 			return true
 		}
 	}
