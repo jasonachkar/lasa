@@ -224,6 +224,8 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 	)
 	if v, ok := plistBoolAny(scDict, "enforceSmartCard"); ok {
 		emit(obsBool(hostID, "macos.certs.smartcard.enforced", v, scSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.security.smartcard", "enforceSmartCard"); ok {
+		emit(obsBool(hostID, "macos.certs.smartcard.enforced", v, "cfprefs:com.apple.security.smartcard", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.certs.smartcard.enforced", scSrc, cid, "enforceSmartCard policy not observed", scErr, now))
 	}
@@ -240,6 +242,8 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 	if ulDict != nil {
 		if priv, ok := plistBoolAny(ulDict, "Enable-Private-Data"); ok {
 			emit(obsBool(hostID, "macos.logging.unified.private_data_redacted", !priv, ulSrc, cid, now))
+		} else if priv, ok := readPrefBool(c.Host, "com.apple.system.logging", "Enable-Private-Data"); ok {
+			emit(obsBool(hostID, "macos.logging.unified.private_data_redacted", !priv, "cfprefs:com.apple.system.logging", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.logging.unified.private_data_redacted", ulSrc, cid, "Enable-Private-Data key not present in logging plist", nil, now))
 		}
@@ -745,16 +749,22 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	safDict, safSrc, safErr := readPlistHierarchy(c.Host, "com.apple.Safari")
 	if v, ok := plistBoolAny(safDict, "AutoOpenSafeDownloads"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.auto_open_safe_files", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "AutoOpenSafeDownloads"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.auto_open_safe_files", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.auto_open_safe_files", safSrc, cid, "Safari AutoOpenSafeDownloads preference not observed", safErr, now))
 	}
 	if v, ok := plistBoolAny(safDict, "WarnAboutFraudulentWebsites"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.fraudulent_warning_enabled", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "WarnAboutFraudulentWebsites"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.fraudulent_warning_enabled", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.fraudulent_warning_enabled", safSrc, cid, "Safari fraudulent website warning preference not observed", safErr, now))
 	}
 	if v, ok := plistBoolAny(safDict, "WebKitJavaScriptCanOpenWindowsAutomatically"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.block_popups", !v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "WebKitJavaScriptCanOpenWindowsAutomatically"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.block_popups", !v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.block_popups", safSrc, cid, "Safari pop-up blocking preference not observed", safErr, now))
 	}
@@ -767,6 +777,8 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	}
 	if v, ok := plistBoolAny(safDict, "ShowFullURLInSmartSearchField"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.show_full_url", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "ShowFullURLInSmartSearchField"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.show_full_url", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.show_full_url", safSrc, cid, "Safari ShowFullURLInSmartSearchField preference not observed", safErr, now))
 	}
@@ -819,6 +831,8 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.browser.quarantine_preserved", qv, lsSrc, cid, now))
+	} else if qv, ok := readPrefBool(c.Host, "com.apple.LaunchServices", "LSQuarantine"); ok {
+		emit(obsBool(hostID, "macos.browser.quarantine_preserved", qv, "cfprefs:com.apple.LaunchServices", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.quarantine_preserved", lsSrc, cid, "browser download quarantine policy not explicitly observed", lsErr, now))
 	}

@@ -103,7 +103,13 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 		<key>SHOWFULLNAME</key><true/>
 		<key>RetriesUntilHint</key><integer>0</integer>
 		<key>DisableConsoleAccess</key><true/>
+		<key>DisableFDEAutoLogin</key><true/>
+		<key>HideLocalUsers</key><true/>
+		<key>HideAdminUsers</key><true/>
+		<key>MultipleSessionEnabled</key><false/>
 		<key>LoginwindowText</key><string>Authorized access only</string>`)
+	h.Files["/Library/Preferences/com.apple.sharingd.plist"] = xmlPlist(`<key>DiscoverableMode</key><string>Off</string>`)
+	h.Files["/Library/Preferences/com.apple.CrashReporter.plist"] = xmlPlist(`<key>DialogType</key><string>none</string>`)
 	h.Files["/Library/Preferences/.GlobalPreferences.plist"] = xmlPlist(`<key>MultipleSessionEnabled</key><false/><key>AppleShowAllExtensions</key><true/>`)
 	h.Files["/Library/Preferences/SystemConfiguration/com.apple.smb.server.plist"] = xmlPlist(`<key>AllowGuestAccess</key><false/><key>SigningRequired</key><true/>`)
 	h.Files["/Library/Managed Preferences/com.apple.mobiledevice.passwordpolicy.plist"] = xmlPlist(`
@@ -289,7 +295,9 @@ MaxAuthTries 3
 		<key>WebKitJavaScriptCanOpenWindowsAutomatically</key><false/>
 		<key>SendDoNotTrackHTTPHeader</key><true/>
 		<key>ShowFullURLInSmartSearchField</key><true/>
-		<key>AutoFillPasswords</key><false/>`)
+		<key>AutoFillPasswords</key><false/>
+		<key>AutoFillCreditCardData</key><false/>
+		<key>AutoFillFromAddressBook</key><false/>`)
 	h.Files["/Library/Managed Preferences/com.apple.mail-shared.plist"] = xmlPlist(`<key>DisableURLLoading</key><true/>`)
 	h.Files["/etc/hosts"] = []byte("127.0.0.1 localhost\n255.255.255.255 broadcasthost\n::1 localhost\n")
 	h.Files["/Library/Preferences/SystemConfiguration/preferences.plist"] = xmlPlist(`<key>NetworkServices</key><dict><key>1</key><dict><key>Proxies</key><dict><key>HTTPEnable</key><integer>0</integer></dict></dict></dict>`)

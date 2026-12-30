@@ -21,6 +21,67 @@ package darwin
 #include <sys/proc_info.h>
 #include <unistd.h>
 
+// lasa_read_pref_scalar reads a scalar (bool, number, or <=512-byte string)
+// preference value via CoreFoundation CFPreferences domain resolution.
+// Returns 1=bool ("true"/"false"), 2=number/string written to out, 0=absent/non-scalar.
+static int lasa_read_pref_scalar(const char *domain, const char *key, char *out, size_t outlen) {
+	if (!domain || !key || !out || outlen < 8) {
+		return 0;
+	}
+	out[0] = '\0';
+	CFStringRef cfDom = CFStringCreateWithCString(kCFAllocatorDefault, domain, kCFStringEncodingUTF8);
+	CFStringRef cfKey = CFStringCreateWithCString(kCFAllocatorDefault, key, kCFStringEncodingUTF8);
+	if (!cfDom || !cfKey) {
+		if (cfDom) CFRelease(cfDom);
+		if (cfKey) CFRelease(cfKey);
+		return 0;
+	}
+	CFPropertyListRef val = CFPreferencesCopyAppValue(cfKey, cfDom);
+	if (val == NULL) {
+		val = CFPreferencesCopyValue(cfKey, cfDom, kCFPreferencesAnyUser, kCFPreferencesCurrentHost);
+	}
+	if (val == NULL) {
+		val = CFPreferencesCopyValue(cfKey, cfDom, kCFPreferencesAnyUser, kCFPreferencesAnyHost);
+	}
+	CFRelease(cfDom);
+	CFRelease(cfKey);
+	if (val == NULL) {
+		return 0;
+	}
+	int kind = 0;
+	CFTypeID tid = CFGetTypeID(val);
+	if (tid == CFBooleanGetTypeID()) {
+		if (CFBooleanGetValue((CFBooleanRef)val)) {
+			strncpy(out, "true", outlen - 1);
+		} else {
+			strncpy(out, "false", outlen - 1);
+		}
+		out[outlen - 1] = '\0';
+		kind = 1;
+	} else if (tid == CFNumberGetTypeID()) {
+		CFNumberRef num = (CFNumberRef)val;
+		if (CFNumberIsFloatType(num)) {
+			double d = 0;
+			if (CFNumberGetValue(num, kCFNumberFloat64Type, &d)) {
+				snprintf(out, outlen, "%g", d);
+				kind = 2;
+			}
+		} else {
+			long long ll = 0;
+			if (CFNumberGetValue(num, kCFNumberSInt64Type, &ll)) {
+				snprintf(out, outlen, "%lld", ll);
+				kind = 2;
+			}
+		}
+	} else if (tid == CFStringGetTypeID()) {
+		if (CFStringGetCString((CFStringRef)val, out, (CFIndex)outlen, kCFStringEncodingUTF8)) {
+			kind = 2;
+		}
+	}
+	CFRelease(val);
+	return kind;
+}
+
 extern int csr_get_active_config(uint32_t *config);
 
 static int lasa_get_csr_config(uint32_t *out) {
@@ -741,4 +802,39 @@ func (h *LiveHost) InspectTCCDB() (TCCAuditInfo, error) {
 		return out, err
 	}
 	return out, nil
+}
+
+// ReadPreference reads an effective scalar macOS preference value using
+// CoreFoundation CFPreferences (Managed -> ByHost -> User -> AnyUser).
+// Privacy-sensitive domains (Keychain, Mail, Messages, Notes, Cookies) are rejected.
+func (h *LiveHost) ReadPreference(domain, key string) (string, bool, error) {
+	dom := strings.TrimSpace(domain)
+	k := strings.TrimSpace(key)
+	if dom == "" || k == "" {
+		return "", false, nil
+	}
+	lower := strings.ToLower(dom)
+	for _, blocked := range []string{
+		"keychain", "mail", "messages", "ichat", "mobilechat",
+		"notes", "reminders", "cookies", "webpasswords", "credentials",
+		"addressbook", "contacts", "tcc", "finance", "health",
+	} {
+		if strings.Contains(lower, blocked) {
+			return "", false, ErrPrivacyBlocked
+		}
+	}
+	cDom := C.CString(dom)
+	defer C.free(unsafe.Pointer(cDom))
+	cKey := C.CString(k)
+	defer C.free(unsafe.Pointer(cKey))
+	var buf [513]C.char
+	rc := C.lasa_read_pref_scalar(cDom, cKey, &buf[0], C.size_t(len(buf)))
+	if rc == 0 {
+		return "", false, nil
+	}
+	val := strings.TrimSpace(C.GoString(&buf[0]))
+	if val == "" {
+		return "", false, nil
+	}
+	return val, true, nil
 }

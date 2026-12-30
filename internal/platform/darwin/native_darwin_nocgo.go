@@ -51,3 +51,8 @@ func (h *LiveHost) InspectAuthDB() (AuthDBInfo, error) {
 func (h *LiveHost) InspectTCCDB() (TCCAuditInfo, error) {
 	return TCCAuditInfo{}, ErrNativeUnavailable
 }
+
+// ReadPreference returns ErrNativeUnavailable when built without CGo.
+func (h *LiveHost) ReadPreference(domain, key string) (string, bool, error) {
+	return "", false, ErrNativeUnavailable
+}

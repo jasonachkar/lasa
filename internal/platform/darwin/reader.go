@@ -331,6 +331,7 @@ type MemoryHost struct {
 	GatekeeperDB   *GatekeeperDBInfo
 	AuthDB         *AuthDBInfo
 	TCCDB          *TCCAuditInfo
+	Prefs          map[string]map[string]string
 }
 
 // NewMemoryHost initializes an empty MemoryHost with allocated maps.

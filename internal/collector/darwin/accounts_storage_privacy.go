@@ -117,6 +117,8 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 
 		if guest, ok := plistBoolAny(lwDict, "GuestEnabled"); ok {
 			emit(obsBool(hostID, "macos.accounts.guest_enabled", guest, lwSrc, cid, now))
+		} else if guest, ok := readPrefBool(c.Host, "com.apple.loginwindow", "GuestEnabled"); ok {
+			emit(obsBool(hostID, "macos.accounts.guest_enabled", guest, "cfprefs:com.apple.loginwindow", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.accounts.guest_enabled", lwSrc, cid, "GuestEnabled key not explicitly present in loginwindow preferences", nil, now))
 		}
@@ -229,11 +231,19 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 	ssDict, ssSrc, ssErr := readPlistHierarchy(c.Host, "com.apple.screensaver")
 	if idle, ok := darwinplat.PlistInt(ssDict, "idleTime"); ok {
 		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", int(idle), ssSrc, cid, now))
+	} else if idle, ok := readPrefInt(c.Host, "com.apple.screensaver", "idleTime"); ok {
+		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", int(idle), "cfprefs:com.apple.screensaver", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.accounts.screenlock.idle_timeout_sec", ssSrc, cid, "screensaver idleTime policy not explicitly configured", ssErr, now))
 	}
 	askPw, askOK := plistBoolAny(ssDict, "askForPassword")
+	if !askOK {
+		askPw, askOK = readPrefBool(c.Host, "com.apple.screensaver", "askForPassword")
+	}
 	delay, delayOK := darwinplat.PlistInt(ssDict, "askForPasswordDelay")
+	if !delayOK {
+		delay, delayOK = readPrefInt(c.Host, "com.apple.screensaver", "askForPasswordDelay")
+	}
 	switch {
 	case askOK && !askPw:
 		// Asking for password is disabled -> represent with sentinel > 5 (fail).
@@ -590,6 +600,8 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 	)
 	if v, ok := plistBoolAny(diagDict, "AutoSubmit"); ok {
 		emit(obsBool(hostID, "macos.privacy.analytics.sharing_enabled", v, diagSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SubmitDiagInfo", "AutoSubmit"); ok {
+		emit(obsBool(hostID, "macos.privacy.analytics.sharing_enabled", v, "cfprefs:com.apple.SubmitDiagInfo", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.privacy.analytics.sharing_enabled", diagSrc, cid, "AutoSubmit diagnostic sharing preference not observed", diagErr, now))
 	}
@@ -598,6 +610,8 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 	siriDict, siriSrc, siriErr := readPlistHierarchy(c.Host, "com.apple.assistant.support")
 	if v, ok := plistBoolAny(siriDict, "Assistant Enabled"); ok {
 		emit(obsBool(hostID, "macos.privacy.siri.enabled", v, siriSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.assistant.support", "Assistant Enabled"); ok {
+		emit(obsBool(hostID, "macos.privacy.siri.enabled", v, "cfprefs:com.apple.assistant.support", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.privacy.siri.enabled", siriSrc, cid, "Siri managed preference not observed", siriErr, now))
 	}
@@ -623,6 +637,8 @@ func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hos
 	adDict, adSrc, adErr := readPlistHierarchy(c.Host, "com.apple.AdLib")
 	if v, ok := plistBoolAny(adDict, "allowApplePersonalizedAdvertising"); ok {
 		emit(obsBool(hostID, "macos.privacy.ads_spotlight_suggestions_enabled", v, adSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.AdLib", "allowApplePersonalizedAdvertising"); ok {
+		emit(obsBool(hostID, "macos.privacy.ads_spotlight_suggestions_enabled", v, "cfprefs:com.apple.AdLib", cid, now))
 	} else if v, ok := plistBoolAny(appAccessDict, "allowSpotlightInternetResults"); ok {
 		emit(obsBool(hostID, "macos.privacy.ads_spotlight_suggestions_enabled", v, aaSrc, cid, now))
 	} else {

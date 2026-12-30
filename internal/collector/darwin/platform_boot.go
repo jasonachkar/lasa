@@ -140,6 +140,8 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 
 	if v, ok := plistBoolAny(suDict, "AutomaticCheckEnabled"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticCheckEnabled"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else if suDict != nil {
 		// On modern macOS (Sequoia/Tahoe), AutomaticCheckEnabled is omitted when left
 		// at its default enabled state while LastFullSuccessfulDate / LastBackgroundSuccessfulDate
@@ -158,11 +160,15 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	if v, ok := plistBoolAny(suDict, "AutomaticDownload"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.download_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticDownload"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.download_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.autoupdate.download_enabled", suSrc, cid, "AutomaticDownload key not observed in SoftwareUpdate preferences", suErr, now))
 	}
 	if v, ok := plistBoolAny(suDict, "AutomaticallyInstallMacOSUpdates"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else if v, ok := plistBoolAny(commDict, "AutoUpdateRestartRequired"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, "/Library/Preferences/com.apple.commerce.plist", cid, now))
 	} else {
@@ -170,7 +176,13 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	critVal, critOK := plistBoolAny(suDict, "CriticalUpdateInstall")
+	if !critOK {
+		critVal, critOK = readPrefBool(c.Host, "com.apple.SoftwareUpdate", "CriticalUpdateInstall")
+	}
 	cfgVal, cfgOK := plistBoolAny(suDict, "ConfigDataInstall")
+	if !cfgOK {
+		cfgVal, cfgOK = readPrefBool(c.Host, "com.apple.SoftwareUpdate", "ConfigDataInstall")
+	}
 	switch {
 	case critOK && cfgOK:
 		emit(obsBool(hostID, "macos.platform.autoupdate.critical_install_enabled", critVal && cfgVal, suSrc, cid, now))
@@ -371,6 +383,8 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.gatekeeper.quarantine_enforced", qv, lsSrc, cid, now))
+	} else if qv, ok := readPrefBool(c.Host, "com.apple.LaunchServices", "LSQuarantine"); ok {
+		emit(obsBool(hostID, "macos.gatekeeper.quarantine_enforced", qv, "cfprefs:com.apple.LaunchServices", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.gatekeeper.quarantine_enforced", lsSrc, cid, "LSQuarantine preference not explicitly observed", lsErr, now))
 	}

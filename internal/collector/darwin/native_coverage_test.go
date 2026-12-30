@@ -79,3 +79,53 @@ func TestNativeInspectorUnwrapsWrappersAndFeedsAllFiveCollectors(t *testing.T) {
 		}
 	}
 }
+
+func TestV4CollectorCFPreferencesPowerUUIDAndVersionedDefaults(t *testing.T) {
+	// 1. CFPreferences fallback + PowerManagement host-UUID plist + verified macOS 13+ defaults.
+	mh := darwinplat.NewMemoryHost()
+	mh.SysctlData = darwinplat.SysctlInfo{
+		Machine:          "arm64",
+		OSProductVersion: "15.3.1",
+	}
+	mh.Prefs = map[string]map[string]string{
+		"com.apple.SoftwareUpdate": {"AutomaticDownload": "true"},
+		"com.apple.LaunchServices": {"LSQuarantine": "true"},
+		"com.apple.sharingd":       {"DiscoverableMode": "Contacts Only"},
+	}
+	mh.Dirs["/Library/Preferences"] = []string{"com.apple.PowerManagement.1234-ABCD.plist"}
+	mh.Files["/Library/Preferences/com.apple.PowerManagement.1234-ABCD.plist"] = xmlPlist(`
+		<key>AC Power</key><dict><key>Wake On LAN</key><integer>0</integer><key>Hibernate Mode</key><integer>25</integer></dict>`)
+
+	b := (V4Collector{Host: mh, HostID: "mac-cfpref"}).Collect(context.Background())
+	byKey := make(map[string]domain.Observation, len(b.Observations))
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+
+	if o := byKey["mac4.pl.com_apple_softwareupdate.automaticdownload"]; o.State != domain.Observed || o.Value != "true" || o.Source != "cfprefs:com.apple.SoftwareUpdate" {
+		t.Errorf("expected CFPreferences SoftwareUpdate.AutomaticDownload=true, got %+v", o)
+	}
+	if o := byKey["mac4.pl.com_apple_powermanagement.womp"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("expected UUID PowerManagement WOMP=0, got %+v", o)
+	}
+	if o := byKey["mac4.pl.com_apple_powermanagement.hibernatemode"]; o.State != domain.Observed || o.Value != "25" {
+		t.Errorf("expected UUID PowerManagement HibernateMode=25, got %+v", o)
+	}
+	// Documented default on macOS 15+: SHOWFULLNAME defaults to false (derived, not fabricated PASS).
+	if o := byKey["mac4.pl.com_apple_loginwindow.showfullname"]; o.State != domain.Observed || o.Value != "false" || !o.Derived || o.Assurance != domain.AssuranceDeclaredConfig {
+		t.Errorf("expected derived default SHOWFULLNAME=false on macOS 15, got %+v", o)
+	}
+	// Absent audit plist with no /etc/security/audit_control -> NotApplicable.
+	if o := byKey["mac4.pl.com_apple_security_audit.expire_after"]; o.State != domain.NotApplicable {
+		t.Errorf("expected absent audit.plist without audit_control to be NotApplicable, got %+v", o)
+	}
+
+	// 2. Empty MemoryHost (OSProductVersion == "") must NOT receive documented defaults.
+	empty := darwinplat.NewMemoryHost()
+	eb := (V4Collector{Host: empty, HostID: "mac-empty"}).Collect(context.Background())
+	for _, o := range eb.Observations {
+		if o.Key == "mac4.pl.com_apple_loginwindow.showfullname" && o.State != domain.Unknown {
+			t.Fatalf("empty fixture must not receive macOS defaults, got %+v", o)
+		}
+	}
+}

@@ -138,6 +138,7 @@ type NativeInspector interface {
 	InspectGatekeeperDB() (GatekeeperDBInfo, error)
 	InspectAuthDB() (AuthDBInfo, error)
 	InspectTCCDB() (TCCAuditInfo, error)
+	ReadPreference(domain, key string) (string, bool, error)
 }
 
 func (m *MemoryHost) SIPStatus() (SIPInfo, error) {
@@ -225,4 +226,19 @@ func (m *MemoryHost) InspectTCCDB() (TCCAuditInfo, error) {
 		return TCCAuditInfo{}, ErrNativeUnavailable
 	}
 	return *m.TCCDB, nil
+}
+
+func (m *MemoryHost) ReadPreference(domain, key string) (string, bool, error) {
+	if m.Prefs == nil {
+		return "", false, ErrNativeUnavailable
+	}
+	d, ok := m.Prefs[domain]
+	if !ok {
+		return "", false, nil
+	}
+	v, ok := d[key]
+	if !ok {
+		return "", false, nil
+	}
+	return v, true, nil
 }

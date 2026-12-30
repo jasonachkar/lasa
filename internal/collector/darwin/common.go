@@ -423,6 +423,62 @@ func nativeInspector(host darwinplat.HostReader) (darwinplat.NativeInspector, bo
 	return nil, false
 }
 
+// readPrefString reads an effective scalar macOS preference via NativeInspector
+// (CoreFoundation CFPreferences on darwin/cgo, or MemoryHost.Prefs in tests).
+func readPrefString(host darwinplat.HostReader, domain, key string) (string, bool) {
+	ni, ok := nativeInspector(host)
+	if !ok {
+		return "", false
+	}
+	v, found, err := ni.ReadPreference(domain, key)
+	if err != nil || !found {
+		return "", false
+	}
+	return v, true
+}
+
+func readPrefBool(host darwinplat.HostReader, domain, key string) (bool, bool) {
+	s, ok := readPrefString(host, domain, key)
+	if !ok {
+		return false, false
+	}
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "yes", "1":
+		return true, true
+	case "false", "no", "0":
+		return false, true
+	default:
+		return false, false
+	}
+}
+
+func readPrefInt(host darwinplat.HostReader, domain, key string) (int64, bool) {
+	s, ok := readPrefString(host, domain, key)
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+// parseMacOSMajor extracts the major marketing version (e.g. 15 from "15.3.1"),
+// returning 0 when empty or unparseable.
+func parseMacOSMajor(ver string) int {
+	v := strings.TrimSpace(ver)
+	if v == "" {
+		return 0
+	}
+	majorStr, _, _ := strings.Cut(v, ".")
+	major, err := strconv.Atoi(majorStr)
+	if err != nil || major <= 0 {
+		return 0
+	}
+	return major
+}
+
 // recordCoverage updates coverage counters based on observation state and reason code.
 func recordCoverage(cov *domain.Coverage, o domain.Observation) {
 	cov.Attempted++

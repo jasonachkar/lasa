@@ -14,11 +14,35 @@ type Default struct {
 
 // Defaults is keyed by control ID.
 var Defaults = map[string]Default{
+	"LASA-LNX-SSH-0311":  {Value: "yes", Source: sshdManual}, // AllowTcpForwarding
+	"LASA-LNX-SSH-0312":  {Value: "yes", Source: sshdManual}, // AllowStreamLocalForwarding
+	"LASA-LNX-SSH-0313":  {Value: "no", Source: sshdManual},  // PermitTunnel
 	"LASA-LNX-SSH-0314":  {Value: "no", Source: sshdManual},  // PermitUserEnvironment
+	"LASA-LNX-SSH-0315":  {Value: "yes", Source: sshdManual}, // PermitUserRC
+	"LASA-LNX-SSH-0316":  {Value: "no", Source: sshdManual},  // GatewayPorts
 	"LASA-LNX-SSH-0317":  {Value: "no", Source: sshdManual},  // HostbasedAuthentication
+	"LASA-LNX-SSH-0319":  {Value: "yes", Source: sshdManual}, // PrintLastLog
+	"LASA-LNX-SSH-0320":  {Value: "yes", Source: sshdManual}, // TCPKeepAlive
+	"LASA-LNX-SSH-0321":  {Value: "no", Source: sshdManual},  // UseDNS
 	"LASA-LNX-SSH-0326":  {Value: "yes", Source: sshdManual}, // PubkeyAuthentication
 	"LASA-LNX-SSH-0327":  {Value: "no", Source: sshdManual},  // PermitEmptyPasswords
+	"LASA-LNX-SSH-0328":  {Value: "no", Source: sshdManual},  // IgnoreUserKnownHosts
+	"LASA-LNX-SSH-0329":  {Value: "AUTH", Source: sshdManual},
+	"LASA-LNX-SSH-0330":  {Value: "120", Source: sshdManual}, // LoginGraceTime
+	"LASA-LNX-SSH-0331":  {Value: "6", Source: sshdManual},   // MaxAuthTries
+	"LASA-LNX-SSH-0332":  {Value: "0", Source: sshdManual},   // ClientAliveInterval
+	"LASA-LNX-SSH-0333":  {Value: "3", Source: sshdManual},   // ClientAliveCountMax
+	"LASA-LNX-SSH-0334":  {Value: "10", Source: sshdManual},  // MaxSessions
+	"LASA-LNX-SSH-0335":  {Value: "yes", Source: sshdManual}, // X11UseLocalhost
+	"LASA-LNX-SSH-0336":  {Value: "10", Source: sshdManual},  // X11DisplayOffset
+	"LASA-LNX-SSH-0337":  {Value: "any", Source: sshdManual}, // PermitOpen
+	"LASA-LNX-SSH-0338":  {Value: "any", Source: sshdManual}, // PermitListen
 	"LASA-LNX-SSH-0339":  {Value: "yes", Source: sshdManual}, // PasswordAuthentication
+	"LASA-LNX-SSH-0340":  {Value: "yes", Source: sshdManual}, // GSSAPIStrictAcceptorCheck
+	"LASA-LNX-SSH-0342":  {Value: "yes", Source: sshdManual}, // KerberosOrLocalPasswd
+	"LASA-LNX-SSH-0343":  {Value: "yes", Source: sshdManual}, // KerberosTicketCleanup
+	"LASA-LNX-SSH-0344":  {Value: "no", Source: sshdManual},  // ExposeAuthInfo
+	"LASA-LNX-SSH-0345":  {Value: "no", Source: sshdManual},  // StreamLocalBindUnlink
 	"LASA-LNX-CFG-0463":  {Value: "1", Source: "https://dnf.readthedocs.io/en/latest/conf_ref.html"},
 	"LASA-LNX-CFG-0474":  {Value: "false", Source: "https://web.mit.edu/kerberos/krb5-latest/doc/admin/conf_files/krb5_conf.html"},
 	"LASA-LNX-CFG-0475":  {Value: "demand", Source: "https://man7.org/linux/man-pages/man5/ldap.conf.5.html"},

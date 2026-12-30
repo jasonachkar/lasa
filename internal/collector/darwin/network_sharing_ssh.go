@@ -440,6 +440,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	btDict, btSrc, btErr := readPlistHierarchy(c.Host, "com.apple.Bluetooth", "/Library/Preferences/com.apple.bluetooth.plist")
 	if v, ok := plistBoolAny(btDict, "PrefKeyServicesEnabled"); ok {
 		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, btSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Bluetooth", "PrefKeyServicesEnabled"); ok {
+		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, "cfprefs:com.apple.Bluetooth", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.bluetooth_sharing_enabled", btSrc, cid, "Bluetooth sharing preference not explicitly observed", btErr, now))
 	}
@@ -452,6 +454,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", "off", nbSrc, cid, now))
 	} else if mode, ok := darwinplat.PlistString(shDict, "DiscoverableMode"); ok {
 		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", normalizeAirDropMode(mode), shSrc, cid, now))
+	} else if mode, ok := readPrefString(c.Host, "com.apple.sharingd", "DiscoverableMode"); ok {
+		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", normalizeAirDropMode(mode), "cfprefs:com.apple.sharingd", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.airdrop_mode", nbSrc, cid, "AirDrop discoverability mode not explicitly configured", nbErr, now))
 	}

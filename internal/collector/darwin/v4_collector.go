@@ -89,6 +89,16 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	_, managed, managedErr := mdmEnrollment(c.Host)
 	managedKnown := managed || managedErr == nil
+	macOSMajor := parseMacOSMajor(sysInfo.OSProductVersion)
+	var powerLoaded bool
+	var powerCfg powerConfig
+	getPowerCfg := func() powerConfig {
+		if !powerLoaded {
+			powerCfg = readPowerConfig(c.Host)
+			powerLoaded = true
+		}
+		return powerCfg
+	}
 
 	for _, it := range controlspec.DarwinV4 {
 		if ctx.Err() != nil {
@@ -105,9 +115,63 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				continue
 			}
 
-			// 2. Proper CFPreferences lookup order: Managed Preferences override local /Library/Preferences.
 			isManagedPath := strings.HasPrefix(it.Path, "/Library/Managed Preferences/")
 			baseName := path.Base(it.Path)
+			domainName := strings.TrimSuffix(baseName, ".plist")
+
+			// 1b. PowerManagement settings live in host-UUID plists with AC/Battery profiles.
+			if baseName == "com.apple.PowerManagement.plist" {
+				pmKey := it.Target
+				switch it.Target {
+				case "WOMP":
+					pmKey = "Wake On LAN"
+				case "HibernateMode":
+					pmKey = "Hibernate Mode"
+				}
+				pc := getPowerCfg()
+				var foundVal string
+				var foundSrc string
+				for _, pf := range pc.files {
+					if pf.err != nil || pf.dict == nil {
+						continue
+					}
+					for _, k := range []string{it.Target, pmKey} {
+						if raw, ok := pf.dict[k]; ok {
+							if s := formatPlistScalar(raw); s != "" {
+								foundVal, foundSrc = s, pf.path
+								break
+							}
+						}
+					}
+					if foundVal != "" {
+						break
+					}
+					for _, pname := range powerProfileNames {
+						if pd := profileDict(pf.dict, pname); pd != nil {
+							for _, k := range []string{it.Target, pmKey} {
+								if raw, ok := pd[k]; ok {
+									if s := formatPlistScalar(raw); s != "" {
+										foundVal, foundSrc = s, pf.path
+										break
+									}
+								}
+							}
+						}
+						if foundVal != "" {
+							break
+						}
+					}
+					if foundVal != "" {
+						break
+					}
+				}
+				if foundVal != "" {
+					emit(obsObserved(hostID, it.Key, foundVal, foundSrc, "darwin-hardening-v4", at))
+					continue
+				}
+			}
+
+			// 2. Proper CFPreferences lookup order: Managed Preferences override local /Library/Preferences.
 			ce := readPlistCached(it.Path)
 			usedPath := it.Path
 
@@ -140,14 +204,67 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 				}
 			}
 
+			// 2b. Safari preferences commonly reside in the sandboxed user container.
+			if baseName == "com.apple.Safari.plist" && (ce.err != nil || ce.dict == nil || func() bool { _, ok := ce.dict[it.Target]; return !ok }()) {
+				if homes, herr := userHomeDirs(c.Host); herr == nil {
+					for _, h := range homes {
+						for _, cand := range []string{
+							path.Join(h, "Library", "Containers", "com.apple.Safari", "Data", "Library", "Preferences", "com.apple.Safari.plist"),
+							path.Join(h, "Library", "Preferences", "com.apple.Safari.plist"),
+						} {
+							if sce := readPlistCached(cand); sce.err == nil && sce.dict != nil {
+								if _, exists := sce.dict[it.Target]; exists {
+									ce = sce
+									usedPath = cand
+									break
+								}
+							}
+						}
+						if ce.err == nil && ce.dict != nil {
+							if _, exists := ce.dict[it.Target]; exists {
+								break
+							}
+						}
+					}
+				}
+			}
+
+			tryCFPref := func() bool {
+				if strings.HasPrefix(it.ID, "LASA-MACOS-V4-MDM-") && !managed {
+					return false
+				}
+				if val, ok := readPrefString(c.Host, domainName, it.Target); ok {
+					if domain.IsSensitiveKey(it.Key) || domain.IsSensitiveKey(it.Target) {
+						val = domain.PresenceState(val != "")
+					}
+					emit(obsObserved(hostID, it.Key, val, "cfprefs:"+domainName, "darwin-hardening-v4", at))
+					return true
+				}
+				return false
+			}
+
 			if ce.err != nil {
 				// Legacy AFP server removed on modern macOS releases when plist is absent.
 				if baseName == "com.apple.AppleFileServer.plist" {
 					emit(obsNA(hostID, it.Key, "afp_service_not_configured", it.Path, "darwin-hardening-v4", at))
 					continue
 				}
+				// Deprecated OpenBSM auditd is absent by default on macOS 14+.
+				if baseName == "com.apple.security.audit.plist" && errors.Is(ce.err, os.ErrNotExist) && !pathExists("/etc/security/audit_control") {
+					emit(obsNA(hostID, it.Key, "auditd_not_configured", it.Path, "darwin-hardening-v4", at))
+					continue
+				}
+				if tryCFPref() {
+					continue
+				}
 				if errors.Is(ce.err, os.ErrNotExist) {
-					emit(obsDarwinNotConfigured(hostID, it, it.Path, at))
+					if baseName == "com.apple.alf.plist" {
+						o := obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "This macOS version does not store Application Firewall settings in a readable file.", ce.err, at)
+						o.ReasonCode = domain.ReasonUnsupportedPlatform
+						emit(o)
+						continue
+					}
+					emit(obsDarwinNotConfigured(hostID, it, it.Path, macOSMajor, at))
 					continue
 				}
 				emit(obsUnknown(hostID, it.Key, it.Path, "darwin-hardening-v4", "plist unavailable or protected", ce.err, at))
@@ -155,7 +272,10 @@ func (c V4Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			raw, exists := ce.dict[it.Target]
 			if !exists {
-				emit(obsDarwinNotConfigured(hostID, it, usedPath, at))
+				if tryCFPref() {
+					continue
+				}
+				emit(obsDarwinNotConfigured(hostID, it, usedPath, macOSMajor, at))
 				continue
 			}
 			val := formatPlistScalar(raw)
@@ -250,12 +370,16 @@ func formatPlistScalar(v any) string {
 }
 
 // obsDarwinNotConfigured reports a preference that is positively absent.
-func obsDarwinNotConfigured(hostID string, it controlspec.V4Item, src string, at time.Time) domain.Observation {
-	if d, ok := controlspec.Defaults[it.ID]; ok {
-		o := obsObserved(hostID, it.Key, d.Value, src, "darwin-hardening-v4", at)
-		o.Derived, o.Assurance = true, domain.AssuranceDeclaredConfig
-		o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
-		return o
+// Documented defaults apply only on verified macOS 13+ hosts so empty test
+// fixtures (OSProductVersion == "") never receive assumed defaults.
+func obsDarwinNotConfigured(hostID string, it controlspec.V4Item, src string, macOSMajor int, at time.Time) domain.Observation {
+	if macOSMajor >= 13 {
+		if d, ok := controlspec.Defaults[it.ID]; ok {
+			o := obsObserved(hostID, it.Key, d.Value, src, "darwin-hardening-v4", at)
+			o.Derived, o.Assurance = true, domain.AssuranceDeclaredConfig
+			o.Limitations = []string{controlspec.NotConfiguredDefault + d.Source}
+			return o
+		}
 	}
 	o := obsUnknown(hostID, it.Key, src, "darwin-hardening-v4", controlspec.NotConfiguredUnknown, nil, at)
 	o.ReasonCode = domain.ReasonNotConfigured
