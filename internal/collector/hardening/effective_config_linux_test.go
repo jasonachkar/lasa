@@ -3,6 +3,7 @@
 package hardening
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,5 +93,80 @@ func TestIncludeBudgetLeavesTheConfigurationUnknown(t *testing.T) {
 	}
 	if got, _, err := resolveEffectiveConfig(configTree(t, files), "etc/ssh/sshd_config"); err == nil {
 		t.Fatalf("reported %v from a partial read", got)
+	}
+}
+
+func TestSudoDefaultsExactDirectiveAndCommaList(t *testing.T) {
+	root := configTree(t, map[string]string{
+		"etc/sudoers": "" +
+			"Defaults env_reset,use_pty,!tty_tickets,logfile=\"/var/log/sudo.log\",env_keep+=\"FOO\"\n" +
+			"Defaults:backup !use_pty\n" +
+			"Defaults@web !env_reset\n" +
+			"Defaults>root !use_pty\n" +
+			"Defaults!reboot !use_pty\n" +
+			"DefaultsFoo use_pty=0\n",
+	})
+	got, _, err := resolveEffectiveConfig(root, "etc/sudoers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"env_reset":   "1",
+		"use_pty":     "1",
+		"tty_tickets": "0",
+		"logfile":     "/var/log/sudo.log",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("%s: got %q, want %q (all=%v)", k, got[k], w, got)
+		}
+	}
+	if _, bad := got["env_keep+"]; bad {
+		t.Errorf("unexpected env_keep+ key in %v", got)
+	}
+}
+
+type errModprobeReader struct {
+	linux.Reader
+	failFile string
+	err      error
+}
+
+func (r errModprobeReader) Read(p string) ([]byte, error) {
+	if p == r.failFile {
+		return nil, r.err
+	}
+	return r.Reader.Read(p)
+}
+
+func TestLoadAllModprobeTextPropagatesReadError(t *testing.T) {
+	root := configTree(t, map[string]string{
+		"etc/modprobe.d/10-ok.conf":     "install adfs /bin/false\n",
+		"etc/modprobe.d/20-denied.conf": "install befs /bin/false\n",
+	})
+	c := V4Collector{Root: errModprobeReader{
+		Reader:   root,
+		failFile: "etc/modprobe.d/20-denied.conf",
+		err:      os.ErrPermission,
+	}}
+	got := c.loadAllModprobeText()
+	if !errors.Is(got.err, os.ErrPermission) {
+		t.Fatalf("expected ErrPermission from unreadable modprobe.d file, got text=%q err=%v", got.text, got.err)
+	}
+
+	// A symlink to /dev/null masks a modprobe.d file and must not fail.
+	maskDir := filepath.Join(root.Root, "etc/modprobe.d")
+	maskLink := filepath.Join(maskDir, "30-masked.conf")
+	if err := os.Symlink("/dev/null", maskLink); err != nil {
+		t.Fatal(err)
+	}
+	c2 := V4Collector{Root: errModprobeReader{
+		Reader:   root,
+		failFile: "etc/modprobe.d/30-masked.conf",
+		err:      os.ErrPermission,
+	}}
+	got2 := c2.loadAllModprobeText()
+	if got2.err != nil {
+		t.Fatalf("masked modprobe.d symlink should be skipped, got err=%v", got2.err)
 	}
 }
