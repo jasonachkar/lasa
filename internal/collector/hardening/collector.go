@@ -71,6 +71,31 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	return b
 }
 
+func stripUnquotedHashComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
 func (c Collector) collectModprobe(fact func(string, string, string, domain.State)) {
 	modules := []string{
 		"cramfs", "freevxfs", "hfs", "hfsplus", "jffs2", "squashfs", "udf", "usb-storage",
@@ -103,8 +128,8 @@ func (c Collector) collectModprobe(fact func(string, string, string, domain.Stat
 				continue
 			}
 			for _, line := range strings.Split(string(raw), "\n") {
-				l := strings.TrimSpace(line)
-				if l == "" || strings.HasPrefix(l, "#") {
+				l := strings.TrimSpace(stripUnquotedHashComment(line))
+				if l == "" {
 					continue
 				}
 				fields := strings.Fields(strings.ToLower(l))
@@ -138,18 +163,22 @@ func (c Collector) collectSSHDeep(fact func(string, string, string, domain.State
 	parse := func(raw string) {
 		inMatch := false
 		for _, line := range strings.Split(raw, "\n") {
-			l := strings.TrimSpace(line)
-			if l == "" || strings.HasPrefix(l, "#") {
+			l := strings.TrimSpace(stripUnquotedHashComment(line))
+			if l == "" {
 				continue
 			}
-			if idx := strings.IndexByte(l, '#'); idx > 0 {
-				l = strings.TrimSpace(l[:idx])
-			}
-			fields := strings.Fields(l)
-			if len(fields) < 2 {
+			sep := strings.IndexAny(l, " \t=")
+			if sep <= 0 {
 				continue
 			}
-			k := strings.ToLower(fields[0])
+			k := strings.ToLower(strings.TrimSpace(l[:sep]))
+			val := strings.TrimSpace(l[sep:])
+			if strings.HasPrefix(val, "=") {
+				val = strings.TrimSpace(val[1:])
+			}
+			if k == "" || val == "" {
+				continue
+			}
 			if k == "match" {
 				inMatch = true
 				continue
@@ -158,7 +187,7 @@ func (c Collector) collectSSHDeep(fact func(string, string, string, domain.State
 				continue
 			}
 			if _, exists := opts[k]; !exists {
-				opts[k] = strings.Join(fields[1:], " ")
+				opts[k] = strings.Join(strings.Fields(val), " ")
 			}
 		}
 	}
@@ -216,11 +245,11 @@ func (c Collector) collectSSHDeep(fact func(string, string, string, domain.State
 		s0, e0 := strconv.Atoi(strings.TrimSpace(msParts[0]))
 		s1, e1 := strconv.Atoi(strings.TrimSpace(msParts[1]))
 		s2, e2 := strconv.Atoi(strings.TrimSpace(msParts[2]))
-		if e0 == nil && e1 == nil && e2 == nil && s0 <= 10 && s1 <= 30 && s2 <= 60 {
+		if e0 == nil && e1 == nil && e2 == nil && s0 > 0 && s0 <= 10 && s1 > 0 && s1 <= 30 && s2 > 0 && s2 <= 60 {
 			msOK = true
 		}
 	} else if len(msParts) == 1 {
-		if s0, e0 := strconv.Atoi(strings.TrimSpace(msParts[0])); e0 == nil && s0 <= 10 {
+		if s0, e0 := strconv.Atoi(strings.TrimSpace(msParts[0])); e0 == nil && s0 > 0 && s0 <= 10 {
 			msOK = true
 		}
 	}
@@ -305,9 +334,17 @@ func (c Collector) collectAuthDeep(fact func(string, string, string, domain.Stat
 	if flOK {
 		hasEvenDeny := false
 		for _, line := range strings.Split(flText, "\n") {
-			l := strings.TrimSpace(line)
-			if l == "even_deny_root" || strings.HasPrefix(l, "even_deny_root ") || strings.HasPrefix(l, "even_deny_root=") {
+			l := strings.TrimSpace(stripUnquotedHashComment(line))
+			if l == "" {
+				continue
+			}
+			if strings.EqualFold(l, "even_deny_root") {
 				hasEvenDeny = true
+				continue
+			}
+			if k, v, ok := strings.Cut(l, "="); ok && strings.EqualFold(strings.TrimSpace(k), "even_deny_root") {
+				vl := strings.ToLower(strings.TrimSpace(v))
+				hasEvenDeny = vl == "1" || vl == "true" || vl == "yes"
 			}
 		}
 		if hasEvenDeny {

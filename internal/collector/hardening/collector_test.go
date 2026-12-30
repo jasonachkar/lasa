@@ -176,3 +176,43 @@ func TestHardeningCollectorEmptyAndInsecure(t *testing.T) {
 		}
 	}
 }
+
+func TestHardeningModprobeSSHAndFaillockAccuracy(t *testing.T) {
+	tmp := t.TempDir()
+	write := func(rel, body string) {
+		p := filepath.Join(tmp, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("etc/modprobe.d/test.conf", "install cramfs /usr/local/bin/evil # /bin/true\ninstall udf /bin/true\n")
+	write("etc/ssh/sshd_config", "MaxStartups -5\nCompression=no # disabled\nBanner \"/etc/#banner\"\n")
+	write("etc/security/faillock.conf", "even_deny_root = false\n")
+
+	b := (Collector{Root: linux.FS{Root: tmp, Limit: 1 << 20}, RootPath: tmp, HostID: "h-acc"}).Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if got := byKey["kernel.modprobe.cramfs_disabled"].Value; got != "0" {
+		t.Errorf("cramfs_disabled with inline comment # /bin/true = %q, want \"0\"", got)
+	}
+	if got := byKey["kernel.modprobe.udf_disabled"].Value; got != "1" {
+		t.Errorf("udf_disabled = %q, want \"1\"", got)
+	}
+	if got := byKey["ssh.hardening.max_startups_bounded"].Value; got != "0" {
+		t.Errorf("max_startups_bounded with -5 = %q, want \"0\"", got)
+	}
+	if got := byKey["ssh.hardening.compression_no"].Value; got != "1" {
+		t.Errorf("compression_no with Compression=no = %q, want \"1\"", got)
+	}
+	if got := byKey["ssh.hardening.banner_configured"].Value; got != "1" {
+		t.Errorf("banner_configured with quoted # = %q, want \"1\"", got)
+	}
+	if got := byKey["auth.faillock.even_deny_root"].Value; got != "0" {
+		t.Errorf("even_deny_root = false reported %q, want \"0\"", got)
+	}
+}
