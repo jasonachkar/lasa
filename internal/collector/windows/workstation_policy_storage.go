@@ -281,10 +281,14 @@ func (c WorkstationPolicyStorageCollector) collectExecutionHardening(b *domain.B
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", mitSet && sehopOK, regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), now))
 		} else if errSehop == nil && !sehopOK {
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", false, srcSehop, c.ID(), now))
-		} else if errMit == nil && mitSet {
+		} else if errMit == nil && mitSet && !isAccessDenied(errSehop) {
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", true, regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), now))
 		} else {
-			recordObs(b, obsUnknown(host, "win.exec.exploit_protection_hardened", regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), "Exploit Protection MitigationOptions incomplete", errMit, now))
+			uErr := errMit
+			if uErr == nil {
+				uErr = errSehop
+			}
+			recordObs(b, obsUnknown(host, "win.exec.exploit_protection_hardened", regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), "Exploit Protection MitigationOptions incomplete", uErr, now))
 		}
 	} else {
 		recordObs(b, obsUnknown(host, "win.exec.exploit_protection_hardened", regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), "Exploit Protection registry keys unreadable", errMit, now))
@@ -832,8 +836,12 @@ func (c WorkstationPolicyStorageCollector) collectPackagesAndRuntimes(b *domain.
 		} else if appsErr == nil && vc.TotalApplicable == 0 {
 			recordObs(b, obsNA(host, "win.pkg.unsigned_program_files_count", "no_installed_executables_discovered", `WinVerifyTrust/ProgramFiles`, c.ID(), now))
 		} else {
+			uErr := lastErr
+			if uErr == nil {
+				uErr = appsErr
+			}
 			o := obsUnknown(host, "win.pkg.unsigned_program_files_count", `WinVerifyTrust/ProgramFiles`, c.ID(),
-				"Incomplete installed-application signature verification cannot establish trust: "+lim, lastErr, now)
+				"Incomplete installed-application signature verification cannot establish trust: "+lim, uErr, now)
 			if vc.Verified > 0 {
 				o.ReasonCode = domain.ReasonPartialEvidence
 				o.Completeness = "partial"

@@ -225,3 +225,24 @@ func TestWinFileHelpers(t *testing.T) {
 		t.Errorf("winDirBaseName(slash) = %q, want bar", got)
 	}
 }
+
+func TestExploitProtectionDeniedSEHOPStaysUnknown(t *testing.T) {
+	mp := winplat.NewMemoryProvider()
+	const kernelKey = `SYSTEM\CurrentControlSet\Control\Session Manager\kernel`
+	mp.SetRegValue(winplat.HKLM, kernelKey, "MitigationOptions", winplat.RegValue{Type: winplat.RegQWORD, QWORD: 0x1})
+	sp := selectiveDeniedProvider{MemoryProvider: mp, deniedName: "DisableExceptionChainValidation"}
+
+	c := WorkstationPolicyStorageCollector{Provider: sp, HostID: "h"}
+	var b domain.Batch
+	c.collectExecutionHardening(&b, "h", time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC))
+
+	for _, o := range b.Observations {
+		if o.Key == "win.exec.exploit_protection_hardened" {
+			if o.State != domain.Unknown {
+				t.Fatalf("exploit_protection_hardened = (%s, %q), want Unknown when SEHOP key is access-denied", o.State, o.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("missing win.exec.exploit_protection_hardened observation")
+}
