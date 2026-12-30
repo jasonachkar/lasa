@@ -158,3 +158,57 @@ func TestNetworkMultiStringTLSAndDefenderExclusionEdgeCases(t *testing.T) {
 		}
 	}
 }
+
+func TestPersistenceSSHDMatchWinRMRunningAndCryptoRemoval(t *testing.T) {
+	dirs := parseSSHDDirectives("PubkeyAuthentication = yes\nPasswordAuthentication=no\nSetEnv FOO=bar\nMatch User svc\n  PasswordAuthentication yes\n  AllowUsers svc\n")
+	if dirs["pubkeyauthentication"] != "yes" {
+		t.Errorf("pubkeyauthentication = %q, want \"yes\"", dirs["pubkeyauthentication"])
+	}
+	if dirs["passwordauthentication"] != "no" {
+		t.Errorf("passwordauthentication = %q, want \"no\" (Match block must not override)", dirs["passwordauthentication"])
+	}
+	if dirs["allowusers"] != "" {
+		t.Errorf("allowusers = %q, want empty (Match block leaked into global)", dirs["allowusers"])
+	}
+	if dirs["setenv"] != "FOO=bar" {
+		t.Errorf("setenv = %q, want \"FOO=bar\"", dirs["setenv"])
+	}
+
+	dirsMatchOnly := parseSSHDDirectives("PubkeyAuthentication = yes\nMatch User svc\n  PasswordAuthentication no\n")
+	if dirsMatchOnly["passwordauthentication"] != "" {
+		t.Errorf("passwordauthentication = %q, want empty", dirsMatchOnly["passwordauthentication"])
+	}
+	if dirsMatchOnly["pubkeyauthentication"] != "yes" {
+		t.Errorf("pubkeyauthentication = %q, want \"yes\"", dirsMatchOnly["pubkeyauthentication"])
+	}
+
+	for _, tc := range []struct {
+		name string
+		dirs map[string]string
+		want bool
+	}{
+		{"removal list", map[string]string{"ciphers": "-aes128-cbc,aes256-cbc"}, true},
+		{"add weak cipher", map[string]string{"ciphers": "+aes128-cbc"}, false},
+		{"weak kex group-exchange-sha1", map[string]string{"kexalgorithms": "diffie-hellman-group-exchange-sha1"}, false},
+		{"strong cipher", map[string]string{"ciphers": "aes256-gcm@openssh.com"}, true},
+	} {
+		if got := sshCryptoStrong(tc.dirs); got != tc.want {
+			t.Errorf("sshCryptoStrong(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	mp := winplat.NewMemoryProvider()
+	mp.Services = []winplat.ServiceInfo{
+		{Name: "WinRM", StartType: winplat.ServiceDisabled, CurrentState: 4},
+	}
+	mp.SetRegValue(winplat.HKLM, `SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Listener\Address=*,Transport=HTTP`, "Enabled", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 1})
+
+	b := (PersistenceIntegritySSHCollector{Provider: mp, HostID: "win-winrm"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if o := obs["win.rem.winrm_http_disabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("winrm_http_disabled with running disabled WinRM + HTTP listener = (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+}
