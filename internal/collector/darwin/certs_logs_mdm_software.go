@@ -12,6 +12,7 @@ import (
 	"github.com/jasonachkar/lasa/internal/collector"
 	"github.com/jasonachkar/lasa/internal/domain"
 	darwinplat "github.com/jasonachkar/lasa/internal/platform/darwin"
+	"github.com/jasonachkar/lasa/internal/workstation"
 )
 
 // CertsLogsMDMSoftwareCollector collects macOS Domains 14 through 20
@@ -985,6 +986,19 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 	if workloadSockErr == nil {
 		devHTTPExp := countNonLoopbackPorts(workloadSocks, 3000, 3001, 4000, 4200, 5000, 5173, 8000, 8080, 8081, 8888, 9000)
 		emit(obsInt(hostID, "macos.workloads.dev_http.non_loopback_count", devHTTPExp, "sysctl:pcblist_n", cid, now))
+		aiListeners := make([]workstation.Listener, 0, len(workloadSocks))
+		for _, sk := range workloadSocks {
+			if sk.State == "LISTEN" {
+				aiListeners = append(aiListeners, workstation.Listener{
+					Proto:       sk.Proto,
+					LocalAddr:   sk.LocalAddr,
+					LocalPort:   int(sk.LocalPort),
+					ProcessName: sk.ProcessName,
+				})
+			}
+		}
+		exposedAI := workstation.AuditAIListeners(aiListeners)
+		emit(obsInt(hostID, "macos.workloads.ai.exposed_count", len(exposedAI), "sysctl:pcblist_n", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.workloads.dev_http.non_loopback_count", "xnu:sockets", cid, "dev HTTP server listener addresses require socket table inspection", workloadSockErr, now))
 	}

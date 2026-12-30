@@ -25,9 +25,16 @@ var jumps = map[string]string{
 func (m ExplorerModel) controlItems(unknownOnly bool) []domain.ControlResult {
 	query := strings.ToLower(strings.TrimSpace(m.searchQuery))
 	minSev := severityFilters[m.sevIdx]
+	reasonFilter := ""
+	if unknownOnly && m.unknownReasonIdx > 0 && m.unknownReasonIdx < len(unknownReasonFilters) {
+		reasonFilter = unknownReasonFilters[m.unknownReasonIdx]
+	}
 	var out []domain.ControlResult
 	for _, r := range m.snapshot.ControlResults {
 		if unknownOnly && r.Status != domain.ControlUnknown && r.Status != domain.ControlError {
+			continue
+		}
+		if reasonFilter != "" && string(r.ReasonCode) != reasonFilter {
 			continue
 		}
 		if minSev != "" && severityRank(r.Severity) < severityRank(minSev) {
