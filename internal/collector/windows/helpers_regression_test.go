@@ -3,6 +3,7 @@ package windows
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"os"
 	"testing"
@@ -396,6 +397,55 @@ func TestExploitProtectionCorruptSEHOPStaysUnknown(t *testing.T) {
 		}
 	}
 	t.Fatal("missing win.exec.exploit_protection_hardened observation")
+}
+
+type wrappedErrProvider struct {
+	*winplat.MemoryProvider
+	deniedName string
+	wrapKey    string
+	wrapErr    error
+}
+
+func (w wrappedErrProvider) ReadValue(root, subkey, name string) (winplat.RegValue, error) {
+	if name == w.deniedName {
+		return winplat.RegValue{}, errors.New("access is denied")
+	}
+	return w.MemoryProvider.ReadValue(root, subkey, name)
+}
+
+func (w wrappedErrProvider) EnumValues(root, subkey string) ([]winplat.RegValue, error) {
+	if w.wrapKey != "" && subkey == w.wrapKey {
+		return nil, w.wrapErr
+	}
+	return w.MemoryProvider.EnumValues(root, subkey)
+}
+
+func TestAppInitDeniedAndWrappedRebootNotFound(t *testing.T) {
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+	const (
+		win32Key  = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Windows`
+		rebootKey = `SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired`
+	)
+	mp := winplat.NewMemoryProvider()
+	mp.SetRegValue(winplat.HKLM, win32Key, "LoadAppInit_DLLs", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 0})
+	p := wrappedErrProvider{
+		MemoryProvider: mp,
+		deniedName:     "AppInit_DLLs",
+		wrapKey:        rebootKey,
+		wrapErr:        fmt.Errorf("open key: %w", winplat.ErrNotFound),
+	}
+
+	b := HardeningStorageServicesCollector{Provider: p, HostID: "h", Now: func() time.Time { return now }}.Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	if o := byKey["win.pers.appinit_dlls_disabled"]; o.State != domain.Unknown {
+		t.Errorf("appinit_dlls_disabled with denied AppInit_DLLs = (%s, %q), want Unknown", o.State, o.Value)
+	}
+	if o := byKey["win.pkg.pending_security_reboot"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("pending_security_reboot with wrapped ErrNotFound = (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
 }
 
 func TestIsBroadDefenderExclusionAccuracy(t *testing.T) {
