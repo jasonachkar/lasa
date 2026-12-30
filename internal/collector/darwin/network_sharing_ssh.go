@@ -376,14 +376,9 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	// SMB signing (/etc/nsmb.conf or com.apple.smb.server.plist).
 	smbSigningSet := false
 	if raw, err := c.Host.ReadFile("/etc/nsmb.conf", MaxConfigBytes); err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			l := strings.ToLower(strings.TrimSpace(line))
-			if strings.HasPrefix(l, "signing_required=") {
-				v := strings.TrimSpace(strings.TrimPrefix(l, "signing_required="))
-				emit(obsBool(hostID, "macos.sharing.smb_signing_required", v == "yes" || v == "true" || v == "1", "/etc/nsmb.conf", cid, now))
-				smbSigningSet = true
-				break
-			}
+		if req, ok := parseNSMBSigningRequired(string(raw)); ok {
+			emit(obsBool(hostID, "macos.sharing.smb_signing_required", req, "/etc/nsmb.conf", cid, now))
+			smbSigningSet = true
 		}
 	}
 	if !smbSigningSet {
@@ -721,21 +716,71 @@ func inspectALFExceptions(host darwinplat.HostReader, alfDict map[string]any) (u
 	return unsignedCount, broadCount
 }
 
+func parseNSMBSigningRequired(content string) (required bool, found bool) {
+	inGlobal := true
+	for _, raw := range strings.Split(content, "\n") {
+		line, _, _ := strings.Cut(raw, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			inGlobal = sec == "default"
+			continue
+		}
+		if !inGlobal {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "signing_required") {
+			continue
+		}
+		val := strings.ToLower(strings.TrimSpace(v))
+		return val == "yes" || val == "true" || val == "1", true
+	}
+	return false, false
+}
+
+func pfRuleTokens(raw string) []string {
+	line, _, _ := strings.Cut(raw, "#")
+	return strings.Fields(strings.ToLower(line))
+}
+
+func isUnscopedPFBlockAll(tokens []string) bool {
+	if len(tokens) < 2 || tokens[0] != "block" {
+		return false
+	}
+	i := 1
+	if i < len(tokens) && (tokens[i] == "drop" || tokens[i] == "return") {
+		i++
+	}
+	if i < len(tokens) && tokens[i] == "in" {
+		i++
+	}
+	if i >= len(tokens) || tokens[i] != "all" {
+		return false
+	}
+	// Reject rules scoped to a specific subnet, interface, protocol, or port.
+	for _, rest := range tokens[i+1:] {
+		switch rest {
+		case "from", "to", "on", "proto", "port":
+			return false
+		}
+	}
+	return true
+}
+
 func parsePFConf(content string) (valid bool, defaultBlock bool) {
 	lines := strings.Split(content, "\n")
 	nonEmpty := 0
 	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		tokens := pfRuleTokens(raw)
+		if len(tokens) == 0 {
 			continue
 		}
 		nonEmpty++
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "block in all") ||
-			strings.HasPrefix(lower, "block drop in all") ||
-			strings.HasPrefix(lower, "block return in all") ||
-			strings.HasPrefix(lower, "block all") ||
-			strings.HasPrefix(lower, "block drop all") {
+		if isUnscopedPFBlockAll(tokens) {
 			defaultBlock = true
 		}
 	}
@@ -744,14 +789,28 @@ func parsePFConf(content string) (valid bool, defaultBlock bool) {
 
 func hasUnsafePFRule(content string) bool {
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.ToLower(strings.TrimSpace(raw))
-		if line == "" || strings.HasPrefix(line, "#") {
+		tokens := pfRuleTokens(raw)
+		if len(tokens) < 2 || tokens[0] != "pass" {
 			continue
 		}
-		if strings.HasPrefix(line, "pass in quick all") ||
-			strings.HasPrefix(line, "pass in all") ||
-			line == "pass all" {
-			return true
+		i := 1
+		if i < len(tokens) && tokens[i] == "in" {
+			i++
+		}
+		if i < len(tokens) && tokens[i] == "quick" {
+			i++
+		}
+		if i < len(tokens) && tokens[i] == "all" {
+			scoped := false
+			for _, rest := range tokens[i+1:] {
+				switch rest {
+				case "from", "to", "on", "proto", "port":
+					scoped = true
+				}
+			}
+			if !scoped {
+				return true
+			}
 		}
 	}
 	return false
