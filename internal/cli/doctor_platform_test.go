@@ -4,6 +4,9 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -28,5 +31,19 @@ func TestDoctorDarwinIncludesNativeCGoAndVulnDBChecks(t *testing.T) {
 	}
 	if got := byName["native_cgo_probes"].State; got != wantState {
 		t.Fatalf("native_cgo_probes.State = %q, want %q (NativeCGOEnabled=%v)", got, wantState, darwinplat.NativeCGOEnabled)
+	}
+}
+
+func TestProbeMDMManagedPrefsDetectsAnyPlist(t *testing.T) {
+	empty := t.TempDir()
+	if got := probeMDMManagedPrefs(empty); got.State != domain.Unknown || !strings.Contains(got.Detail, "no machine-level MDM") {
+		t.Fatalf("empty dir = %+v", got)
+	}
+	otherPlist := t.TempDir()
+	if err := os.WriteFile(filepath.Join(otherPlist, "com.example.mdm.plist"), []byte{}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := probeMDMManagedPrefs(otherPlist); got.State != domain.Observed {
+		t.Fatalf("other plist dir = %+v, want observed", got)
 	}
 }
