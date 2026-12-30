@@ -415,11 +415,17 @@ func toDarwinAuthzMeta(f domain.File, mounts []domain.Mount) darwinauthz.FileMet
 		mntFlags |= darwinauthz.MntReadOnly
 	}
 	var best *domain.Mount
+	bestLen := -1
 	for i := range mounts {
 		m := &mounts[i]
-		if m.Target == "/" || clean == m.Target || strings.HasPrefix(clean, strings.TrimRight(m.Target, "/")+"/") {
-			if best == nil || len(m.Target) > len(best.Target) {
+		if m.Target == "" {
+			continue
+		}
+		cleanT := path.Clean(strings.ReplaceAll(m.Target, "\\", "/"))
+		if cleanT == "/" || clean == cleanT || strings.HasPrefix(clean, cleanT+"/") {
+			if len(cleanT) > bestLen {
 				best = m
+				bestLen = len(cleanT)
 			}
 		}
 	}
