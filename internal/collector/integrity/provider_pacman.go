@@ -141,6 +141,7 @@ func parsePacmanMtree(pkg, text string, seen map[string]bool) ([]FileExpectation
 	hasDefMode := false
 
 	sc := bufio.NewScanner(strings.NewReader(text))
+	sc.Buffer(make([]byte, 64*1024), 512*1024)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" || strings.HasPrefix(line, "#") {
@@ -235,10 +236,44 @@ func parsePacmanMtree(pkg, text string, seen map[string]bool) ([]FileExpectation
 			ModePerm:  mode,
 		})
 	}
+	if err := sc.Err(); err != nil {
+		invalid = append(invalid, pkg+":mtree:"+err.Error())
+	}
 	return out, invalid
 }
 
 func unescapeMtreePath(s string) string {
-	// BSD mtree encodes spaces as \040
-	return strings.ReplaceAll(s, `\040`, " ")
+	if !strings.ContainsRune(s, '\\') {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			switch s[i+1 : i+4] {
+			case "040":
+				b.WriteByte(' ')
+				i += 3
+				continue
+			case "011":
+				b.WriteByte('\t')
+				i += 3
+				continue
+			case "012":
+				b.WriteByte('\n')
+				i += 3
+				continue
+			case "043":
+				b.WriteByte('#')
+				i += 3
+				continue
+			case "134":
+				b.WriteByte('\\')
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
 }
