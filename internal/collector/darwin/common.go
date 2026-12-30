@@ -452,16 +452,16 @@ func readPrefBool(host darwinplat.HostReader, domain, key string) (bool, bool) {
 	}
 }
 
-func readPrefInt(host darwinplat.HostReader, domain, key string) (int64, bool) {
+func readPrefInt(host darwinplat.HostReader, domain, key string) (int, bool) {
 	s, ok := readPrefString(host, domain, key)
 	if !ok {
 		return 0, false
 	}
-	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 32)
 	if err != nil {
 		return 0, false
 	}
-	return n, true
+	return int(n), true
 }
 
 // parseMacOSMajor extracts the major marketing version (e.g. 15 from "15.3.1"),

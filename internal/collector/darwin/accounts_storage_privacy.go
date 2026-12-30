@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"math"
 	"os"
 	"path"
 	"strconv"
@@ -229,10 +230,10 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 
 	// 4. Screen lock policy (checks user ByHost, user Preferences, system, and Managed Preferences).
 	ssDict, ssSrc, ssErr := readPlistHierarchy(c.Host, "com.apple.screensaver")
-	if idle, ok := darwinplat.PlistInt(ssDict, "idleTime"); ok {
+	if idle, ok := darwinplat.PlistInt(ssDict, "idleTime"); ok && idle >= 0 && idle <= math.MaxInt32 {
 		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", int(idle), ssSrc, cid, now))
-	} else if idle, ok := readPrefInt(c.Host, "com.apple.screensaver", "idleTime"); ok {
-		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", int(idle), "cfprefs:com.apple.screensaver", cid, now))
+	} else if idlePref, ok := readPrefInt(c.Host, "com.apple.screensaver", "idleTime"); ok && idlePref >= 0 {
+		emit(obsInt(hostID, "macos.accounts.screenlock.idle_timeout_sec", idlePref, "cfprefs:com.apple.screensaver", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.accounts.screenlock.idle_timeout_sec", ssSrc, cid, "screensaver idleTime policy not explicitly configured", ssErr, now))
 	}
@@ -240,16 +241,19 @@ func (c AccountsStoragePrivacyCollector) collectAccounts(ctx context.Context, ho
 	if !askOK {
 		askPw, askOK = readPrefBool(c.Host, "com.apple.screensaver", "askForPassword")
 	}
-	delay, delayOK := darwinplat.PlistInt(ssDict, "askForPasswordDelay")
-	if !delayOK {
-		delay, delayOK = readPrefInt(c.Host, "com.apple.screensaver", "askForPasswordDelay")
+	var delay int
+	var delayOK bool
+	if rawDelay, ok := darwinplat.PlistInt(ssDict, "askForPasswordDelay"); ok && rawDelay >= 0 && rawDelay <= math.MaxInt32 {
+		delay, delayOK = int(rawDelay), true
+	} else if prefDelay, ok := readPrefInt(c.Host, "com.apple.screensaver", "askForPasswordDelay"); ok && prefDelay >= 0 {
+		delay, delayOK = prefDelay, true
 	}
 	switch {
 	case askOK && !askPw:
 		// Asking for password is disabled -> represent with sentinel > 5 (fail).
 		emit(obsInt(hostID, "macos.accounts.screenlock.ask_password_delay_sec", 999999, ssSrc, cid, now))
 	case delayOK && (!askOK || askPw):
-		emit(obsInt(hostID, "macos.accounts.screenlock.ask_password_delay_sec", int(delay), ssSrc, cid, now))
+		emit(obsInt(hostID, "macos.accounts.screenlock.ask_password_delay_sec", delay, ssSrc, cid, now))
 	default:
 		emit(obsUnknown(hostID, "macos.accounts.screenlock.ask_password_delay_sec", ssSrc, cid, "screensaver password delay policy not observed", ssErr, now))
 	}
