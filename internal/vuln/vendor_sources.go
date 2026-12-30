@@ -631,7 +631,7 @@ func MergeVendorPrecedence(osvAdvisories []Advisory, vendorRecords []VendorAdvis
 		// If vendor only had arch-scoped or under_investigation records, keep generic advisory as fallback.
 		hasConcreteVendor := false
 		for _, vr := range vrs {
-			if vr.Status == VendorFixed || vr.Status == VendorAffected {
+			if vr.Status == VendorFixed || vr.Status == VendorAffected || vr.Status == VendorWillNotFix {
 				hasConcreteVendor = true
 				break
 			}
@@ -671,9 +671,12 @@ func vendorRecordToAdvisory(vr VendorAdvisoryRecord) Advisory {
 	if pkg == "" {
 		pkg = vr.SourcePackage
 	}
-	eco := strings.ToUpper(vr.Distro[:1]) + vr.Distro[1:]
-	if vr.Release != "" {
-		eco += ":" + vr.Release
+	var eco string
+	if vr.Distro != "" {
+		eco = strings.ToUpper(vr.Distro[:1]) + vr.Distro[1:]
+		if vr.Release != "" {
+			eco += ":" + vr.Release
+		}
 	}
 	adv := Advisory{
 		ID:             vr.ID,

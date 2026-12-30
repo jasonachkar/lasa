@@ -169,6 +169,18 @@ func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.
 		t.Fatalf("arch-specific not_affected must NOT suppress generic advisory across all arches, got %+v", merged)
 	}
 
+	// 2b. Authoritative will_not_fix must replace matching OSV advisory without duplicating it, and empty distro must not panic.
+	osvWNF := []Advisory{{ID: "CVE-2026-7778", Distro: "debian", Release: "12", Package: "curl", Severity: "medium", AdvisorySource: "OSV"}}
+	vendorWNF := []VendorAdvisoryRecord{{ID: "CVE-2026-7778", Distro: "debian", Release: "12", BinaryPackage: "curl", Status: VendorWillNotFix, Severity: "medium", SourceName: "debian-security-tracker"}}
+	mergedWNF := MergeVendorPrecedence(osvWNF, vendorWNF)
+	if len(mergedWNF) != 1 || mergedWNF[0].AdvisorySource != "debian-security-tracker" {
+		t.Fatalf("expected will_not_fix vendor record to replace OSV without duplication, got %+v", mergedWNF)
+	}
+	emptyDistroAdv := vendorRecordToAdvisory(VendorAdvisoryRecord{ID: "CVE-2026-7779", BinaryPackage: "curl", Status: VendorAffected, Release: "1"})
+	if emptyDistroAdv.Ecosystem != "" {
+		t.Fatalf("expected empty ecosystem when distro is empty, got %q", emptyDistroAdv.Ecosystem)
+	}
+
 	// 3. Secondary ecosystem (pip/npm/snap) must NOT match native OS advisories!
 	db := &AdvisoryDB{
 		SchemaVersion: DBSchemaVersion,
