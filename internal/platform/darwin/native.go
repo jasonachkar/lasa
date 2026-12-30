@@ -57,16 +57,31 @@ type BootSecurityInfo struct {
 func CountUnsafeBootArgs(raw string) int {
 	unsafeCount := 0
 	for _, tok := range strings.Fields(strings.ToLower(raw)) {
-		switch {
-		case tok == "amfi_get_out_of_my_way=1",
-			tok == "cs_enforcement_disable=1",
-			tok == "kext-dev-mode=1",
-			tok == "rootless=0",
-			tok == "ipc_control_port_options=0",
-			tok == "arm64e_preview_abi",
-			strings.HasPrefix(tok, "debug="),
-			strings.HasPrefix(tok, "amfi="):
+		if tok == "arm64e_preview_abi" {
 			unsafeCount++
+			continue
+		}
+		k, v, hasEq := strings.Cut(tok, "=")
+		if !hasEq {
+			continue
+		}
+		switch k {
+		case "rootless", "ipc_control_port_options":
+			if v == "0" {
+				unsafeCount++
+			}
+		case "amfi_get_out_of_my_way",
+			"cs_enforcement_disable",
+			"amfi_allow_any_signature",
+			"amfi_unrestrict_task_for_pid",
+			"kext-dev-mode":
+			if v != "" && v != "0" && v != "false" {
+				unsafeCount++
+			}
+		case "debug", "cs_debug", "amfi":
+			if v != "" && v != "0" {
+				unsafeCount++
+			}
 		}
 	}
 	return unsafeCount

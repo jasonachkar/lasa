@@ -559,27 +559,7 @@ func parseGatekeeperPolicy(dict map[string]any, enabled bool) string {
 }
 
 func countUnsafeBootArgs(raw string) int {
-	unsafeTokens := []string{
-		"amfi_get_out_of_my_way",
-		"cs_enforcement_disable",
-		"amfi_allow_any_signature",
-		"amfi_unrestrict_task_for_pid",
-		"kext-dev-mode",
-		"rootless=0",
-		"debug=",
-		"ipc_control_port_options=0",
-		"cs_debug=",
-	}
-	count := 0
-	for _, tok := range strings.Fields(strings.ToLower(raw)) {
-		for _, bad := range unsafeTokens {
-			if strings.HasPrefix(tok, bad) || strings.Contains(tok, bad) {
-				count++
-				break
-			}
-		}
-	}
-	return count
+	return darwinplat.CountUnsafeBootArgs(raw)
 }
 
 // formatOSLabel builds a clean human-readable macOS distribution label.

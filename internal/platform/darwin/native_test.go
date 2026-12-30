@@ -46,6 +46,8 @@ func TestCountUnsafeBootArgs(t *testing.T) {
 		{"", 0},
 		{"-v keepsyms=1 chunklist-security-epoch=0", 0},
 		{"amfi_get_out_of_my_way=1", 1},
+		{"amfi_get_out_of_my_way=0 cs_enforcement_disable=0 kext-dev-mode=0 debug=0 my_debug=1", 0},
+		{"amfi_allow_any_signature=1 amfi_unrestrict_task_for_pid=1 cs_debug=1", 3},
 		{"CS_ENFORCEMENT_DISABLE=1 kext-dev-mode=1", 2},
 		{"rootless=0 ipc_control_port_options=0 arm64e_preview_abi debug=0x144 AMFI=0x80", 5},
 	}
