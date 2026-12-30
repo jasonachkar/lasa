@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/discovery"
+	"github.com/jasonachkar/lasa/internal/netsec"
 	"github.com/jasonachkar/lasa/internal/report"
 )
 
@@ -84,5 +85,27 @@ func TestDiscoveryHistoryIsOptInPrivateAndBounded(t *testing.T) {
 	run(received, nil, true, opts...)
 	if data, _ := os.ReadFile(state); string(data) != "bad" {
 		t.Error("overwrote corrupt history")
+	}
+}
+
+func TestPersistDiscoveryBlocksExportsInsideHistorySubtree(t *testing.T) {
+	base := t.TempDir()
+	histDir := filepath.Join(base, "history")
+	if err := os.MkdirAll(histDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(histDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, badOut := range []string{
+		filepath.Join(histDir, "out.json"),
+		filepath.Join(histDir, "sub", "deep", "out.json"),
+		histDir,
+		filepath.Join(alias, "sub", "out.json"),
+	} {
+		if _, err := persistDiscovery(t.Context(), histDir, badOut, netsec.Environment{}); err == nil {
+			t.Errorf("expected persistDiscovery to reject output %q inside history directory subtree", badOut)
+		}
 	}
 }

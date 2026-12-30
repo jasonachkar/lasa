@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"io/fs"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/jasonachkar/lasa/internal/netsec"
@@ -14,12 +12,8 @@ import (
 
 func persistDiscovery(ctx context.Context, dir, output string, next netsec.Environment) (netsec.Environment, error) {
 	const filename = "observations.json"
-	if output != "" {
-		path, err := filepath.Abs(output)
-		base, berr := filepath.Abs(dir)
-		if err != nil || berr != nil || strings.EqualFold(filepath.Dir(path), base) {
-			return netsec.Environment{}, errors.New("keep exports outside the private history directory")
-		}
+	if output != "" && pathWithinDir(dir, output) {
+		return netsec.Environment{}, errors.New("keep exports outside the private history directory")
 	}
 	d, err := storage.OpenState(dir)
 	if err != nil {
