@@ -7,7 +7,6 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	"net"
 	"sort"
 	"strconv"
 	"strings"
@@ -152,7 +151,5 @@ func (c Collector) auditTLSPosture(b *domain.Batch, now time.Time) {
 }
 
 func isLoopbackAddr(addr string) bool {
-	a := strings.Trim(strings.TrimSpace(addr), "[]")
-	ip := net.ParseIP(a)
-	return ip != nil && ip.IsLoopback()
+	return domain.IsLoopbackAddr(addr)
 }

@@ -190,7 +190,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 }
 
 func isLoopback(addr string) bool {
-	return addr == "127.0.0.1" || addr == "::1" || strings.HasPrefix(addr, "127.")
+	return domain.IsLoopbackAddr(addr)
 }
 
 func bool01(v bool) string {

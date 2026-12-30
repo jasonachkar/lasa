@@ -37,7 +37,7 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		if st != "listening" && st != "listen" && st != "bound" {
 			continue
 		}
-		if sock.Address == "127.0.0.1" || sock.Address == "::1" || strings.HasPrefix(sock.Address, "127.") {
+		if domain.IsLoopbackAddr(sock.Address) {
 			continue
 		}
 		for _, owner := range sock.Owners {

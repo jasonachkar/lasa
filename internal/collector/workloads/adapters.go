@@ -120,7 +120,7 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		if st != "listen" && st != "listening" && st != "0a" && st != "bound" {
 			continue
 		}
-		if s.Address == "127.0.0.1" || s.Address == "::1" || strings.HasPrefix(s.Address, "127.") {
+		if domain.IsLoopbackAddr(s.Address) {
 			continue
 		}
 		for _, ow := range s.Owners {

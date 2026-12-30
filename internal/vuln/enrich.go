@@ -155,7 +155,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 			continue
 		}
 		ep := fmt.Sprintf("%s:%s:%d", s.Protocol, s.Address, s.Port)
-		isLoop := s.Address == "127.0.0.1" || s.Address == "::1" || strings.HasPrefix(s.Address, "127.")
+		isLoop := domain.IsLoopbackAddr(s.Address)
 		for _, ow := range s.Owners {
 			listeningByOwner[ow] = append(listeningByOwner[ow], ep)
 			if !isLoop {
