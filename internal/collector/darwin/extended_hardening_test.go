@@ -189,8 +189,9 @@ func TestExtendedHardeningCUPSListenAndXProtectPermissionDenied(t *testing.T) {
 
 type wrappedNotExistHost struct {
 	*darwinplat.MemoryHost
-	readErrs map[string]error
-	dirErrs  map[string]error
+	readErrs  map[string]error
+	dirErrs   map[string]error
+	plistErrs map[string]error
 }
 
 func (h wrappedNotExistHost) ReadFile(p string, maxBytes int64) ([]byte, error) {
@@ -205,6 +206,13 @@ func (h wrappedNotExistHost) ReadDir(p string, maxEntries int) ([]string, bool, 
 		return nil, false, err
 	}
 	return h.MemoryHost.ReadDir(p, maxEntries)
+}
+
+func (h wrappedNotExistHost) ReadPlist(p string) (map[string]any, error) {
+	if err, ok := h.plistErrs[p]; ok {
+		return nil, err
+	}
+	return h.MemoryHost.ReadPlist(p)
 }
 
 func TestExtendedHardeningAppSymlinkEscapeAndWrappedNotExist(t *testing.T) {

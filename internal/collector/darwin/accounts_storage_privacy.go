@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"math"
 	"os"
 	"path"
@@ -292,7 +293,7 @@ func (c AccountsStoragePrivacyCollector) collectSudo(hostID, cid string, now tim
 				dropInComplete = false
 			}
 		}
-	} else if !os.IsNotExist(derr) {
+	} else if !errors.Is(derr, os.ErrNotExist) {
 		dropInComplete = false
 	}
 
@@ -314,20 +315,20 @@ func (c AccountsStoragePrivacyCollector) collectSudo(hostID, cid string, now tim
 	ttyExplicit := false
 
 	for _, rawLine := range allLines {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripInlineHashComment(rawLine))
+		if line == "" {
 			continue
-		}
-		// Strip inline comments only outside quotes (simple conservative scan).
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
 		}
 		upper := strings.ToUpper(line)
 		if strings.Contains(upper, "NOPASSWD:") {
 			nopasswd++
 		}
-		if strings.HasPrefix(upper, "DEFAULTS") {
-			rest := strings.TrimSpace(line[len("Defaults"):])
+		if isSudoDefaultsLine(strings.ToLower(line)) {
+			idx := strings.IndexAny(line, " \t")
+			if idx < 0 {
+				continue
+			}
+			rest := strings.TrimSpace(line[idx:])
 			for _, tok := range strings.Split(rest, ",") {
 				tok = strings.TrimSpace(tok)
 				lowerTok := strings.ToLower(tok)
@@ -461,7 +462,7 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 		} else {
 			emit(obsNA(hostID, "macos.storage.timemachine.unencrypted_dest_count", "timemachine_disabled", tmPath, cid, now))
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsBool(hostID, "macos.storage.timemachine.enabled", false, tmPath, cid, now))
 		emit(obsNA(hostID, "macos.storage.timemachine.unencrypted_dest_count", "timemachine_disabled", tmPath, cid, now))
 	} else {
@@ -514,9 +515,10 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 	} else if rawSysctl, err := c.Host.ReadFile("/etc/sysctl.conf", MaxConfigBytes); err == nil {
 		foundCore := false
 		for _, line := range strings.Split(string(rawSysctl), "\n") {
-			l := strings.TrimSpace(line)
-			if strings.HasPrefix(l, "kern.coredump=") {
-				val := strings.TrimSpace(strings.TrimPrefix(l, "kern.coredump="))
+			l := strings.TrimSpace(stripInlineHashComment(line))
+			k, v, ok := strings.Cut(l, "=")
+			if ok && strings.TrimSpace(k) == "kern.coredump" {
+				val := strings.TrimSpace(v)
 				emit(obsBool(hostID, "macos.storage.coredump.enabled", val != "0", "/etc/sysctl.conf", cid, now))
 				foundCore = true
 				break

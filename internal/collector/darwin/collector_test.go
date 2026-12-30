@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -661,4 +662,45 @@ func TestHelperEdgeCases(t *testing.T) {
 	// Ensure binary plist parsing works seamlessly through HostReader.
 	_ = binary.BigEndian
 	_ = fmt.Sprint
+}
+
+func TestAccountsSudoAndSysctlParsingAccuracy(t *testing.T) {
+	h := darwinplat.NewMemoryHost()
+	h.Files["/etc/sudoers"] = []byte(strings.Join([]string{
+		`Defaults_extra timestamp_timeout=30, !tty_tickets`,
+		`Defaults lecture_file="/etc/#banner", timestamp_timeout=0`,
+		`Defaults env_reset # !tty_tickets`,
+		`defaults_user ALL=(ALL) ALL`,
+	}, "\n") + "\n")
+	h.Files["/etc/sysctl.conf"] = []byte("kern.coredump = 0 # disable core dumps\n")
+	host := wrappedNotExistHost{
+		MemoryHost: h,
+		plistErrs: map[string]error{
+			"/Library/Preferences/com.apple.TimeMachine.plist": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+		dirErrs: map[string]error{
+			"/etc/sudoers.d": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+	}
+
+	b := (AccountsStoragePrivacyCollector{Host: host, HostID: "mac-sudo-sysctl"}).Collect(context.Background())
+	by := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		by[o.Key] = o
+	}
+	if o := by["macos.accounts.sudo.timestamp_timeout_min"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("timestamp_timeout_min got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+	if o := by["macos.accounts.sudo.tty_tickets_enabled"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("tty_tickets_enabled got (%s, %q), want (observed, \"true\")", o.State, o.Value)
+	}
+	if o := by["macos.accounts.sudo.nopasswd_count"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("nopasswd_count got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+	if o := by["macos.storage.coredump.enabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("coredump.enabled got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+	if o := by["macos.storage.timemachine.enabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("timemachine.enabled got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
 }
