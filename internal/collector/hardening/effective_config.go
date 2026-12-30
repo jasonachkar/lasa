@@ -78,10 +78,10 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 
 		inMatchBlock := false
 		for _, rawLine := range strings.Split(text, "\n") {
-			if trimmed := strings.TrimSpace(rawLine); isSudo && (strings.HasPrefix(trimmed, "#include ") || strings.HasPrefix(trimmed, "#includedir ")) {
+			if trimmed := strings.TrimSpace(rawLine); isSudo && (strings.HasPrefix(trimmed, "#include ") || strings.HasPrefix(trimmed, "#include\t") || strings.HasPrefix(trimmed, "#includedir ") || strings.HasPrefix(trimmed, "#includedir\t")) {
 				rawLine = "@" + trimmed[1:] // sudo reads these as directives
 			}
-			line := strings.TrimSpace(strings.SplitN(rawLine, "#", 2)[0])
+			line := strings.TrimSpace(stripUnquotedHashComment(rawLine))
 			if line == "" {
 				continue
 			}

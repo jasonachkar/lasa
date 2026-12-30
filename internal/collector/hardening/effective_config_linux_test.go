@@ -188,3 +188,32 @@ func TestLoadAllModprobeTextMergedUsrLibSymlink(t *testing.T) {
 		t.Fatalf("expected entries from both etc/modprobe.d and usr/lib/modprobe.d, got %q", got.text)
 	}
 }
+
+func TestResolveEffectiveConfigQuotedHashAndTabInclude(t *testing.T) {
+	root := configTree(t, map[string]string{
+		"etc/sudoers":          "#includedir\t/etc/sudoers.d\nDefaults logfile=\"/var/log/#sudo.log\", use_pty\n",
+		"etc/sudoers.d/10-tab": "Defaults env_reset # keep env clean\n",
+		"etc/ssh/sshd_config":  "Banner \"/etc/#banner\"\n",
+	})
+	sudoGot, _, err := resolveEffectiveConfig(root, "etc/sudoers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sudoGot["logfile"] != "/var/log/#sudo.log" {
+		t.Errorf("logfile = %q, want \"/var/log/#sudo.log\"", sudoGot["logfile"])
+	}
+	if sudoGot["use_pty"] != "1" {
+		t.Errorf("use_pty = %q, want \"1\"", sudoGot["use_pty"])
+	}
+	if sudoGot["env_reset"] != "1" {
+		t.Errorf("tab-delimited #includedir missed env_reset: %v", sudoGot)
+	}
+
+	sshGot, _, err := resolveEffectiveConfig(root, "etc/ssh/sshd_config")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sshGot["banner"] != "/etc/#banner" {
+		t.Errorf("banner = %q, want \"/etc/#banner\"", sshGot["banner"])
+	}
+}
