@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -128,4 +129,45 @@ func TestNetworkSignedImportsRequireIndependentGrants(t *testing.T) {
 		t.Fatal(err)
 	}
 	run(true, "devices", args...)
+}
+
+func TestNetworkExportBlockedInsideTrustDirSubtree(t *testing.T) {
+	base := t.TempDir()
+	trustDir := filepath.Join(base, "trusted")
+	if err := os.MkdirAll(trustDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(base, "alias")
+	if err := os.Symlink(trustDir, alias); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name   string
+		target string
+		want   bool
+	}{
+		{"direct child", filepath.Join(trustDir, "export.json"), true},
+		{"nested subdir", filepath.Join(trustDir, "sub", "deep", "export.json"), true},
+		{"trust dir itself", trustDir, true},
+		{"symlink alias subdir", filepath.Join(alias, "sub", "export.json"), true},
+		{"sibling dir prefix", filepath.Join(base, "trusted-exports", "export.json"), false},
+	}
+	for _, tc := range cases {
+		if got := pathWithinDir(trustDir, tc.target); got != tc.want {
+			t.Errorf("%s: pathWithinDir(%q, %q) = %v, want %v", tc.name, trustDir, tc.target, got, tc.want)
+		}
+	}
+
+	in := networkInputs{signed: []string{"fixture.json"}, trustDir: trustDir}
+	for _, badOut := range []string{
+		filepath.Join(trustDir, "export.json"),
+		filepath.Join(trustDir, "sub", "deep", "export.json"),
+		trustDir,
+		filepath.Join(alias, "sub", "export.json"),
+	} {
+		if _, err := in.policy(badOut); err == nil {
+			t.Errorf("expected policy(%q) to reject output inside trust directory subtree", badOut)
+		}
+	}
 }
