@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"errors"
 	"os"
 	"path"
 	"sort"
@@ -61,8 +62,9 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 		}
 		sum.FilesParsed++
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
 			fields := strings.Fields(s)
@@ -136,11 +138,12 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 	// 2. SSSD / LDAP TLS security posture (strictly non-secret directive inspection)
 	if raw, err := c.Root.Read("etc/sssd/sssd.conf"); err == nil {
 		fact("auth.sssd_configured", "1", linux.Source(c.Root, "etc/sssd/sssd.conf"), domain.Observed)
-		tlsReqCert := ""
-		startTLS := ""
+		insecureLDAP := false
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			cleanLine, _, _ = strings.Cut(cleanLine, ";")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
 			k, v, ok := strings.Cut(s, "=")
@@ -151,12 +154,15 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 			vl := strings.ToLower(strings.TrimSpace(v))
 			switch kl {
 			case "ldap_tls_reqcert":
-				tlsReqCert = vl
+				if vl == "never" || vl == "allow" || vl == "try" {
+					insecureLDAP = true
+				}
 			case "ldap_id_use_start_tls":
-				startTLS = vl
+				if vl == "false" {
+					insecureLDAP = true
+				}
 			}
 		}
-		insecureLDAP := tlsReqCert == "never" || tlsReqCert == "allow" || startTLS == "false"
 		fact("auth.sssd_ldap_tls_weak", bool01(insecureLDAP), "/etc/sssd/sssd.conf", domain.Observed)
 	}
 
@@ -199,12 +205,12 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", "/"+p, "auth", domain.Observed, at))
 			return
 		}
-		if os.IsPermission(err) {
+		if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 	}
@@ -214,12 +220,12 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", p, "auth", domain.Observed, at))
 			return
 		}
-		if os.IsPermission(err) {
+		if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 	}

@@ -59,3 +59,25 @@ func TestRecursivePAMStackAndSSSDExtensions(t *testing.T) {
 		}
 	}
 }
+
+func TestPAMCommentedNullokAndMultiDomainSSSD(t *testing.T) {
+	fs := fakeAuthFS{
+		"etc/pam.d/common-auth": []byte("auth required pam_unix.so # nullok disabled\n"),
+		"etc/sssd/sssd.conf": []byte(
+			"[domain/legacy]\nldap_tls_reqcert = never # legacy\n" +
+				"[domain/modern]\nldap_tls_reqcert = demand\n",
+		),
+	}
+	statFn := func(string) (uint32, uint32, uint32, error) { return 0, 0, 0, os.ErrNotExist }
+	b := (Collector{Root: fs, Stat: statFn, HostID: "h-auth2"}).Collect(context.Background())
+	got := map[string]string{}
+	for _, o := range b.Observations {
+		got[o.Key] = o.Value
+	}
+	if got["auth.pam_nullok_present"] != "0" {
+		t.Errorf("commented nullok must not trigger auth.pam_nullok_present=1, got %q", got["auth.pam_nullok_present"])
+	}
+	if got["auth.sssd_ldap_tls_weak"] != "1" {
+		t.Errorf("insecure first SSSD domain must set auth.sssd_ldap_tls_weak=1, got %q", got["auth.sssd_ldap_tls_weak"])
+	}
+}
