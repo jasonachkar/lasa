@@ -171,6 +171,9 @@ func buildAuthzFileMeta(f domain.File, mounts []domain.Mount) authz.FileMeta {
 		if f.MountNamespace != "" && m.Namespace != "" && f.MountNamespace != m.Namespace {
 			continue
 		}
+		if m.Target == "" {
+			continue
+		}
 		if m.Target == "/" || f.Path == m.Target || strings.HasPrefix(f.Path, strings.TrimRight(m.Target, "/")+"/") {
 			if best == nil || len(m.Target) > len(best.Target) {
 				best = m
