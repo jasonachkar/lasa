@@ -26,12 +26,17 @@ func (u homebrewUpdater) Check(ctx context.Context, inst Installation, opts Chec
 		res.NextStep = fmt.Sprintf("Re-run lasa update as the non-root user that owns Homebrew, or run: brew upgrade %s", formula)
 		return res, nil
 	}
+	if !validBrewFormula(formula) {
+		res.Status = StatusError
+		res.Detail = fmt.Sprintf("invalid Homebrew formula %q", formula)
+		return res, nil
+	}
 
 	if opts.Refresh {
 		out, err := u.env.Runner.Run(ctx, "brew", []string{"update"}, RunOptions{
 			ExtraEnv: []string{"HOMEBREW_NO_AUTO_UPDATE=1"},
 		})
-		if err != nil {
+		if err != nil || out.ExitCode != 0 {
 			res.Status = StatusError
 			res.Detail = fmt.Sprintf("brew update failed: %s", strings.TrimSpace(out.Stderr))
 			return res, nil
@@ -42,7 +47,7 @@ func (u homebrewUpdater) Check(ctx context.Context, inst Installation, opts Chec
 	out, err := u.env.Runner.Run(ctx, "brew", []string{"info", "--json=v2", formula}, RunOptions{
 		ExtraEnv: []string{"HOMEBREW_NO_AUTO_UPDATE=1"},
 	})
-	if err != nil {
+	if err != nil || out.ExitCode != 0 {
 		res.Status = StatusError
 		res.Detail = fmt.Sprintf("could not inspect Homebrew formula %s: %s", formula, strings.TrimSpace(out.Stderr))
 		return res, nil
@@ -94,16 +99,50 @@ func (u homebrewUpdater) Apply(ctx context.Context, inst Installation, check Che
 		return fmt.Errorf("formula %s is pinned in Homebrew; refusing to override pin", nonEmpty(inst.HomebrewFormula, "jasonachkar/lasa/lasa"))
 	}
 	formula := nonEmpty(inst.HomebrewFormula, "jasonachkar/lasa/lasa")
-	if out, err := u.env.Runner.Run(ctx, "brew", []string{"update"}, RunOptions{}); err != nil {
-		return fmt.Errorf("brew update failed: %w: %s", err, strings.TrimSpace(out.Stderr))
+	if !validBrewFormula(formula) {
+		return fmt.Errorf("invalid Homebrew formula %q", formula)
+	}
+	if out, err := u.env.Runner.Run(ctx, "brew", []string{"update"}, RunOptions{}); err != nil || out.ExitCode != 0 {
+		if err != nil {
+			return fmt.Errorf("brew update failed: %w: %s", err, strings.TrimSpace(out.Stderr))
+		}
+		return fmt.Errorf("brew update failed (exit %d): %s", out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
 	// Upgrade ONLY the LASA formula — never run a full `brew upgrade`.
 	if out, err := u.env.Runner.Run(ctx, "brew", []string{"upgrade", formula}, RunOptions{
 		ExtraEnv: []string{"HOMEBREW_NO_AUTO_UPDATE=1"},
-	}); err != nil {
-		return fmt.Errorf("brew upgrade %s failed: %w: %s", formula, err, strings.TrimSpace(out.Stderr))
+	}); err != nil || out.ExitCode != 0 {
+		if err != nil {
+			return fmt.Errorf("brew upgrade %s failed: %w: %s", formula, err, strings.TrimSpace(out.Stderr))
+		}
+		return fmt.Errorf("brew upgrade %s failed (exit %d): %s", formula, out.ExitCode, strings.TrimSpace(out.Stderr))
 	}
 	return nil
+}
+
+// validBrewFormula accepts only plain Homebrew formula or tap/formula names
+// (e.g. "lasa" or "owner/tap/lasa"), blocking option injection and path tricks.
+func validBrewFormula(s string) bool {
+	if s == "" || len(s) > 128 || strings.HasPrefix(s, "-") || strings.Contains(s, "..") {
+		return false
+	}
+	parts := strings.Split(s, "/")
+	if len(parts) != 1 && len(parts) != 3 {
+		return false
+	}
+	for _, p := range parts {
+		if p == "" {
+			return false
+		}
+		for i := 0; i < len(p); i++ {
+			c := p[i]
+			ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '+' || c == '@'
+			if !ok {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func parseBrewFormulaInfo(raw string) (stable string, pinned bool, err error) {

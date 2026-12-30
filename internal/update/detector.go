@@ -455,12 +455,24 @@ func queryAPK(ctx context.Context, runner CommandRunner, paths []string) (string
 }
 
 func stripAPKPackageName(pkgVer string) string {
-	// APK full package string is "<name>-<ver>-r<rel>".
+	// APK full package string is "<name>-<ver>-r<digits>".
 	parts := strings.Split(pkgVer, "-")
-	if len(parts) >= 3 && strings.HasPrefix(parts[len(parts)-1], "r") {
+	if len(parts) >= 3 && isAPKRevision(parts[len(parts)-1]) {
 		return strings.Join(parts[:len(parts)-2], "-")
 	}
 	return pkgVer
+}
+
+func isAPKRevision(s string) bool {
+	if len(s) < 2 || s[0] != 'r' {
+		return false
+	}
+	for i := 1; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func detectHomebrew(ctx context.Context, env Env, paths []string) (string, bool) {
