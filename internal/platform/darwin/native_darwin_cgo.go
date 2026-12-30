@@ -509,6 +509,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// NativeCGOEnabled reports whether native macOS framework probes are compiled in.
+const NativeCGOEnabled = true
+
 // SIPStatus calls libSystem's csr_get_active_config() directly without subprocesses.
 func (h *LiveHost) SIPStatus() (SIPInfo, error) {
 	var cfg C.uint32_t

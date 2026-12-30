@@ -3,7 +3,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -44,12 +43,10 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 		checks = append(checks, DoctorCheck{Name: "mdm_enrollment_profiles", Required: false, State: domain.Observed, Detail: "machine-level MDM managed preferences detected"})
 	}
 	checks = append(checks, DoctorCheck{Name: "codesign_offline_verifier", Required: false, State: domain.Observed, Detail: "pure-Go multi-arch Mach-O CodeDirectory hash, CMS signature, CodeResources seal, and nested bundle verification available (no online revocation/notarization checks)"})
-	if live, lerr := darwinplat.NewLiveHost(); lerr == nil {
-		if _, ferr := live.FileVaultStatus(); errors.Is(ferr, darwinplat.ErrNativeUnavailable) {
-			checks = append(checks, DoctorCheck{Name: "native_cgo_probes", Required: false, State: domain.Unknown, Detail: "built with CGO_ENABLED=0; rebuild with 'make build-darwin-cgo' to enable IOKit, Security.framework, CoreFoundation, and libsqlite3 probes"})
-		} else {
-			checks = append(checks, DoctorCheck{Name: "native_cgo_probes", Required: false, State: domain.Observed, Detail: "macOS CGo native probes compiled in (IOKit, Security.framework, CoreFoundation, libsqlite3)"})
-		}
+	if !darwinplat.NativeCGOEnabled {
+		checks = append(checks, DoctorCheck{Name: "native_cgo_probes", Required: false, State: domain.Unknown, Detail: "built with CGO_ENABLED=0; rebuild with 'make build-darwin-cgo' to enable IOKit, Security.framework, CoreFoundation, and libsqlite3 probes"})
+	} else {
+		checks = append(checks, DoctorCheck{Name: "native_cgo_probes", Required: false, State: domain.Observed, Detail: "macOS CGo native probes compiled in (IOKit, Security.framework, CoreFoundation, libsqlite3)"})
 	}
 	if _, err := os.Stat(vuln.AppleDefaultDBPath()); err != nil {
 		checks = append(checks, DoctorCheck{Name: "offline_vuln_db", Required: false, State: domain.Unknown, Detail: "offline Apple advisory database not populated (run 'lasa db update --platform macos' to evaluate CVE controls)"})

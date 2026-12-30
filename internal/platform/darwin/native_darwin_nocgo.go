@@ -2,6 +2,9 @@
 
 package darwin
 
+// NativeCGOEnabled reports whether native macOS framework probes are compiled in.
+const NativeCGOEnabled = false
+
 // SIPStatus returns ErrNativeUnavailable when built without CGo.
 func (h *LiveHost) SIPStatus() (SIPInfo, error) {
 	return SIPInfo{}, ErrNativeUnavailable
