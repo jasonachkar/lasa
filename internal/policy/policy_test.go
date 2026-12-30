@@ -71,4 +71,30 @@ rules:
 	if res2.Passed || res2.Inconclusive != 1 {
 		t.Fatalf("expected INCONCLUSIVE on missing firewall.active, got %+v", res2)
 	}
+
+	// Nil policy document must fail closed without panicking.
+	if nilRes := Evaluate(nil, passingSnap); nilRes.Passed {
+		t.Fatalf("expected nil document to fail closed, got %+v", nilRes)
+	}
+
+	// Invalid severity threshold must return INCONCLUSIVE, never match informational findings.
+	badSevDoc, err := Parse([]byte(`
+apiVersion: lasa.policy/v1
+name: bad-sev
+rules:
+  - id: POL-BAD
+    title: Typo severity
+    severity: high
+    type: no_findings_at_or_above
+    expected: critcal
+`))
+	if err != nil {
+		t.Fatalf("Parse bad-sev failed: %v", err)
+	}
+	badRes := Evaluate(badSevDoc, &domain.Snapshot{
+		Findings: []domain.Finding{{RuleID: "INFO-1", Severity: "informational"}},
+	})
+	if badRes.Passed || badRes.Inconclusive != 1 || badRes.FailedCount != 0 {
+		t.Fatalf("expected INCONCLUSIVE for invalid severity threshold, got %+v", badRes)
+	}
 }

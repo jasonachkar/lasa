@@ -112,6 +112,9 @@ func Parse(raw []byte) (*Document, error) {
 // Evaluate checks all rules in doc against snap. Missing evidence produces
 // INCONCLUSIVE (which prevents Passed=true), never a false PASS.
 func Evaluate(doc *Document, snap *domain.Snapshot) EvaluationResult {
+	if doc == nil {
+		return EvaluationResult{Passed: false}
+	}
 	res := EvaluationResult{PolicyName: doc.Name, Passed: true}
 	if snap == nil {
 		res.Passed = false
@@ -228,6 +231,11 @@ func evalRule(r Rule, snap *domain.Snapshot, ctrls map[string]domain.ControlResu
 
 	case "no_findings_at_or_above":
 		thresh := sevRank(r.Expected)
+		if thresh < 0 {
+			out.Status = "INCONCLUSIVE"
+			out.Detail = fmt.Sprintf("invalid severity threshold %q", r.Expected)
+			return out
+		}
 		var hits []string
 		for _, f := range snap.Findings {
 			if !f.Suppressed && sevRank(f.Severity) >= thresh {
@@ -283,7 +291,9 @@ func sevRank(s string) int {
 		return 2
 	case "low":
 		return 1
-	default:
+	case "informational", "info":
 		return 0
+	default:
+		return -1
 	}
 }
