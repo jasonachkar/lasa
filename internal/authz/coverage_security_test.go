@@ -591,10 +591,17 @@ func TestParseIDMapAndNonRootWritableAncestors(t *testing.T) {
 	if m, err := ParseIDMapStrict("0 1000 10\n\n10 2000 5\n"); err != nil || len(m) != 2 {
 		t.Fatalf("valid ParseIDMapStrict = (%v,%v)", m, err)
 	}
+	if m, err := ParseIDMapStrict("0 0 4294967295\n"); err != nil || len(m) != 1 || m[0].Length != 4294967295 {
+		t.Fatalf("initial userns map ParseIDMapStrict = (%v,%v)", m, err)
+	}
 	badMaps := []string{
 		"0 1000",
 		"0 abc 10",
 		"0 1000 0",
+		"0 0 4294967296",
+		"0 0 100abc",
+		"0 0 +10",
+		"-1 0 10",
 		"4294967295 0 2",
 		"0 4294967295 2",
 		"0 1000 100\n50 2000 100",
