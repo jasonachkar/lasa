@@ -33,8 +33,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 	var exposedProcs []domain.Process
 	seenProc := map[string]bool{}
 	for _, sock := range s.Sockets {
-		st := strings.ToLower(sock.State)
-		if st != "listening" && st != "listen" && st != "bound" {
+		st := strings.ToLower(strings.TrimSpace(sock.State))
+		if st != "listening" && st != "listen" && st != "0a" && st != "bound" {
 			continue
 		}
 		if domain.IsLoopbackAddr(sock.Address) {
@@ -74,12 +74,6 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		for _, p := range exposedProcs {
 			names = append(names, fmt.Sprintf("%s(pid=%d)", p.Name, p.PID))
 			entities = append(entities, p.ID)
-			s.Graph.Edges = append(s.Graph.Edges, domain.Edge{
-				From:     s.Host.ID,
-				To:       p.ID,
-				Type:     edgeType,
-				Evidence: []string{evID},
-			})
 		}
 		var desc string
 		if fwInactive {
@@ -93,6 +87,14 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		}
 		id := domain.Hash("lasa.finding/v1", s.Host.ID, "LASA-XDOM-001", "1", "host:unfirewalled-listeners")
 		if !existing[id] {
+			for _, p := range exposedProcs {
+				s.Graph.Edges = append(s.Graph.Edges, domain.Edge{
+					From:     s.Host.ID,
+					To:       p.ID,
+					Type:     edgeType,
+					Evidence: []string{evID},
+				})
+			}
 			score, factors := scoring.Score("high", domain.Potential, false)
 			s.Findings = append(s.Findings, domain.Finding{
 				ID:            id,
@@ -131,7 +133,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		if n, err := strconv.Atoi(macObs.Value); err == nil && n > 0 && len(s.Vulnerabilities) > 0 {
 			critHigh := 0
 			for _, v := range s.Vulnerabilities {
-				if strings.EqualFold(v.Severity, "critical") || strings.EqualFold(v.Severity, "high") {
+				sev := strings.ToLower(strings.TrimSpace(v.Severity))
+				if sev == "critical" || sev == "high" {
 					critHigh++
 				}
 			}

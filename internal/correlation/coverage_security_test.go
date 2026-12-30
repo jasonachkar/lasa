@@ -164,3 +164,36 @@ func TestEvaluateRuleCorrelationDeduplicationAndTruncation(t *testing.T) {
 		t.Fatalf("expand returned %v", got)
 	}
 }
+
+func TestEvaluateCrossDomainIdempotencyAndWhitespaceNormalization(t *testing.T) {
+	now := time.Now().UTC()
+	s := &domain.Snapshot{
+		Host: domain.Host{ID: "h-xdom"},
+		Processes: []domain.Process{
+			{ID: "p-1", PID: 100, Name: "sshd"},
+		},
+		Sockets: []domain.Socket{
+			{ID: "s-1", Address: "0.0.0.0", Port: 22, State: "0A", Owners: []string{"p-1"}},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h-xdom", "firewall.active", "false", "kernel", "firewall", domain.Observed, now),
+			domain.Fact("h-xdom", "mac.unconfined_listeners", "1", "/proc/*/attr/current", "mac", domain.Observed, now),
+		},
+		Vulnerabilities: []domain.Vulnerability{
+			{ID: "CVE-2026-0001", Severity: " High "},
+		},
+	}
+
+	EvaluateCrossDomain(s)
+	firstEdges := len(s.Graph.Edges)
+	firstFindings := len(s.Findings)
+	if firstFindings != 2 {
+		t.Fatalf("expected 2 cross-domain findings (0A listen + trimmed High CVE), got %d: %+v", firstFindings, s.Findings)
+	}
+
+	// Second call must be idempotent (no duplicate graph edges).
+	EvaluateCrossDomain(s)
+	if len(s.Graph.Edges) != firstEdges {
+		t.Errorf("EvaluateCrossDomain duplicated graph edges on rerun: first=%d second=%d", firstEdges, len(s.Graph.Edges))
+	}
+}
