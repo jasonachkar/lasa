@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
@@ -366,6 +367,14 @@ func (c V4Collector) loadAllModprobeText() cachedFile {
 				firstErr = err
 			}
 			continue
+		}
+		// On merged-/usr Linux distros, /lib is a symlink to usr/lib, so
+		// openat2 with RESOLVE_NO_SYMLINKS returns ELOOP for lib/modprobe.d;
+		// usr/lib/modprobe.d is scanned directly next.
+		if d == "lib/modprobe.d" && errors.Is(err, syscall.ELOOP) {
+			if target, lerr := c.Root.Readlink("lib"); lerr == nil && (target == "usr/lib" || target == "/usr/lib") {
+				continue
+			}
 		}
 		if err != nil {
 			return cachedFile{err: err}

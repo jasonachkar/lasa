@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/platform/linux"
@@ -168,5 +169,22 @@ func TestLoadAllModprobeTextPropagatesReadError(t *testing.T) {
 	got2 := c2.loadAllModprobeText()
 	if got2.err != nil {
 		t.Fatalf("masked modprobe.d symlink should be skipped, got err=%v", got2.err)
+	}
+}
+
+func TestLoadAllModprobeTextMergedUsrLibSymlink(t *testing.T) {
+	root := configTree(t, map[string]string{
+		"etc/modprobe.d/10-etc.conf":     "install adfs /bin/false\n",
+		"usr/lib/modprobe.d/20-usr.conf": "install befs /bin/false\n",
+	})
+	if err := os.Symlink("usr/lib", filepath.Join(root.Root, "lib")); err != nil {
+		t.Fatal(err)
+	}
+	got := (V4Collector{Root: root}).loadAllModprobeText()
+	if got.err != nil {
+		t.Fatalf("merged-/usr lib symlink should be skipped, got err=%v", got.err)
+	}
+	if !strings.Contains(got.text, "install adfs /bin/false") || !strings.Contains(got.text, "install befs /bin/false") {
+		t.Fatalf("expected entries from both etc/modprobe.d and usr/lib/modprobe.d, got %q", got.text)
 	}
 }
