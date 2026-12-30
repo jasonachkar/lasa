@@ -298,12 +298,24 @@ func isBroadDefenderExclusion(raw string) bool {
 	if s == "" {
 		return false
 	}
-	s = strings.TrimRight(s, `\`)
-	switch s {
-	case "*", `c:`, `d:`, `c:\windows`, `c:\windows\system32`, `c:\users`, `c:\programdata`, `c:\temp`, `c:\windows\temp`:
+	s = strings.ReplaceAll(s, "/", `\`)
+	if s == "*" || s == "**" {
 		return true
 	}
-	return strings.HasPrefix(s, "*") && len(s) <= 4
+	s = strings.TrimRight(s, `\`)
+	for strings.HasSuffix(s, `\*`) {
+		s = strings.TrimSuffix(s, `\*`)
+	}
+	s = strings.TrimRight(s, `\`)
+	if len(s) == 2 && s[0] >= 'a' && s[0] <= 'z' && s[1] == ':' {
+		return true
+	}
+	switch s {
+	case `c:\windows`, `c:\windows\system32`, `c:\users`, `c:\programdata`, `c:\temp`, `c:\windows\temp`,
+		`%systemroot%`, `%windir%`, `%userprofile%`, `%temp%`, `%tmp%`, `%programdata%`, `%public%`:
+		return true
+	}
+	return strings.HasPrefix(s, "*") && len(s) <= 6
 }
 
 func (c DefenderExecAuditCollector) collectExec(_ context.Context, b *domain.Batch, hostID, cid string, at time.Time) {

@@ -397,3 +397,54 @@ func TestExploitProtectionCorruptSEHOPStaysUnknown(t *testing.T) {
 	}
 	t.Fatal("missing win.exec.exploit_protection_hardened observation")
 }
+
+func TestIsBroadDefenderExclusionAccuracy(t *testing.T) {
+	broad := []string{
+		"*",
+		"**",
+		`C:\`,
+		`D:\`,
+		`E:\`,
+		`C:/`,
+		`C:\*`,
+		`C:\Windows`,
+		`C:\Windows\*`,
+		`C:/Windows/`,
+		`C:\Windows\System32`,
+		`C:\Users`,
+		`C:\Users\*`,
+		`C:\ProgramData`,
+		`C:\Temp`,
+		`C:\Windows\Temp`,
+		`%SystemRoot%`,
+		`%UserProfile%`,
+		`%TEMP%`,
+		`*.js`,
+		`*.exe`,
+		`*.dll`,
+		`*.ps1`,
+		`*.bat`,
+		`*.msi`,
+		`*.vbs`,
+		`*.docx`,
+	}
+	for _, ex := range broad {
+		if !isBroadDefenderExclusion(ex) {
+			t.Errorf("isBroadDefenderExclusion(%q) = false, want true", ex)
+		}
+	}
+
+	narrow := []string{
+		"",
+		"   ",
+		`C:\Program Files\Vendor\App\cache`,
+		`C:\Users\alice\src\myproj\build`,
+		`C:\Program Files\Vendor\App\*.log`,
+		`*.customlongextension`,
+	}
+	for _, ex := range narrow {
+		if isBroadDefenderExclusion(ex) {
+			t.Errorf("isBroadDefenderExclusion(%q) = true, want false", ex)
+		}
+	}
+}
