@@ -32,10 +32,11 @@ func ParsePolicy(raw []byte) (Policy, error) {
 	}
 	seen := map[string]bool{}
 	for _, x := range p.Entries {
-		if x.Fingerprint == "" || strings.TrimSpace(x.Justification) == "" || seen[x.Fingerprint] {
+		fp := strings.TrimSpace(x.Fingerprint)
+		if fp == "" || strings.TrimSpace(x.Justification) == "" || seen[fp] {
 			return p, fmt.Errorf("suppression requires unique fingerprint and nonempty justification")
 		}
-		seen[x.Fingerprint] = true
+		seen[fp] = true
 	}
 	return p, nil
 }
