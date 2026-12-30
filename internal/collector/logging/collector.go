@@ -81,19 +81,19 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	auditPerm := false
 	if _, err := c.stat("etc/audit/auditd.conf"); err == nil {
 		auditdInstalled = true
-	} else if os.IsPermission(err) {
+	} else if errors.Is(err, os.ErrPermission) {
 		auditUnknown = true
 		auditPerm = true
 	} else if c.Root != nil {
 		if _, rerr := c.Root.Read("etc/audit/auditd.conf"); rerr == nil {
 			auditdInstalled = true
-		} else if os.IsPermission(rerr) {
+		} else if errors.Is(rerr, os.ErrPermission) {
 			auditUnknown = true
 			auditPerm = true
-		} else if !os.IsNotExist(rerr) {
+		} else if !errors.Is(rerr, os.ErrNotExist) {
 			auditUnknown = true
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		auditUnknown = true
 	}
 	if auditdInstalled {
@@ -308,20 +308,20 @@ func (c Collector) emitChronyPresence(b *domain.Batch, at time.Time) {
 		if _, err := c.stat(p); err == nil {
 			present = true
 			break
-		} else if os.IsPermission(err) {
+		} else if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 		if c.Root != nil {
 			if _, err := c.Root.Read(p); err == nil {
 				present = true
 				break
-			} else if os.IsPermission(err) {
+			} else if errors.Is(err, os.ErrPermission) {
 				unknown = true
 				perm = true
-			} else if !os.IsNotExist(err) {
+			} else if !errors.Is(err, os.ErrNotExist) {
 				unknown = true
 			}
 		}
@@ -369,11 +369,11 @@ func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) 
 	for _, p := range []string{"etc/systemd/journald.conf", "usr/lib/systemd/systemd-journald"} {
 		if _, err := c.stat(p); err == nil {
 			return true, false, false
-		} else if os.IsPermission(err) {
+		} else if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
-		} else if os.IsNotExist(err) {
+		} else if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else {
 			unknown = true
@@ -381,12 +381,12 @@ func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) 
 		if c.Root != nil {
 			if _, err := c.Root.Read(p); err == nil {
 				return true, false, false
-			} else if os.IsPermission(err) {
+			} else if errors.Is(err, os.ErrPermission) {
 				unknown = true
 				perm = true
 			} else if strings.Contains(err.Error(), "input must be a regular file") {
 				return true, false, false
-			} else if !os.IsNotExist(err) {
+			} else if !errors.Is(err, os.ErrNotExist) {
 				unknown = true
 			}
 		}

@@ -4,6 +4,7 @@ package logging
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"testing"
@@ -109,5 +110,47 @@ func TestLoggingCollectorInlineCommentsAndExactImmutableFlag(t *testing.T) {
 	}
 	if obs["log.journald_compress"].Value != "0" {
 		t.Errorf("log.journald_compress = %q, want \"0\"", obs["log.journald_compress"].Value)
+	}
+}
+
+type wrappedErrReader struct {
+	errs map[string]error
+}
+
+func (w wrappedErrReader) Read(p string) ([]byte, error) {
+	if err, ok := w.errs[p]; ok {
+		return nil, err
+	}
+	return nil, fmt.Errorf("missing %s: %w", p, os.ErrNotExist)
+}
+func (w wrappedErrReader) Readlink(string) (string, error) { return "", os.ErrNotExist }
+func (w wrappedErrReader) Names(string, int) ([]string, bool, error) {
+	return nil, false, os.ErrNotExist
+}
+
+func TestLoggingWrappedErrorsHandledViaErrorsIs(t *testing.T) {
+	stat := func(rel string) (os.FileInfo, error) {
+		switch rel {
+		case "etc/audit/auditd.conf", "etc/chrony/chrony.conf":
+			return nil, fmt.Errorf("stat %s: %w", rel, os.ErrPermission)
+		case "etc/systemd/journald.conf":
+			return nil, fmt.Errorf("stat %s: %w", rel, os.ErrNotExist)
+		default:
+			return nil, fmt.Errorf("stat %s: %w", rel, os.ErrNotExist)
+		}
+	}
+	b := (Collector{Root: wrappedErrReader{}, Stat: stat, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["audit.installed"].ErrorCode != "PERMISSION_DENIED" {
+		t.Errorf("wrapped ErrPermission on auditd.conf must set PERMISSION_DENIED, got %+v", obs["audit.installed"])
+	}
+	if obs["time.chrony_present"].ErrorCode != "PERMISSION_DENIED" {
+		t.Errorf("wrapped ErrPermission on chrony.conf must set PERMISSION_DENIED, got %+v", obs["time.chrony_present"])
+	}
+	if obs["journald.present"].State != domain.Observed || obs["journald.present"].Value != "0" {
+		t.Errorf("wrapped ErrNotExist on journald paths must report Observed \"0\", got %+v", obs["journald.present"])
 	}
 }

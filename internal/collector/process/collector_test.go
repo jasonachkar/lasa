@@ -161,3 +161,59 @@ func TestDeniedDescriptorMarksProcessCoverageIncomplete(t *testing.T) {
 		t.Fatalf("permission-denied descriptor access must keep process coverage incomplete: %+v", b.Coverage)
 	}
 }
+
+type wrappedNotExistFixture struct {
+	fixture
+}
+
+func (f wrappedNotExistFixture) Read(p string) ([]byte, error) {
+	if strings.HasSuffix(p, "/stat") {
+		return nil, fmt.Errorf("open %s: %w", p, fs.ErrNotExist)
+	}
+	return f.fixture.Read(p)
+}
+
+type wrappedFDFixture struct {
+	fixture
+}
+
+func (f wrappedFDFixture) Names(p string, limit int) ([]string, bool, error) {
+	if p == "." {
+		return f.fixture.Names(p, limit)
+	}
+	return []string{"1", "2"}, false, nil
+}
+
+func (f wrappedFDFixture) Readlink(p string) (string, error) {
+	if strings.HasSuffix(p, "/fd/2") {
+		return "", fmt.Errorf("readlink %s: %w", p, fs.ErrNotExist)
+	}
+	return f.fixture.Readlink(p)
+}
+
+func TestWrappedNotExistClassifiedAsProcessVanished(t *testing.T) {
+	bStat := (Collector{FS: wrappedNotExistFixture{}, Config: config.Default(), Host: domain.Host{ID: "host", BootID: "boot"}}).Collect(context.Background())
+	foundStat := false
+	for _, d := range bStat.Diagnostics {
+		if d.Code == "PROCESS_VANISHED" && strings.Contains(d.Target, "42/stat") {
+			foundStat = true
+		}
+	}
+	if !foundStat {
+		t.Errorf("wrapped ErrNotExist on stat must produce PROCESS_VANISHED, got %+v", bStat.Diagnostics)
+	}
+
+	bFD := (Collector{FS: wrappedFDFixture{fixture: fixture{user: "user:[4026531837]"}}, Config: config.Default(), Host: domain.Host{ID: "host", BootID: "boot"}}).Collect(context.Background())
+	if !bFD.Coverage.Complete {
+		t.Errorf("wrapped ErrNotExist on fd/2 must not mark process coverage incomplete: %+v", bFD.Coverage)
+	}
+	foundFD := false
+	for _, d := range bFD.Diagnostics {
+		if d.Code == "PROCESS_VANISHED" && strings.Contains(d.Target, "/fd/2") {
+			foundFD = true
+		}
+	}
+	if !foundFD {
+		t.Errorf("wrapped ErrNotExist on fd/2 must produce PROCESS_VANISHED, got %+v", bFD.Diagnostics)
+	}
+}
