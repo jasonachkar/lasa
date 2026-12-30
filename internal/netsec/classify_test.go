@@ -42,3 +42,42 @@ func TestHighConfidenceRouterIsNotAssessment(t *testing.T) {
 		t.Fatalf("expected high-confidence router inference, got %+v", got)
 	}
 }
+
+func TestClassifyHostnameTokenBoundaries(t *testing.T) {
+	falsePositives := []string{
+		"ldap-01.corp.local",
+		"sap-erp-prod",
+		"snap-worker-02",
+		"map-service",
+		"dynasty-web",
+		"nashville-db",
+		"data-access-01",
+		"camp-laptop-03",
+	}
+	for _, host := range falsePositives {
+		got := ClassifyAsset([]ClassificationSignal{{Kind: "hostname", Value: host, Weight: 1}}, false)
+		if got.Class != AssetUnmanaged {
+			t.Errorf("hostname %q falsely classified as %s (%+v)", host, got.Class, got)
+		}
+	}
+
+	truePositives := []struct {
+		host string
+		want AssetClass
+	}{
+		{"ap-office-01.local", AssetWirelessAP},
+		{"floor2-ap03", AssetWirelessAP},
+		{"access-point-lobby", AssetWirelessAP},
+		{"nas-01.home.arpa", AssetNAS},
+		{"corp-nas2", AssetNAS},
+		{"prn-floor2", AssetPrinter},
+		{"cam-lobby", AssetSecurityCamera},
+		{"cam01.local", AssetSecurityCamera},
+	}
+	for _, tc := range truePositives {
+		got := ClassifyAsset([]ClassificationSignal{{Kind: "hostname", Value: tc.host, Weight: 1}}, false)
+		if got.Class != tc.want {
+			t.Errorf("hostname %q classified as %s, want %s", tc.host, got.Class, tc.want)
+		}
+	}
+}
