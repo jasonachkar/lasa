@@ -70,3 +70,34 @@ func TestSudoCollectorPermissionDeniedStaysUnknown(t *testing.T) {
 		}
 	}
 }
+
+func TestHasNoPasswdAllAccuracy(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{"dev ALL=(ALL) NOPASSWD: ALL", true},
+		{"dev ALL=(ALL) NOPASSWD:ALL", true},
+		{"dev ALL=(ALL:ALL) NOPASSWD: /bin/true, ALL", true},
+		{"dev ALL=(ALL) NOPASSWD: SETENV: ALL", true},
+		{"dev ALL=(ALL) NOPASSWD: ALL, !/usr/bin/passwd", true},
+		// Restricted commands must NOT be flagged as unrestricted NOPASSWD: ALL.
+		{"alice ALL=(root) NOPASSWD: /usr/bin/systemctl restart myapp", false},
+		{"alice ALL=(ALL) NOPASSWD: /usr/bin/apt update", false},
+		{"alice ALL=(root) NOPASSWD: /usr/bin/wall", false},
+		{"alice ALL=(ALL) NOPASSWD: /usr/bin/id, PASSWD: ALL", false},
+		{"alice ALL=(ALL) ALL", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := hasNoPasswdAll(tc.line); got != tc.want {
+			t.Errorf("hasNoPasswdAll(%q) = %v, want %v", tc.line, got, tc.want)
+		}
+	}
+	if isSudoDefaultsDirective("Defaultsville") {
+		t.Error("expected user Defaultsville not to be treated as Defaults directive")
+	}
+	if !isSudoDefaultsDirective("Defaults:alice") || !isSudoDefaultsDirective("Defaults") {
+		t.Error("expected Defaults and Defaults:alice to be recognized")
+	}
+}

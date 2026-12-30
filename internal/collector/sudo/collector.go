@@ -204,17 +204,82 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 		if idx := strings.Index(line, "#"); idx >= 0 {
 			line = strings.TrimSpace(line[:idx])
 		}
-		if strings.HasPrefix(line, "Defaults") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if isSudoDefaultsDirective(fields[0]) {
 			parseSudoDefaults(line, st)
 			continue
 		}
-		// User privilege specification: check for NOPASSWD: ALL
-		upper := strings.ToUpper(line)
-		if strings.Contains(upper, "NOPASSWD:") && strings.Contains(upper, "ALL") {
-			who := strings.Fields(line)[0]
-			st.unrestrictedAll = append(st.unrestrictedAll, fmt.Sprintf("%s (%s)", who, relPath))
+		// User privilege specification: check for unrestricted NOPASSWD: ALL
+		// in the command list (not host/runas ALL or substrings like /usr/bin/wall).
+		if hasNoPasswdAll(line) {
+			st.unrestrictedAll = append(st.unrestrictedAll, fmt.Sprintf("%s (%s)", fields[0], relPath))
 		}
 	}
+}
+
+func isSudoDefaultsDirective(tok string) bool {
+	return tok == "Defaults" ||
+		strings.HasPrefix(tok, "Defaults:") ||
+		strings.HasPrefix(tok, "Defaults@") ||
+		strings.HasPrefix(tok, "Defaults>") ||
+		strings.HasPrefix(tok, "Defaults!")
+}
+
+// hasNoPasswdAll reports whether a sudoers user specification grants command
+// ALL under an active NOPASSWD: tag (ignoring host/runas ALL, paths containing
+// "all" such as /usr/bin/wall, and ALL commands after a later PASSWD: tag).
+func hasNoPasswdAll(line string) bool {
+	// Skip user and host specs; the command specification starts after the first '='
+	// (or after the closing ')' of a runas spec).
+	_, rhs, hasEq := strings.Cut(line, "=")
+	if !hasEq {
+		return false
+	}
+	rhs = strings.TrimSpace(rhs)
+	if strings.HasPrefix(rhs, "(") {
+		_, after, ok := strings.Cut(rhs, ")")
+		if !ok {
+			return false
+		}
+		rhs = after
+	}
+	noPasswd := false
+	for _, entry := range strings.Split(rhs, ",") {
+		tok := strings.TrimSpace(entry)
+		for tok != "" {
+			upper := strings.ToUpper(tok)
+			if strings.HasPrefix(upper, "NOPASSWD:") {
+				noPasswd = true
+				tok = strings.TrimSpace(tok[len("NOPASSWD:"):])
+				continue
+			}
+			if strings.HasPrefix(upper, "PASSWD:") {
+				noPasswd = false
+				tok = strings.TrimSpace(tok[len("PASSWD:"):])
+				continue
+			}
+			// Skip other known sudoers tags that may precede the command.
+			if idx := strings.IndexByte(tok, ':'); idx > 0 {
+				tag := strings.ToUpper(strings.TrimSpace(tok[:idx]))
+				if !strings.ContainsAny(tag, "/ \t") {
+					tok = strings.TrimSpace(tok[idx+1:])
+					continue
+				}
+			}
+			break
+		}
+		if !noPasswd || tok == "" {
+			continue
+		}
+		cmdFields := strings.Fields(tok)
+		if len(cmdFields) > 0 && strings.ToUpper(cmdFields[0]) == "ALL" {
+			return true
+		}
+	}
+	return false
 }
 
 func parseSudoDefaults(line string, st *sudoPolicyState) {
