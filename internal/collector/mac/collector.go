@@ -99,7 +99,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	} else {
 		b.Coverage.Inconclusive++
 		obs := domain.Fact(c.HostID, "mac.apparmor_enabled", "", "/sys/module/apparmor/parameters/enabled", "mac", domain.Unknown, at)
-		obs.ErrorCode = "PERMISSION_DENIED"
+		if errors.Is(err, os.ErrPermission) {
+			obs.ErrorCode = "PERMISSION_DENIED"
+		}
 		b.Observations = append(b.Observations, obs)
 	}
 
@@ -122,19 +124,31 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	} else {
 		b.Coverage.Inconclusive++
 		obs := domain.Fact(c.HostID, "mac.selinux_mode", "", "/sys/fs/selinux/enforce", "mac", domain.Unknown, at)
-		obs.ErrorCode = "PERMISSION_DENIED"
+		if errors.Is(err, os.ErrPermission) {
+			obs.ErrorCode = "PERMISSION_DENIED"
+		}
 		b.Observations = append(b.Observations, obs)
 	}
 	if raw, err := c.Root.Read("etc/selinux/config"); err == nil {
+		selinuxCfg := ""
 		for _, line := range strings.Split(string(raw), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "#") {
 				continue
 			}
+			if idx := strings.IndexAny(line, "#"); idx > 0 && (line[idx-1] == ' ' || line[idx-1] == '\t') {
+				line = strings.TrimSpace(line[:idx])
+			}
 			k, v, ok := strings.Cut(line, "=")
 			if ok && strings.EqualFold(strings.TrimSpace(k), "SELINUX") {
-				fact("mac.selinux_config", strings.ToLower(strings.TrimSpace(v)), "/etc/selinux/config", domain.Observed)
+				val := strings.TrimSpace(v)
+				if val != "" {
+					selinuxCfg = strings.ToLower(val)
+				}
 			}
+		}
+		if selinuxCfg != "" {
+			fact("mac.selinux_config", selinuxCfg, "/etc/selinux/config", domain.Observed)
 		}
 	}
 
