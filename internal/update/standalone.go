@@ -247,7 +247,7 @@ func extractBinaryFromZip(archive []byte) ([]byte, error) {
 	}
 	var binary []byte
 	for _, f := range zr.File {
-		if strings.ContainsRune(f.Name, 0) || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, `\`) {
+		if strings.ContainsRune(f.Name, 0) || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, `\`) || strings.ContainsRune(f.Name, ':') {
 			return nil, fmt.Errorf("unsafe archive entry path %q", f.Name)
 		}
 		clean := filepath.ToSlash(filepath.Clean(strings.TrimPrefix(strings.ReplaceAll(f.Name, `\`, "/"), "./")))
@@ -256,6 +256,9 @@ func extractBinaryFromZip(archive []byte) ([]byte, error) {
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
 			return nil, fmt.Errorf("unexpected symlink entry %q in release archive", f.Name)
+		}
+		if f.FileInfo().IsDir() {
+			continue
 		}
 		if clean != "bin/lasa.exe" && clean != "lasa.exe" {
 			continue
