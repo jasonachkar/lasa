@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"os"
 	"path"
 	"strings"
@@ -131,11 +132,14 @@ func parseRPMHeaderEntries(blob []byte, seen map[string]bool) ([]FileExpectation
 	if off+8 > len(blob) {
 		return nil, nil
 	}
-	nindex := int(binary.BigEndian.Uint32(blob[off : off+4]))
-	hsize := int(binary.BigEndian.Uint32(blob[off+4 : off+8]))
-	if nindex <= 0 || nindex > 2048 || hsize <= 0 || off+8+nindex*16+hsize > len(blob) {
+	nindexU := uint64(binary.BigEndian.Uint32(blob[off : off+4]))
+	hsizeU := uint64(binary.BigEndian.Uint32(blob[off+4 : off+8]))
+	blobLen := uint64(len(blob))
+	if nindexU == 0 || nindexU > 2048 || hsizeU == 0 || hsizeU > math.MaxInt || uint64(off)+8+nindexU*16+hsizeU > blobLen {
 		return nil, nil
 	}
+	nindex := int(nindexU)
+	hsize := int(hsizeU)
 	indexStart := off + 8
 	store := blob[indexStart+nindex*16 : indexStart+nindex*16+hsize]
 
@@ -149,11 +153,13 @@ func parseRPMHeaderEntries(blob []byte, seen map[string]bool) ([]FileExpectation
 		eOff := indexStart + i*16
 		tag := binary.BigEndian.Uint32(blob[eOff : eOff+4])
 		typ := binary.BigEndian.Uint32(blob[eOff+4 : eOff+8])
-		dataOff := int(binary.BigEndian.Uint32(blob[eOff+8 : eOff+12]))
-		count := int(binary.BigEndian.Uint32(blob[eOff+12 : eOff+16]))
-		if dataOff < 0 || dataOff >= len(store) || count < 0 || count > 65536 {
+		dataOffU := uint64(binary.BigEndian.Uint32(blob[eOff+8 : eOff+12]))
+		countU := uint64(binary.BigEndian.Uint32(blob[eOff+12 : eOff+16]))
+		if dataOffU >= uint64(len(store)) || dataOffU > math.MaxInt || countU > 65536 {
 			continue
 		}
+		dataOff := int(dataOffU)
+		count := int(countU)
 		switch tag {
 		case rpmdb.TagName:
 			if typ == rpmdb.TypeString {
