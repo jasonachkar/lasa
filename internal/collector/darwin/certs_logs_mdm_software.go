@@ -1312,8 +1312,10 @@ func parseHomebrewAnalytics(gitCfg string, gitReadable, allowEnv bool) (disabled
 	}
 	inBrew := false
 	for _, raw := range strings.Split(gitCfg, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+		line, _, _ := strings.Cut(raw, "#")
+		line, _, _ = strings.Cut(line, ";")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -1333,8 +1335,9 @@ func parseHomebrewAnalytics(gitCfg string, gitReadable, allowEnv bool) (disabled
 
 func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool, minfree int, minfreeOK bool) {
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(raw, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 		k, v, ok := strings.Cut(line, ":")
@@ -1365,7 +1368,7 @@ func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool,
 			authFlags = hasLo && hasAA
 			adminFlags = hasAD && hasFM
 		case "expire-after":
-			if strings.Contains(v, "d") || strings.Contains(v, "G") || strings.Contains(v, "M") {
+			if hasPositiveAuditRetention(v) {
 				retentionOK = true
 			}
 		case "minfree":
@@ -1376,6 +1379,24 @@ func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool,
 		}
 	}
 	return authFlags, adminFlags, retentionOK, minfree, minfreeOK
+}
+
+func hasPositiveAuditRetention(v string) bool {
+	for _, tok := range strings.Fields(v) {
+		up := strings.ToUpper(tok)
+		if up == "AND" || up == "OR" || len(tok) < 2 {
+			continue
+		}
+		switch tok[len(tok)-1] {
+		case 's', 'h', 'd', 'w', 'y', 'B', 'K', 'M', 'G':
+		default:
+			continue
+		}
+		if n, err := strconv.Atoi(tok[:len(tok)-1]); err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isEOLHomebrewFormula(name string) bool {
@@ -1398,17 +1419,16 @@ func pathExists(host darwinplat.HostReader, p string) bool {
 
 func countUnexpectedHostsEntries(content string) int {
 	sensitiveDomains := []string{
-		"apple.com", "icloud.com", "ocsp.", "crl.",
+		"apple.com", "icloud.com",
 		"github.com", "google.com", "brew.sh", "swscan.apple.com",
 	}
+	sensitivePrefixes := []string{"ocsp.", "crl."}
 	unexpected := 0
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(raw, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
-		}
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
 		}
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
@@ -1419,11 +1439,23 @@ func countUnexpectedHostsEntries(content string) int {
 			if hl == "localhost" || hl == "broadcasthost" || hl == "ip6-localhost" || hl == "ip6-loopback" {
 				continue
 			}
+			matched := false
 			for _, dom := range sensitiveDomains {
-				if hl == dom || strings.HasSuffix(hl, "."+dom) || strings.Contains(hl, dom) {
-					unexpected++
+				if hl == dom || strings.HasSuffix(hl, "."+dom) {
+					matched = true
 					break
 				}
+			}
+			if !matched {
+				for _, pref := range sensitivePrefixes {
+					if strings.HasPrefix(hl, pref) || strings.Contains(hl, "."+pref) {
+						matched = true
+						break
+					}
+				}
+			}
+			if matched {
+				unexpected++
 			}
 		}
 	}

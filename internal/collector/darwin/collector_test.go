@@ -704,3 +704,39 @@ func TestAccountsSudoAndSysctlParsingAccuracy(t *testing.T) {
 		t.Errorf("timemachine.enabled got (%s, %q), want (observed, \"false\")", o.State, o.Value)
 	}
 }
+
+func TestCertsLogsHostsAuditAndHomebrewParserAccuracy(t *testing.T) {
+	hosts := strings.Join([]string{
+		"127.0.0.1 localhost",
+		"10.0.0.1 myapple.com notgoogle.com local-crl.internal evil-github.com",
+		"127.0.0.1 ocsp.apple.com#blocked",
+		"127.0.0.1 foo.crl.example",
+	}, "\n")
+	if got := countUnexpectedHostsEntries(hosts); got != 2 {
+		t.Errorf("countUnexpectedHostsEntries = %d, want 2 (ocsp.apple.com + foo.crl.example)", got)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"expire-after:60d OR 5G\n", true},
+		{"expire-after:disabled\n", false},
+		{"expire-after:0d\n", false},
+		{"expire-after:0d OR 0G\n", false},
+		{"expire-after:2w\n", true},
+		{"expire-after:10M\n", true},
+		{"expire-after:100B\n", true},
+		{"expire-after:none\n", false},
+	} {
+		_, _, retOK, _, _ := parseAuditControl(tc.raw)
+		if retOK != tc.want {
+			t.Errorf("parseAuditControl(%q) retentionOK = %v, want %v", tc.raw, retOK, tc.want)
+		}
+	}
+
+	disabled, known := parseHomebrewAnalytics("[homebrew]\n\tanalyticsdisabled = true # opt out\n", true, false)
+	if !known || !disabled {
+		t.Errorf("parseHomebrewAnalytics with inline comment = (disabled=%v, known=%v), want (true, true)", disabled, known)
+	}
+}
