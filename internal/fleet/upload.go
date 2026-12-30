@@ -58,6 +58,12 @@ func FindSecureObsCLI(explicit string) (string, error) {
 // Upload writes the export to a private temporary directory, uploads it, and
 // retries only when SecureObs was unreachable. Uploads are idempotent.
 func (u Uploader) Upload(ctx context.Context, export []byte, to SyncSettings) error {
+	if strings.HasPrefix(to.ProjectID, "-") || strings.ContainsAny(to.ProjectID, "\r\n\x00") {
+		return fmt.Errorf("invalid SecureObs project ID")
+	}
+	if strings.HasPrefix(to.Environment, "-") || strings.ContainsAny(to.Environment, "\r\n\x00") {
+		return fmt.Errorf("invalid SecureObs environment name")
+	}
 	dir, err := os.MkdirTemp("", "lasa-sync-")
 	if err != nil {
 		return err

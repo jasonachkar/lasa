@@ -91,3 +91,20 @@ func TestFindSecureObsCLI(t *testing.T) {
 		t.Fatal("expected error when secureobs is absent from PATH")
 	}
 }
+
+func TestUploadRejectsOptionLikeValues(t *testing.T) {
+	f := &fakeCLI{exits: []int{0}}
+	for _, s := range []SyncSettings{
+		{ProjectID: "--dry-run"},
+		{Environment: "--api-url=https://evil.example"},
+		{ProjectID: "proj\ninjected"},
+		{Environment: "prod\x00x"},
+	} {
+		if err := uploader(f).Upload(context.Background(), []byte(`{}`), s); err == nil {
+			t.Fatalf("expected error for %+v", s)
+		}
+		if len(f.calls) != 0 {
+			t.Fatalf("CLI must not be invoked for %+v", s)
+		}
+	}
+}
