@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -310,8 +311,8 @@ func ParseOSVZipWithStats(ctx context.Context, data []byte, defaultEco string, m
 		if f.FileInfo().IsDir() || !strings.HasSuffix(f.Name, ".json") {
 			continue
 		}
-		// Reject unsafe archive paths (zip-slip hygiene even though we read in-memory)
-		if strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") {
+		// Reject unsafe archive paths and symlinks (zip-slip hygiene even though we read in-memory)
+		if f.Mode()&os.ModeSymlink != 0 || strings.Contains(f.Name, "..") || strings.HasPrefix(f.Name, "/") || strings.HasPrefix(f.Name, `\`) {
 			stats.InvalidRecords++
 			continue
 		}
