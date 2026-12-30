@@ -119,7 +119,11 @@ func ParseLinuxProcSockets(raw []byte, proto string, ipv6 bool) ([]Socket, error
 	}
 	var out []Socket
 	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
 		if len(fields) < 4 {
 			return nil, fmt.Errorf("malformed socket row")
 		}
