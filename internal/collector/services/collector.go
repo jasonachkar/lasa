@@ -168,7 +168,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		u := units[name]
 		// Check unit file permissions
 		if rel := strings.TrimPrefix(u.Source, "/"); rel != "" {
-			if fi, err := c.stat(rel); err == nil {
+			if fi, err := c.stat(rel); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 				if fi.Mode().Perm()&0o022 != 0 {
 					writableUnitFiles = append(writableUnitFiles, u.Source)
 				}
@@ -180,7 +180,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			if rel == "" {
 				continue
 			}
-			if fi, err := c.stat(rel); err == nil {
+			if fi, err := c.stat(rel); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 				if fi.Mode().Perm()&0o022 != 0 {
 					writableExecUnits = append(writableExecUnits, u.Name+":"+exe)
 				}
@@ -192,7 +192,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			if rel == "" {
 				continue
 			}
-			if fi, err := c.stat(rel); err == nil {
+			if fi, err := c.stat(rel); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 				if fi.Mode().Perm()&0o004 != 0 || fi.Mode().Perm()&0o022 != 0 {
 					writableEnvFiles = append(writableEnvFiles, u.Name+":"+ef)
 				}
@@ -274,10 +274,12 @@ func (c Collector) auditCron(fact func(string, string, string, domain.State), b 
 		}
 		b.Coverage.Successful++
 		cronPresent = true
-		mode := fi.Mode().Perm()
-		uid := fileUID(fi)
-		if uid != 0 || mode&0o077 != 0 {
-			cronBadPerms = append(cronBadPerms, "/"+rel)
+		if fi.Mode()&os.ModeSymlink == 0 {
+			mode := fi.Mode().Perm()
+			uid := fileUID(fi)
+			if uid != 0 || mode&0o077 != 0 {
+				cronBadPerms = append(cronBadPerms, "/"+rel)
+			}
 		}
 	}
 
@@ -324,14 +326,14 @@ func (c Collector) auditPersistence(fact func(string, string, string, domain.Sta
 			continue
 		}
 		for _, n := range names {
-			if fi, serr := c.stat(dir + "/" + n); serr == nil {
+			if fi, serr := c.stat(dir + "/" + n); serr == nil && fi.Mode()&os.ModeSymlink == 0 {
 				if fi.Mode().Perm()&0o022 != 0 || fileUID(fi) != 0 {
 					writableHooks = append(writableHooks, "/"+dir+"/"+n)
 				}
 			}
 		}
 	}
-	if fi, err := c.stat("etc/rc.local"); err == nil {
+	if fi, err := c.stat("etc/rc.local"); err == nil && fi.Mode()&os.ModeSymlink == 0 {
 		if fi.Mode().Perm()&0o022 != 0 || fileUID(fi) != 0 {
 			writableHooks = append(writableHooks, "/etc/rc.local")
 		}
