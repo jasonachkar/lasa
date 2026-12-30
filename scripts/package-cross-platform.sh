@@ -53,6 +53,7 @@ if [[ -z $generated ]]; then
   "$host_bin" completion bash > "$generated/lasa.bash"
   "$host_bin" completion zsh > "$generated/_lasa"
   "$host_bin" completion fish > "$generated/lasa.fish"
+  "$host_bin" completion powershell > "$generated/lasa.ps1"
 fi
 
 customer_docs() {
@@ -80,15 +81,13 @@ chmod -R u=rwX,go=rX "$darwin_root"
 tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C "$darwin_root" -cf - . | gzip -n > "dist/lasa-$version-darwin-arm64.tar.gz"
 
 # Windows: a flat zip (the ecosystem's convention, not tar.gz) with lasa.exe,
-# licenses, and customer docs. No man page or bash/zsh/fish completions --
-# those are POSIX-shell concepts with no native Windows equivalent shipped
-# here yet (no PowerShell completion script exists; recorded as an open gap
-# in docs/maintainer/windows-completion-ledger.md, not silently assumed).
+# licenses, customer docs, and PowerShell completions.
 windows_root="$stage/windows"
-mkdir -p "$windows_root/doc/lasa"
+mkdir -p "$windows_root/doc/lasa" "$windows_root/completions"
 install -m 0755 "$windows_bin" "$windows_root/lasa.exe"
 cp -R dist/licenses "$windows_root/doc/lasa/"
 customer_docs "$windows_root/doc/lasa"
+install -m 0644 "$generated/lasa.ps1" "$windows_root/completions/lasa.ps1"
 chmod -R u=rwX,go=rX "$windows_root"
 (
   cd "$windows_root"

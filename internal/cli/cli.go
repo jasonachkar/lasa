@@ -438,7 +438,7 @@ func scanCommand() *cobra.Command {
 	configFlags(c, &cfg)
 	terminalViewFlags(c)
 	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the interactive findings explorer after scanning")
-	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, cyclonedx or secureobs")
+	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, cyclonedx, compliance or secureobs")
 	c.Flags().StringVar(&output, "output", "", "private atomic report destination; parent must exist and contain no symlinks")
 	c.Flags().StringVar(&custom, "rules", "", "explicit local custom YAML rule pack (adds to builtins)")
 	c.Flags().StringVar(&policy, "suppressions", "", "local versioned JSON suppression policy")
@@ -584,7 +584,7 @@ func reportCommand() *cobra.Command {
 	terminalViewFlags(c)
 	c.Flags().BoolVarP(&interactiveUI, "interactive", "i", false, "open the saved report in the offline interactive findings explorer")
 	c.Flags().StringVar(&input, "input", "", "saved JSON report, or - for standard input")
-	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, cyclonedx or secureobs")
+	c.Flags().StringVar(&format, "format", "terminal", "terminal, json, html, sarif, cyclonedx, compliance or secureobs")
 	c.Flags().StringVar(&output, "output", "", "private atomic destination")
 	_ = c.MarkFlagRequired("input")
 	return c

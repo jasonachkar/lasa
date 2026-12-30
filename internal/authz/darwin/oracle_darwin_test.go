@@ -3,7 +3,9 @@
 package darwin
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -258,5 +260,40 @@ func TestOracleLiveDirectoryPermissions(t *testing.T) {
 	rwCreateErr := os.WriteFile(filepath.Join(rwDir, "probe"), []byte("x"), 0o600)
 	if d := Evaluate(p, rwMeta, OpWrite); (d.Outcome == Allow) != (rwCreateErr == nil) {
 		t.Errorf("0700 dir OpWrite mismatch: createErr=%v model=%+v", rwCreateErr, d)
+	}
+}
+
+func TestOracleLiveExtendedACL(t *testing.T) {
+	p := livePrincipal(t)
+	tmp := t.TempDir()
+	f := filepath.Join(tmp, "acl-deny.txt")
+	if err := os.WriteFile(f, []byte("secret"), 0o644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	// Apply a real macOS extended ACL denying write to the current UID.
+	rule := fmt.Sprintf("user:#%d deny write", p.UID)
+	if out, err := exec.Command("/bin/chmod", "+a", rule, f).CombinedOutput(); err != nil {
+		t.Skipf("extended ACL unsupported on temp filesystem: %v (%s)", err, string(out))
+	}
+	t.Cleanup(func() {
+		_ = exec.Command("/bin/chmod", "-a", rule, f).Run()
+	})
+
+	// Verify kernel actually enforces the extended ACL deny on open(O_WRONLY).
+	var kernelDenied bool
+	if fh, err := os.OpenFile(f, os.O_WRONLY, 0); err != nil {
+		kernelDenied = true
+	} else {
+		_ = fh.Close()
+	}
+
+	// Verify model matches live kernel deny when supplied the matching deny ACE.
+	meta := statMeta(t, f)
+	uid := p.UID
+	meta.ACL = []ACE{{PrincipalUID: &uid, Allow: false, Perms: []AccessOp{OpWrite}}}
+	meta.ACLKnown = true
+	d := Evaluate(p, meta, OpWrite)
+	if (d.Outcome == Deny) != kernelDenied {
+		t.Fatalf("extended ACL OpWrite mismatch: kernelDenied=%v model=%+v", kernelDenied, d)
 	}
 }

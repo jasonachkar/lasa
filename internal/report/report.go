@@ -12,6 +12,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/jasonachkar/lasa/internal/compliance"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
@@ -70,8 +71,10 @@ func Render(s domain.Snapshot, format string) ([]byte, error) {
 		return RenderCycloneDX(s)
 	case "secureobs":
 		return RenderSecureObsJSON(s)
+	case "compliance":
+		return compliance.RenderJSON(compliance.Evaluate(s))
 	default:
-		return nil, fmt.Errorf("unsupported format %q; choose terminal, json, html, sarif, cyclonedx or secureobs", format)
+		return nil, fmt.Errorf("unsupported format %q; choose terminal, json, html, sarif, cyclonedx, compliance or secureobs", format)
 	}
 }
 func Decode(raw []byte) (domain.Snapshot, error) {
