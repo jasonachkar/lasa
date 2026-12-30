@@ -178,7 +178,7 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 		now, ok := cur.Entries[path]
 		if !ok {
 			doms, ctrls := MapPathToControls(path)
-			_, lerr := os.Lstat(path)
+			info, lerr := os.Lstat(path)
 			switch {
 			case errors.Is(lerr, os.ErrNotExist):
 				rep.Drifts = append(rep.Drifts, DriftItem{
@@ -198,8 +198,13 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 					ImpactedDomains: doms, ImpactedControls: ctrls,
 				})
 			default:
+				rep.Complete = false
+				detail := fmt.Sprintf("unable to reconcile entry (%v)", lerr)
+				if lerr == nil && info != nil && !info.Mode().IsRegular() {
+					detail = fmt.Sprintf("baseline regular file replaced by non-regular entry (%s)", info.Mode().Type())
+				}
 				rep.Drifts = append(rep.Drifts, DriftItem{
-					Path: path, Kind: "integrity_unknown", Detail: fmt.Sprintf("unable to reconcile entry (%v)", lerr),
+					Path: path, Kind: "integrity_unknown", Detail: detail,
 					ImpactedDomains: doms, ImpactedControls: ctrls,
 				})
 			}
@@ -477,6 +482,13 @@ func LoadCheckpoint(path string) (Checkpoint, error) {
 		return Checkpoint{}, err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return Checkpoint{}, fmt.Errorf("checkpoint path %q is not a regular file", path)
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxCheckpointSize+1))
 	if err != nil {
 		return Checkpoint{}, err

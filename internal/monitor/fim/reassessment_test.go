@@ -3,7 +3,10 @@ package fim
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -160,5 +163,51 @@ func TestScheduleReassessmentCoalescingAndErrors(t *testing.T) {
 	})
 	if !errors.Is(err, context.Canceled) || !cancelRes.Cancelled {
 		t.Fatalf("expected cancelled, got err=%v res=%+v", err, cancelRes)
+	}
+}
+
+func TestReconcileSymlinkReplacementAndCheckpointNonRegular(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "config.conf")
+	decoy := filepath.Join(dir, "decoy.conf")
+	if err := os.WriteFile(target, []byte("original\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(decoy, []byte("decoy\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base, err := CaptureBaseline([]string{dir}, TrustLocalGenerated, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !base.Complete {
+		t.Fatalf("expected complete baseline, got %+v", base)
+	}
+	// Replace baselined regular file with a symlink.
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(decoy, target); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := Reconcile(base, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Complete {
+		t.Fatalf("reconcile after symlink replacement must set Complete=false, got %+v", rep)
+	}
+	found := false
+	for _, d := range rep.Drifts {
+		if d.Path == target && d.Kind == "integrity_unknown" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected integrity_unknown drift for symlink-replaced file %s, got %+v", target, rep.Drifts)
+	}
+
+	if _, err := LoadCheckpoint(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("expected LoadCheckpoint to reject directory as not a regular file, got %v", err)
 	}
 }
