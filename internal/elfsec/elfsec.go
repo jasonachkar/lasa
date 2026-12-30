@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -74,7 +75,14 @@ type Report struct {
 
 // AnalyzeFile opens path read-only (verifying regular file & size cap) and analyzes its ELF metadata.
 func AnalyzeFile(path string) (Report, error) {
-	fi, err := os.Lstat(path)
+	clean := filepath.Clean(path)
+	root, err := os.OpenRoot(filepath.Dir(clean))
+	if err != nil {
+		return Report{}, err
+	}
+	defer func() { _ = root.Close() }()
+	base := filepath.Base(clean)
+	fi, err := root.Lstat(base)
 	if err != nil {
 		return Report{}, err
 	}
@@ -84,12 +92,22 @@ func AnalyzeFile(path string) (Report, error) {
 	if fi.Size() > MaxELFBytes {
 		return Report{}, fmt.Errorf("ELF file exceeds %d byte cap", MaxELFBytes)
 	}
-	f, err := os.Open(path) // #nosec G304 -- caller validates path scope and Lstat verified regular file
+	f, err := root.Open(base)
 	if err != nil {
 		return Report{}, err
 	}
 	defer func() { _ = f.Close() }()
-	rep, err := AnalyzeReaderAt(f, fi.Size())
+	st, err := f.Stat()
+	if err != nil {
+		return Report{}, err
+	}
+	if !st.Mode().IsRegular() {
+		return Report{}, errors.New("not a regular file")
+	}
+	if st.Size() > MaxELFBytes {
+		return Report{}, fmt.Errorf("ELF file exceeds %d byte cap", MaxELFBytes)
+	}
+	rep, err := AnalyzeReaderAt(f, st.Size())
 	rep.Path = path
 	return rep, err
 }
@@ -259,22 +277,24 @@ func AnalyzeReaderAt(r io.ReaderAt, size int64) (Report, error) {
 		if err != nil {
 			continue
 		}
-		parseELFNotes(data, ef.ByteOrder, ef.Machine, &rep)
+		parseELFNotes(data, ef.Class, ef.ByteOrder, ef.Machine, &rep)
 	}
 
 	return rep, nil
 }
 
-func parseELFNotes(data []byte, order binary.ByteOrder, machine elf.Machine, rep *Report) {
-	off := 0
-	for off+12 <= len(data) {
-		namesz := int(order.Uint32(data[off : off+4]))
-		descsz := int(order.Uint32(data[off+4 : off+8]))
+func parseELFNotes(data []byte, class elf.Class, order binary.ByteOrder, machine elf.Machine, rep *Report) {
+	var off uint64
+	total := uint64(len(data))
+	for total-off >= 12 {
+		namesz := uint64(order.Uint32(data[off : off+4]))
+		descsz := uint64(order.Uint32(data[off+4 : off+8]))
 		ntype := order.Uint32(data[off+8 : off+12])
 		off += 12
-		nameAligned := align4(namesz)
-		descAligned := align4(descsz)
-		if namesz < 0 || descsz < 0 || off+nameAligned+descAligned > len(data) {
+		rem := total - off
+		nameAligned := (namesz + 3) &^ 3
+		descAligned := (descsz + 3) &^ 3
+		if nameAligned > rem || descAligned > rem-nameAligned {
 			break
 		}
 		name := strings.TrimRight(string(data[off:off+namesz]), "\x00")
@@ -290,18 +310,24 @@ func parseELFNotes(data []byte, order binary.ByteOrder, machine elf.Machine, rep
 				rep.BuildID = hex.EncodeToString(desc)
 			}
 		case ntGNUPropertyType0:
-			parseGNUProperties(desc, order, machine, rep)
+			parseGNUProperties(desc, class, order, machine, rep)
 		}
 	}
 }
 
-func parseGNUProperties(desc []byte, order binary.ByteOrder, machine elf.Machine, rep *Report) {
-	off := 0
-	for off+8 <= len(desc) {
+func parseGNUProperties(desc []byte, class elf.Class, order binary.ByteOrder, machine elf.Machine, rep *Report) {
+	propAlign := uint64(8)
+	if class == elf.ELFCLASS32 {
+		propAlign = 4
+	}
+	var off uint64
+	total := uint64(len(desc))
+	for total-off >= 8 {
 		ptype := order.Uint32(desc[off : off+4])
-		datasz := int(order.Uint32(desc[off+4 : off+8]))
+		datasz := uint64(order.Uint32(desc[off+4 : off+8]))
 		off += 8
-		if datasz < 0 || off+datasz > len(desc) {
+		rem := total - off
+		if datasz > rem {
 			break
 		}
 		if datasz >= 4 {
@@ -319,7 +345,11 @@ func parseGNUProperties(desc []byte, order binary.ByteOrder, machine elf.Machine
 				}
 			}
 		}
-		off += align8(datasz)
+		step := (datasz + propAlign - 1) &^ (propAlign - 1)
+		if step > rem {
+			break
+		}
+		off += step
 	}
 }
 
@@ -328,19 +358,18 @@ func isUnsafeSearchPath(entry string) bool {
 	if e == "" || e == "." || strings.HasPrefix(e, "./") || strings.Contains(e, "..") {
 		return true
 	}
-	if !strings.HasPrefix(e, "/") && !strings.HasPrefix(e, "$ORIGIN") && !strings.HasPrefix(e, "${ORIGIN}") {
+	isOrigin := e == "$ORIGIN" || strings.HasPrefix(e, "$ORIGIN/") ||
+		e == "${ORIGIN}" || strings.HasPrefix(e, "${ORIGIN}/")
+	if !strings.HasPrefix(e, "/") && !isOrigin {
 		return true
 	}
-	for _, tmp := range []string{"/tmp", "/var/tmp", "/dev/shm", "/home/"} {
+	for _, tmp := range []string{"/tmp", "/var/tmp", "/dev/shm", "/home"} {
 		if e == tmp || strings.HasPrefix(e, tmp+"/") {
 			return true
 		}
 	}
 	return false
 }
-
-func align4(n int) int { return (n + 3) &^ 3 }
-func align8(n int) int { return (n + 7) &^ 7 }
 
 func boolState(v bool) FeatureState {
 	if v {
