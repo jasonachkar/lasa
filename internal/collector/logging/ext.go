@@ -116,8 +116,8 @@ func parseRsyslogForwarding(raw []byte) (remoteForward, remoteTLS bool) {
 				}
 			}
 		}
-		for _, tok := range fields {
-			k, v, ok := strings.Cut(strings.Trim(tok, "()"), "=")
+		for _, tok := range strings.Fields(strings.NewReplacer("(", " ", ")", " ").Replace(low)) {
+			k, v, ok := strings.Cut(tok, "=")
 			if !ok {
 				continue
 			}

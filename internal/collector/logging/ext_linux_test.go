@@ -17,6 +17,7 @@ func TestParseRsyslogForwardingTLS(t *testing.T) {
 		{"legacy StreamDriverMode 0 only", "$ActionSendStreamDriverMode 0\n*.* @@log.example.com:514\n", true, false},
 		{"comment mentions gtls and @@", "# *.* @@log.example.com with gtls\n", false, false},
 		{"global DefaultNetstreamDriver gtls", `global(DefaultNetstreamDriver="gtls")`, false, true},
+		{"action StreamDriverMode right after paren", `action(StreamDriverMode="1" type="omfwd")`, true, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
