@@ -64,3 +64,65 @@ func TestExtendedHardeningCollectorEmptyAndPopulated(t *testing.T) {
 		}
 	}
 }
+
+func TestExtendedHardeningAccuracyRegressions(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	collect := func(mp *winplat.MemoryProvider) map[string]domain.Observation {
+		b := ExtendedHardeningCollector{Provider: mp, HostID: "win-reg", Now: func() time.Time { return now }}.Collect(context.Background())
+		out := make(map[string]domain.Observation, len(b.Observations))
+		for _, o := range b.Observations {
+			out[o.Key] = o
+		}
+		return out
+	}
+
+	const (
+		uncPol   = `SOFTWARE\Policies\Microsoft\Windows\NetworkProvider\HardenedPaths`
+		lanSrv   = `SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`
+		remPol   = `SOFTWARE\Policies\Microsoft\Windows\RemovableStorageDevices`
+		winlogon = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`
+	)
+
+	// 1. Hardened UNC path must reject substring lookalikes and handle whitespace.
+	mp1 := winplat.NewMemoryProvider()
+	mp1.SetRegValue(winplat.HKLM, uncPol, `\\*\SYSVOL`, winplat.RegValue{Type: winplat.RegSZ, StringVal: "NoRequireMutualAuthentication=1,RequireIntegrity=1"})
+	mp1.SetRegValue(winplat.HKLM, uncPol, `\\*\NETLOGON`, winplat.RegValue{Type: winplat.RegSZ, StringVal: "RequireMutualAuthentication = 1, RequireIntegrity = 1"})
+	obs1 := collect(mp1)
+	if o := obs1["win.smb.unc_hardened_sysvol"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("lookalike UNC SYSVOL = %+v, want Observed=\"false\"", o)
+	}
+	if o := obs1["win.smb.unc_hardened_netlogon"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("spaced UNC NETLOGON = %+v, want Observed=\"true\"", o)
+	}
+
+	mp1b := winplat.NewMemoryProvider()
+	mp1b.SetRegValue(winplat.HKLM, uncPol, `\\*\SYSVOL`, winplat.RegValue{Type: winplat.RegSZ, StringVal: "RequireMutualAuthentication=10,RequireIntegrity=1"})
+	if o := collect(mp1b)["win.smb.unc_hardened_sysvol"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("value=10 UNC SYSVOL = %+v, want Observed=\"false\"", o)
+	}
+
+	// 2. Unexpected registry type for NullSessionPipes/Shares must NOT false-PASS as empty.
+	mp2 := winplat.NewMemoryProvider()
+	mp2.SetRegValue(winplat.HKLM, lanSrv, "NullSessionPipes", winplat.RegValue{Type: 3 /* REG_BINARY */, Bytes: []byte{0x01, 0x02}})
+	mp2.SetRegValue(winplat.HKLM, lanSrv, "NullSessionShares", winplat.RegValue{Type: winplat.RegMultiSZ, MultiString: []string{"", "  "}})
+	obs2 := collect(mp2)
+	if o := obs2["win.smb.null_session_pipes_empty"]; o.State != domain.Unknown {
+		t.Errorf("REG_BINARY NullSessionPipes = %+v, want Unknown", o)
+	}
+	if o := obs2["win.smb.null_session_shares_empty"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("whitespace-only REG_MULTI_SZ NullSessionShares = %+v, want Observed=\"true\"", o)
+	}
+
+	// 3. Removable Deny_All=0 with Deny_Execute=1 must report Observed="true".
+	mp3 := winplat.NewMemoryProvider()
+	mp3.SetRegValue(winplat.HKLM, remPol, "Deny_All", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 0})
+	mp3.SetRegValue(winplat.HKLM, remPol+`\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`, "Deny_Execute", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 1})
+	mp3.SetRegValue(winplat.HKLM, winlogon, "ScRemoveOption", winplat.RegValue{Type: winplat.RegSZ, StringVal: " 1 "})
+	obs3 := collect(mp3)
+	if o := obs3["win.stor.removable_deny_execute"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("Deny_All=0 + Deny_Execute=1 = %+v, want Observed=\"true\"", o)
+	}
+	if o := obs3["win.acct.smartcard_removal_locks"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("trimmed ScRemoveOption = %+v, want Observed=\"true\"", o)
+	}
+}
