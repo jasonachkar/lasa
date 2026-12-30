@@ -81,6 +81,17 @@ func ParseRuntimePolicy(raw []byte) (*RuntimePolicy, error) {
 	if len(rp.Rules) == 0 || len(rp.Rules) > MaxPolicyRules {
 		return nil, fmt.Errorf("runtime policy rule count %d out of bounds (1..%d)", len(rp.Rules), MaxPolicyRules)
 	}
+	seen := map[string]bool{}
+	for _, r := range rp.Rules {
+		id := strings.TrimSpace(r.ID)
+		if id == "" {
+			return nil, fmt.Errorf("runtime policy rule requires non-empty id")
+		}
+		if seen[id] {
+			return nil, fmt.Errorf("duplicate runtime policy rule id %q", id)
+		}
+		seen[id] = true
+	}
 	return &rp, nil
 }
 

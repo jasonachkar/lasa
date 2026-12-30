@@ -98,13 +98,14 @@ func Parse(raw []byte) (*Document, error) {
 	}
 	seen := map[string]bool{}
 	for _, r := range doc.Rules {
-		if strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Type) == "" {
+		id := strings.TrimSpace(r.ID)
+		if id == "" || strings.TrimSpace(r.Type) == "" {
 			return nil, fmt.Errorf("policy rule requires non-empty id and type")
 		}
-		if seen[r.ID] {
-			return nil, fmt.Errorf("duplicate policy rule id %q", r.ID)
+		if seen[id] {
+			return nil, fmt.Errorf("duplicate policy rule id %q", id)
 		}
-		seen[r.ID] = true
+		seen[id] = true
 	}
 	return &doc, nil
 }

@@ -97,4 +97,18 @@ rules:
 	if badRes.Passed || badRes.Inconclusive != 1 || badRes.FailedCount != 0 {
 		t.Fatalf("expected INCONCLUSIVE for invalid severity threshold, got %+v", badRes)
 	}
+
+	// Trimmed-duplicate rule IDs must be rejected.
+	dupDoc := []byte(`
+apiVersion: lasa.policy/v1
+name: dup-ids
+rules:
+  - id: "POL-1"
+    type: require_fresh_vulndb
+  - id: " POL-1 "
+    type: require_fresh_vulndb
+`)
+	if _, err := Parse(dupDoc); err == nil {
+		t.Fatal("expected trimmed-duplicate policy rule id to be rejected")
+	}
 }
