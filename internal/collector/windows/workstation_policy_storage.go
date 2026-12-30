@@ -281,7 +281,7 @@ func (c WorkstationPolicyStorageCollector) collectExecutionHardening(b *domain.B
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", mitSet && sehopOK, regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), now))
 		} else if errSehop == nil && !sehopOK {
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", false, srcSehop, c.ID(), now))
-		} else if errMit == nil && mitSet && !isAccessDenied(errSehop) {
+		} else if errMit == nil && mitSet && isNotExistError(errSehop) {
 			recordObs(b, obsBool(host, "win.exec.exploit_protection_hardened", true, regSource(winplat.HKLM, kernelKey, "MitigationOptions"), c.ID(), now))
 		} else {
 			uErr := errMit

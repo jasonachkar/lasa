@@ -376,3 +376,24 @@ func TestDockerHyperVIsolationAppCertAndWinRMSubkey(t *testing.T) {
 		t.Error("expected Address=*,Transport=HTTPS not to be flagged as HTTP listener")
 	}
 }
+
+func TestExploitProtectionCorruptSEHOPStaysUnknown(t *testing.T) {
+	mp := winplat.NewMemoryProvider()
+	const kernelKey = `SYSTEM\CurrentControlSet\Control\Session Manager\kernel`
+	mp.SetRegValue(winplat.HKLM, kernelKey, "MitigationOptions", winplat.RegValue{Type: winplat.RegQWORD, QWORD: 0x1})
+	mp.SetRegValue(winplat.HKLM, kernelKey, "DisableExceptionChainValidation", winplat.RegValue{Type: 3 /* REG_BINARY */, Bytes: []byte{0x01}})
+
+	c := WorkstationPolicyStorageCollector{Provider: mp, HostID: "h"}
+	var b domain.Batch
+	c.collectExecutionHardening(&b, "h", time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC))
+
+	for _, o := range b.Observations {
+		if o.Key == "win.exec.exploit_protection_hardened" {
+			if o.State != domain.Unknown {
+				t.Fatalf("exploit_protection_hardened = (%s, %q), want Unknown when SEHOP key has unsupported type", o.State, o.Value)
+			}
+			return
+		}
+	}
+	t.Fatal("missing win.exec.exploit_protection_hardened observation")
+}
