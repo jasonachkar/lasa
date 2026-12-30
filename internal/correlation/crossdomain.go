@@ -51,7 +51,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 	// Cross-domain 1: Non-loopback listening service either without an active live firewall
 	// OR explicitly allowed by observed local firewall rules.
 	fwObs, hasFW := obs["firewall.active"]
-	fwInactive := hasFW && fwObs.State == domain.Observed && (fwObs.Value == "false" || fwObs.Value == "0")
+	fwVal := strings.TrimSpace(fwObs.Value)
+	fwInactive := hasFW && fwObs.State == domain.Observed && (strings.EqualFold(fwVal, "false") || fwVal == "0")
 	allowedObs, hasAllowed := obs["firewall.listeners_allowed_count"]
 	allowedCount := 0
 	if hasAllowed && allowedObs.State == domain.Observed {
@@ -130,7 +131,7 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		if n, err := strconv.Atoi(macObs.Value); err == nil && n > 0 && len(s.Vulnerabilities) > 0 {
 			critHigh := 0
 			for _, v := range s.Vulnerabilities {
-				if v.Severity == "critical" || v.Severity == "high" {
+				if strings.EqualFold(v.Severity, "critical") || strings.EqualFold(v.Severity, "high") {
 					critHigh++
 				}
 			}

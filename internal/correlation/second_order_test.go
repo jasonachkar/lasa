@@ -59,3 +59,34 @@ func TestSecondOrderCrossDomainReasoningClasses(t *testing.T) {
 		}
 	}
 }
+
+func TestXDOM002MatchesUppercaseVulnSeverityAndCaseInsensitiveFW(t *testing.T) {
+	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	snap := &domain.Snapshot{
+		Host: domain.Host{ID: "h-case"},
+		Processes: []domain.Process{
+			{ID: "p1", PID: 42, Name: "nginx"},
+		},
+		Sockets: []domain.Socket{
+			{ID: "s1", Address: "0.0.0.0", Port: 443, State: "LISTEN", Owners: []string{"p1"}},
+		},
+		Observations: []domain.Observation{
+			domain.Fact("h-case", "firewall.active", "False", "nft", "firewall", domain.Observed, now),
+			domain.Fact("h-case", "mac.unconfined_listeners", "1", "mac", "mac", domain.Observed, now),
+		},
+		Vulnerabilities: []domain.Vulnerability{
+			{ID: "CVE-2026-0001", Severity: "HIGH"},
+		},
+	}
+	EvaluateCrossDomain(snap)
+	found := map[string]bool{}
+	for _, f := range snap.Findings {
+		found[f.RuleID] = true
+	}
+	if !found["LASA-XDOM-001"] {
+		t.Errorf("expected LASA-XDOM-001 for firewall.active=False, got %v", found)
+	}
+	if !found["LASA-XDOM-002"] {
+		t.Errorf("expected LASA-XDOM-002 for Severity=HIGH, got %v", found)
+	}
+}
