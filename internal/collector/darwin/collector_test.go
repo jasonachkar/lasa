@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -103,7 +104,13 @@ func makeHardenedMacFixture() *darwinplat.MemoryHost {
 		<key>SHOWFULLNAME</key><true/>
 		<key>RetriesUntilHint</key><integer>0</integer>
 		<key>DisableConsoleAccess</key><true/>
+		<key>DisableFDEAutoLogin</key><true/>
+		<key>HideLocalUsers</key><true/>
+		<key>HideAdminUsers</key><true/>
+		<key>MultipleSessionEnabled</key><false/>
 		<key>LoginwindowText</key><string>Authorized access only</string>`)
+	h.Files["/Library/Preferences/com.apple.sharingd.plist"] = xmlPlist(`<key>DiscoverableMode</key><string>Off</string>`)
+	h.Files["/Library/Preferences/com.apple.CrashReporter.plist"] = xmlPlist(`<key>DialogType</key><string>none</string>`)
 	h.Files["/Library/Preferences/.GlobalPreferences.plist"] = xmlPlist(`<key>MultipleSessionEnabled</key><false/><key>AppleShowAllExtensions</key><true/>`)
 	h.Files["/Library/Preferences/SystemConfiguration/com.apple.smb.server.plist"] = xmlPlist(`<key>AllowGuestAccess</key><false/><key>SigningRequired</key><true/>`)
 	h.Files["/Library/Managed Preferences/com.apple.mobiledevice.passwordpolicy.plist"] = xmlPlist(`
@@ -289,7 +296,9 @@ MaxAuthTries 3
 		<key>WebKitJavaScriptCanOpenWindowsAutomatically</key><false/>
 		<key>SendDoNotTrackHTTPHeader</key><true/>
 		<key>ShowFullURLInSmartSearchField</key><true/>
-		<key>AutoFillPasswords</key><false/>`)
+		<key>AutoFillPasswords</key><false/>
+		<key>AutoFillCreditCardData</key><false/>
+		<key>AutoFillFromAddressBook</key><false/>`)
 	h.Files["/Library/Managed Preferences/com.apple.mail-shared.plist"] = xmlPlist(`<key>DisableURLLoading</key><true/>`)
 	h.Files["/etc/hosts"] = []byte("127.0.0.1 localhost\n255.255.255.255 broadcasthost\n::1 localhost\n")
 	h.Files["/Library/Preferences/SystemConfiguration/preferences.plist"] = xmlPlist(`<key>NetworkServices</key><dict><key>1</key><dict><key>Proxies</key><dict><key>HTTPEnable</key><integer>0</integer></dict></dict></dict>`)
@@ -653,4 +662,119 @@ func TestHelperEdgeCases(t *testing.T) {
 	// Ensure binary plist parsing works seamlessly through HostReader.
 	_ = binary.BigEndian
 	_ = fmt.Sprint
+}
+
+func TestAccountsSudoAndSysctlParsingAccuracy(t *testing.T) {
+	h := darwinplat.NewMemoryHost()
+	h.Files["/etc/sudoers"] = []byte(strings.Join([]string{
+		`Defaults_extra timestamp_timeout=30, !tty_tickets`,
+		`Defaults lecture_file="/etc/#banner", timestamp_timeout=0`,
+		`Defaults env_reset # !tty_tickets`,
+		`defaults_user ALL=(ALL) ALL`,
+	}, "\n") + "\n")
+	h.Files["/etc/sysctl.conf"] = []byte("kern.coredump = 0 # disable core dumps\n")
+	host := wrappedNotExistHost{
+		MemoryHost: h,
+		plistErrs: map[string]error{
+			"/Library/Preferences/com.apple.TimeMachine.plist": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+		dirErrs: map[string]error{
+			"/etc/sudoers.d": fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+	}
+
+	b := (AccountsStoragePrivacyCollector{Host: host, HostID: "mac-sudo-sysctl"}).Collect(context.Background())
+	by := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		by[o.Key] = o
+	}
+	if o := by["macos.accounts.sudo.timestamp_timeout_min"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("timestamp_timeout_min got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+	if o := by["macos.accounts.sudo.tty_tickets_enabled"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("tty_tickets_enabled got (%s, %q), want (observed, \"true\")", o.State, o.Value)
+	}
+	if o := by["macos.accounts.sudo.nopasswd_count"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("nopasswd_count got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+	if o := by["macos.storage.coredump.enabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("coredump.enabled got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+	if o := by["macos.storage.timemachine.enabled"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("timemachine.enabled got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+}
+
+func TestCertsLogsHostsAuditAndHomebrewParserAccuracy(t *testing.T) {
+	hosts := strings.Join([]string{
+		"127.0.0.1 localhost",
+		"10.0.0.1 myapple.com notgoogle.com local-crl.internal evil-github.com",
+		"127.0.0.1 ocsp.apple.com#blocked",
+		"127.0.0.1 foo.crl.example",
+	}, "\n")
+	if got := countUnexpectedHostsEntries(hosts); got != 2 {
+		t.Errorf("countUnexpectedHostsEntries = %d, want 2 (ocsp.apple.com + foo.crl.example)", got)
+	}
+
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{"expire-after:60d OR 5G\n", true},
+		{"expire-after:disabled\n", false},
+		{"expire-after:0d\n", false},
+		{"expire-after:0d OR 0G\n", false},
+		{"expire-after:2w\n", true},
+		{"expire-after:10M\n", true},
+		{"expire-after:100B\n", true},
+		{"expire-after:none\n", false},
+	} {
+		_, _, retOK, _, _ := parseAuditControl(tc.raw)
+		if retOK != tc.want {
+			t.Errorf("parseAuditControl(%q) retentionOK = %v, want %v", tc.raw, retOK, tc.want)
+		}
+	}
+
+	disabled, known := parseHomebrewAnalytics("[homebrew]\n\tanalyticsdisabled = true # opt out\n", true, false)
+	if !known || !disabled {
+		t.Errorf("parseHomebrewAnalytics with inline comment = (disabled=%v, known=%v), want (true, true)", disabled, known)
+	}
+}
+
+func TestPersistenceEntitlementsTriggersAndSSHClientConfig(t *testing.T) {
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/etc/"}}) {
+		t.Error("expected /etc/ read-write exception to be flagged")
+	}
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/Library/"}}) {
+		t.Error("expected /Library/ read-write exception to be flagged")
+	}
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/private/etc"}}) {
+		t.Error("expected /private/etc read-write exception to be flagged")
+	}
+	if hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/etcfoo"}}) {
+		t.Error("expected /etcfoo not to match /etc sensitive RO prefix")
+	}
+	if hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/var/dbg"}}) {
+		t.Error("expected /var/dbg not to match /var/db sensitive RO prefix")
+	}
+	if !hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/private/var/db/auth.db"}}) {
+		t.Error("expected /private/var/db/auth.db to match sensitive RO exception")
+	}
+	if hasSuspiciousLaunchTrigger(map[string]any{"WatchPaths": []any{"/tmpx/watch"}}) {
+		t.Error("expected /tmpx/watch not to trigger /tmp launch check")
+	}
+	if !hasSuspiciousLaunchTrigger(map[string]any{"WatchPaths": []any{"/private/tmp/drop"}}) {
+		t.Error("expected /private/tmp/drop to trigger suspicious launch check")
+	}
+
+	h := darwinplat.NewMemoryHost()
+	h.Files["/etc/ssh/ssh_config"] = []byte("Host *\n  ForwardAgent no\nMatch host internal.example\n  ForwardAgent yes\n")
+	b := (CertsLogsMDMSoftwareCollector{Host: h, HostID: "mac-ssh-cli"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "macos.workloads.ssh.global_forward_agent_enabled" {
+			if o.State != domain.Observed || o.Value != "false" {
+				t.Errorf("Match-scoped ForwardAgent leaked into global: got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+			}
+		}
+	}
 }

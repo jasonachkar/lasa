@@ -3,8 +3,10 @@ package windows
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -45,8 +47,8 @@ func (c WorkloadsVirtAccountsCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) domain.Batch {
-	b := collector.Begin(c.ID(), "Windows workloads, virtualization, accounts, audit, and shares")
+func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin(c.ID(), "Windows workloads, virtualization, accounts, audit, and shares")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -84,6 +86,55 @@ func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) domain.Batc
 	c.collectWorkloads(ctx, &b, host, sysRoot, svcByName, svcErr, now)
 	c.collectVirtualization(&b, host, sysRoot, svcByName, svcErr, now)
 	return b
+}
+
+// dockerConfigExposesUnauthTCP reports whether a Docker daemon.json configures
+// an unauthenticated TCP listener on port 2375 bound beyond loopback.
+func dockerConfigExposesUnauthTCP(raw []byte) bool {
+	var cfg struct {
+		Hosts []string `json:"hosts"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return strings.Contains(strings.ToLower(string(raw)), ":2375")
+	}
+	for _, entry := range cfg.Hosts {
+		h := strings.ToLower(strings.TrimSpace(entry))
+		if strings.HasPrefix(h, "tcp://") {
+			h = strings.TrimPrefix(h, "tcp://")
+		} else if strings.Contains(h, "://") {
+			continue
+		}
+		host, port, err := net.SplitHostPort(h)
+		if err != nil {
+			if strings.HasSuffix(h, ":2375") {
+				return true
+			}
+			continue
+		}
+		if port == "2375" && (host == "" || (!isLoopbackAddr(host) && !strings.EqualFold(host, "localhost"))) {
+			return true
+		}
+	}
+	return false
+}
+
+// dockerConfigUsesHyperVIsolation reports whether daemon.json configures
+// Hyper-V container isolation inside its exec-opts array rather than matching
+// arbitrary substrings in unrelated fields.
+func dockerConfigUsesHyperVIsolation(raw []byte) bool {
+	var cfg struct {
+		ExecOpts []string `json:"exec-opts"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return false
+	}
+	for _, opt := range cfg.ExecOpts {
+		k, v, ok := strings.Cut(opt, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "isolation") && strings.EqualFold(strings.TrimSpace(v), "hyperv") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c WorkloadsVirtAccountsCollector) collectFirewallBroadAllow(ctx context.Context, b *domain.Batch, host string, now time.Time) {
@@ -131,15 +182,15 @@ func isBroadInboundFirewallRule(raw string) bool {
 		case "action":
 			allow = v == "allow"
 		case "lport":
-			if v != "" && v != "*" && v != "any" {
+			if v != "" && v != "*" && v != "any" && v != "0-65535" && v != "1-65535" {
 				hasPort = true
 			}
 		case "ra4", "ra6":
-			if v != "" && v != "*" && v != "any" {
+			if v != "" && v != "*" && v != "any" && v != "0.0.0.0/0" && v != "::/0" {
 				hasRemoteAddr = true
 			}
 		case "app":
-			if v != "" {
+			if v != "" && v != "*" && v != "any" {
 				hasApp = true
 			}
 		}
@@ -279,6 +330,7 @@ func (c WorkloadsVirtAccountsCollector) collectAuditSubcategories(b *domain.Batc
 
 // parseAuditCSV parses Windows GPO audit.csv rows into subcategory -> Setting Value (0..3).
 func parseAuditCSV(content string) map[string]int {
+	content = strings.TrimPrefix(content, "\ufeff")
 	out := map[string]int{}
 	for i, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
@@ -691,7 +743,7 @@ func (c WorkloadsVirtAccountsCollector) collectWorkloads(ctx context.Context, b 
 				}
 			}
 		}
-		if dockerCfgErr == nil && strings.Contains(strings.ToLower(string(dockerCfgRaw)), ":2375") && !strings.Contains(strings.ToLower(string(dockerCfgRaw)), "127.0.0.1:2375") {
+		if dockerCfgErr == nil && dockerConfigExposesUnauthTCP(dockerCfgRaw) {
 			exposed = true
 		}
 		if sockErr == nil || dockerCfgErr == nil {
@@ -814,8 +866,7 @@ func (c WorkloadsVirtAccountsCollector) collectVirtualization(b *domain.Batch, h
 		recordObs(b, obsBool(host, "win.virt.container_host_present", true, `SCM\cexecsvc`, c.ID(), now))
 		const dockerCfg = `C:\ProgramData\docker\config\daemon.json`
 		if raw, err := c.Provider.ReadFileBounded(dockerCfg, MaxConfigFileBytes); err == nil {
-			txt := strings.ToLower(string(raw))
-			recordObs(b, obsBool(host, "win.virt.container_hyperv_isolation", strings.Contains(txt, "isolation=hyperv"), dockerCfg, c.ID(), now))
+			recordObs(b, obsBool(host, "win.virt.container_hyperv_isolation", dockerConfigUsesHyperVIsolation(raw), dockerCfg, c.ID(), now))
 		} else {
 			recordObs(b, obsUnknown(host, "win.virt.container_hyperv_isolation", dockerCfg, c.ID(), "container daemon.json unreadable", err, now))
 		}

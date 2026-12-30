@@ -77,3 +77,39 @@ func TestAuthCollectorDetectsIssuesAndNeverExportsHashes(t *testing.T) {
 		t.Fatalf("expected pwquality & faillock detected: %+v %+v", obs["auth.pam_pwquality"], obs["auth.pam_faillock"])
 	}
 }
+
+func TestAuthCollectorPAMAndConfigCommentsAccuracy(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/login.defs":              "PASS_MAX_DAYS 90#days\nPASS_MIN_DAYS 1 # min\n",
+			"etc/pam.d/common-auth":       "auth required pam_unix.so # nullok removed\nauth required pam_permit.so # pam_faillock.so disabled\n",
+			"etc/pam.d/common-password":   "password requisite pam_unix.so # pam_pwquality.so disabled\n",
+			"etc/pam.d/su":                "auth sufficient pam_rootok.so # pam_wheel.so commented\n",
+			"etc/security/pwquality.conf": "MINLEN = 16 # CIS\n",
+			"etc/security/faillock.conf":  "DENY = 5 # lockout\n",
+		},
+	}
+	b := (Collector{Root: root, Stat: func(string) (uint32, uint32, uint32, error) { return 0o644, 0, 0, nil }, HostID: "h1"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["auth.pass_max_days"].Value != "90" {
+		t.Errorf("auth.pass_max_days = %q, want \"90\"", obs["auth.pass_max_days"].Value)
+	}
+	if obs["auth.pam_nullok"].Value != "false" {
+		t.Errorf("auth.pam_nullok = %q, want \"false\"", obs["auth.pam_nullok"].Value)
+	}
+	if obs["auth.pam_pwquality"].Value != "false" {
+		t.Errorf("auth.pam_pwquality = %q, want \"false\"", obs["auth.pam_pwquality"].Value)
+	}
+	if obs["auth.pam_faillock"].Value != "true" {
+		t.Errorf("auth.pam_faillock = %q, want \"true\" (from faillock.conf DENY = 5 # lockout)", obs["auth.pam_faillock"].Value)
+	}
+	if obs["auth.pam_su_wheel"].Value != "false" {
+		t.Errorf("auth.pam_su_wheel = %q, want \"false\"", obs["auth.pam_su_wheel"].Value)
+	}
+	if obs["auth.pwquality_minlen"].Value != "16" {
+		t.Errorf("auth.pwquality_minlen = %q, want \"16\"", obs["auth.pwquality_minlen"].Value)
+	}
+}

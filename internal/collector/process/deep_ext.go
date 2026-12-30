@@ -4,6 +4,7 @@ package process
 
 import (
 	"fmt"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,7 +37,7 @@ func (c Collector) collectDeepProcessAndELFExtensions(b *domain.Batch, at time.T
 	mapsChecked := 0
 
 	for _, p := range b.Processes {
-		if strings.HasSuffix(p.Executable, " (deleted)") || strings.Contains(p.Executable, "(deleted)") {
+		if isDeletedExecutablePath(p.Executable) {
 			deletedExes = append(deletedExes, fmt.Sprintf("%s(pid=%d):%s", p.Name, p.PID, p.Executable))
 		} else if strings.HasPrefix(p.Executable, "/") && !strings.HasPrefix(p.Executable, "/proc/") && len(uniqueExes) < maxELFBinaries {
 			uniqueExes[p.Executable] = true
@@ -118,6 +119,10 @@ func (c Collector) collectDeepProcessAndELFExtensions(b *domain.Batch, at time.T
 	}
 }
 
+func isDeletedExecutablePath(exe string) bool {
+	return strings.HasSuffix(exe, " (deleted)")
+}
+
 func inspectProcMaps(raw string) (hasDeletedLib bool, hasRWX bool) {
 	for _, line := range strings.Split(raw, "\n") {
 		fields := strings.Fields(line)
@@ -128,8 +133,14 @@ func inspectProcMaps(raw string) (hasDeletedLib bool, hasRWX bool) {
 		if len(perms) >= 3 && perms[0] == 'r' && perms[1] == 'w' && perms[2] == 'x' {
 			hasRWX = true
 		}
-		if strings.Contains(line, ".so") && strings.Contains(line, "(deleted)") {
-			hasDeletedLib = true
+		if len(fields) >= 6 {
+			pathname := strings.Join(fields[5:], " ")
+			if orig, ok := strings.CutSuffix(pathname, " (deleted)"); ok {
+				name := path.Base(orig)
+				if strings.HasSuffix(name, ".so") || strings.Contains(name, ".so.") {
+					hasDeletedLib = true
+				}
+			}
 		}
 	}
 	return hasDeletedLib, hasRWX

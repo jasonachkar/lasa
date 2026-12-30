@@ -8,7 +8,13 @@ import (
 )
 
 func TestSuppressionJustificationAndExpiry(t *testing.T) {
-	for _, raw := range []string{`{"schema":"lasa.suppressions/v1","entries":[{"fingerprint":"x","justification":" "}]}`, `{"schema":"wrong","entries":[]}`, `{"schema":"lasa.suppressions/v1","entries":[]} {}`} {
+	for _, raw := range []string{
+		`{"schema":"lasa.suppressions/v1","entries":[{"fingerprint":"x","justification":" "}]}`,
+		`{"schema":"lasa.suppressions/v1","entries":[{"fingerprint":"   ","justification":"reviewed"}]}`,
+		`{"schema":"lasa.suppressions/v1","entries":[{"fingerprint":"x","justification":"a"},{"fingerprint":" x ","justification":"b"}]}`,
+		`{"schema":"wrong","entries":[]}`,
+		`{"schema":"lasa.suppressions/v1","entries":[]} {}`,
+	} {
 		if _, e := ParsePolicy([]byte(raw)); e == nil {
 			t.Fatal("invalid suppression policy accepted")
 		}

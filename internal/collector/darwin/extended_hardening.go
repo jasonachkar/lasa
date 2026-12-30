@@ -3,6 +3,7 @@ package darwin
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path"
 	"sort"
@@ -58,7 +59,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	sys, sysErr := c.Host.Sysctl()
@@ -134,14 +135,18 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	if pfRaw, err := c.Host.ReadFile("/etc/pf.conf", MaxConfigBytes); err == nil {
 		hasScrub, hasAntispoof := false, false
 		for _, raw := range strings.Split(string(pfRaw), "\n") {
-			l := strings.ToLower(strings.TrimSpace(raw))
-			if l == "" || strings.HasPrefix(l, "#") {
+			l := strings.ToLower(strings.TrimSpace(stripInlineHashComment(raw)))
+			if l == "" {
 				continue
 			}
-			if strings.HasPrefix(l, "scrub") {
-				hasScrub = true
+			fields := strings.Fields(l)
+			if len(fields) == 0 {
+				continue
 			}
-			if strings.HasPrefix(l, "antispoof") {
+			switch fields[0] {
+			case "scrub", "scrub-anchor":
+				hasScrub = true
+			case "antispoof":
 				hasAntispoof = true
 			}
 		}
@@ -235,7 +240,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 func (c ExtendedHardeningCollector) emitPermCheck(hostID, cid string, now time.Time, p, key string, badMask uint32, optional bool, emit func(domain.Observation)) {
 	st, err := c.Host.Stat(p)
 	if err != nil {
-		if optional && os.IsNotExist(err) {
+		if optional && errors.Is(err, os.ErrNotExist) {
 			emit(obsNA(hostID, key, "not_present", p, cid, now))
 		} else {
 			emit(obsUnknown(hostID, key, p, cid, p+" stat unavailable", err, now))
@@ -321,22 +326,98 @@ func (c ExtendedHardeningCollector) collectSSHDeep(hostID, cid string, now time.
 	emit(obsBool(hostID, "macos.ssh.log_level_info_or_verbose", ll == "info" || ll == "verbose", src, cid, now))
 }
 
+func stripInlineHashComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' && (i == 0 || line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func isLoopbackCUPSListen(addr string) bool {
+	if strings.HasPrefix(addr, "/") {
+		return true
+	}
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return host == "localhost" || domain.IsLoopbackAddr(host)
+}
+
+func isSudoDefaultsLine(l string) bool {
+	if !strings.HasPrefix(l, "defaults") {
+		return false
+	}
+	if len(l) == len("defaults") {
+		return false
+	}
+	switch l[len("defaults")] {
+	case ' ', '\t', ':', '>', '@', '!':
+		return true
+	default:
+		return false
+	}
+}
+
 func parseDurationSec(s string) int {
 	s = strings.TrimSpace(strings.ToLower(s))
-	if n, err := strconv.Atoi(s); err == nil {
-		return n
+	if s == "" {
+		return -1
 	}
-	if strings.HasSuffix(s, "m") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "m")); err == nil {
-			return n * 60
+	total := 0
+	i := 0
+	for i < len(s) {
+		numStart := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
 		}
-	}
-	if strings.HasSuffix(s, "s") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "s")); err == nil {
-			return n
+		if i == numStart {
+			return -1
 		}
+		n, err := strconv.Atoi(s[numStart:i])
+		if err != nil || n < 0 {
+			return -1
+		}
+		mult := 1
+		if i < len(s) {
+			switch s[i] {
+			case 's':
+				mult = 1
+			case 'm':
+				mult = 60
+			case 'h':
+				mult = 3600
+			case 'd':
+				mult = 86400
+			case 'w':
+				mult = 604800
+			default:
+				return -1
+			}
+			i++
+		}
+		total += n * mult
 	}
-	return -1
+	return total
 }
 
 func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, now time.Time, emit func(domain.Observation)) {
@@ -351,8 +432,8 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 		if raw, err := c.Host.ReadFile(pp, MaxConfigBytes); err == nil {
 			pamSudoRead = true
 			for _, line := range strings.Split(string(raw), "\n") {
-				l := strings.TrimSpace(line)
-				if l != "" && !strings.HasPrefix(l, "#") && strings.Contains(l, "pam_permit.so") {
+				l := strings.TrimSpace(stripInlineHashComment(line))
+				if l != "" && strings.Contains(l, "pam_permit.so") {
 					hasPermit = true
 				}
 			}
@@ -372,8 +453,8 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 			}
 			if raw, rerr := c.Host.ReadFile(path.Join("/etc/pam.d", name), MaxConfigBytes); rerr == nil {
 				for _, line := range strings.Split(string(raw), "\n") {
-					l := strings.TrimSpace(line)
-					if l != "" && !strings.HasPrefix(l, "#") && strings.Contains(strings.ToLower(l), "nullok") {
+					l := strings.TrimSpace(stripInlineHashComment(line))
+					if l != "" && strings.Contains(strings.ToLower(l), "nullok") {
 						hasNullok = true
 					}
 				}
@@ -451,18 +532,30 @@ func (c ExtendedHardeningCollector) collectAccountsPAMDeep(hostID, cid string, n
 	if sudoOK {
 		usePty, hasLog, envReset := false, false, false
 		for _, raw := range sudoLines {
-			l := strings.ToLower(strings.TrimSpace(raw))
-			if !strings.HasPrefix(l, "defaults") {
+			l := strings.ToLower(strings.TrimSpace(stripInlineHashComment(raw)))
+			if !isSudoDefaultsLine(l) {
 				continue
 			}
-			if strings.Contains(l, "use_pty") && !strings.Contains(l, "!use_pty") {
-				usePty = true
+			// Drop leading "Defaults[scope]" keyword token.
+			fields := strings.Fields(l)
+			if len(fields) < 2 {
+				continue
 			}
-			if strings.Contains(l, "logfile=") {
-				hasLog = true
-			}
-			if strings.Contains(l, "env_reset") && !strings.Contains(l, "!env_reset") {
-				envReset = true
+			rest := strings.Join(fields[1:], " ")
+			for _, tok := range strings.Split(rest, ",") {
+				tok = strings.TrimSpace(tok)
+				switch {
+				case tok == "use_pty":
+					usePty = true
+				case tok == "!use_pty":
+					usePty = false
+				case tok == "env_reset":
+					envReset = true
+				case tok == "!env_reset":
+					envReset = false
+				case strings.HasPrefix(tok, "logfile=") && len(tok) > len("logfile="):
+					hasLog = true
+				}
 			}
 		}
 		emit(obsBool(hostID, "macos.accounts.sudo_use_pty", usePty, "/etc/sudoers", cid, now))
@@ -566,15 +659,22 @@ func (c ExtendedHardeningCollector) collectLoggingDeep(hostID, cid string, now t
 			}
 		}
 		emit(obsBool(hostID, "macos.logging.newsyslog_d_perm_valid", ww == 0, "/etc/newsyslog.d", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.logging.newsyslog_d_perm_valid", "not_present", "/etc/newsyslog.d", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.logging.newsyslog_d_perm_valid", "/etc/newsyslog.d", cid, "/etc/newsyslog.d unreadable", err, now))
 	}
 	if raw, err := c.Host.ReadFile("/etc/asl.conf", MaxConfigBytes); err == nil {
-		low := strings.ToLower(string(raw))
-		emit(obsBool(hostID, "macos.logging.asl_retention_configured", strings.Contains(low, "ttl=") || strings.Contains(low, "all_max="), "/etc/asl.conf", cid, now))
-	} else if os.IsNotExist(err) {
+		hasRetention := false
+		for _, line := range strings.Split(string(raw), "\n") {
+			l := strings.ToLower(strings.TrimSpace(stripInlineHashComment(line)))
+			if l != "" && (strings.Contains(l, "ttl=") || strings.Contains(l, "all_max=")) {
+				hasRetention = true
+				break
+			}
+		}
+		emit(obsBool(hostID, "macos.logging.asl_retention_configured", hasRetention, "/etc/asl.conf", cid, now))
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.logging.asl_retention_configured", "asl_removed", "/etc/asl.conf", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.logging.asl_retention_configured", "/etc/asl.conf", cid, "/etc/asl.conf unreadable", err, now))
@@ -622,8 +722,8 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 		webOn := false
 		nonLocalListen := false
 		for _, raw := range strings.Split(string(cupsRaw), "\n") {
-			l := strings.TrimSpace(raw)
-			if l == "" || strings.HasPrefix(l, "#") {
+			l := strings.TrimSpace(stripInlineHashComment(raw))
+			if l == "" {
 				continue
 			}
 			f := strings.Fields(l)
@@ -633,8 +733,7 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 				}
 			}
 			if len(f) >= 2 && strings.EqualFold(f[0], "Listen") {
-				addr := strings.ToLower(f[1])
-				if !strings.HasPrefix(addr, "localhost") && !strings.HasPrefix(addr, "127.0.0.1") && !strings.HasPrefix(addr, "[::1]") && !strings.HasPrefix(addr, "/") {
+				if !isLoopbackCUPSListen(f[1]) {
 					nonLocalListen = true
 				}
 			}
@@ -738,7 +837,7 @@ func (c ExtendedHardeningCollector) collectAppsDeep(hostID, cid string, now time
 				continue
 			}
 			if st, serr := c.Host.Stat(path.Join("/Applications", n)); serr == nil && st.IsSymlink {
-				if strings.HasPrefix(st.SymlinkTarget, "/tmp/") || strings.HasPrefix(st.SymlinkTarget, "/var/tmp/") || strings.HasPrefix(st.SymlinkTarget, "/private/tmp/") {
+				if isTempSymlinkTarget("/Applications", st.SymlinkTarget) {
 					escapes++
 				}
 			}
@@ -766,11 +865,18 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 	}
 
 	_, xpErr := c.Host.Stat("/Library/Apple/System/Library/CoreServices/XProtect.app")
-	emit(obsBool(hostID, "macos.software.xprotect_daemon_present", xpErr == nil, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	switch {
+	case xpErr == nil:
+		emit(obsBool(hostID, "macos.software.xprotect_daemon_present", true, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	case errors.Is(xpErr, os.ErrNotExist):
+		emit(obsBool(hostID, "macos.software.xprotect_daemon_present", false, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	default:
+		emit(obsUnknown(hostID, "macos.software.xprotect_daemon_present", "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, "XProtect.app stat unavailable", xpErr, now))
+	}
 
 	if st, err := c.Host.Stat("/Library/Apple/usr/libexec/oah/libRosettaRuntime"); err == nil {
 		emit(obsBool(hostID, "macos.software.rosetta_runtime_perm_valid", st.UID == 0 && (st.Mode&0o022) == 0, "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsNA(hostID, "macos.software.rosetta_runtime_perm_valid", "rosetta_not_installed", "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.software.rosetta_runtime_perm_valid", "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, "Rosetta runtime stat unavailable", err, now))
@@ -813,4 +919,21 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 		emit(obsNA(hostID, "macos.software.python_eol_absent", "homebrew_not_installed", brewSrc, cid, now))
 		emit(obsNA(hostID, "macos.software.node_eol_absent", "homebrew_not_installed", brewSrc, cid, now))
 	}
+}
+
+func isTempSymlinkTarget(linkDir, target string) bool {
+	if target == "" {
+		return false
+	}
+	resolved := target
+	if !strings.HasPrefix(resolved, "/") {
+		resolved = path.Join(linkDir, resolved)
+	}
+	resolved = path.Clean(resolved)
+	for _, prefix := range []string{"/tmp", "/var/tmp", "/private/tmp", "/private/var/tmp"} {
+		if resolved == prefix || strings.HasPrefix(resolved, prefix+"/") {
+			return true
+		}
+	}
+	return false
 }

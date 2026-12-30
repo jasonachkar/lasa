@@ -38,9 +38,9 @@ func (c AuthAccountsCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c AuthAccountsCollector) Collect(ctx context.Context) domain.Batch {
+func (c AuthAccountsCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-auth-accounts"
-	b := collector.Begin(cid, "Windows UAC, LAPS, LSA, NTLM, WDigest, Kerberos, LDAP, and anonymous-access registry posture")
+	b = collector.Begin(cid, "Windows UAC, LAPS, LSA, NTLM, WDigest, Kerberos, LDAP, and anonymous-access registry posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

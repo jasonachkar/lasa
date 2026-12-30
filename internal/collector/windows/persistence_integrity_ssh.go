@@ -38,8 +38,8 @@ func (c PersistenceIntegritySSHCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) domain.Batch {
-	b := collector.Begin(c.ID(), "Windows persistence, integrity, and OpenSSH/WinRM posture")
+func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin(c.ID(), "Windows persistence, integrity, and OpenSSH/WinRM posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -65,7 +65,7 @@ func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) domain.Ba
 	c.collectWinlogonAndGPE(ctx, &b, host, now)
 	c.collectLSAPackages(ctx, &b, host, now)
 	c.collectWMISubscriptions(&b, host, now)
-	c.collectCOMOverrides(ctx, &b, host, now)
+	c.collectCOMOverrides(ctx, &b, host, sysRoot, now)
 	c.collectPrintAndNetsh(ctx, &b, host, now)
 	c.collectHostsFile(&b, host, sysRoot, now)
 	c.collectProxySettings(&b, host, now)
@@ -207,6 +207,10 @@ func isStandardSystemDLLRef(dll string) bool {
 	if s == "" {
 		return true
 	}
+	if strings.Contains(s, `\..\`) || strings.Contains(s, `/../`) ||
+		strings.HasSuffix(s, `\..`) || strings.HasSuffix(s, `/..`) {
+		return false
+	}
 	if !strings.Contains(s, `\`) && !strings.Contains(s, `/`) && strings.HasSuffix(s, ".dll") {
 		return true
 	}
@@ -298,7 +302,7 @@ func (c PersistenceIntegritySSHCollector) collectWMISubscriptions(b *domain.Batc
 		"Permanent WMI event subscription enumeration requires read-only IWbemServices COM query (root\\subscription); not fabricated as zero", nil, now))
 }
 
-func (c PersistenceIntegritySSHCollector) collectCOMOverrides(ctx context.Context, b *domain.Batch, host string, now time.Time) {
+func (c PersistenceIntegritySSHCollector) collectCOMOverrides(ctx context.Context, b *domain.Batch, host, sysRoot string, now time.Time) {
 	const clsidKey = `Software\Classes\CLSID`
 	src := regSource(winplat.HKCU, clsidKey, "")
 	subs, err := c.Provider.EnumSubkeys(winplat.HKCU, clsidKey)
@@ -328,7 +332,7 @@ func (c PersistenceIntegritySSHCollector) collectCOMOverrides(ctx context.Contex
 			if verr != nil || strings.TrimSpace(val) == "" {
 				continue
 			}
-			exe := expandWindowsEnv(winplat.ExtractServiceBinaryPath(val), `C:\Windows`)
+			exe := expandWindowsEnv(winplat.ExtractServiceBinaryPath(val), sysRoot)
 			if isSuspiciousCommandLine(val) || (exe != "" && !isStandardWindowsBinaryDir(exe)) {
 				hijacks++
 				break
@@ -470,7 +474,14 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 	if vals, err := c.Provider.EnumValues(winplat.HKLM, appCertKey); err == nil {
 		readable = true
 		for _, v := range vals {
-			if strings.TrimSpace(v.StringVal) != "" || len(v.Bytes) > 0 {
+			hasMulti := false
+			for _, s := range v.MultiString {
+				if strings.TrimSpace(s) != "" {
+					hasMulti = true
+					break
+				}
+			}
+			if strings.TrimSpace(v.StringVal) != "" || len(v.Bytes) > 0 || hasMulti {
 				tampered++
 			}
 		}
@@ -498,6 +509,18 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 		return
 	}
 	recordObs(b, obsInt(host, "win.int.known_appcert_dlls_tampered_count", tampered, src, c.ID(), now))
+}
+
+// isWinRMHTTPListenerSubkey reports whether a WSMAN listener subkey name
+// specifies an unencrypted HTTP transport token.
+func isWinRMHTTPListenerSubkey(sub string) bool {
+	for _, tok := range strings.Split(sub, ",") {
+		k, v, ok := strings.Cut(tok, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "transport") && strings.EqualFold(strings.TrimSpace(v), "http") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *domain.Batch, host, sysRoot string, now time.Time) {
@@ -637,7 +660,7 @@ func (c PersistenceIntegritySSHCollector) collectWinRMAndOpenSSH(ctx context.Con
 	// 1. WinRM HTTP listener disabled check.
 	const winrmPol = `SOFTWARE\Policies\Microsoft\Windows\WinRM\Service`
 	const winrmListeners = `SOFTWARE\Microsoft\Windows\CurrentVersion\WSMAN\Listener`
-	if winrmSvc != nil && winrmSvc.StartType == winplat.ServiceDisabled {
+	if winrmSvc != nil && winrmSvc.StartType == winplat.ServiceDisabled && winrmSvc.CurrentState != 4 {
 		recordObs(b, obsBool(host, "win.rem.winrm_http_disabled", true, `SCM\WinRM`, c.ID(), now))
 	} else {
 		unenc, srcUnenc, uerr := readRegDWORD(c.Provider, [][3]string{{winplat.HKLM, winrmPol, "AllowUnencrypted"}})
@@ -648,7 +671,7 @@ func (c PersistenceIntegritySSHCollector) collectWinRMAndOpenSSH(ctx context.Con
 				if cancelled(ctx) {
 					break
 				}
-				if strings.Contains(strings.ToLower(sub), "transport=http") && !strings.Contains(strings.ToLower(sub), "transport=https") {
+				if isWinRMHTTPListenerSubkey(sub) {
 					httpListener = true
 					break
 				}
@@ -735,19 +758,60 @@ func (c PersistenceIntegritySSHCollector) collectWinRMAndOpenSSH(ctx context.Con
 	}
 }
 
-func parseSSHDDirectives(content string) map[string]string {
-	out := map[string]string{}
-	for _, line := range strings.Split(content, "\n") {
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = line[:idx]
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+func stripUnquotedHash(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
 			continue
 		}
-		k := strings.ToLower(strings.TrimSpace(fields[0]))
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func parseSSHDDirectives(content string) map[string]string {
+	out := map[string]string{}
+	inMatch := false
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(stripUnquotedHash(raw))
+		if line == "" {
+			continue
+		}
+		sep := strings.IndexAny(line, " \t=")
+		if sep <= 0 {
+			continue
+		}
+		k := strings.ToLower(strings.TrimSpace(line[:sep]))
+		val := strings.TrimSpace(line[sep:])
+		if strings.HasPrefix(val, "=") {
+			val = strings.TrimSpace(val[1:])
+		}
+		if k == "" || val == "" {
+			continue
+		}
+		if k == "match" {
+			inMatch = true
+			continue
+		}
+		if inMatch {
+			continue
+		}
 		if _, exists := out[k]; !exists {
-			out[k] = strings.Join(fields[1:], " ")
+			out[k] = strings.Join(strings.Fields(val), " ")
 		}
 	}
 	return out
@@ -758,12 +822,19 @@ func sshCryptoStrong(dirs map[string]string) bool {
 		"arcfour", "3des-cbc", "aes128-cbc", "aes192-cbc", "aes256-cbc",
 		"blowfish-cbc", "cast128-cbc", "hmac-md5", "hmac-sha1",
 		"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1",
+		"diffie-hellman-group-exchange-sha1",
 	}
 	for _, k := range []string{"ciphers", "macs", "kexalgorithms"} {
-		val := strings.ToLower(dirs[k])
-		for _, w := range weakTokens {
-			if strings.Contains(val, w) {
-				return false
+		val := strings.ToLower(strings.TrimSpace(dirs[k]))
+		if val == "" || strings.HasPrefix(val, "-") {
+			continue
+		}
+		for _, alg := range strings.Split(val, ",") {
+			a := strings.TrimLeft(strings.TrimSpace(alg), "+^")
+			for _, w := range weakTokens {
+				if strings.Contains(a, w) {
+					return false
+				}
 			}
 		}
 	}

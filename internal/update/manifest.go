@@ -126,6 +126,7 @@ func ParseManifest(raw []byte, now time.Time, allowedHosts []string) (ReleaseMan
 	if len(m.Artifacts) == 0 || len(m.Artifacts) > 64 {
 		return ReleaseManifest{}, fmt.Errorf("release manifest has invalid artifact count %d", len(m.Artifacts))
 	}
+	seenArtifacts := make(map[string]bool, len(m.Artifacts))
 	for i, a := range m.Artifacts {
 		if a.OS != "linux" {
 			return ReleaseManifest{}, fmt.Errorf("artifact %d has unsupported OS %q", i, a.OS)
@@ -133,6 +134,11 @@ func ParseManifest(raw []byte, now time.Time, allowedHosts []string) (ReleaseMan
 		if a.Arch != "amd64" && a.Arch != "arm64" {
 			return ReleaseManifest{}, fmt.Errorf("artifact %d has unsupported architecture %q", i, a.Arch)
 		}
+		key := a.OS + "|" + a.Arch + "|" + a.Format
+		if seenArtifacts[key] {
+			return ReleaseManifest{}, fmt.Errorf("artifact %d duplicates (%s, %s, %s)", i, a.OS, a.Arch, a.Format)
+		}
+		seenArtifacts[key] = true
 		if a.Size <= 0 || a.Size > MaxArchiveBytes {
 			return ReleaseManifest{}, fmt.Errorf("artifact %d has invalid size %d", i, a.Size)
 		}
@@ -194,6 +200,9 @@ func validateTrustedURL(raw string, allowedHosts []string) error {
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
 		return fmt.Errorf("URL missing host")
+	}
+	if port := u.Port(); port != "" && port != "443" {
+		return fmt.Errorf("URL port %q is not allowed (expected 443)", port)
 	}
 	if len(allowedHosts) == 0 {
 		allowedHosts = DefaultAllowedHosts

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -240,22 +241,32 @@ func (c Collector) collectPAM(fact func(string, string, string, domain.State), b
 		}
 		anyPAM = true
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
-			lower := strings.ToLower(s)
-			if strings.Contains(lower, "pam_pwquality") || strings.Contains(lower, "pam_cracklib") || strings.Contains(lower, "pam_passwdqc") {
+			_, _, mod, args, ok := parsePAMRule(s)
+			if !ok {
+				continue
+			}
+			modBase := strings.ToLower(path.Base(mod))
+			switch modBase {
+			case "pam_pwquality.so", "pam_cracklib.so", "pam_passwdqc.so":
 				hasPwQuality = true
-			}
-			if strings.Contains(lower, "pam_faillock") || strings.Contains(lower, "pam_tally2") {
+			case "pam_faillock.so", "pam_tally2.so":
 				hasFaillock = true
-			}
-			if strings.Contains(lower, "pam_unix") && strings.Contains(lower, "nullok") {
-				hasNullok = true
-			}
-			if strings.HasSuffix(rel, "/su") && strings.Contains(lower, "pam_wheel.so") {
-				hasWheelSu = true
+			case "pam_unix.so":
+				for _, a := range args {
+					la := strings.ToLower(a)
+					if la == "nullok" || la == "nullok_secure" {
+						hasNullok = true
+					}
+				}
+			case "pam_wheel.so":
+				if strings.HasSuffix(rel, "/su") {
+					hasWheelSu = true
+				}
 			}
 		}
 	}
@@ -264,11 +275,12 @@ func (c Collector) collectPAM(fact func(string, string, string, domain.State), b
 	pwMinLen := 0
 	if raw, err := c.Root.Read("etc/security/pwquality.conf"); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
-			if k, v, ok := strings.Cut(s, "="); ok && strings.TrimSpace(k) == "minlen" {
+			if k, v, ok := strings.Cut(s, "="); ok && strings.EqualFold(strings.TrimSpace(k), "minlen") {
 				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
 					pwMinLen = n
 				}
@@ -278,11 +290,12 @@ func (c Collector) collectPAM(fact func(string, string, string, domain.State), b
 	faillockDeny := 0
 	if raw, err := c.Root.Read("etc/security/faillock.conf"); err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
-			if k, v, ok := strings.Cut(s, "="); ok && strings.TrimSpace(k) == "deny" {
+			if k, v, ok := strings.Cut(s, "="); ok && strings.EqualFold(strings.TrimSpace(k), "deny") {
 				if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
 					faillockDeny = n
 				}
@@ -427,8 +440,9 @@ func countEmptyShadowPasswords(raw []byte) int {
 func parseLoginDefs(text string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(text, "\n") {
-		s := strings.TrimSpace(line)
-		if s == "" || strings.HasPrefix(s, "#") {
+		cleanLine, _, _ := strings.Cut(line, "#")
+		s := strings.TrimSpace(cleanLine)
+		if s == "" {
 			continue
 		}
 		fields := strings.Fields(s)

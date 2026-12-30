@@ -252,6 +252,12 @@ func TestSecurityKeysCommonValidationAndHelpers(t *testing.T) {
 	if err := strictDecodeJSONBytes([]byte(`{"key_id":"a"}{"key_id":"b"}`), &dst); err == nil {
 		t.Fatal("expected error for trailing JSON content")
 	}
+	if err := strictDecodeJSONBytes([]byte(`{"key_id":"a"} ]`), &dst); err == nil {
+		t.Fatal("expected error for trailing closing bracket in strictDecodeJSONBytes")
+	}
+	if err := strictDecodeJSONBytes([]byte(`{"key_id":"a"} garbage`), &dst); err == nil {
+		t.Fatal("expected error for trailing garbage in strictDecodeJSONBytes")
+	}
 }
 
 func TestSecuritySnapshotManifestSignAndVerify(t *testing.T) {
@@ -367,5 +373,11 @@ func TestSecuritySnapshotManifestSignAndVerify(t *testing.T) {
 	var tmp SnapshotEvidenceManifest
 	if err := decodeStrictJSON([]byte(`{}`+`{}`), &tmp); err == nil {
 		t.Fatal("expected trailing JSON error from decodeStrictJSON")
+	}
+	if err := decodeStrictJSON([]byte(`{} ]`), &tmp); err == nil {
+		t.Fatal("expected trailing closing bracket error from decodeStrictJSON")
+	}
+	if err := decodeStrictJSON([]byte(`{} garbage`), &tmp); err == nil {
+		t.Fatal("expected trailing garbage error from decodeStrictJSON")
 	}
 }

@@ -104,6 +104,78 @@ func TestParseMSRCCVRFRejectsMissingTrackingID(t *testing.T) {
 	}
 }
 
+func TestParseMSRCCVRFExploitedWhitespaceAndHighestSeverity(t *testing.T) {
+	cvrfJSON := []byte(`{
+		"DocumentTitle": {"Value": "Test CVRF"},
+		"DocumentTracking": {
+			"Identification": {"ID": {"Value": "2026-Dec"}},
+			"CurrentReleaseDate": "2026-12-08T08:00:00Z"
+		},
+		"ProductTree": {
+			"FullProductName": [
+				{"ProductID": "12242", "Value": "Windows 11 Version 23H2 for x64-based Systems"}
+			]
+		},
+		"Vulnerability": [
+			{
+				"CVE": "CVE-2026-42001",
+				"Title": {"Value": "Whitespace exploited and escalating severity"},
+				"Threats": [
+					{"Type": 1, "Description": {"Value": "Publicly Disclosed: No; Exploited: Yes"}, "ProductID": ["12242"]},
+					{"Type": 3, "Description": {"Value": "Important"}, "ProductID": ["12242"]},
+					{"Type": 3, "Description": {"Value": "Critical"}, "ProductID": ["12242"]}
+				],
+				"CVSSScoreSets": [
+					{"BaseScore": 7.5, "ProductID": ["12242"]},
+					{"BaseScore": 9.8, "ProductID": ["12242"]}
+				],
+				"Remediations": [
+					{
+						"Type": 2,
+						"Description": {"Value": "5048685"},
+						"FixedBuild": "10.0.22631.4602",
+						"ProductID": ["12242"]
+					}
+				]
+			},
+			{
+				"CVE": "CVE-2026-42002",
+				"Title": {"Value": "Not exploited lookalike and escalating CVSS"},
+				"Threats": [
+					{"Type": 1, "Description": {"Value": "NotExploited:Yes; Exploited:No"}, "ProductID": ["12242"]}
+				],
+				"CVSSScoreSets": [
+					{"BaseScore": 5.5, "ProductID": ["12242"]},
+					{"BaseScore": 9.1, "ProductID": ["12242"]}
+				],
+				"Remediations": [
+					{
+						"Type": 2,
+						"Description": {"Value": "5048685"},
+						"FixedBuild": "10.0.22631.4602",
+						"ProductID": ["12242"]
+					}
+				]
+			}
+		]
+	}`)
+
+	db, err := ParseMSRCAdvisories(cvrfJSON)
+	if err != nil {
+		t.Fatalf("ParseMSRCAdvisories failed: %v", err)
+	}
+	if len(db.Advisories) != 2 {
+		t.Fatalf("Advisories=%d, want 2", len(db.Advisories))
+	}
+	a1, a2 := db.Advisories[0], db.Advisories[1]
+	if !a1.Exploited || a1.Severity != "critical" {
+		t.Fatalf("a1 got exploited=%v severity=%q, want true / critical", a1.Exploited, a1.Severity)
+	}
+	if a2.Exploited || a2.Severity != "critical" {
+		t.Fatalf("a2 got exploited=%v severity=%q, want false / critical", a2.Exploited, a2.Severity)
+	}
+}
+
 func FuzzParseMSRCAdvisories(f *testing.F) {
 	f.Add([]byte(`{"DocumentTracking":{"Identification":{"ID":{"Value":"2026-Dec"}},"CurrentReleaseDate":"2026-12-08T08:00:00Z"},"Vulnerability":[{"CVE":"CVE-2026-1","Remediations":[{"Type":2,"Description":{"Value":"5048685"},"FixedBuild":"10.0.22631.4602"}]}]}`))
 	f.Add([]byte(`{"document":{"tracking":{"id":"MSRC-1"}},"vulnerabilities":[{"cve":"CVE-2026-2"}]}`))

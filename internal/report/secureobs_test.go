@@ -70,4 +70,13 @@ func TestSecureObsExportPreservesIncompleteSanitizesSecretsAndIsDeterministic(t 
 	if strings.Contains(string(raw1), "synthetic_secret_token") || strings.Contains(string(raw1), "$6$rounds") {
 		t.Fatalf("CRITICAL: sensitive bearer token or password hash leaked into SecureObs export: %s", string(raw1))
 	}
+	for _, tok := range []string{
+		"AS" + "IA0000000000000000",
+		"gl" + "pat-" + "synthetic_0123456789abcdef",
+		"xo" + "xb-0123456789-abcdef",
+	} {
+		if got := sanitizeExportText("leak=" + tok); strings.Contains(got, tok) {
+			t.Fatalf("sanitizeExportText leaked token prefix %q: %q", tok[:5], got)
+		}
+	}
 }

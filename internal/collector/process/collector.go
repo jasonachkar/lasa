@@ -4,6 +4,7 @@ package process
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -103,7 +104,7 @@ func (c Collector) one(ctx context.Context, pid int) domain.Batch {
 	at := time.Now().UTC()
 	fail := func(op, p string, e error) {
 		d := diagnostics.New("process", op, linux.Source(c.FS, prefix+p), e)
-		if os.IsNotExist(e) {
+		if errors.Is(e, os.ErrNotExist) {
 			d.Code = "PROCESS_VANISHED"
 			d.Remediation = "Expected for short-lived processes; rerun to observe current state."
 		}
@@ -224,7 +225,7 @@ func (c Collector) one(ctx context.Context, pid int) domain.Batch {
 			// and leave per-process descriptor completeness false so graph
 			// exposure stays unknown. Do not mark process enumeration
 			// incomplete: the process itself was identity-verified.
-			if os.IsNotExist(e) {
+			if errors.Is(e, os.ErrNotExist) {
 				d := diagnostics.New("process", "readlink", linux.Source(c.FS, prefix+"fd/"+fd), e)
 				d.Code = "PROCESS_VANISHED"
 				d.Remediation = "Expected for short-lived descriptors; remaining process identity and capability evidence is retained."

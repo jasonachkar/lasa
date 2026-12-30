@@ -75,7 +75,11 @@ func readUCISecurity(raw []byte) (wireless *bool, telnet bool) {
 				return nil, false
 			}
 			if string(fields[0]) == "config" {
-				section = string(fields[1])
+				sec := string(fields[1])
+				if len(sec) >= 2 && (sec[0] == '\'' || sec[0] == '"') && sec[len(sec)-1] == sec[0] {
+					sec = sec[1 : len(sec)-1]
+				}
+				section = sec
 			}
 		case "option":
 			if section != "wifi-iface" && section != "telnet" {

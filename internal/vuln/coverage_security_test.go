@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -246,6 +247,10 @@ func TestSecurityLoadSaveDBTrustRollbackAndStatus(t *testing.T) {
 	stNilErr := EvaluateStatus(nil, errors.New("checksum mismatch"), "debian", "12", now, 0)
 	if stNilErr.Available || !strings.Contains(stNilErr.Reason, "checksum mismatch") {
 		t.Fatalf("unexpected nil+err status: %+v", stNilErr)
+	}
+	stWrappedNotExist := EvaluateStatus(nil, fmt.Errorf("open db: %w", os.ErrNotExist), "debian", "12", now, 0)
+	if stWrappedNotExist.Available || !strings.Contains(stWrappedNotExist.Reason, "not found") {
+		t.Fatalf("wrapped ErrNotExist should report not found, got: %+v", stWrappedNotExist)
 	}
 	stFuture := EvaluateStatus(&AdvisoryDB{UpdatedAt: now.Add(time.Hour), Ecosystems: []string{"Debian:12"}}, nil, "debian", "12", now, DefaultMaxAge)
 	if !stFuture.FutureTimestamp || !stFuture.Stale || stFuture.AgeHours != 0 {

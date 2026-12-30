@@ -65,8 +65,8 @@ func Evaluate(snap *domain.Snapshot, opts Options) ([]domain.ControlResult, doma
 		}
 		for _, ex := range opts.Policy.Exclude {
 			id := strings.ToUpper(strings.TrimSpace(ex.ID))
-			if exp, hasExp, err := ParseExpiry(ex.Expires); err == nil && hasExp && now.After(exp) {
-				// Expired exception is no longer honored!
+			if !exclusionActive(ex, now) {
+				// Expired or malformed exception is no longer honored!
 				continue
 			}
 			exclOverride[id] = strings.TrimSpace(ex.Reason)
@@ -309,6 +309,16 @@ type canonicalPolicyDoc struct {
 	Controls           []canonicalPolicyControl `json:"controls"`
 }
 
+// exclusionActive fails closed: expired or malformed expiry timestamps never
+// grant an exclusion.
+func exclusionActive(ex ExcludedEntry, now time.Time) bool {
+	exp, hasExp, err := ParseExpiry(ex.Expires)
+	if err != nil {
+		return false
+	}
+	return !hasExp || !now.After(exp)
+}
+
 // ComputePolicyFingerprint produces a deterministic, versioned SHA-256
 // fingerprint covering the effective baseline, policy version, overlays,
 // mandatory controls, required assurance levels, active exceptions, and
@@ -366,7 +376,7 @@ func ComputePolicyFingerprint(baseline, effectiveName string, policy *PolicyFile
 		}
 		for _, ex := range policy.Exclude {
 			id := strings.ToUpper(strings.TrimSpace(ex.ID))
-			if exp, hasExp, err := ParseExpiry(ex.Expires); err == nil && hasExp && evalTime.After(exp) {
+			if !exclusionActive(ex, evalTime) {
 				continue
 			}
 			exclOverride[id] = strings.TrimSpace(ex.Reason)

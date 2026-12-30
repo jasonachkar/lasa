@@ -192,7 +192,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				continue
 			}
 			val := strings.TrimSpace(string(raw))
-			if strings.HasPrefix(val, "Vulnerable") {
+			if strings.HasPrefix(strings.ToLower(val), "vulnerable") {
 				vulnerable = append(vulnerable, name+": "+val)
 			} else {
 				mitigated++
@@ -240,7 +240,7 @@ func parsePersistentSysctls(root linux.Reader) map[string]string {
 			}
 			key := strings.TrimLeft(strings.TrimSpace(k), "-")
 			key = strings.ReplaceAll(key, "/", ".")
-			val := strings.TrimSpace(v)
+			val := strings.TrimSpace(stripSysctlInlineComment(v))
 			if key != "" {
 				out[key] = val
 			}
@@ -252,7 +252,7 @@ func parsePersistentSysctls(root linux.Reader) map[string]string {
 	if names, _, err := root.Names("etc/sysctl.d", 64); err == nil {
 		sort.Strings(names)
 		for _, n := range names {
-			if !strings.HasSuffix(n, ".conf") {
+			if strings.HasPrefix(n, ".") || !strings.HasSuffix(n, ".conf") {
 				continue
 			}
 			if raw, err := root.Read("etc/sysctl.d/" + n); err == nil {
@@ -261,6 +261,37 @@ func parsePersistentSysctls(root linux.Reader) map[string]string {
 		}
 	}
 	return out
+}
+
+// stripSysctlInlineComment strips whitespace-preceded inline '#' or ';' comments
+// outside single or double quotes so annotated sysctl entries do not cause false
+// runtime-vs-persistent drift conflicts.
+func stripSysctlInlineComment(v string) string {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(v); i++ {
+		ch := v[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if quote != 0 {
+			if ch == '\\' && quote == '"' {
+				escaped = true
+			} else if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if (ch == '#' || ch == ';') && i > 0 && (v[i-1] == ' ' || v[i-1] == '\t') {
+			return v[:i]
+		}
+	}
+	return v
 }
 
 // populated reports whether a witness directory is visible and non-empty.

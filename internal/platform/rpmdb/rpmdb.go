@@ -81,6 +81,9 @@ func ReadSQLiteDB(rootPath string, root linux.Reader) ([]byte, string, error) {
 		if root != nil {
 			raw, err := root.Read(cand)
 			if err == nil {
+				if int64(len(raw)) > MaxDBBytes {
+					return nil, "", errors.New("rpmdb.sqlite exceeds 128 MiB read budget")
+				}
 				return raw, "/" + cand, nil
 			}
 			if !errors.Is(err, os.ErrNotExist) {
@@ -126,7 +129,7 @@ func ExtractSQLiteHeaderBlobs(ctx context.Context, db []byte) ([][]byte, error) 
 		typ, _ := cols[0].(string)
 		name, _ := cols[1].(string)
 		if typ == "table" && name == "Packages" {
-			if rp, ok := cols[3].(int64); ok && rp > 0 {
+			if rp, ok := cols[3].(int64); ok && rp > 0 && rp <= int64(totalPages) {
 				packagesRoot = int(rp)
 				break
 			}
@@ -166,11 +169,13 @@ func ParsePackageMeta(blob []byte) (PackageMeta, bool) {
 	if off+8 > len(blob) {
 		return PackageMeta{}, false
 	}
-	nindex := int(binary.BigEndian.Uint32(blob[off : off+4]))
-	hsize := int(binary.BigEndian.Uint32(blob[off+4 : off+8]))
-	if nindex <= 0 || nindex > 2048 || hsize <= 0 || off+8+nindex*16+hsize > len(blob) {
+	nindexU := uint64(binary.BigEndian.Uint32(blob[off : off+4]))
+	hsizeU := uint64(binary.BigEndian.Uint32(blob[off+4 : off+8]))
+	if nindexU == 0 || nindexU > 2048 || hsizeU == 0 || hsizeU > MaxDBBytes || uint64(off)+8+nindexU*16+hsizeU > uint64(len(blob)) {
 		return PackageMeta{}, false
 	}
+	nindex := int(nindexU)
+	hsize := int(hsizeU)
 	indexStart := off + 8
 	store := blob[indexStart+nindex*16 : indexStart+nindex*16+hsize]
 
@@ -305,7 +310,10 @@ func walkSQLiteTable(ctx context.Context, db []byte, pageSize, usableSize, rootP
 					continue
 				}
 				rec, err := readSQLiteLeafCell(db, page, cOff, pageSize, usableSize)
-				if err == nil && len(rec) > 0 {
+				if err != nil {
+					return nil, fmt.Errorf("read SQLite leaf cell on page %d: %w", pg, err)
+				}
+				if len(rec) > 0 {
 					records = append(records, rec)
 				}
 			}

@@ -242,6 +242,9 @@ func TestLinuxFileVerifierRealRootUsrMergeSymlinksAndBudgets(t *testing.T) {
 	if !isPrivilegedRelPath("lib64/ld-linux-x86-64.so.2") || !isPrivilegedRelPath("lib/ld-musl-x86_64.so.1") {
 		t.Fatal("expected dynamic loader paths to be privileged")
 	}
+	if isPrivilegedRelPath("usr/bin/../etc/passwd") || isPrivilegedRelPath("usr/sbin/../../shadow") {
+		t.Fatal("expected traversal path to be rejected by isPrivilegedRelPath")
+	}
 	var sum VerifySummary
 	for _, st := range []string{"match", "mismatch", "missing", "unreadable", "changed", "perm_mismatch", "unsupported_alg", "budget", "cancelled"} {
 		applyOutcome(&sum, verifyOutcome{Status: st, Detail: st})
@@ -393,18 +396,21 @@ func TestDPKGAPKPacmanAndRPMProviderEdgeCases(t *testing.T) {
 				"\nshortline\n" +
 					hex.EncodeToString(m5[:]) + " usr/bin/sudo\n" +
 					hex.EncodeToString(m5[:]) + " usr/bin/sudo\n" + // duplicate
+					hex.EncodeToString(m5[:]) + "  usr/bin/sudo helper\n" + // path with space
+					hex.EncodeToString(m5[:]) + "  usr/bin/../etc/passwd\n" + // traversal rejected
 					"abcd usr/bin/badlen\n" +
 					strings.Repeat("g", 32) + " usr/bin/badhex\n" +
 					hex.EncodeToString(m5[:]) + " etc/nonpriv.conf\n",
 			),
-			"usr/bin/sudo": content,
+			"usr/bin/sudo":        content,
+			"usr/bin/sudo helper": content,
 		},
 		readErrs: map[string]error{
 			"var/lib/dpkg/info/passwd.md5sums": errors.New("read failed"),
 		},
 	}
 	sumDPKG := verifyDPKG(ctx, dpkgR, LinuxFileVerifier{Fallback: dpkgR}, 10)
-	if sumDPKG.Verified != 1 || len(sumDPKG.InvalidEntries) != 2 || len(sumDPKG.Unreadable) != 1 {
+	if sumDPKG.Verified != 2 || len(sumDPKG.InvalidEntries) != 2 || len(sumDPKG.Unreadable) != 1 {
 		t.Fatalf("unexpected dpkg edge summary: %+v", sumDPKG)
 	}
 	// 3. Cancelled context in dpkg
@@ -603,6 +609,12 @@ func TestDPKGAPKPacmanAndRPMProviderEdgeCases(t *testing.T) {
 	}
 	if exps, _ := parseRPMHeaderEntries(make([]byte, 20), map[string]bool{}); len(exps) != 0 {
 		t.Fatal("expected nil for zero nindex blob")
+	}
+	overflowHdr := make([]byte, 24)
+	binary.BigEndian.PutUint32(overflowHdr[0:4], 1)
+	binary.BigEndian.PutUint32(overflowHdr[4:8], 0xffffffff)
+	if exps, _ := parseRPMHeaderEntries(overflowHdr, map[string]bool{}); len(exps) != 0 {
+		t.Fatal("expected nil for overflowing hsize blob")
 	}
 	// SHA-512 with config skip, non-regular skip, OOB dirIdx skip, empty digest skip, bad len, bad hex, valid entry
 	b512 := buildRPM("sudo", rpmHashSHA512,

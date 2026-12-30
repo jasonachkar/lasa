@@ -46,41 +46,64 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	provider := "none"
+	providerState := domain.Observed
+	var dmiErr error
 	if c.Sys != nil {
 		b.Coverage.Attempted++
 		var dmi []string
+		readOK := false
 		for _, p := range []string{"class/dmi/id/sys_vendor", "class/dmi/id/product_name", "class/dmi/id/board_vendor", "class/dmi/id/bios_vendor"} {
-			if raw, err := c.Sys.Read(p); err == nil {
+			raw, err := c.Sys.Read(p)
+			if err == nil {
+				readOK = true
 				dmi = append(dmi, strings.ToLower(strings.TrimSpace(string(raw))))
+				continue
+			}
+			if !errors.Is(err, os.ErrNotExist) && dmiErr == nil {
+				dmiErr = err
 			}
 		}
-		b.Coverage.Successful++
-		joined := strings.Join(dmi, " ")
-		switch {
-		case strings.Contains(joined, "amazon") || strings.Contains(joined, "ec2"):
-			provider = "aws"
-		case strings.Contains(joined, "microsoft corporation") && (strings.Contains(joined, "virtual machine") || strings.Contains(joined, "azure")):
-			provider = "azure"
-		case strings.Contains(joined, "google") || strings.Contains(joined, "compute engine"):
-			provider = "gcp"
-		case strings.Contains(joined, "digitalocean"):
-			provider = "digitalocean"
-		case strings.Contains(joined, "oracle"):
-			provider = "oci"
+		if readOK || dmiErr == nil {
+			b.Coverage.Successful++
+		} else {
+			b.Coverage.Inconclusive++
+			provider = ""
+			providerState = domain.Unknown
+		}
+		if readOK {
+			joined := strings.Join(dmi, " ")
+			switch {
+			case strings.Contains(joined, "amazon") || strings.Contains(joined, "ec2"):
+				provider = "aws"
+			case strings.Contains(joined, "microsoft corporation") && (strings.Contains(joined, "virtual machine") || strings.Contains(joined, "azure")):
+				provider = "azure"
+			case strings.Contains(joined, "google") || strings.Contains(joined, "compute engine"):
+				provider = "gcp"
+			case strings.Contains(joined, "digitalocean"):
+				provider = "digitalocean"
+			case strings.Contains(joined, "oracle"):
+				provider = "oci"
+			}
 		}
 	}
-	fact("cloud.provider", provider, "/sys/class/dmi/id", domain.Observed)
+	providerObs := domain.Fact(c.HostID, "cloud.provider", provider, "/sys/class/dmi/id", "cloud", providerState, at)
+	if providerState == domain.Unknown {
+		if errors.Is(dmiErr, os.ErrPermission) {
+			providerObs.ErrorCode = "PERMISSION_DENIED"
+			providerObs.ReasonCode = domain.ReasonPermissionDenied
+		} else {
+			providerObs.ReasonCode = domain.ReasonMissingEvidence
+		}
+	}
+	b.Observations = append(b.Observations, providerObs)
 
 	if c.Root != nil {
 		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/cloud/cloud.cfg"); err == nil {
 			b.Coverage.Successful++
-			low := strings.ToLower(string(raw))
 			fact("cloud.cloud_init_present", "1", "/etc/cloud/cloud.cfg", domain.Observed)
-			sshPWAuth := strings.Contains(low, "ssh_pwauth: true") || strings.Contains(low, "ssh_pwauth: 1")
-			disableRootFalse := strings.Contains(low, "disable_root: false") || strings.Contains(low, "disable_root: 0")
-			fact("cloud.cloud_init_insecure_ssh", bool01(sshPWAuth || disableRootFalse), "/etc/cloud/cloud.cfg", domain.Observed)
-			unrestrictedSudo := strings.Contains(low, "nopasswd:all")
+			insecureSSH, unrestrictedSudo := parseCloudInitFlags(raw)
+			fact("cloud.cloud_init_insecure_ssh", bool01(insecureSSH), "/etc/cloud/cloud.cfg", domain.Observed)
 			fact("cloud.cloud_init_nopasswd_sudo", bool01(unrestrictedSudo), "/etc/cloud/cloud.cfg", domain.Observed)
 		} else {
 			emitCloudPresence(&b, c.HostID, "cloud.cloud_init_present", "/etc/cloud/cloud.cfg", err, at)
@@ -89,9 +112,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/waagent.conf"); err == nil {
 			b.Coverage.Successful++
-			low := strings.ToLower(string(raw))
 			fact("cloud.waagent_present", "1", "/etc/waagent.conf", domain.Observed)
-			resetSys := strings.Contains(low, "provisioning.allowresetsysuser=y")
+			resetSys := parseWAAGENTAllowResetSysUser(raw)
 			fact("cloud.waagent_allow_reset_sysuser", bool01(resetSys), "/etc/waagent.conf", domain.Observed)
 		} else {
 			emitCloudPresence(&b, c.HostID, "cloud.waagent_present", "/etc/waagent.conf", err, at)
@@ -100,9 +122,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Attempted++
 		if raw, err := c.Root.Read("etc/default/instance_configs.cfg"); err == nil {
 			b.Coverage.Successful++
-			low := strings.ToLower(string(raw))
 			fact("cloud.gcp_agent_present", "1", "/etc/default/instance_configs.cfg", domain.Observed)
-			osLoginOff := strings.Contains(low, "enable-oslogin = false")
+			osLoginOff := parseGCPOSLoginDisabled(raw)
 			fact("cloud.gcp_oslogin_disabled", bool01(osLoginOff), "/etc/default/instance_configs.cfg", domain.Observed)
 		} else {
 			emitCloudPresence(&b, c.HostID, "cloud.gcp_agent_present", "/etc/default/instance_configs.cfg", err, at)
@@ -110,6 +131,135 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	return b
+}
+
+// stripConfigComment strips an unquoted comment starting at any rune in markers.
+func stripConfigComment(s, markers string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if strings.IndexByte(markers, ch) >= 0 {
+			return s[:i]
+		}
+	}
+	return s
+}
+
+func splitYAMLKV(line string) (key, val string, ok bool) {
+	idx := strings.IndexByte(line, ':')
+	if idx <= 0 {
+		return "", "", false
+	}
+	if idx+1 < len(line) && line[idx+1] != ' ' && line[idx+1] != '\t' {
+		return "", "", false
+	}
+	key = strings.TrimSpace(line[:idx])
+	if key == "" || strings.ContainsAny(key, " \t") {
+		return "", "", false
+	}
+	val = strings.Trim(strings.TrimSpace(line[idx+1:]), `"'`)
+	return key, val, true
+}
+
+func hasCloudInitNoPasswdAll(low string) bool {
+	rest := low
+	for {
+		idx := strings.Index(rest, "nopasswd:")
+		if idx < 0 {
+			return false
+		}
+		after := rest[idx+len("nopasswd:"):]
+		rest = after
+		// Stop before any closing list bracket on a separate sudo rule, while
+		// still inspecting comma-separated commands in the same NOPASSWD list.
+		if end := strings.IndexByte(after, ']'); end >= 0 {
+			after = after[:end]
+		}
+		for _, part := range strings.Split(after, ",") {
+			tok := strings.TrimSpace(part)
+			tok = strings.Trim(tok, `"'`)
+			tok = strings.TrimSpace(tok)
+			if tok == "all" {
+				return true
+			}
+		}
+	}
+}
+
+func parseCloudInitFlags(raw []byte) (insecureSSH, nopasswdSudo bool) {
+	sshPWAuth := false
+	disableRootFalse := false
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(stripConfigComment(rawLine, "#"))
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		if k, v, ok := splitYAMLKV(low); ok {
+			switch k {
+			case "ssh_pwauth":
+				sshPWAuth = v == "true" || v == "1" || v == "yes"
+			case "disable_root":
+				disableRootFalse = v == "false" || v == "0" || v == "no"
+			}
+		}
+		if hasCloudInitNoPasswdAll(low) {
+			nopasswdSudo = true
+		}
+	}
+	return sshPWAuth || disableRootFalse, nopasswdSudo
+}
+
+func parseWAAGENTAllowResetSysUser(raw []byte) bool {
+	resetSys := false
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(stripConfigComment(rawLine, "#"))
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(k)) == "provisioning.allowresetsysuser" {
+			lv := strings.ToLower(strings.Trim(strings.TrimSpace(v), `"'`))
+			resetSys = lv == "y" || lv == "yes"
+		}
+	}
+	return resetSys
+}
+
+func parseGCPOSLoginDisabled(raw []byte) bool {
+	disabled := false
+	for _, rawLine := range strings.Split(string(raw), "\n") {
+		line := strings.TrimSpace(stripConfigComment(rawLine, "#;"))
+		if line == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(k)) == "enable-oslogin" {
+			lv := strings.ToLower(strings.Trim(strings.TrimSpace(v), `"'`))
+			disabled = lv == "false" || lv == "0" || lv == "no"
+		}
+	}
+	return disabled
 }
 
 func emitCloudPresence(b *domain.Batch, hostID, key, source string, err error, at time.Time) {

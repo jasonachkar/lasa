@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -128,7 +129,7 @@ func LoadDBWithTrust(path string, trustedPubKey ed25519.PublicKey) (*AdvisoryDB,
 			return nil, fmt.Errorf("vulnerability database checksum mismatch: expected %s, got %s", want[0], got)
 		}
 		verifiedTrustModel = "local_integrity"
-	} else if !os.IsNotExist(serr) {
+	} else if !errors.Is(serr, os.ErrNotExist) {
 		return nil, fmt.Errorf("read vulnerability database checksum sidecar: %w", serr)
 	}
 
@@ -287,7 +288,7 @@ func EvaluateStatus(db *AdvisoryDB, loadErr error, distro, release string, now t
 	}
 	if db == nil {
 		reason := "local vulnerability database not found; run 'lasa db update' to populate offline advisory intelligence"
-		if loadErr != nil && !os.IsNotExist(loadErr) {
+		if loadErr != nil && !errors.Is(loadErr, os.ErrNotExist) {
 			reason = fmt.Sprintf("local vulnerability database could not be loaded: %v", loadErr)
 		}
 		return domain.VulnDBStatus{
@@ -532,16 +533,23 @@ func distroCovered(db *AdvisoryDB, distro, release string) bool {
 
 func advisoryMatchesDistro(adv Advisory, distro, release string) bool {
 	ad := normalizeDistro(adv.Distro)
-	if ad == "" {
-		ad, _ = parseEcosystem(adv.Ecosystem)
+	advRel := adv.Release
+	if ad == "" || advRel == "" {
+		ecoDistro, ecoRel := parseEcosystem(adv.Ecosystem)
+		if ad == "" {
+			ad = ecoDistro
+		}
+		if advRel == "" {
+			advRel = ecoRel
+		}
 	}
 	if ad != distro {
 		return false
 	}
-	if adv.Release == "" || release == "" {
+	if advRel == "" || release == "" {
 		return true
 	}
-	return normalizeRelease(ad, adv.Release) == release
+	return normalizeRelease(ad, advRel) == release
 }
 
 func normalizeDistro(d string) string {

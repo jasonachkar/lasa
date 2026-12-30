@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	darwinauthz "github.com/jasonachkar/lasa/internal/authz/darwin"
 	"github.com/jasonachkar/lasa/internal/domain"
 )
 
@@ -268,5 +269,51 @@ func TestBuildDarwinExtensionsHelpersAndDirectInvocation(t *testing.T) {
 	}
 	if !isDarwinLaunchSource("user_launch_agent") || isDarwinLaunchSource("other") {
 		t.Fatalf("unexpected isDarwinLaunchSource behavior")
+	}
+}
+
+func TestToDarwinAuthzMetaMountNormalization(t *testing.T) {
+	mounts := []domain.Mount{
+		{Target: "", Options: []string{"ro"}},
+		{Target: "/", Options: []string{"rw"}},
+		{Target: "/Applications/", Options: []string{"ro", "noexec"}},
+		{Target: "/Applications/Sub", Options: []string{"nosuid"}},
+		{Target: "/System/Volumes/Data///", Options: []string{"nodev"}},
+	}
+
+	// Empty mount target must not match every path and make it appear read-only.
+	metaEmpty := toDarwinAuthzMeta(domain.File{Path: "/usr/local/bin/tool", Mode: 0o100755}, []domain.Mount{{Target: "", Options: []string{"ro"}}})
+	if metaEmpty.MountFlags&darwinauthz.MntReadOnly != 0 {
+		t.Fatalf("empty mount target must not match /usr/local/bin/tool, got flags %#x", metaEmpty.MountFlags)
+	}
+	metaRoot := toDarwinAuthzMeta(domain.File{Path: "/usr/local/bin/tool", Mode: 0o100755}, mounts)
+	if metaRoot.MountFlags&darwinauthz.MntReadOnly != 0 {
+		t.Fatalf("empty mount target must not match /usr/local/bin/tool, got flags %#x", metaRoot.MountFlags)
+	}
+
+	// Trailing slash on "/Applications/" must still match "/Applications" and "/Applications/Foo.app".
+	metaAppsDir := toDarwinAuthzMeta(domain.File{Path: "/Applications", Mode: 0o040755}, mounts)
+	if metaAppsDir.MountFlags&(darwinauthz.MntReadOnly|darwinauthz.MntNoExec) != darwinauthz.MntReadOnly|darwinauthz.MntNoExec {
+		t.Fatalf("expected /Applications to inherit ro,noexec from /Applications/, got flags %#x", metaAppsDir.MountFlags)
+	}
+	metaAppsChild := toDarwinAuthzMeta(domain.File{Path: "/Applications/Foo.app", Mode: 0o040755}, mounts)
+	if metaAppsChild.MountFlags&(darwinauthz.MntReadOnly|darwinauthz.MntNoExec) != darwinauthz.MntReadOnly|darwinauthz.MntNoExec {
+		t.Fatalf("expected /Applications/Foo.app to inherit ro,noexec from /Applications/, got flags %#x", metaAppsChild.MountFlags)
+	}
+
+	// Sibling "/Applications2/Foo.app" must NOT match "/Applications/", only "/".
+	metaSibling := toDarwinAuthzMeta(domain.File{Path: "/Applications2/Foo.app", Mode: 0o040755}, mounts)
+	if metaSibling.MountFlags != 0 {
+		t.Fatalf("expected /Applications2/Foo.app to match only / (rw), got flags %#x", metaSibling.MountFlags)
+	}
+
+	// Normalized length must let "/Applications/Sub" win over "/Applications/" if longer.
+	mountsSkew := []domain.Mount{
+		{Target: "/Apps///////", Options: []string{"ro"}},
+		{Target: "/Apps/Sub", Options: []string{"nosuid"}},
+	}
+	metaSub := toDarwinAuthzMeta(domain.File{Path: "/Apps/Sub/bin", Mode: 0o100755}, mountsSkew)
+	if metaSub.MountFlags != darwinauthz.MntNoSUID {
+		t.Fatalf("expected normalized /Apps/Sub (nosuid) to beat /Apps/////// (ro), got flags %#x", metaSub.MountFlags)
 	}
 }

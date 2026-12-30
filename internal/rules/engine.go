@@ -239,14 +239,13 @@ func validate(c Condition, depth int, count *int) error {
 			return fmt.Errorf("string operator must be eq/neq")
 		}
 	case "number":
-		number, err := strconv.ParseFloat(fmt.Sprint(c.Value), 64)
-		if err != nil || math.IsNaN(number) || math.IsInf(number, 0) || number < 0 || number > math.MaxUint32 || math.Trunc(number) != number {
-			return fmt.Errorf("%s requires an unsigned 32-bit credential value", c.Predicate)
-		}
-		switch c.Value.(type) {
-		case int, uint64, float64:
-		default:
-			return fmt.Errorf("%s requires numeric value", c.Predicate)
+		if _, ok := parseUint32Operand(c.Value); !ok {
+			switch c.Value.(type) {
+			case int, uint64, float64:
+				return fmt.Errorf("%s requires an unsigned 32-bit integer value", c.Predicate)
+			default:
+				return fmt.Errorf("%s requires numeric value", c.Predicate)
+			}
 		}
 		switch c.Op {
 		case "eq", "neq", "gt", "lt":
@@ -365,14 +364,18 @@ func Evaluate(c Condition, subject string, idx EvidenceIndex) Result {
 		}
 		matched = actual == expected
 	case "string":
-		matched = value == fmt.Sprint(c.Value)
+		expected, ok := c.Value.(string)
+		if !ok {
+			return Result{State: domain.Unknown, Reason: "invalid predicate type"}
+		}
+		matched = value == expected
 	case "number":
-		a, e := strconv.ParseFloat(value, 64)
-		if e != nil || math.IsNaN(a) || math.IsInf(a, 0) || a < 0 || a > math.MaxUint32 || math.Trunc(a) != a {
+		a, e := strconv.ParseUint(value, 10, 32)
+		if e != nil {
 			return Result{State: domain.Unknown, Reason: "invalid numeric observation"}
 		}
-		b, e := strconv.ParseFloat(fmt.Sprint(c.Value), 64)
-		if e != nil || math.IsNaN(b) || math.IsInf(b, 0) {
+		b, ok := parseUint32Operand(c.Value)
+		if !ok {
 			return Result{State: domain.Unknown, Reason: "invalid numeric operand"}
 		}
 		switch c.Op {
@@ -395,6 +398,28 @@ func Evaluate(c Condition, subject string, idx EvidenceIndex) Result {
 	}
 	return Result{state, unique(refs), c.Predicate + " " + c.Op + " " + fmt.Sprint(c.Value)}
 }
+func parseUint32Operand(v any) (uint64, bool) {
+	switch x := v.(type) {
+	case int:
+		if x < 0 || uint64(x) > math.MaxUint32 {
+			return 0, false
+		}
+		return uint64(x), true
+	case uint64:
+		if x > math.MaxUint32 {
+			return 0, false
+		}
+		return x, true
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) || x < 0 || x > math.MaxUint32 || math.Trunc(x) != x {
+			return 0, false
+		}
+		return uint64(x), true
+	default:
+		return 0, false
+	}
+}
+
 func unique(ids []string) []string {
 	sort.Strings(ids)
 	var out []string

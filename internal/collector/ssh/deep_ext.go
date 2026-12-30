@@ -35,9 +35,9 @@ func (c Collector) collectDeepExtensions(b *domain.Batch, opts map[string]string
 	fact("ssh.permit_tunnel", strings.ToLower(get("PermitTunnel", "no")), src, domain.Observed)
 
 	// AuthorizedKeysCommand provenance check (stat only — NEVER execute!)
-	akc := get("AuthorizedKeysCommand", "none")
-	if !strings.EqualFold(akc, "none") && akc != "" {
-		cmdPath := strings.Fields(akc)[0]
+	akc := strings.TrimSpace(get("AuthorizedKeysCommand", "none"))
+	if fields := strings.Fields(akc); len(fields) > 0 && !strings.EqualFold(fields[0], "none") {
+		cmdPath := fields[0]
 		fact("ssh.authorized_keys_command", cmdPath, src, domain.Observed)
 		if mode, uid, _, err := statFn(cmdPath); err == nil {
 			perm := mode & 0o777

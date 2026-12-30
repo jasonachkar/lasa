@@ -3,6 +3,7 @@ package vuln
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,8 @@ func LoadAppleAdvisoryDB(path string) (AppleAdvisoryDB, error) {
 		if !strings.EqualFold(want[0], got) {
 			return AppleAdvisoryDB{}, fmt.Errorf("apple vulnerability database checksum mismatch: expected %s, got %s", want[0], got)
 		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		return AppleAdvisoryDB{}, fmt.Errorf("read apple vulnerability database checksum sidecar: %w", serr)
 	}
 
 	return ParseAppleAdvisories(raw)

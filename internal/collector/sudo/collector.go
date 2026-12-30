@@ -162,6 +162,55 @@ var dangerousEnvVars = map[string]bool{
 	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "PYTHONPATH": true, "PERL5LIB": true, "RUBYLIB": true, "BASH_ENV": true, "ENV": true,
 }
 
+func stripInlineSudoComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func isSudoNumericUIDPrefix(line string) bool {
+	if len(line) < 2 || line[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(line); i++ {
+		c := line[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		return i > 1 && (c == ' ' || c == '\t')
+	}
+	return false
+}
+
+func cutDirectiveArg(line, name string) (string, bool) {
+	if !strings.HasPrefix(line, name) || len(line) <= len(name) {
+		return "", false
+	}
+	if line[len(name)] != ' ' && line[len(name)] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(line[len(name):]), true
+}
+
 func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPolicyState) {
 	if depth > 4 || st.visited[relPath] {
 		return
@@ -173,9 +222,9 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 		if line == "" {
 			continue
 		}
-		// Directives: #include, @include, #includedir, @includedir
-		if strings.HasPrefix(line, "#includedir ") || strings.HasPrefix(line, "@includedir ") {
-			dir := strings.TrimPrefix(strings.TrimSpace(line[len("#includedir "):]), "/")
+		// Directives: #include, @include, #includedir, @includedir (space or tab).
+		if arg, ok := cutDirectiveArg(line, "#includedir"); ok {
+			dir := strings.TrimPrefix(arg, "/")
 			if names, _, err := root.Names(dir, 128); err == nil {
 				sort.Strings(names)
 				for _, n := range names {
@@ -190,31 +239,117 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "#include ") || strings.HasPrefix(line, "@include ") {
-			target := strings.TrimPrefix(strings.TrimSpace(line[len("#include "):]), "/")
+		if arg, ok := cutDirectiveArg(line, "@includedir"); ok {
+			dir := strings.TrimPrefix(arg, "/")
+			if names, _, err := root.Names(dir, 128); err == nil {
+				sort.Strings(names)
+				for _, n := range names {
+					if strings.Contains(n, ".") || strings.HasSuffix(n, "~") {
+						continue // sudo ignores filenames containing '.' or ending with '~'
+					}
+					target := filepath.ToSlash(filepath.Join(dir, n))
+					if sub, err := root.Read(target); err == nil {
+						parseSudoers(root, target, string(sub), depth+1, st)
+					}
+				}
+			}
+			continue
+		}
+		if arg, ok := cutDirectiveArg(line, "#include"); ok {
+			target := strings.TrimPrefix(arg, "/")
 			if sub, err := root.Read(target); err == nil {
 				parseSudoers(root, target, string(sub), depth+1, st)
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
+		if arg, ok := cutDirectiveArg(line, "@include"); ok {
+			target := strings.TrimPrefix(arg, "/")
+			if sub, err := root.Read(target); err == nil {
+				parseSudoers(root, target, string(sub), depth+1, st)
+			}
 			continue
 		}
-		// Strip trailing inline comments
-		if idx := strings.Index(line, "#"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
+		if strings.HasPrefix(line, "#") && !isSudoNumericUIDPrefix(line) {
+			continue
 		}
-		if strings.HasPrefix(line, "Defaults") {
+		// Strip trailing inline comments outside quotes (preserving #UID specs).
+		line = strings.TrimSpace(stripInlineSudoComment(line))
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		if isSudoDefaultsDirective(fields[0]) {
 			parseSudoDefaults(line, st)
 			continue
 		}
-		// User privilege specification: check for NOPASSWD: ALL
-		upper := strings.ToUpper(line)
-		if strings.Contains(upper, "NOPASSWD:") && strings.Contains(upper, "ALL") {
-			who := strings.Fields(line)[0]
-			st.unrestrictedAll = append(st.unrestrictedAll, fmt.Sprintf("%s (%s)", who, relPath))
+		// User privilege specification: check for unrestricted NOPASSWD: ALL
+		// in the command list (not host/runas ALL or substrings like /usr/bin/wall).
+		if hasNoPasswdAll(line) {
+			st.unrestrictedAll = append(st.unrestrictedAll, fmt.Sprintf("%s (%s)", fields[0], relPath))
 		}
 	}
+}
+
+func isSudoDefaultsDirective(tok string) bool {
+	return tok == "Defaults" ||
+		strings.HasPrefix(tok, "Defaults:") ||
+		strings.HasPrefix(tok, "Defaults@") ||
+		strings.HasPrefix(tok, "Defaults>") ||
+		strings.HasPrefix(tok, "Defaults!")
+}
+
+// hasNoPasswdAll reports whether a sudoers user specification grants command
+// ALL under an active NOPASSWD: tag (ignoring host/runas ALL, paths containing
+// "all" such as /usr/bin/wall, and ALL commands after a later PASSWD: tag).
+func hasNoPasswdAll(line string) bool {
+	// Skip user and host specs; the command specification starts after the first '='
+	// (or after the closing ')' of a runas spec).
+	_, rhs, hasEq := strings.Cut(line, "=")
+	if !hasEq {
+		return false
+	}
+	rhs = strings.TrimSpace(rhs)
+	if strings.HasPrefix(rhs, "(") {
+		_, after, ok := strings.Cut(rhs, ")")
+		if !ok {
+			return false
+		}
+		rhs = after
+	}
+	noPasswd := false
+	for _, entry := range strings.Split(rhs, ",") {
+		tok := strings.TrimSpace(entry)
+		for tok != "" {
+			upper := strings.ToUpper(tok)
+			if strings.HasPrefix(upper, "NOPASSWD:") {
+				noPasswd = true
+				tok = strings.TrimSpace(tok[len("NOPASSWD:"):])
+				continue
+			}
+			if strings.HasPrefix(upper, "PASSWD:") {
+				noPasswd = false
+				tok = strings.TrimSpace(tok[len("PASSWD:"):])
+				continue
+			}
+			// Skip other known sudoers tags that may precede the command.
+			if idx := strings.IndexByte(tok, ':'); idx > 0 {
+				tag := strings.ToUpper(strings.TrimSpace(tok[:idx]))
+				if !strings.ContainsAny(tag, "/ \t") {
+					tok = strings.TrimSpace(tok[idx+1:])
+					continue
+				}
+			}
+			break
+		}
+		if !noPasswd || tok == "" {
+			continue
+		}
+		cmdFields := strings.Fields(tok)
+		if len(cmdFields) > 0 && strings.ToUpper(cmdFields[0]) == "ALL" {
+			return true
+		}
+	}
+	return false
 }
 
 func parseSudoDefaults(line string, st *sudoPolicyState) {
@@ -247,8 +382,8 @@ func parseSudoDefaults(line string, st *sudoPolicyState) {
 				st.timestampTimeout = n
 			}
 		case strings.HasPrefix(lower, "env_keep"):
-			_, rhs, ok := strings.Cut(tok, "=")
-			if ok {
+			lhs, rhs, ok := strings.Cut(tok, "=")
+			if ok && !strings.HasSuffix(strings.TrimSpace(lhs), "-") {
 				for _, envName := range strings.Fields(strings.Trim(strings.TrimSpace(rhs), `"`)) {
 					if dangerousEnvVars[strings.ToUpper(envName)] {
 						st.unsafeEnvKeep = append(st.unsafeEnvKeep, strings.ToUpper(envName))

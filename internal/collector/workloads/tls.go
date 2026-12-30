@@ -151,5 +151,5 @@ func (c Collector) auditTLSPosture(b *domain.Batch, now time.Time) {
 }
 
 func isLoopbackAddr(addr string) bool {
-	return addr == "127.0.0.1" || addr == "::1" || strings.HasPrefix(addr, "127.")
+	return domain.IsLoopbackAddr(addr)
 }

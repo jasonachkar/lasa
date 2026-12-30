@@ -90,3 +90,32 @@ func TestGuestIsolationAndBackupControlsUseVerifiedEvidence(t *testing.T) {
 		t.Fatalf("freshness = %s", got["LASA-XNET-VIS-0002"])
 	}
 }
+
+func TestAnalyzeSegmentationMatchesBidirectionalAdminPlaneUntrustedDst(t *testing.T) {
+	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	env := Environment{
+		GeneratedAt: now,
+		Assets: []Asset{
+			{ID: "mgmt-1", Class: AssetLinuxServer, Enrollment: EnrollmentEnrolled, Segments: []string{"mgmt"}},
+			{ID: "guest-1", Class: AssetUnmanaged, Enrollment: EnrollmentUnverified, Segments: []string{"guest"}},
+		},
+		Segments: []NetworkSegment{
+			{ID: "mgmt", Zone: "management", Sensitive: true},
+			{ID: "guest", Zone: "guest", Guest: true, Untrusted: true},
+		},
+		Connections: []ConnectionRecord{{
+			ID: "c-bi", SourceAssetID: "mgmt-1", DestAssetID: "guest-1",
+			Direction: "bidirectional", IsAdminPlane: true, State: ConnObserved,
+		}},
+	}
+	found := false
+	for _, f := range AnalyzeSegmentation(&env) {
+		if f.RuleID == "LASA-XNET-SEG-0002" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected LASA-XNET-SEG-0002 for bidirectional admin-plane connection reaching untrusted dst")
+	}
+}

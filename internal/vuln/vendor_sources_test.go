@@ -93,10 +93,10 @@ func TestVendorAdaptersAndPrecedence(t *testing.T) {
 	}
 
 	// 5. Arch Security Tracker
-	archJSON := []byte(`[{"name":"AVG-9001","packages":["zlib"],"status":"Fixed","severity":"High","affected":"1.3.0-1","fixed":"1.3.1-1","issues":["CVE-2026-8888"]}]`)
+	archJSON := []byte(`[{"name":"AVG-9001","packages":["zlib"],"status":"Fixed","severity":"High","affected":"1.3.0-1","fixed":"1.3.1-1","issues":["CVE-2026-8888","CVE-2026-8889","  "]}]`)
 	archRecs, err := (ArchTrackerAdapter{}).Parse(archJSON)
-	if err != nil || len(archRecs) != 1 || archRecs[0].ID != "CVE-2026-8888" {
-		t.Fatalf("ArchTrackerAdapter failed: %v %+v", err, archRecs)
+	if err != nil || len(archRecs) != 2 || archRecs[0].ID != "CVE-2026-8888" || archRecs[1].ID != "CVE-2026-8889" {
+		t.Fatalf("ArchTrackerAdapter multi-issue failed: %v %+v", err, archRecs)
 	}
 }
 
@@ -169,6 +169,18 @@ func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.
 		t.Fatalf("arch-specific not_affected must NOT suppress generic advisory across all arches, got %+v", merged)
 	}
 
+	// 2b. Authoritative will_not_fix must replace matching OSV advisory without duplicating it, and empty distro must not panic.
+	osvWNF := []Advisory{{ID: "CVE-2026-7778", Distro: "debian", Release: "12", Package: "curl", Severity: "medium", AdvisorySource: "OSV"}}
+	vendorWNF := []VendorAdvisoryRecord{{ID: "CVE-2026-7778", Distro: "debian", Release: "12", BinaryPackage: "curl", Status: VendorWillNotFix, Severity: "medium", SourceName: "debian-security-tracker"}}
+	mergedWNF := MergeVendorPrecedence(osvWNF, vendorWNF)
+	if len(mergedWNF) != 1 || mergedWNF[0].AdvisorySource != "debian-security-tracker" {
+		t.Fatalf("expected will_not_fix vendor record to replace OSV without duplication, got %+v", mergedWNF)
+	}
+	emptyDistroAdv := vendorRecordToAdvisory(VendorAdvisoryRecord{ID: "CVE-2026-7779", BinaryPackage: "curl", Status: VendorAffected, Release: "1"})
+	if emptyDistroAdv.Ecosystem != "" {
+		t.Fatalf("expected empty ecosystem when distro is empty, got %q", emptyDistroAdv.Ecosystem)
+	}
+
 	// 3. Secondary ecosystem (pip/npm/snap) must NOT match native OS advisories!
 	db := &AdvisoryDB{
 		SchemaVersion: DBSchemaVersion,
@@ -179,6 +191,23 @@ func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.
 	matched, _ := Match([]domain.Package{{Name: "requests", Version: "2.31.0", Manager: "pip"}}, "ubuntu", "24.04", db, nil, time.Now().UTC(), DefaultMaxAge)
 	if len(matched) != 0 {
 		t.Fatalf("pip package must NEVER match native Ubuntu OS advisory, got %+v", matched)
+	}
+
+	// 3b. CSAF PURL percent-decoding and case-insensitive arch query parameter.
+	csafEscaped := []byte(`{
+	  "document": {"title": "RHSA-2026:1111", "tracking": {"id": "RHSA-2026:1111"}, "aggregate_severity": {"text": "High"}},
+	  "product_tree": {
+	    "full_product_names": [{
+	      "name": "gcc-c++",
+	      "product_id": "PROD-GCCPP",
+	      "product_identification_helper": {"purl": "pkg:rpm/redhat/gcc-c%2B%2B@11.4.1-3.el9?ARCH=x86_64"}
+	    }]
+	  },
+	  "vulnerabilities": [{"cve": "CVE-2026-4445", "product_status": {"fixed": ["PROD-GCCPP"]}}]
+	}`)
+	escRecs, err := (CSAFVEXAdapter{DistroID: "rhel"}).Parse(csafEscaped)
+	if err != nil || len(escRecs) != 1 || escRecs[0].BinaryPackage != "gcc-c++" || escRecs[0].Arch != "x86_64" {
+		t.Fatalf("CSAF percent-encoded PURL failed: err=%v recs=%+v", err, escRecs)
 	}
 
 	// 4. Offline KEV/EPSS sidecars load cleanly without network calls; seccomp does NOT reduce priority; unpatched deleted bin != fix_installed_runtime_stale!

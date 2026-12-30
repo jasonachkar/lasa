@@ -58,7 +58,7 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	// Collect processes via native KERN_PROC_ALL sysctl and populate domain.Process
@@ -149,17 +149,39 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 
 func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time.Time, emit func(domain.Observation)) {
 	resetGaps(c.Host)
-	// LASA NEVER reads Keychain secret contents or runs security(1).
-	// Cert store content checks remain honest Unknown offline.
-	for _, k := range []string{
-		"macos.certs.unexpected_custom_roots_count",
-		"macos.certs.expired_trusted_count",
-		"macos.certs.weak_sig_alg_count",
-		"macos.certs.weak_key_size_count",
-		"macos.certs.unmanaged_mitm_roots_count",
-		"macos.certs.codesign_trust_override_count",
-	} {
-		emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection is restricted by privacy policy and requires Security framework APIs", nil, now))
+	// Public X.509 trust settings only (never Keychain secrets/private keys).
+	if ni, ok := nativeInspector(c.Host); ok {
+		if ts, terr := ni.TrustStoreAudit(); terr == nil {
+			const src = "security:trust-settings"
+			emit(obsInt(hostID, "macos.certs.unexpected_custom_roots_count", ts.UnexpectedCustomRoots, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.expired_trusted_count", ts.ExpiredTrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.weak_sig_alg_count", ts.WeakSigAlg, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.weak_key_size_count", ts.WeakKeySize, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.unmanaged_mitm_roots_count", ts.UnmanagedMITMRoots, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.codesign_trust_override_count", ts.CodeSignTrustOverrides, src, cid, now))
+		} else {
+			for _, k := range []string{
+				"macos.certs.unexpected_custom_roots_count",
+				"macos.certs.expired_trusted_count",
+				"macos.certs.weak_sig_alg_count",
+				"macos.certs.weak_key_size_count",
+				"macos.certs.unmanaged_mitm_roots_count",
+				"macos.certs.codesign_trust_override_count",
+			} {
+				emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection failed via Security framework APIs", terr, now))
+			}
+		}
+	} else {
+		for _, k := range []string{
+			"macos.certs.unexpected_custom_roots_count",
+			"macos.certs.expired_trusted_count",
+			"macos.certs.weak_sig_alg_count",
+			"macos.certs.weak_key_size_count",
+			"macos.certs.unmanaged_mitm_roots_count",
+			"macos.certs.codesign_trust_override_count",
+		} {
+			emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection is restricted by privacy policy and requires Security framework APIs", nil, now))
+		}
 	}
 
 	resetGaps(c.Host)
@@ -202,6 +224,8 @@ func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time
 	)
 	if v, ok := plistBoolAny(scDict, "enforceSmartCard"); ok {
 		emit(obsBool(hostID, "macos.certs.smartcard.enforced", v, scSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.security.smartcard", "enforceSmartCard"); ok {
+		emit(obsBool(hostID, "macos.certs.smartcard.enforced", v, "cfprefs:com.apple.security.smartcard", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.certs.smartcard.enforced", scSrc, cid, "enforceSmartCard policy not observed", scErr, now))
 	}
@@ -218,6 +242,8 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 	if ulDict != nil {
 		if priv, ok := plistBoolAny(ulDict, "Enable-Private-Data"); ok {
 			emit(obsBool(hostID, "macos.logging.unified.private_data_redacted", !priv, ulSrc, cid, now))
+		} else if priv, ok := readPrefBool(c.Host, "com.apple.system.logging", "Enable-Private-Data"); ok {
+			emit(obsBool(hostID, "macos.logging.unified.private_data_redacted", !priv, "cfprefs:com.apple.system.logging", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.logging.unified.private_data_redacted", ulSrc, cid, "Enable-Private-Data key not present in logging plist", nil, now))
 		}
@@ -288,7 +314,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 					emit(obsUnknown(hostID, k, "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable without elevated privileges", rerr, now))
 				}
 			}
-		} else if os.IsNotExist(err) && !procSet["auditd"] {
+		} else if errors.Is(err, os.ErrNotExist) && !procSet["auditd"] {
 			// On macOS 14+ (Sonoma/Sequoia/Tahoe), OpenBSM auditd is deprecated and
 			// /etc/security/audit_control is absent by default until explicitly enabled.
 			for _, k := range []string{
@@ -325,7 +351,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 				}
 			}
 			emit(obsInt(hostID, "macos.logging.audit_files.perm_issues", issues, "/var/audit", cid, now))
-		} else if !procSet["auditd"] && os.IsNotExist(err) {
+		} else if !procSet["auditd"] && errors.Is(err, os.ErrNotExist) {
 			emit(obsNA(hostID, "macos.logging.audit_files.perm_issues", "auditd_not_configured", "/var/audit", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.logging.audit_files.perm_issues", "/var/audit", cid, "/var/audit unreadable without root privileges", err, now))
@@ -398,7 +424,7 @@ func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
 			managedPlists[name] = true
 		}
 	}
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	} else if err == nil && truncated {
 		err = errEnumerationLimit
@@ -408,7 +434,7 @@ func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
 	_, serr := host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord")
 	if serr == nil {
 		enrolled = true
-	} else if !os.IsNotExist(serr) && err == nil {
+	} else if !errors.Is(serr, os.ErrNotExist) && err == nil {
 		err = serr
 	}
 	return managedPlists, enrolled, err
@@ -723,16 +749,22 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	safDict, safSrc, safErr := readPlistHierarchy(c.Host, "com.apple.Safari")
 	if v, ok := plistBoolAny(safDict, "AutoOpenSafeDownloads"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.auto_open_safe_files", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "AutoOpenSafeDownloads"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.auto_open_safe_files", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.auto_open_safe_files", safSrc, cid, "Safari AutoOpenSafeDownloads preference not observed", safErr, now))
 	}
 	if v, ok := plistBoolAny(safDict, "WarnAboutFraudulentWebsites"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.fraudulent_warning_enabled", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "WarnAboutFraudulentWebsites"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.fraudulent_warning_enabled", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.fraudulent_warning_enabled", safSrc, cid, "Safari fraudulent website warning preference not observed", safErr, now))
 	}
 	if v, ok := plistBoolAny(safDict, "WebKitJavaScriptCanOpenWindowsAutomatically"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.block_popups", !v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "WebKitJavaScriptCanOpenWindowsAutomatically"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.block_popups", !v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.block_popups", safSrc, cid, "Safari pop-up blocking preference not observed", safErr, now))
 	}
@@ -745,6 +777,8 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	}
 	if v, ok := plistBoolAny(safDict, "ShowFullURLInSmartSearchField"); ok {
 		emit(obsBool(hostID, "macos.browser.safari.show_full_url", v, safSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Safari", "ShowFullURLInSmartSearchField"); ok {
+		emit(obsBool(hostID, "macos.browser.safari.show_full_url", v, "cfprefs:com.apple.Safari", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.safari.show_full_url", safSrc, cid, "Safari ShowFullURLInSmartSearchField preference not observed", safErr, now))
 	}
@@ -797,6 +831,8 @@ func (c CertsLogsMDMSoftwareCollector) collectBrowsers(hostID, cid string, now t
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.browser.quarantine_preserved", qv, lsSrc, cid, now))
+	} else if qv, ok := readPrefBool(c.Host, "com.apple.LaunchServices", "LSQuarantine"); ok {
+		emit(obsBool(hostID, "macos.browser.quarantine_preserved", qv, "cfprefs:com.apple.LaunchServices", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.browser.quarantine_preserved", lsSrc, cid, "browser download quarantine policy not explicitly observed", lsErr, now))
 	}
@@ -838,7 +874,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 			} else {
 				inventoryErr = errors.New("unverified application location")
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			inventoryErr = err
 		}
 	}
@@ -847,7 +883,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 	for _, sp := range candidateSockets {
 		st, err := c.Host.Stat(sp)
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, os.ErrNotExist) {
 				inventoryErr = err
 			}
 			continue
@@ -964,25 +1000,35 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		}
 		sshCfgChecked = true
 		inWildcardHost := true
-		for _, line := range strings.Split(string(raw), "\n") {
-			l := strings.TrimSpace(line)
-			if l == "" || strings.HasPrefix(l, "#") {
+		for _, rawLine := range strings.Split(string(raw), "\n") {
+			l := strings.TrimSpace(stripInlineHashComment(rawLine))
+			if l == "" {
 				continue
 			}
-			fields := strings.Fields(l)
-			if len(fields) < 2 {
+			sep := strings.IndexAny(l, " \t=")
+			if sep <= 0 {
 				continue
 			}
-			switch strings.ToLower(fields[0]) {
+			key := strings.ToLower(strings.TrimSpace(l[:sep]))
+			val := strings.TrimSpace(l[sep:])
+			if strings.HasPrefix(val, "=") {
+				val = strings.TrimSpace(val[1:])
+			}
+			if key == "" || val == "" {
+				continue
+			}
+			switch key {
 			case "host":
 				inWildcardHost = false
-				for _, pat := range fields[1:] {
+				for _, pat := range strings.Fields(val) {
 					if pat == "*" {
 						inWildcardHost = true
 					}
 				}
+			case "match":
+				inWildcardHost = strings.EqualFold(val, "all")
 			case "forwardagent":
-				if inWildcardHost && strings.EqualFold(fields[1], "yes") {
+				if inWildcardHost && strings.EqualFold(val, "yes") {
 					fwdAgentGlobal = true
 				}
 			}
@@ -1098,8 +1144,10 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 
 		if awsIssues > 0 || (awsDirChecked && !awsBlocked) {
 			emit(obsInt(hostID, "macos.workloads.cloud_cli.cred_perm_issues", awsIssues, "~/.aws", cid, now))
+		} else if awsBlocked {
+			emit(obsUnknown(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "~/.aws", cid, "cloud CLI credential metadata protected by privacy blocklist", darwinplat.ErrPrivacyBlocked, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "~/.aws", cid, "cloud CLI credential metadata protected by privacy blocklist or ~/.aws not present", nil, now))
+			emit(obsNA(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "no_aws_dir", "~/.aws", cid, now))
 		}
 
 		emit(obsBool(hostID, "macos.workloads.kubeconfig.present", kubePresent, "~/.kube/config", cid, now))
@@ -1224,7 +1272,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 				continue
 			}
 			checkedExecs++
-			if _, serr := c.Host.Stat(p.Executable); os.IsNotExist(serr) {
+			if _, serr := c.Host.Stat(p.Executable); errors.Is(serr, os.ErrNotExist) {
 				deletedExecs++
 			}
 		}
@@ -1274,8 +1322,10 @@ func parseHomebrewAnalytics(gitCfg string, gitReadable, allowEnv bool) (disabled
 	}
 	inBrew := false
 	for _, raw := range strings.Split(gitCfg, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+		line, _, _ := strings.Cut(raw, "#")
+		line, _, _ = strings.Cut(line, ";")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -1295,8 +1345,9 @@ func parseHomebrewAnalytics(gitCfg string, gitReadable, allowEnv bool) (disabled
 
 func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool, minfree int, minfreeOK bool) {
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(raw, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
 		}
 		k, v, ok := strings.Cut(line, ":")
@@ -1327,7 +1378,7 @@ func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool,
 			authFlags = hasLo && hasAA
 			adminFlags = hasAD && hasFM
 		case "expire-after":
-			if strings.Contains(v, "d") || strings.Contains(v, "G") || strings.Contains(v, "M") {
+			if hasPositiveAuditRetention(v) {
 				retentionOK = true
 			}
 		case "minfree":
@@ -1338,6 +1389,24 @@ func parseAuditControl(content string) (authFlags, adminFlags, retentionOK bool,
 		}
 	}
 	return authFlags, adminFlags, retentionOK, minfree, minfreeOK
+}
+
+func hasPositiveAuditRetention(v string) bool {
+	for _, tok := range strings.Fields(v) {
+		up := strings.ToUpper(tok)
+		if up == "AND" || up == "OR" || len(tok) < 2 {
+			continue
+		}
+		switch tok[len(tok)-1] {
+		case 's', 'h', 'd', 'w', 'y', 'B', 'K', 'M', 'G':
+		default:
+			continue
+		}
+		if n, err := strconv.Atoi(tok[:len(tok)-1]); err == nil && n > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func isEOLHomebrewFormula(name string) bool {
@@ -1360,17 +1429,16 @@ func pathExists(host darwinplat.HostReader, p string) bool {
 
 func countUnexpectedHostsEntries(content string) int {
 	sensitiveDomains := []string{
-		"apple.com", "icloud.com", "ocsp.", "crl.",
+		"apple.com", "icloud.com",
 		"github.com", "google.com", "brew.sh", "swscan.apple.com",
 	}
+	sensitivePrefixes := []string{"ocsp.", "crl."}
 	unexpected := 0
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line, _, _ := strings.Cut(raw, "#")
+		line = strings.TrimSpace(line)
+		if line == "" {
 			continue
-		}
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
 		}
 		fields := strings.Fields(line)
 		if len(fields) < 2 {
@@ -1381,11 +1449,23 @@ func countUnexpectedHostsEntries(content string) int {
 			if hl == "localhost" || hl == "broadcasthost" || hl == "ip6-localhost" || hl == "ip6-loopback" {
 				continue
 			}
+			matched := false
 			for _, dom := range sensitiveDomains {
-				if hl == dom || strings.HasSuffix(hl, "."+dom) || strings.Contains(hl, dom) {
-					unexpected++
+				if hl == dom || strings.HasSuffix(hl, "."+dom) {
+					matched = true
 					break
 				}
+			}
+			if !matched {
+				for _, pref := range sensitivePrefixes {
+					if strings.HasPrefix(hl, pref) || strings.Contains(hl, "."+pref) {
+						matched = true
+						break
+					}
+				}
+			}
+			if matched {
+				unexpected++
 			}
 		}
 	}

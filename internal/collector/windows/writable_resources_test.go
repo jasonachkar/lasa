@@ -386,8 +386,16 @@ func TestTaskRunsPrivilegedRecognizesSystemAndAdministrators(t *testing.T) {
 		{userID: "S-1-5-18", want: true},
 		{userID: "NT AUTHORITY\\SYSTEM", want: true},
 		{groupID: "BUILTIN\\Administrators", want: true},
+		{groupID: "S-1-5-32-544", want: true},
+		{groupID: "Administrators", want: true},
+		{userID: "BUILTIN\\Administrators", want: true},
 		{runLevel: "HighestAvailable", want: true},
 		{userID: "S-1-5-21-1-2-3-1001", runLevel: "LeastPrivilege", want: false},
+		// Lookalike SIDs/names must not be treated as SYSTEM or Administrators.
+		{userID: "S-1-5-180", want: false},
+		{userID: "S-1-5-32-5440", want: false},
+		{groupID: "CONTOSO\\NonAdministrators", want: false},
+		{userID: "FakeAdministrators", want: false},
 		{want: false},
 	}
 	for i, tc := range cases {

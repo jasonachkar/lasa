@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -1137,12 +1138,20 @@ func ParseIDMapStrict(raw string) ([]IDMapping, error) {
 		if len(fields) != 3 {
 			return nil, fmt.Errorf("malformed id_map line %q", s)
 		}
-		var in, outID, length uint64
-		if _, err := fmt.Sscanf(fields[0]+" "+fields[1]+" "+fields[2], "%d %d %d", &in, &outID, &length); err != nil {
-			return nil, fmt.Errorf("invalid numeric id_map line %q: %w", s, err)
+		in, err := strconv.ParseUint(fields[0], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid inside id in id_map line %q: %w", s, err)
+		}
+		outID, err := strconv.ParseUint(fields[1], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid outside id in id_map line %q: %w", s, err)
+		}
+		length, err := strconv.ParseUint(fields[2], 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid length in id_map line %q: %w", s, err)
 		}
 		const maxU32 = uint64(^uint32(0))
-		if length == 0 || in > maxU32 || outID > maxU32 || length > maxU32+1 || in+length > maxU32+1 || outID+length > maxU32+1 {
+		if length == 0 || in+length > maxU32+1 || outID+length > maxU32+1 {
 			return nil, fmt.Errorf("id_map range overflow or zero length in %q", s)
 		}
 		m := IDMapping{InsideID: uint32(in), OutsideID: uint32(outID), Length: uint32(length)}

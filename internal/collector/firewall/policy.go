@@ -4,7 +4,6 @@ package firewall
 
 import (
 	"fmt"
-	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
@@ -791,13 +790,7 @@ func detectDrift(v4, v6 FamilyPosture, persist PersistentConfig) []DriftItem {
 }
 
 func isLoopbackAddr(addr string) bool {
-	if addr == "127.0.0.1" || addr == "::1" || strings.HasPrefix(addr, "127.") {
-		return true
-	}
-	if ip, err := netip.ParseAddr(addr); err == nil {
-		return ip.IsLoopback()
-	}
-	return false
+	return domain.IsLoopbackAddr(addr)
 }
 
 func appendUnique(list []string, val string) []string {

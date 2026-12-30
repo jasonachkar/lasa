@@ -604,4 +604,33 @@ func TestParsePackageMetaAndCStrHelpers(t *testing.T) {
 	if len(arr) != 3 || arr[0] != "alpha" || arr[1] != "beta" || arr[2] != "gamma" {
 		t.Fatalf("ReadCStrArray unexpected: %#v", arr)
 	}
+	// Oversized hsize header must return false without overflow.
+	hugeHsize := append([]byte(nil), blob...)
+	binary.BigEndian.PutUint32(hugeHsize[12:16], 0xffffffff)
+	if _, ok := ParsePackageMeta(hugeHsize); ok {
+		t.Fatal("expected oversized hsize header to be rejected")
+	}
+}
+
+func TestWalkSQLiteTableFailsClosedOnCorruptLeafCell(t *testing.T) {
+	const pageSize = 512
+	db := make([]byte, pageSize*2)
+	copy(db[:100], buildSQLiteHeader(pageSize, 0))
+	// Page 1: Packages table at root page 2.
+	pkgMasterRec := buildSQLiteRecord(
+		[]uint64{13 + 2*5, 13 + 2*8, 13 + 2*8, 1},
+		[][]byte{[]byte("table"), []byte("Packages"), []byte("Packages"), {2}},
+	)
+	writeLeafPage(db[0:pageSize], 100, [][]byte{makeInlineLeafCell(1, pkgMasterRec)})
+
+	// Page 2: valid inline cell + corrupted/truncated inline cell (payload 200 at offset 490).
+	p2 := db[pageSize : 2*pageSize]
+	p2[0] = 0x0d
+	binary.BigEndian.PutUint16(p2[3:5], 1)
+	binary.BigEndian.PutUint16(p2[8:10], 490)
+	copy(p2[490:], append(encodeSQLiteVarint(200), 1))
+
+	if _, err := ExtractSQLiteHeaderBlobs(context.Background(), db); err == nil {
+		t.Fatal("expected ExtractSQLiteHeaderBlobs to fail closed on corrupt leaf cell")
+	}
 }

@@ -40,13 +40,19 @@ func officeAbsent(r winplat.RegistryReader, policyPath string) bool {
 }
 
 func officeAppAbsent(r winplat.RegistryReader, exe, key string) bool {
-	for _, subkey := range []string{
-		`SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\` + exe,
-		`SOFTWARE\Microsoft\Office\16.0\` + key + `\InstallRoot`,
-	} {
-		for _, read := range []func(string, string, string) (winplat.RegValue, error){r.ReadValue, r.ReadValue32} {
-			if _, err := read("HKLM", subkey, "Path"); !errors.Is(err, winplat.ErrNotFound) {
-				return false
+	checks := []struct {
+		subkey string
+		values []string
+	}{
+		{`SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\` + exe, []string{"", "Path"}},
+		{`SOFTWARE\Microsoft\Office\16.0\` + key + `\InstallRoot`, []string{"Path"}},
+	}
+	for _, c := range checks {
+		for _, val := range c.values {
+			for _, read := range []func(string, string, string) (winplat.RegValue, error){r.ReadValue, r.ReadValue32} {
+				if _, err := read("HKLM", c.subkey, val); !errors.Is(err, winplat.ErrNotFound) {
+					return false
+				}
 			}
 		}
 	}

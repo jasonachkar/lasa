@@ -3,6 +3,7 @@
 package auth
 
 import (
+	"errors"
 	"os"
 	"path"
 	"sort"
@@ -61,8 +62,9 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 		}
 		sum.FilesParsed++
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
 			fields := strings.Fields(s)
@@ -74,13 +76,10 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 				walkPAM("etc/pam.d/"+path.Base(fields[1]), depth+1)
 				continue
 			}
-			if len(fields) < 3 {
+			mtype, ctrl, mod, args, ok := parsePAMRule(s)
+			if !ok {
 				continue
 			}
-			mtype := strings.ToLower(strings.TrimPrefix(fields[0], "-"))
-			ctrl := strings.ToLower(fields[1])
-			mod := fields[2]
-			args := fields[3:]
 			if ctrl == "include" || ctrl == "substack" {
 				walkPAM("etc/pam.d/"+path.Base(mod), depth+1)
 				continue
@@ -136,11 +135,12 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 	// 2. SSSD / LDAP TLS security posture (strictly non-secret directive inspection)
 	if raw, err := c.Root.Read("etc/sssd/sssd.conf"); err == nil {
 		fact("auth.sssd_configured", "1", linux.Source(c.Root, "etc/sssd/sssd.conf"), domain.Observed)
-		tlsReqCert := ""
-		startTLS := ""
+		insecureLDAP := false
 		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+			cleanLine, _, _ := strings.Cut(line, "#")
+			cleanLine, _, _ = strings.Cut(cleanLine, ";")
+			s := strings.TrimSpace(cleanLine)
+			if s == "" {
 				continue
 			}
 			k, v, ok := strings.Cut(s, "=")
@@ -151,12 +151,15 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 			vl := strings.ToLower(strings.TrimSpace(v))
 			switch kl {
 			case "ldap_tls_reqcert":
-				tlsReqCert = vl
+				if vl == "never" || vl == "allow" || vl == "try" {
+					insecureLDAP = true
+				}
 			case "ldap_id_use_start_tls":
-				startTLS = vl
+				if vl == "false" {
+					insecureLDAP = true
+				}
 			}
 		}
-		insecureLDAP := tlsReqCert == "never" || tlsReqCert == "allow" || startTLS == "false"
 		fact("auth.sssd_ldap_tls_weak", bool01(insecureLDAP), "/etc/sssd/sssd.conf", domain.Observed)
 	}
 
@@ -199,12 +202,12 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", "/"+p, "auth", domain.Observed, at))
 			return
 		}
-		if os.IsPermission(err) {
+		if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 	}
@@ -214,12 +217,12 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 			b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "1", p, "auth", domain.Observed, at))
 			return
 		}
-		if os.IsPermission(err) {
+		if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
 		}
-		if !os.IsNotExist(err) {
+		if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 	}
@@ -235,6 +238,31 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 		return
 	}
 	b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "0", "config", "auth", domain.Observed, at))
+}
+
+func parsePAMRule(s string) (mtype, ctrl, mod string, args []string, ok bool) {
+	fields := strings.Fields(s)
+	if len(fields) < 3 {
+		return "", "", "", nil, false
+	}
+	mtype = strings.ToLower(strings.TrimPrefix(fields[0], "-"))
+	if strings.HasPrefix(fields[1], "[") {
+		endIdx := -1
+		for i := 1; i < len(fields); i++ {
+			if strings.HasSuffix(fields[i], "]") {
+				endIdx = i
+				break
+			}
+		}
+		if endIdx < 0 || endIdx+1 >= len(fields) {
+			return "", "", "", nil, false
+		}
+		ctrl = strings.ToLower(strings.Join(fields[1:endIdx+1], " "))
+		mod = fields[endIdx+1]
+		args = fields[endIdx+2:]
+		return mtype, ctrl, mod, args, true
+	}
+	return mtype, strings.ToLower(fields[1]), fields[2], fields[3:], true
 }
 
 func bool01(v bool) string {

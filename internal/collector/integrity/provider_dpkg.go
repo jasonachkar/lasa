@@ -97,12 +97,16 @@ func verifyDPKG(ctx context.Context, root linux.Reader, verifier FileVerifier, m
 			if line == "" {
 				continue
 			}
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
+			sep := strings.IndexAny(line, " \t")
+			if sep <= 0 {
 				continue
 			}
-			wantHex := strings.ToLower(fields[0])
-			rel := strings.TrimPrefix(fields[1], "/")
+			wantHex := strings.ToLower(line[:sep])
+			rawPath := strings.TrimSpace(line[sep+1:])
+			if rawPath == "" {
+				continue
+			}
+			rel := strings.TrimPrefix(rawPath, "/")
 			if !isPrivilegedRelPath(rel) {
 				continue
 			}

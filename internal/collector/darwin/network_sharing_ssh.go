@@ -58,7 +58,7 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	procs, partial, procErr := c.Host.Processes(MaxProcesses)
@@ -156,8 +156,16 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 
 	resetGaps(c.Host)
 	// 2. Packet Filter (PF): /etc/pf.conf & /etc/pf.anchors.
-	// Runtime PF enablement requires /dev/pf ioctl (root-only), so stay honest Unknown.
-	emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
+	// Runtime PF enablement via optional NativeInspector (/dev/pf probe reports accurate EACCES).
+	if ni, ok := nativeInspector(c.Host); ok {
+		if pf, perr := ni.PFStatus(); perr == nil {
+			emit(obsBool(hostID, "macos.firewall.pf.enabled", pf.Enabled, "/dev/pf", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires root access to /dev/pf", perr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
+	}
 
 	if pfRaw, err := c.Host.ReadFile("/etc/pf.conf", MaxConfigBytes); err == nil {
 		valid, defaultBlock := parsePFConf(string(pfRaw))
@@ -342,7 +350,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	ardFlag := "/Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd"
 	if _, err := c.Host.Stat(ardFlag); err == nil {
 		recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, ardFlag, "macos.sharing.remote_management_enabled")
-	} else if os.IsNotExist(err) && completeProcesses {
+	} else if errors.Is(err, os.ErrNotExist) && completeProcesses {
 		if procSet["ardagent"] {
 			recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, "sysctl:kern.proc.all", "macos.sharing.remote_management_enabled")
 		} else {
@@ -368,14 +376,9 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	// SMB signing (/etc/nsmb.conf or com.apple.smb.server.plist).
 	smbSigningSet := false
 	if raw, err := c.Host.ReadFile("/etc/nsmb.conf", MaxConfigBytes); err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			l := strings.ToLower(strings.TrimSpace(line))
-			if strings.HasPrefix(l, "signing_required=") {
-				v := strings.TrimSpace(strings.TrimPrefix(l, "signing_required="))
-				emit(obsBool(hostID, "macos.sharing.smb_signing_required", v == "yes" || v == "true" || v == "1", "/etc/nsmb.conf", cid, now))
-				smbSigningSet = true
-				break
-			}
+		if req, ok := parseNSMBSigningRequired(string(raw)); ok {
+			emit(obsBool(hostID, "macos.sharing.smb_signing_required", req, "/etc/nsmb.conf", cid, now))
+			smbSigningSet = true
 		}
 	}
 	if !smbSigningSet {
@@ -432,6 +435,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	btDict, btSrc, btErr := readPlistHierarchy(c.Host, "com.apple.Bluetooth", "/Library/Preferences/com.apple.bluetooth.plist")
 	if v, ok := plistBoolAny(btDict, "PrefKeyServicesEnabled"); ok {
 		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, btSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.Bluetooth", "PrefKeyServicesEnabled"); ok {
+		emit(obsBool(hostID, "macos.sharing.bluetooth_sharing_enabled", v, "cfprefs:com.apple.Bluetooth", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.bluetooth_sharing_enabled", btSrc, cid, "Bluetooth sharing preference not explicitly observed", btErr, now))
 	}
@@ -444,6 +449,8 @@ func (c NetworkSharingSSHCollector) collectSharing(
 		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", "off", nbSrc, cid, now))
 	} else if mode, ok := darwinplat.PlistString(shDict, "DiscoverableMode"); ok {
 		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", normalizeAirDropMode(mode), shSrc, cid, now))
+	} else if mode, ok := readPrefString(c.Host, "com.apple.sharingd", "DiscoverableMode"); ok {
+		emit(obsObserved(hostID, "macos.sharing.airdrop_mode", normalizeAirDropMode(mode), "cfprefs:com.apple.sharingd", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.sharing.airdrop_mode", nbSrc, cid, "AirDrop discoverability mode not explicitly configured", nbErr, now))
 	}
@@ -645,7 +652,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 			ak := path.Join(h, ".ssh", "authorized_keys")
 			st, serr := c.Host.Stat(ak)
 			if serr != nil {
-				if os.IsPermission(serr) {
+				if errors.Is(serr, os.ErrPermission) {
 					inaccessible++
 				}
 				continue
@@ -709,21 +716,70 @@ func inspectALFExceptions(host darwinplat.HostReader, alfDict map[string]any) (u
 	return unsignedCount, broadCount
 }
 
+func parseNSMBSigningRequired(content string) (required bool, found bool) {
+	inGlobal := true
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(stripInlineHashComment(raw))
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			sec := strings.ToLower(strings.TrimSpace(line[1 : len(line)-1]))
+			inGlobal = sec == "default"
+			continue
+		}
+		if !inGlobal {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok || !strings.EqualFold(strings.TrimSpace(k), "signing_required") {
+			continue
+		}
+		val := strings.ToLower(strings.TrimSpace(v))
+		return val == "yes" || val == "true" || val == "1", true
+	}
+	return false, false
+}
+
+func pfRuleTokens(raw string) []string {
+	line := stripInlineHashComment(raw)
+	return strings.Fields(strings.ToLower(line))
+}
+
+func isUnscopedPFBlockAll(tokens []string) bool {
+	if len(tokens) < 2 || tokens[0] != "block" {
+		return false
+	}
+	i := 1
+	if i < len(tokens) && (tokens[i] == "drop" || tokens[i] == "return") {
+		i++
+	}
+	if i < len(tokens) && tokens[i] == "in" {
+		i++
+	}
+	if i >= len(tokens) || tokens[i] != "all" {
+		return false
+	}
+	// Reject rules scoped to a specific subnet, interface, protocol, or port.
+	for _, rest := range tokens[i+1:] {
+		switch rest {
+		case "from", "to", "on", "proto", "port":
+			return false
+		}
+	}
+	return true
+}
+
 func parsePFConf(content string) (valid bool, defaultBlock bool) {
 	lines := strings.Split(content, "\n")
 	nonEmpty := 0
 	for _, raw := range lines {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		tokens := pfRuleTokens(raw)
+		if len(tokens) == 0 {
 			continue
 		}
 		nonEmpty++
-		lower := strings.ToLower(line)
-		if strings.HasPrefix(lower, "block in all") ||
-			strings.HasPrefix(lower, "block drop in all") ||
-			strings.HasPrefix(lower, "block return in all") ||
-			strings.HasPrefix(lower, "block all") ||
-			strings.HasPrefix(lower, "block drop all") {
+		if isUnscopedPFBlockAll(tokens) {
 			defaultBlock = true
 		}
 	}
@@ -732,31 +788,47 @@ func parsePFConf(content string) (valid bool, defaultBlock bool) {
 
 func hasUnsafePFRule(content string) bool {
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.ToLower(strings.TrimSpace(raw))
-		if line == "" || strings.HasPrefix(line, "#") {
+		tokens := pfRuleTokens(raw)
+		if len(tokens) < 2 || tokens[0] != "pass" {
 			continue
 		}
-		if strings.HasPrefix(line, "pass in quick all") ||
-			strings.HasPrefix(line, "pass in all") ||
-			line == "pass all" {
-			return true
+		i := 1
+		if i < len(tokens) && tokens[i] == "in" {
+			i++
+		}
+		if i < len(tokens) && tokens[i] == "quick" {
+			i++
+		}
+		if i < len(tokens) && tokens[i] == "all" {
+			scoped := false
+			for _, rest := range tokens[i+1:] {
+				switch rest {
+				case "from", "to", "on", "proto", "port":
+					scoped = true
+				}
+			}
+			if !scoped {
+				return true
+			}
 		}
 	}
 	return false
 }
 
 func parseCUPSBrowsing(content string) bool {
+	browsing := false
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripInlineHashComment(raw))
+		if line == "" {
 			continue
 		}
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && strings.EqualFold(fields[0], "Browsing") {
-			return strings.EqualFold(fields[1], "On") || strings.EqualFold(fields[1], "Yes")
+			val, _, _ := strings.Cut(fields[1], "#")
+			browsing = strings.EqualFold(val, "On") || strings.EqualFold(val, "Yes")
 		}
 	}
-	return false
+	return browsing
 }
 
 func normalizeAirDropMode(raw string) string {
@@ -775,18 +847,22 @@ func normalizeAirDropMode(raw string) string {
 func parseSSHDConfig(content string, opts map[string]string) {
 	inMatch := false
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripInlineHashComment(raw))
+		if line == "" {
 			continue
 		}
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		sep := strings.IndexAny(line, " \t=")
+		if sep <= 0 {
 			continue
 		}
-		key := strings.ToLower(fields[0])
+		key := strings.ToLower(strings.TrimSpace(line[:sep]))
+		val := strings.TrimSpace(line[sep:])
+		if strings.HasPrefix(val, "=") {
+			val = strings.TrimSpace(val[1:])
+		}
+		if key == "" || val == "" {
+			continue
+		}
 		if key == "match" {
 			inMatch = true
 			continue
@@ -795,7 +871,7 @@ func parseSSHDConfig(content string, opts map[string]string) {
 			continue
 		}
 		if _, exists := opts[key]; !exists {
-			opts[key] = strings.Join(fields[1:], " ")
+			opts[key] = strings.Join(strings.Fields(val), " ")
 		}
 	}
 }

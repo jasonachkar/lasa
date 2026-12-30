@@ -291,6 +291,9 @@ func fleetCommand() *cobra.Command {
 				return write(c, []byte("SecureObs synchronization is disabled. LASA fleet assessment remains fully local.\n"), "")
 			}
 			if syncOutput != "" {
+				if pathWithinDir(filepath.Dir(statePath), syncOutput) {
+					return failure("CONFIG_INVALID", "fleet sync", "--output", fmt.Errorf("keep exports outside the private fleet state directory"))
+				}
 				raw, err := report.RenderSecureObsNetworkJSON(fleetEnvironment(st, time.Now().UTC()), false)
 				if err != nil {
 					return failure("RENDER_FAILED", "fleet sync", syncOutput, err)

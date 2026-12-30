@@ -36,9 +36,9 @@ func (c NetworkRemoteTLSCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c NetworkRemoteTLSCollector) Collect(ctx context.Context) domain.Batch {
+func (c NetworkRemoteTLSCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-network-remote-tls"
-	b := collector.Begin(cid, "Windows Firewall, listening ports, SMB, Schannel TLS, RDP, and WinRM posture")
+	b = collector.Begin(cid, "Windows Firewall, listening ports, SMB, Schannel TLS, RDP, and WinRM posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -346,7 +346,8 @@ func (c NetworkRemoteTLSCollector) collectTLS(_ context.Context, b *domain.Batch
 		{winplat.HKLM, schannel + `\Protocols\TLS 1.2\Server`, "Enabled"},
 		{winplat.HKLM, schannel + `\Protocols\TLS 1.2\Client`, "Enabled"},
 	}); err == nil {
-		recordObs(b, obsBool(hostID, "win.tls.tls12_enabled", v == 1, src, cid, at))
+		// Schannel uses DWORD 0 = disabled, 1 or 0xFFFFFFFF (nonzero) = enabled.
+		recordObs(b, obsBool(hostID, "win.tls.tls12_enabled", v != 0, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.tls.tls12_enabled", src, cid, "Schannel TLS 1.2 protocol key not observed", err, at))
 	}
@@ -355,7 +356,8 @@ func (c NetworkRemoteTLSCollector) collectTLS(_ context.Context, b *domain.Batch
 		{winplat.HKLM, schannel + `\Protocols\TLS 1.3\Server`, "Enabled"},
 		{winplat.HKLM, schannel + `\Protocols\TLS 1.3\Client`, "Enabled"},
 	}); err == nil {
-		recordObs(b, obsBool(hostID, "win.tls.tls13_enabled", v == 1, src, cid, at))
+		// Schannel uses DWORD 0 = disabled, 1 or 0xFFFFFFFF (nonzero) = enabled.
+		recordObs(b, obsBool(hostID, "win.tls.tls13_enabled", v != 0, src, cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.tls.tls13_enabled", src, cid, "Schannel TLS 1.3 protocol key not observed", err, at))
 	}

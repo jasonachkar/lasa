@@ -97,6 +97,27 @@ func TestRootThroughSymlinkIsAnExplainedGap(t *testing.T) {
 	}
 }
 
+func TestSymlinkedRootCoveredByCanonicalRootKeepsCoverageComplete(t *testing.T) {
+	base := t.TempDir()
+	realDir := filepath.Join(base, "usr", "lib", "systemd", "system")
+	if e := os.MkdirAll(realDir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.Symlink(filepath.Join(base, "usr", "lib"), filepath.Join(base, "lib")); e != nil {
+		t.Fatal(e)
+	}
+	aliasDir := filepath.Join(base, "lib", "systemd", "system")
+	c := config.Default()
+	c.Roots = []string{realDir, aliasDir}
+	b := (Collector{Config: c}).Collect(context.Background())
+	if !b.Coverage.Complete || b.Coverage.Inconclusive != 0 || b.Coverage.Unsupported != 1 {
+		t.Fatalf("symlinked alias of an already-included canonical root must not break completeness: %+v %+v", b.Coverage, b.Diagnostics)
+	}
+	if len(b.Diagnostics) != 1 || b.Diagnostics[0].Code != diagnostics.CodeSymlinkNotFollowed {
+		t.Fatalf("expected SYMLINK_NOT_FOLLOWED diagnostic for alias root, got %+v", b.Diagnostics)
+	}
+}
+
 func TestKindUsesCanonicalLocations(t *testing.T) {
 	const file = 0o100666
 	for path, want := range map[string]string{
@@ -115,6 +136,14 @@ func TestKindUsesCanonicalLocations(t *testing.T) {
 		"/srv/rootfs/lib/systemd/system/x.service":                  "service_config",
 		"/home/alice/systemd/evil.service":                          "other",
 		"/etc/systemd/journald.conf":                                "other",
+		"/etc/crontab":                                              "cron",
+		"/etc/anacrontab":                                           "cron",
+		"/etc/cron.d/nightly":                                       "cron",
+		"/mnt/image/etc/cron.daily/logrotate":                       "cron",
+		"/etc/cron-backup/notes.txt":                                "other",
+		"/etc/crontest":                                             "other",
+		"/tmp/x/cron.d/evil":                                        "other",
+		"/etc/cron.d/nested/file":                                   "other",
 	} {
 		if got := kind(path, file); got != want {
 			t.Errorf("kind(%q) = %q, want %q", path, got, want)

@@ -494,3 +494,27 @@ func TestPortMatchesSpecAndCompletePolicySemantics(t *testing.T) {
 		t.Fatalf("static set evaluation failed: %+v", setPorts)
 	}
 }
+
+func TestPersistentFirewallInlineCommentsWhitespaceAndBPFPinTokens(t *testing.T) {
+	if !parseUFWEnabled("ENABLED=yes # active\n") {
+		t.Fatal("expected UFW ENABLED=yes with inline comment to be true")
+	}
+	if got := parseUFWDefaultInput("DEFAULT_INPUT_POLICY=\"DROP\" # default deny\n"); got != "DROP" {
+		t.Fatalf("expected DROP, got %q", got)
+	}
+	if !parseSavedIPTablesInputDrop("*filter\n:INPUT\t DROP [0:0]\nCOMMIT\n") {
+		t.Fatal("expected tab/space-separated :INPUT DROP in *filter to match")
+	}
+	if !parseSavedIPTablesInputDrop("-P  INPUT   REJECT # comment\n") {
+		t.Fatal("expected multi-space -P INPUT REJECT to match")
+	}
+	if parseSavedIPTablesInputDrop("*mangle\n:INPUT DROP [0:0]\nCOMMIT\n") {
+		t.Fatal("expected :INPUT DROP inside *mangle not to match filter input drop")
+	}
+	if isOpaqueBPFArtifact("batch_counters") || isOpaqueBPFArtifact("switch_map") || isOpaqueBPFArtifact("fetch_stats") {
+		t.Fatal("expected benign names containing substring 'tc' not to trigger opaque BPF detection")
+	}
+	if !isOpaqueBPFArtifact("tc_ingress") || !isOpaqueBPFArtifact("cilium_lxc") || !isOpaqueBPFArtifact("xdp_filter") {
+		t.Fatal("expected real BPF filter artifacts to trigger opaque BPF detection")
+	}
+}

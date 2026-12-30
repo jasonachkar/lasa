@@ -235,8 +235,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	if txt, ok := read("etc/rabbitmq/rabbitmq.conf"); ok {
 		detected = append(detected, "rabbitmq")
-		low := strings.ToLower(stripComments(txt, "#"))
-		if strings.Contains(low, "loopback_users.guest = false") || strings.Contains(low, "loopback_users = none") {
+		if kvAnyEquals(txt, "#", "loopback_users.guest", "false") || kvAnyEquals(txt, "#", "loopback_users", "none") {
 			weakSearchBroker = append(weakSearchBroker, "rabbitmq:remote_guest_enabled")
 		}
 	}
@@ -258,11 +257,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 6. File sharing: Samba, NFS, vsftpd
 	if txt, ok := read("etc/samba/smb.conf"); ok {
 		detected = append(detected, "samba")
-		low := strings.ToLower(stripComments(txt, "#"))
-		if strings.Contains(low, "guest ok = yes") || strings.Contains(low, "public = yes") {
+		guestOK, legacySMB1 := parseSambaPosture(txt)
+		if guestOK {
 			weakFileShare = append(weakFileShare, "samba:guest_ok")
 		}
-		if strings.Contains(low, "nt1") || strings.Contains(low, "lanman") {
+		if legacySMB1 {
 			weakFileShare = append(weakFileShare, "samba:legacy_smb1")
 		}
 	}
@@ -272,17 +271,16 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		if strings.Contains(low, "no_root_squash") {
 			weakFileShare = append(weakFileShare, "nfs:no_root_squash")
 		}
-		if strings.Contains(low, "*(rw") {
+		if hasWildcardRWExport(txt) {
 			weakFileShare = append(weakFileShare, "nfs:wildcard_rw_export")
 		}
 	}
 	if txt, ok := read("etc/vsftpd.conf"); ok {
 		detected = append(detected, "vsftpd")
-		low := strings.ToLower(stripComments(txt, "#"))
-		if strings.Contains(low, "anonymous_enable=yes") {
+		if kvAnyEquals(txt, "#", "anonymous_enable", "yes") {
 			weakFileShare = append(weakFileShare, "vsftpd:anonymous_enabled")
 		}
-		if strings.Contains(low, "ssl_enable=no") {
+		if kvAnyEquals(txt, "#", "ssl_enable", "no") {
 			weakFileShare = append(weakFileShare, "vsftpd:ssl_disabled")
 		}
 	}
@@ -291,11 +289,10 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	for _, bp := range []string{"etc/bind/named.conf.options", "etc/named.conf"} {
 		if txt, ok := read(bp); ok {
 			detected = append(detected, "bind")
-			low := strings.ToLower(stripComments(txt, "//"))
-			if strings.Contains(low, "allow-recursion") && strings.Contains(low, "any") {
+			if bindOptionHasAny(txt, "allow-recursion") {
 				weakDNSMail = append(weakDNSMail, "bind:open_recursion")
 			}
-			if strings.Contains(low, "allow-transfer") && strings.Contains(low, "any") {
+			if bindOptionHasAny(txt, "allow-transfer") {
 				weakDNSMail = append(weakDNSMail, "bind:open_zone_transfer")
 			}
 			break
@@ -303,18 +300,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	if txt, ok := read("etc/postfix/main.cf"); ok {
 		detected = append(detected, "postfix")
-		low := strings.ToLower(stripComments(txt, "#"))
-		if strings.Contains(low, "smtpd_tls_security_level = none") || strings.Contains(low, "smtpd_tls_security_level=none") {
+		tlsDisabled, openRelay := parsePostfixPosture(txt)
+		if tlsDisabled {
 			weakDNSMail = append(weakDNSMail, "postfix:tls_disabled")
 		}
-		if strings.Contains(low, "0.0.0.0/0") && strings.Contains(low, "mynetworks") {
+		if openRelay {
 			weakDNSMail = append(weakDNSMail, "postfix:open_relay_mynetworks")
 		}
 	}
 	if txt, ok := read("etc/dovecot/conf.d/10-ssl.conf"); ok {
 		detected = append(detected, "dovecot")
-		low := strings.ToLower(stripComments(txt, "#"))
-		if strings.Contains(low, "ssl = no") || strings.Contains(low, "ssl=no") {
+		if kvAnyEquals(txt, "#", "ssl", "no") {
 			weakDNSMail = append(weakDNSMail, "dovecot:ssl_disabled")
 		}
 	}
@@ -322,8 +318,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	// 8. Observability & CI/CD: Grafana, Prometheus, Jenkins, GitLab Runner
 	if txt, ok := read("etc/grafana/grafana.ini"); ok {
 		detected = append(detected, "grafana")
-		low := strings.ToLower(stripComments(txt, ";"))
-		if strings.Contains(low, "[auth.anonymous]") && strings.Contains(low, "enabled = true") {
+		secs := ParseINISections(strings.Split(txt, "\n"), ";#")
+		if anon := secs["auth.anonymous"]; anon != nil && strings.EqualFold(anon["enabled"], "true") {
 			weakObsCICD = append(weakObsCICD, "grafana:anonymous_auth_enabled")
 		}
 	}
@@ -338,7 +334,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	if txt, ok := read("etc/gitlab-runner/config.toml"); ok {
 		detected = append(detected, "gitlab-runner")
-		if strings.Contains(strings.ToLower(stripComments(txt, "#")), "privileged = true") {
+		if kvAnyEquals(txt, "#", "privileged", "true") {
 			weakObsCICD = append(weakObsCICD, "gitlab-runner:privileged_docker_executor")
 		}
 	}

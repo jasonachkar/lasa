@@ -119,15 +119,15 @@ func classFromSignal(s ClassificationSignal) (AssetClass, bool) {
 		}
 	case "hostname":
 		switch {
-		case strings.Contains(v, "printer") || strings.Contains(v, "prn"):
+		case strings.Contains(v, "printer") || hasHostLabelPrefix(v, "prn"):
 			return AssetPrinter, true
-		case strings.Contains(v, "nas") || strings.Contains(v, "synology") || strings.Contains(v, "qnap"):
+		case hasHostLabelPrefix(v, "nas") || strings.Contains(v, "synology") || strings.Contains(v, "qnap"):
 			return AssetNAS, true
-		case strings.Contains(v, "camera") || strings.Contains(v, "nvr") || strings.Contains(v, "cam-"):
+		case strings.Contains(v, "camera") || strings.Contains(v, "nvr") || hasHostLabelPrefix(v, "cam"):
 			return AssetSecurityCamera, true
 		case strings.Contains(v, "iphone") || strings.Contains(v, "android") || strings.Contains(v, "pixel"):
 			return AssetMobileDevice, true
-		case strings.Contains(v, "ap-") || strings.Contains(v, "unifi") || strings.Contains(v, "access"):
+		case hasHostLabelPrefix(v, "ap") || strings.Contains(v, "unifi") || strings.Contains(v, "access-point") || strings.Contains(v, "accesspoint"):
 			return AssetWirelessAP, true
 		case strings.Contains(v, "firewall") || strings.Contains(v, "opnsense") || strings.Contains(v, "pfsense"):
 			return AssetFirewall, true
@@ -164,6 +164,29 @@ func classFromSignal(s ClassificationSignal) (AssetClass, bool) {
 		}
 	}
 	return "", false
+}
+
+func hasHostLabelPrefix(host, prefix string) bool {
+	tokens := strings.FieldsFunc(host, func(r rune) bool {
+		return r == '-' || r == '_' || r == '.' || r == ' '
+	})
+	for _, tok := range tokens {
+		rest, ok := strings.CutPrefix(tok, prefix)
+		if !ok {
+			continue
+		}
+		allDigits := true
+		for i := 0; i < len(rest); i++ {
+			if rest[i] < '0' || rest[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			return true
+		}
+	}
+	return false
 }
 
 func conflictClasses(votes map[AssetClass]int) []string {

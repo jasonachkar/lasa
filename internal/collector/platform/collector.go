@@ -333,8 +333,9 @@ func (c Collector) collectWSL(info *domain.PlatformInfo, fact func(string, strin
 				winMounts++
 				hasMeta := false
 				for _, opt := range m.Options {
-					if opt == "metadata" || strings.Contains(opt, ";metadata") {
+					if hasMountOption(opt, "metadata") {
 						hasMeta = true
+						break
 					}
 				}
 				if !hasMeta {
@@ -417,14 +418,45 @@ func countWSLDrvFsMountinfo(raw string) (total, noMeta int) {
 			continue
 		}
 		total++
-		hasMeta := strings.Contains(allOpts, ",metadata") ||
-			strings.Contains(allOpts, ";metadata") ||
-			strings.HasPrefix(allOpts, "metadata")
-		if !hasMeta {
+		if !hasMountOption(allOpts, "metadata") {
 			noMeta++
 		}
 	}
 	return total, noMeta
+}
+
+func hasMountOption(opts, want string) bool {
+	for _, part := range strings.FieldsFunc(opts, func(r rune) bool { return r == ',' || r == ';' }) {
+		if strings.EqualFold(strings.TrimSpace(part), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripWSLInlineComment(line string) string {
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+		return ""
+	}
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if (ch == '#' || ch == ';') && i > 0 && (s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return s
 }
 
 type wslConfig struct {
@@ -445,8 +477,8 @@ func parseWSLConf(text string) wslConfig {
 	}
 	section := ""
 	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+		line := stripWSLInlineComment(rawLine)
+		if line == "" {
 			continue
 		}
 		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
@@ -468,6 +500,7 @@ func parseWSLConf(text string) wslConfig {
 		case "automount.enabled":
 			cfg.automountEnabled = bVal
 		case "automount.options":
+			cfg.automountMetadata = false
 			for _, opt := range strings.Split(val, ",") {
 				if strings.EqualFold(strings.TrimSpace(opt), "metadata") {
 					cfg.automountMetadata = true
@@ -542,10 +575,29 @@ func detectWSLVersion(osrelease, procVersion string, hasInterop bool) int {
 }
 
 func isContainerCgroup(cgroup string) bool {
-	lower := strings.ToLower(cgroup)
-	for _, marker := range []string{"docker", "kubepods", "containerd", "libpod", "lxc", "podman"} {
-		if strings.Contains(lower, marker) {
-			return true
+	for _, line := range strings.Split(strings.ToLower(cgroup), "\n") {
+		_, cgroupPath, hasSep := strings.Cut(strings.TrimSpace(line), ":/")
+		if !hasSep {
+			cgroupPath = strings.TrimSpace(line)
+		}
+		for _, s := range strings.Split(cgroupPath, "/") {
+			if s == "" || strings.HasSuffix(s, ".service") {
+				continue
+			}
+			switch {
+			case s == "docker" || (strings.HasPrefix(s, "docker-") && strings.HasSuffix(s, ".scope")):
+				return true
+			case s == "kubepods" || s == "kubepods.slice" || strings.HasPrefix(s, "kubepods-"):
+				return true
+			case s == "containerd" || strings.HasPrefix(s, "cri-containerd-") || strings.HasPrefix(s, "containerd-"):
+				return true
+			case s == "libpod" || strings.HasPrefix(s, "libpod-"):
+				return true
+			case s == "lxc" || strings.HasPrefix(s, "lxc.payload.") || strings.HasPrefix(s, "lxc-"):
+				return true
+			case s == "podman" || strings.HasPrefix(s, "podman-"):
+				return true
+			}
 		}
 	}
 	return false

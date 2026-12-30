@@ -165,6 +165,9 @@ func parseWindowsIPNetTable(buf []byte) ([]Neighbor, error) {
 		return nil, fmt.Errorf("short neighbor table")
 	}
 	count := binary.LittleEndian.Uint32(buf[:4])
+	if count > maxWindowsMIBEntries {
+		return nil, fmt.Errorf("windows MIB table exceeds entry bound")
+	}
 	const rowSize = 24
 	var out []Neighbor
 	for i := uint32(0); i < count; i++ {
@@ -180,7 +183,7 @@ func parseWindowsIPNetTable(buf []byte) ([]Neighbor, error) {
 		}
 		mac := net.HardwareAddr(row[8 : 8+macLen]).String()
 		ip := net.IPv4(row[16], row[17], row[18], row[19]).String()
-		if ip == "0.0.0.0" {
+		if ip == "0.0.0.0" || mac == "" || mac == "00:00:00:00:00:00" {
 			continue
 		}
 		out = append(out, Neighbor{Address: ip, MAC: mac, Interface: fmt.Sprintf("%d", binary.LittleEndian.Uint32(row[0:4])), Family: "ipv4", State: "cached"})

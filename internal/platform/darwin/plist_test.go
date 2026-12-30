@@ -448,3 +448,38 @@ func FuzzParsePlist(f *testing.F) {
 		_, _ = ParsePlist(data)
 	})
 }
+
+func TestParseBinaryPlistFarDateNoOverflow(t *testing.T) {
+	// NSDate.distantFuture = 63113904000.0 (4001-01-01T00:00:00Z), which overflows time.Duration (int64 ns).
+	// Also test negative distantPast = -63114076800.0 (0001-01-01T00:00:00Z) and a fractional date.
+	cases := []struct {
+		name string
+		secs float64
+		want time.Time
+	}{
+		{"distant_future", 63113904000.0, time.Date(4001, 1, 1, 0, 0, 0, 0, time.UTC)},
+		{"duration_overflow_2e10", 2e10, time.Unix(978307200+20000000000, 0).UTC()},
+		{"distant_past", -63114076800.0, time.Date(0, 12, 30, 0, 0, 0, 0, time.UTC)},
+		{"negative_fractional", -1.5, time.Date(2000, 12, 31, 23, 59, 58, 500000000, time.UTC)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var b bplistBuilder
+			var raw [9]byte
+			raw[0] = 0x33
+			binary.BigEndian.PutUint64(raw[1:], math.Float64bits(tc.secs))
+			top := b.add(raw[:])
+			got, err := ParsePlist(b.finish(top))
+			if err != nil {
+				t.Fatalf("ParsePlist(%v) failed: %v", tc.secs, err)
+			}
+			ts, ok := got.(time.Time)
+			if !ok {
+				t.Fatalf("expected time.Time, got %T", got)
+			}
+			if !ts.Equal(tc.want) {
+				t.Fatalf("got %s, want %s", ts.Format(time.RFC3339Nano), tc.want.Format(time.RFC3339Nano))
+			}
+		})
+	}
+}

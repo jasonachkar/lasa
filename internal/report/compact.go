@@ -16,10 +16,14 @@ type findingTotals struct {
 	active, suppressed int
 }
 
+func normalizeSeverity(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
 func summarizeFindings(findings []domain.Finding) findingTotals {
 	totals := findingTotals{bySeverity: make(map[string]int)}
 	for _, finding := range findings {
-		totals.bySeverity[finding.Severity]++
+		totals.bySeverity[normalizeSeverity(finding.Severity)]++
 		if finding.Suppressed {
 			totals.suppressed++
 		} else {
@@ -61,14 +65,16 @@ func selectFindings(findings []domain.Finding, options TerminalOptions) ([]domai
 }
 
 func meetsMinimum(severity, minimum string) bool {
-	if minimum == "" {
+	minSev := normalizeSeverity(minimum)
+	if minSev == "" {
 		return true
 	}
+	sev := normalizeSeverity(severity)
 	for _, candidate := range severityOrder {
-		if candidate == severity {
+		if candidate == sev {
 			return true
 		}
-		if candidate == minimum {
+		if candidate == minSev {
 			return false
 		}
 	}
@@ -250,8 +256,9 @@ func (t uiTheme) renderFindingsDashboard(s domain.Snapshot, v view, matching []d
 		rows := make([]tableRow, 0, shown)
 		for _, f := range matching[:shown] {
 			id := nonEmptyStr(ids[f.ID], short(f.ID))
-			sevPlain := strings.ToUpper(Safe(f.Severity))
-			switch f.Severity {
+			normSev := normalizeSeverity(f.Severity)
+			sevPlain := strings.ToUpper(Safe(normSev))
+			switch normSev {
 			case "critical":
 				sevPlain = "CRIT"
 			case "medium":
@@ -260,10 +267,10 @@ func (t uiTheme) renderFindingsDashboard(s domain.Snapshot, v view, matching []d
 				sevPlain = "INFO"
 			}
 			priStr := strconv.Itoa(f.Priority)
-			priStyled := t.styled(t.severityColor(f.Severity), true, priStr)
+			priStyled := t.styled(t.severityColor(normSev), true, priStr)
 			rows = append(rows, tableRow{
 				Plain:  []string{sevPlain, priStr, Safe(f.Confidence), Safe(id), Safe(title(f)), Safe(v.subject(f))},
-				Styled: []string{t.severityBadge(f.Severity, true), priStyled, "", t.styled(t.muted, false, Safe(id)), "", ""},
+				Styled: []string{t.severityBadge(normSev, true), priStyled, "", t.styled(t.muted, false, Safe(id)), "", ""},
 			})
 		}
 		parts = append(parts, t.renderTable(cols, rows, t.width))

@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -46,10 +47,24 @@ func FuzzLoad(f *testing.F) {
 }
 func TestInvalidNumericEvidenceStaysUnknown(t *testing.T) {
 	condition := Condition{Predicate: "identity.euid", Op: "neq", Value: 0}
-	for _, value := range []string{"NaN", "+Inf", "-1", "1.5", "4294967296"} {
+	for _, value := range []string{"NaN", "+Inf", "-1", "1.5", "4294967296", "1_000", "1e2", "0x1p2", "+0", "0.0"} {
 		o := domain.Fact("p", "identity.euid", value, "fixture", "fixture", domain.Observed, time.Unix(0, 0))
 		if r := Evaluate(condition, "p", Index([]domain.Observation{o})); r.State != domain.Unknown {
 			t.Fatalf("%s matched malformed numeric evidence: %+v", value, r)
+		}
+	}
+}
+
+func TestEvaluateRejectsMismatchedOperandTypes(t *testing.T) {
+	now := time.Unix(0, 0)
+	strIdx := Index([]domain.Observation{domain.Fact("h", "ssh.permit_root_login", "123", "fixture", "fixture", domain.Observed, now)})
+	if r := Evaluate(Condition{Predicate: "ssh.permit_root_login", Op: "eq", Value: 123}, "h", strIdx); r.State != domain.Unknown {
+		t.Fatalf("expected unknown for non-string operand on string predicate, got %+v", r)
+	}
+	numIdx := Index([]domain.Observation{domain.Fact("p", "identity.euid", "0", "fixture", "fixture", domain.Observed, now)})
+	for _, bad := range []any{"0", -1, 1.5, uint64(math.MaxUint32) + 1} {
+		if r := Evaluate(Condition{Predicate: "identity.euid", Op: "eq", Value: bad}, "p", numIdx); r.State != domain.Unknown {
+			t.Fatalf("expected unknown for invalid numeric operand %T(%v), got %+v", bad, bad, r)
 		}
 	}
 }

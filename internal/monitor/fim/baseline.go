@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -177,7 +178,7 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 		now, ok := cur.Entries[path]
 		if !ok {
 			doms, ctrls := MapPathToControls(path)
-			_, lerr := os.Lstat(path)
+			info, lerr := os.Lstat(path)
 			switch {
 			case errors.Is(lerr, os.ErrNotExist):
 				rep.Drifts = append(rep.Drifts, DriftItem{
@@ -197,8 +198,13 @@ func Reconcile(base Baseline, maxFiles int) (ReconciliationReport, error) {
 					ImpactedDomains: doms, ImpactedControls: ctrls,
 				})
 			default:
+				rep.Complete = false
+				detail := fmt.Sprintf("unable to reconcile entry (%v)", lerr)
+				if lerr == nil && info != nil && !info.Mode().IsRegular() {
+					detail = fmt.Sprintf("baseline regular file replaced by non-regular entry (%s)", info.Mode().Type())
+				}
 				rep.Drifts = append(rep.Drifts, DriftItem{
-					Path: path, Kind: "integrity_unknown", Detail: fmt.Sprintf("unable to reconcile entry (%v)", lerr),
+					Path: path, Kind: "integrity_unknown", Detail: detail,
 					ImpactedDomains: doms, ImpactedControls: ctrls,
 				})
 			}
@@ -384,28 +390,41 @@ func ScheduleReassessment(ctx context.Context, events []Event, budget time.Durat
 	return res, err
 }
 
+// hasDirPrefix reports whether clean equals dir or lies lexically beneath it.
+func hasDirPrefix(clean, dir string) bool {
+	return clean == dir || strings.HasPrefix(clean, dir+"/")
+}
+
 // MapPathToControls maps a changed filesystem path to the affected security
 // domains and specific LASA control IDs for targeted event-driven reassessment.
 func MapPathToControls(p string) (domains []string, controls []string) {
-	clean := filepath.Clean(p)
+	clean := path.Clean(strings.ReplaceAll(p, `\`, "/"))
+	if hasDirPrefix(clean, "/private/etc") {
+		clean = strings.TrimPrefix(clean, "/private")
+	}
 	switch {
-	case strings.HasPrefix(clean, "/etc/ssh"):
+	case hasDirPrefix(clean, "/etc/ssh"):
 		return []string{"ssh"}, []string{"LASA-SSH-001", "LASA-SSH-002", "LASA-SSH-003", "LASA-SSH-009", "LASA-SSH-018"}
-	case strings.HasPrefix(clean, "/etc/sudoers"):
+	case clean == "/etc/sudoers" || hasDirPrefix(clean, "/etc/sudoers.d"):
 		return []string{"sudo", "filesystem"}, []string{"LASA-SUDO-001", "LASA-SUDO-002", "LASA-FS-002", "LASA-FS-003"}
-	case clean == "/etc/passwd" || clean == "/etc/shadow" || clean == "/etc/group" || strings.HasPrefix(clean, "/etc/pam.d"):
+	case clean == "/etc/passwd" || clean == "/etc/shadow" || clean == "/etc/group" || hasDirPrefix(clean, "/etc/pam.d"):
 		return []string{"auth"}, []string{"LASA-AUTH-001", "LASA-AUTH-013"}
-	case strings.HasPrefix(clean, "/etc/systemd") || strings.HasPrefix(clean, "/etc/init.d"):
+	case hasDirPrefix(clean, "/etc/systemd") || hasDirPrefix(clean, "/etc/init.d"):
 		return []string{"services", "persistence"}, []string{"LASA-SVC-001", "LASA-SVC-005", "LASA-SVC-018"}
-	case strings.HasPrefix(clean, "/etc/cron") || strings.HasPrefix(clean, "/var/spool/cron"):
+	case clean == "/etc/crontab" || clean == "/etc/cron.allow" || clean == "/etc/cron.deny" ||
+		hasDirPrefix(clean, "/etc/cron.d") || hasDirPrefix(clean, "/etc/cron.hourly") ||
+		hasDirPrefix(clean, "/etc/cron.daily") || hasDirPrefix(clean, "/etc/cron.weekly") ||
+		hasDirPrefix(clean, "/etc/cron.monthly") || hasDirPrefix(clean, "/var/spool/cron"):
 		return []string{"persistence"}, []string{"LASA-PER-001", "LASA-PER-006"}
-	case strings.HasPrefix(clean, "/etc/nftables") || strings.HasPrefix(clean, "/etc/iptables") || strings.HasPrefix(clean, "/etc/ufw"):
+	case clean == "/etc/nftables.conf" || hasDirPrefix(clean, "/etc/nftables") ||
+		clean == "/etc/iptables.rules" || hasDirPrefix(clean, "/etc/iptables") ||
+		hasDirPrefix(clean, "/etc/ufw"):
 		return []string{"network"}, []string{"LASA-NET-001", "LASA-NET-014"}
-	case strings.HasPrefix(clean, "/var/lib/dpkg") || strings.HasPrefix(clean, "/var/lib/rpm") || strings.HasPrefix(clean, "/lib/apk"):
+	case hasDirPrefix(clean, "/var/lib/dpkg") || hasDirPrefix(clean, "/var/lib/rpm") || hasDirPrefix(clean, "/lib/apk"):
 		return []string{"packages", "integrity"}, []string{"LASA-PKG-004", "LASA-INT-001"}
-	case strings.HasPrefix(clean, "/etc/sysctl"):
+	case clean == "/etc/sysctl.conf" || hasDirPrefix(clean, "/etc/sysctl.d"):
 		return []string{"kernel"}, []string{"LASA-KRN-001", "LASA-KRN-002"}
-	case strings.HasPrefix(clean, "/usr/bin") || strings.HasPrefix(clean, "/usr/sbin"):
+	case hasDirPrefix(clean, "/usr/bin") || hasDirPrefix(clean, "/usr/sbin"):
 		return []string{"integrity", "filesystem"}, []string{"LASA-INT-001", "LASA-FS-004"}
 	default:
 		return []string{"filesystem"}, []string{"LASA-FS-002", "LASA-FS-003"}
@@ -463,6 +482,13 @@ func LoadCheckpoint(path string) (Checkpoint, error) {
 		return Checkpoint{}, err
 	}
 	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return Checkpoint{}, err
+	}
+	if !fi.Mode().IsRegular() {
+		return Checkpoint{}, fmt.Errorf("checkpoint path %q is not a regular file", path)
+	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxCheckpointSize+1))
 	if err != nil {
 		return Checkpoint{}, err

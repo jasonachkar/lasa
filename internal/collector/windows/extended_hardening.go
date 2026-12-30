@@ -2,6 +2,7 @@ package windows
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -39,9 +40,9 @@ func (c ExtendedHardeningCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
+func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-extended-hardening"
-	b := collector.Begin(cid, "Windows extended Defender ASR, UAC, Netlogon, TCP/IP, Firewall logging, RDP, PrintNightmare, BitLocker, Schannel, and policy hardening")
+	b = collector.Begin(cid, "Windows extended Defender ASR, UAC, Netlogon, TCP/IP, Firewall logging, RDP, PrintNightmare, BitLocker, Schannel, and policy hardening")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -249,9 +250,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
 	)
 	checkUNC := func(shareName, obsKey string) {
 		if s, src, err := readRegString(p, [][3]string{{winplat.HKLM, uncPol, shareName}}); err == nil {
-			low := strings.ToLower(s)
-			ok := strings.Contains(low, "requiremutualauthentication=1") && strings.Contains(low, "requireintegrity=1")
-			recordObs(&b, obsBool(hostID, obsKey, ok, src, cid, at))
+			recordObs(&b, obsBool(hostID, obsKey, isHardenedUNCPath(s), src, cid, at))
 		} else {
 			recordObs(&b, obsUnknown(hostID, obsKey, src, cid, "Hardened UNC path "+shareName+" not observed", err, at))
 		}
@@ -260,18 +259,22 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
 	checkUNC(`\\*\NETLOGON`, "win.smb.unc_hardened_netlogon")
 	emitIntDWORD("win.smb.server_autodisconnect_min", [][3]string{{winplat.HKLM, lanSrv, "autodisconnect"}})
 	emitBoolDWORD("win.smb.autoshare_wks_disabled", [][3]string{{winplat.HKLM, lanSrv, "AutoShareWks"}}, func(v uint32) bool { return v == 0 }, false, "")
-	if v, err := p.ReadValue(winplat.HKLM, lanSrv, "NullSessionPipes"); err == nil {
-		empty := len(v.MultiString) == 0 && strings.TrimSpace(v.StringVal) == ""
-		recordObs(&b, obsBool(hostID, "win.smb.null_session_pipes_empty", empty, regSource(winplat.HKLM, lanSrv, "NullSessionPipes"), cid, at))
-	} else {
-		recordObs(&b, obsUnknown(hostID, "win.smb.null_session_pipes_empty", regSource(winplat.HKLM, lanSrv, "NullSessionPipes"), cid, "NullSessionPipes not observed", err, at))
+	checkNullSession := func(name, obsKey string) {
+		src := regSource(winplat.HKLM, lanSrv, name)
+		v, err := p.ReadValue(winplat.HKLM, lanSrv, name)
+		if err != nil {
+			recordObs(&b, obsUnknown(hostID, obsKey, src, cid, name+" not observed", err, at))
+			return
+		}
+		empty, ok := isEmptyNullSessionList(v)
+		if !ok {
+			recordObs(&b, obsUnknown(hostID, obsKey, src, cid, fmt.Sprintf("%s has unexpected registry type %d", name, v.Type), nil, at))
+			return
+		}
+		recordObs(&b, obsBool(hostID, obsKey, empty, src, cid, at))
 	}
-	if v, err := p.ReadValue(winplat.HKLM, lanSrv, "NullSessionShares"); err == nil {
-		empty := len(v.MultiString) == 0 && strings.TrimSpace(v.StringVal) == ""
-		recordObs(&b, obsBool(hostID, "win.smb.null_session_shares_empty", empty, regSource(winplat.HKLM, lanSrv, "NullSessionShares"), cid, at))
-	} else {
-		recordObs(&b, obsUnknown(hostID, "win.smb.null_session_shares_empty", regSource(winplat.HKLM, lanSrv, "NullSessionShares"), cid, "NullSessionShares not observed", err, at))
-	}
+	checkNullSession("NullSessionPipes", "win.smb.null_session_pipes_empty")
+	checkNullSession("NullSessionShares", "win.smb.null_session_shares_empty")
 	emitBoolDWORD("win.smb.client_plaintext_disabled", [][3]string{{winplat.HKLM, lanWks, "EnablePlainTextPassword"}}, func(v uint32) bool { return v == 0 }, false, "")
 	emitBoolDWORD("win.smb.print_restrict_driver_admin", [][3]string{{winplat.HKLM, pnpKey, "RestrictDriverInstallationToAdministrators"}}, func(v uint32) bool { return v == 1 }, false, "")
 	emitBoolDWORD("win.smb.print_no_silent_install", [][3]string{{winplat.HKLM, pnpKey, "NoWarningNoElevationOnInstall"}}, func(v uint32) bool { return v == 0 }, false, "")
@@ -306,7 +309,30 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
 	emitBoolDWORD("win.stor.bitlocker_fdv_deny_write", [][3]string{{winplat.HKLM, fvePol, "FDVDenyWriteAccess"}}, func(v uint32) bool { return v == 1 }, false, "")
 	emitBoolDWORD("win.stor.bitlocker_rdv_deny_write", [][3]string{{winplat.HKLM, fvePol, "RDVDenyWriteAccess"}}, func(v uint32) bool { return v == 1 }, false, "")
 	emitBoolDWORD("win.stor.bitlocker_os_require_ad_backup", [][3]string{{winplat.HKLM, fvePol, "OSRequireActiveDirectoryBackup"}}, func(v uint32) bool { return v == 1 }, false, "")
-	emitBoolDWORD("win.stor.removable_deny_execute", [][3]string{{winplat.HKLM, remPol, "Deny_All"}, {winplat.HKLM, remPol + `\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`, "Deny_Execute"}}, func(v uint32) bool { return v == 1 }, false, "")
+	{
+		denyAll, srcAll, errAll := readRegDWORD(p, [][3]string{{winplat.HKLM, remPol, "Deny_All"}})
+		denyExec, srcExec, errExec := readRegDWORD(p, [][3]string{{winplat.HKLM, remPol + `\{53f5630d-b6bf-11d0-94f2-00a0c91efb8b}`, "Deny_Execute"}})
+		switch {
+		case errAll == nil && denyAll == 1:
+			recordObs(&b, obsBool(hostID, "win.stor.removable_deny_execute", true, srcAll, cid, at))
+		case errExec == nil && denyExec == 1:
+			recordObs(&b, obsBool(hostID, "win.stor.removable_deny_execute", true, srcExec, cid, at))
+		case errExec == nil:
+			recordObs(&b, obsBool(hostID, "win.stor.removable_deny_execute", false, srcExec, cid, at))
+		case errAll == nil && isNotExistError(errExec):
+			recordObs(&b, obsBool(hostID, "win.stor.removable_deny_execute", false, srcAll, cid, at))
+		case errAll == nil:
+			recordObs(&b, obsUnknown(hostID, "win.stor.removable_deny_execute", srcExec, cid, "win.stor.removable_deny_execute not observed", errExec, at))
+		default:
+			errUse := errAll
+			srcUse := srcAll
+			if isAccessDenied(errExec) {
+				errUse = errExec
+				srcUse = srcExec
+			}
+			recordObs(&b, obsUnknown(hostID, "win.stor.removable_deny_execute", srcUse, cid, "win.stor.removable_deny_execute not observed", errUse, at))
+		}
+	}
 	emitBoolDWORD("win.stor.no_autoplay_nonvolume", [][3]string{{winplat.HKLM, expPol, "NoAutoplayfornonVolume"}}, func(v uint32) bool { return v == 1 }, false, "")
 
 	// 9. Schannel Ciphers, Hashes & FIPS (6)
@@ -368,4 +394,44 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
 	emitBoolDWORD("win.pol.microsoft_accounts_blocked", [][3]string{{winplat.HKLM, sysPol, "NoConnectedUser"}}, func(v uint32) bool { return v >= 1 }, false, "")
 
 	return b
+}
+
+// isHardenedUNCPath verifies Windows Hardened UNC Path syntax by parsing exact
+// comma-separated key=value pairs rather than matching substrings.
+func isHardenedUNCPath(raw string) bool {
+	var mutualAuth, integrity bool
+	for _, token := range strings.Split(raw, ",") {
+		k, v, ok := strings.Cut(token, "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+		switch key {
+		case "requiremutualauthentication":
+			mutualAuth = val == "1"
+		case "requireintegrity":
+			integrity = val == "1"
+		}
+	}
+	return mutualAuth && integrity
+}
+
+// isEmptyNullSessionList checks a typed registry value for NullSessionPipes or
+// NullSessionShares, returning ok=false for unexpected types so callers do not
+// mistake binary/DWORD values for empty lists.
+func isEmptyNullSessionList(v winplat.RegValue) (empty bool, ok bool) {
+	switch v.Type {
+	case winplat.RegMultiSZ:
+		for _, item := range v.MultiString {
+			if strings.TrimSpace(item) != "" {
+				return false, true
+			}
+		}
+		return true, true
+	case winplat.RegSZ, winplat.RegExpandSZ:
+		return strings.TrimSpace(v.StringVal) == "", true
+	default:
+		return false, false
+	}
 }

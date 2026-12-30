@@ -325,6 +325,25 @@ func TestInspectMachOErrors(t *testing.T) {
 	if parseDylibLoadName([]byte{1, 2, 3}, binary.LittleEndian) != "" {
 		t.Error("expected empty dylib name on short buffer")
 	}
+
+	// Regression: high-bit uint32 offsets must not wrap negative or panic.
+	badDylib := make([]byte, 32)
+	binary.LittleEndian.PutUint32(badDylib[8:12], 0xffffffff)
+	if got := parseDylibLoadName(badDylib, binary.LittleEndian); got != "" {
+		t.Errorf("expected empty dylib name for 0xffffffff offset, got %q", got)
+	}
+	binary.LittleEndian.PutUint32(badDylib[8:12], 12)
+	if got := parseDylibLoadName(badDylib, binary.LittleEndian); got != "" {
+		t.Errorf("expected empty dylib name for offset < 24, got %q", got)
+	}
+
+	badCD := make([]byte, 52)
+	binary.BigEndian.PutUint32(badCD[8:12], 0x20400)
+	binary.BigEndian.PutUint32(badCD[20:24], 0xffffffff)
+	binary.BigEndian.PutUint32(badCD[48:52], 0xffffffff)
+	if info, ok := parseCodeDirectory(badCD); !ok || info.SigningID != "" || info.TeamID != "" {
+		t.Errorf("expected ok with empty IDs for out-of-range offsets, got ok=%v info=%+v", ok, info)
+	}
 }
 
 func TestInspectLiveMachOOnDarwin(t *testing.T) {

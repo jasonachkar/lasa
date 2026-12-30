@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
 	"strings"
@@ -67,7 +68,7 @@ func (c PersistenceFSAppsCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	sys, _ := c.Host.Sysctl()
@@ -145,7 +146,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 	inspectLaunchDir := func(dir, scope string) bool {
 		entries, _, err := c.Host.ReadDir(dir, MaxLaunchItems)
 		if err != nil {
-			return os.IsNotExist(err)
+			return errors.Is(err, os.ErrNotExist)
 		}
 		if dirSt, serr := c.Host.Stat(dir); serr == nil {
 			addFile("directory", dirSt)
@@ -312,7 +313,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 				}
 			}
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		helpersOK = true
 	}
 
@@ -371,9 +372,17 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 }
 
 func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	// BTM & AuthorizationDB are root/protected databases -> honest Unknown.
+	// BTM & AuthorizationDB are root/protected databases.
 	emit(obsUnknown(hostID, "macos.startup.btm.unverified_count", "/var/db/com.apple.backgroundtaskmanagement", cid, "Background Task Management database requires privileged inspection", nil, now))
-	emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires privileged SQLite inspection", nil, now))
+	if ni, ok := nativeInspector(c.Host); ok {
+		if auth, aerr := ni.InspectAuthDB(); aerr == nil {
+			emit(obsInt(hostID, "macos.startup.authdb.unexpected_hooks_count", auth.UnexpectedHooks, "/var/db/auth.db", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires root privileges", aerr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires privileged SQLite inspection", nil, now))
+	}
 
 	resetGaps(c.Host)
 	// SecurityAgentPlugins.
@@ -391,7 +400,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.auth_plugins.unsafe_count", unsafe, "/Library/Security/SecurityAgentPlugins", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.auth_plugins.unsafe_count", 0, "/Library/Security/SecurityAgentPlugins", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.auth_plugins.unsafe_count", "/Library/Security/SecurityAgentPlugins", cid, "SecurityAgentPlugins unreadable", err, now))
@@ -404,7 +413,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	if raw, err := c.Host.ReadFile("/etc/crontab", MaxConfigBytes); err == nil {
 		cronReadable = true
 		cronIssues += countSuspiciousCronLines(string(raw))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		cronReadable = true
 	}
 	if tabs, _, err := c.Host.ReadDir("/var/at/tabs", 128); err == nil {
@@ -419,7 +428,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 				cronReadable = false
 			}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		cronReadable = false
 	}
 	if cronReadable || cronIssues > 0 {
@@ -451,7 +460,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	}
 	if periodicChecked > 0 {
 		emit(obsInt(hostID, "macos.startup.periodic.perm_issues", periodicIssues, "/etc/periodic", cid, now))
-	} else if _, perr := c.Host.Stat("/etc/periodic"); os.IsNotExist(perr) {
+	} else if _, perr := c.Host.Stat("/etc/periodic"); errors.Is(perr, os.ErrNotExist) {
 		// Apple removed the legacy periodic(8) subsystem in macOS 15 Sequoia+.
 		emit(obsNA(hostID, "macos.startup.periodic.perm_issues", "periodic_removed_in_macos", "/etc/periodic", cid, now))
 	} else {
@@ -490,7 +499,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.emond.active_rules_count", active, "/etc/emond.d/rules", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.emond.active_rules_count", 0, "/etc/emond.d/rules", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.emond.active_rules_count", "/etc/emond.d/rules", cid, "/etc/emond.d/rules unreadable", err, now))
@@ -514,7 +523,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.plugins.unsigned_count", unsigned, "/Library/Internet Plug-Ins", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.plugins.unsigned_count", 0, "/Library/Internet Plug-Ins", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.plugins.unsigned_count", "/Library/Internet Plug-Ins", cid, "Internet Plug-Ins unreadable", err, now))
@@ -1185,11 +1194,24 @@ func hasDYLDEnv(dict map[string]any) bool {
 	return false
 }
 
+func matchesCleanedPrefix(raw string, prefixes ...string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	cleaned := path.Clean(strings.TrimSpace(raw))
+	for _, pref := range prefixes {
+		if cleaned == pref || strings.HasPrefix(cleaned, pref+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func hasSuspiciousLaunchTrigger(dict map[string]any) bool {
 	for _, key := range []string{"WatchPaths", "QueueDirectories"} {
 		if paths, ok := darwinplat.PlistStringSlice(dict, key); ok {
 			for _, p := range paths {
-				if strings.HasPrefix(p, "/tmp") || strings.HasPrefix(p, "/var/tmp") || strings.HasPrefix(p, "/Users/Shared") {
+				if matchesCleanedPrefix(p, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/Users/Shared") {
 					return true
 				}
 			}
@@ -1284,7 +1306,8 @@ func hasUnrestrictedFSException(ent map[string]any) bool {
 	}
 	if paths, ok := darwinplat.PlistStringSlice(ent, "com.apple.security.temporary-exception.files.absolute-path.read-write"); ok {
 		for _, p := range paths {
-			if p == "/" || p == "/Users" || p == "/Users/" || p == "/Library" || p == "/etc" {
+			switch path.Clean(strings.TrimSpace(p)) {
+			case "/", "/Users", "/Library", "/etc", "/private/etc", "/System":
 				return true
 			}
 		}
@@ -1298,7 +1321,7 @@ func hasSensitiveROException(ent map[string]any) bool {
 	}
 	if paths, ok := darwinplat.PlistStringSlice(ent, "com.apple.security.temporary-exception.files.absolute-path.read-only"); ok {
 		for _, p := range paths {
-			if strings.HasPrefix(p, "/etc") || strings.HasPrefix(p, "/var/db") || strings.HasPrefix(p, "/Library/Keychains") {
+			if matchesCleanedPrefix(p, "/etc", "/private/etc", "/var/db", "/private/var/db", "/Library/Keychains") {
 				return true
 			}
 		}

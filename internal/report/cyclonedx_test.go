@@ -44,4 +44,40 @@ func TestRenderCycloneDXSBOM(t *testing.T) {
 	if len(bom.Vulnerabilities) != 1 || len(bom.Vulnerabilities[0].Affects) != 1 {
 		t.Fatalf("expected vulnerability linked to openssl component, got %+v", bom.Vulnerabilities)
 	}
+
+	// Verify OS fallback, escaped PURL namespace, brew/pypi types, and deterministic vuln ordering.
+	cross := domain.Snapshot{
+		ScannerVersion: "0.6.0",
+		Completed:      time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC),
+		Host:           domain.Host{OS: "darwin"},
+		Packages: []domain.Package{
+			{Name: "curl", Version: "8.7.1", Distro: "Ubuntu 24.04", Manager: "apt"},
+			{Name: "wget", Version: "1.24.5", Manager: "homebrew"},
+			{Name: "requests", Version: "2.32.3", Manager: "pip"},
+		},
+		Vulnerabilities: []domain.Vulnerability{
+			{ID: "CVE-2025-0002", Package: "wget", InstalledVersion: "1.24.5", Severity: "medium"},
+			{ID: "CVE-2025-0001", Package: "curl", InstalledVersion: "8.7.1", Severity: "high"},
+		},
+	}
+	rawCross, err := RenderCycloneDX(cross)
+	if err != nil {
+		t.Fatalf("RenderCycloneDX cross failed: %v", err)
+	}
+	var cb CycloneDXBOM
+	if err := json.Unmarshal(rawCross, &cb); err != nil {
+		t.Fatal(err)
+	}
+	if cb.Metadata.Component.Name != "darwin" {
+		t.Fatalf("expected OS fallback darwin, got %q", cb.Metadata.Component.Name)
+	}
+	if cb.Components[0].PURL != "pkg:deb/ubuntu%2024.04/curl@8.7.1" {
+		t.Fatalf("expected escaped distro namespace, got %q", cb.Components[0].PURL)
+	}
+	if cb.Components[1].PURL != "pkg:pypi/requests@2.32.3" || cb.Components[2].PURL != "pkg:brew/wget@1.24.5" {
+		t.Fatalf("unexpected ecosystem PURLs: %q, %q", cb.Components[1].PURL, cb.Components[2].PURL)
+	}
+	if cb.Vulnerabilities[0].ID != "CVE-2025-0001" {
+		t.Fatalf("expected deterministic vuln order, got %+v", cb.Vulnerabilities)
+	}
 }

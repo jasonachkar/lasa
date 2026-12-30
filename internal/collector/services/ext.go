@@ -3,6 +3,8 @@
 package services
 
 import (
+	"errors"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,21 +106,30 @@ func (c Collector) collectGranularSystemdAndPersistenceExtensions(
 	if _, err := c.Root.Read("etc/inittab"); err == nil {
 		detectedInits = append(detectedInits, "busybox-inittab")
 	}
+	initDenied := false
 	if names, _, err := c.Root.Names("etc/init.d", 128); err == nil {
 		sort.Strings(names)
 		for _, n := range names {
-			if fi, serr := c.stat("etc/init.d/" + n); serr == nil {
+			if fi, serr := c.stat("etc/init.d/" + n); serr == nil && fi.Mode()&os.ModeSymlink == 0 {
 				if fi.Mode().Perm()&0o022 != 0 {
 					writableInitScripts = append(writableInitScripts, "/etc/init.d/"+n)
 				}
 			}
 		}
+	} else if errors.Is(err, os.ErrPermission) {
+		initDenied = true
 	}
 	if len(detectedInits) > 0 {
 		sort.Strings(detectedInits)
 		fact("svc.non_systemd_inits", strings.Join(detectedInits, ","), "/etc", domain.Observed)
 	}
-	fact("svc.writable_init_scripts", strconv.Itoa(len(writableInitScripts)), "/etc/init.d", domain.Observed)
+	if len(writableInitScripts) == 0 && initDenied {
+		o := domain.Fact(c.HostID, "svc.writable_init_scripts", "", "/etc/init.d", "services", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("svc.writable_init_scripts", strconv.Itoa(len(writableInitScripts)), "/etc/init.d", domain.Observed)
+	}
 
 	// 3. Extended persistence surfaces
 	lingerUsers := 0
@@ -137,23 +148,33 @@ func (c Collector) collectGranularSystemdAndPersistenceExtensions(
 		{"persist.modules_load_count", "etc/modules-load.d"},
 	}
 	writablePersist := []string{}
+	persistDenied := 0
 	for _, pd := range persistDirs {
 		names, _, err := c.Root.Names(pd.dir, 128)
 		if err != nil {
+			if errors.Is(err, os.ErrPermission) {
+				persistDenied++
+			}
 			continue
 		}
 		fact(pd.key, strconv.Itoa(len(names)), "/"+pd.dir, domain.Observed)
 		for _, n := range names {
-			if fi, serr := c.stat(pd.dir + "/" + n); serr == nil && fi.Mode().Perm()&0o022 != 0 {
+			if fi, serr := c.stat(pd.dir + "/" + n); serr == nil && fi.Mode()&os.ModeSymlink == 0 && fi.Mode().Perm()&0o022 != 0 {
 				writablePersist = append(writablePersist, "/"+pd.dir+"/"+n)
 			}
 		}
 	}
-	if fi, err := c.stat("etc/anacrontab"); err == nil && fi.Mode().Perm()&0o022 != 0 {
+	if fi, err := c.stat("etc/anacrontab"); err == nil && fi.Mode()&os.ModeSymlink == 0 && fi.Mode().Perm()&0o022 != 0 {
 		writablePersist = append(writablePersist, "/etc/anacrontab")
 	}
 	sort.Strings(writablePersist)
-	fact("persist.writable_extended_hooks", strconv.Itoa(len(writablePersist)), "/etc", domain.Observed)
+	if len(writablePersist) == 0 && persistDenied > 0 {
+		o := domain.Fact(c.HostID, "persist.writable_extended_hooks", "", "/etc", "services", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("persist.writable_extended_hooks", strconv.Itoa(len(writablePersist)), "/etc", domain.Observed)
+	}
 	if len(writablePersist) > 0 {
 		fact("persist.writable_extended_hooks_detail", strings.Join(capList(writablePersist, 10), ","), "/etc", domain.Observed)
 	}

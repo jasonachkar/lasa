@@ -489,3 +489,28 @@ func evidenceMap(res Result) map[string]bool {
 	}
 	return out
 }
+
+func TestUCISecurityQuotedSectionAndMikroTikMultiTopicLogging(t *testing.T) {
+	// Quoted UCI section type emitted by `uci export wireless`
+	wifi, telnet := readUCISecurity([]byte("config 'wifi-iface' 'default_radio0'\n\toption mode 'ap'\n\toption encryption 'none'\nconfig 'telnet' 't0'\n\toption enable '1'\n"))
+	if wifi == nil || *wifi {
+		t.Errorf("quoted wifi-iface with encryption='none' should yield wifi=false, got %v", wifi)
+	}
+	if !telnet {
+		t.Errorf("quoted telnet section with enable='1' should yield telnet=true")
+	}
+
+	// RouterOS multiple remote logging rules + comma-separated topics
+	actions := []byte(`[{"name":"syslog","target":"remote","remote":"10.0.0.8"}]`)
+	rulesMulti := []byte(`[
+		{"action":"syslog","topics":"system","disabled":"false"},
+		{"action":"syslog","topics":"info,account","disabled":"false"}
+	]`)
+	if remote, ok := mikrotikRemoteLogging(actions, rulesMulti); !ok || !remote {
+		t.Errorf("mikrotikRemoteLogging multi-rule with info,account = (%v, %v), want (true, true)", remote, ok)
+	}
+	rulesNegated := []byte(`[{"action":"syslog","topics":"info,!account","disabled":"false"}]`)
+	if remote, ok := mikrotikRemoteLogging(actions, rulesNegated); !ok || remote {
+		t.Errorf("mikrotikRemoteLogging negated !account = (%v, %v), want (false, true)", remote, ok)
+	}
+}

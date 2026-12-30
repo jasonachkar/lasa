@@ -51,6 +51,19 @@ func TestBaselinesPolicyValidationAndVerdicts(t *testing.T) {
 	if _, _, err := ParseExpiry("not-a-date"); err == nil {
 		t.Fatalf("invalid expiry should error")
 	}
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	if exclusionActive(ExcludedEntry{ID: "LASA-KRN-001", Expires: "not-a-date"}, now) {
+		t.Fatal("malformed expiry must fail closed")
+	}
+	if exclusionActive(ExcludedEntry{ID: "LASA-KRN-001", Expires: "2025-01-01"}, now) {
+		t.Fatal("expired exclusion must not be active")
+	}
+	if !exclusionActive(ExcludedEntry{ID: "LASA-KRN-001", Expires: "2027-01-01"}, now) {
+		t.Fatal("future exclusion should be active")
+	}
+	if !exclusionActive(ExcludedEntry{ID: "LASA-KRN-001"}, now) {
+		t.Fatal("exclusion without expiry should be active")
+	}
 
 	// LoadPolicyFile error branches
 	dir := t.TempDir()

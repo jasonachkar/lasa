@@ -9,6 +9,7 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"syscall"
 
 	"github.com/jasonachkar/lasa/internal/collector/workloads"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
@@ -77,14 +78,13 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 
 		inMatchBlock := false
 		for _, rawLine := range strings.Split(text, "\n") {
-			if trimmed := strings.TrimSpace(rawLine); isSudo && (strings.HasPrefix(trimmed, "#include ") || strings.HasPrefix(trimmed, "#includedir ")) {
+			if trimmed := strings.TrimSpace(rawLine); isSudo && (strings.HasPrefix(trimmed, "#include ") || strings.HasPrefix(trimmed, "#include\t") || strings.HasPrefix(trimmed, "#includedir ") || strings.HasPrefix(trimmed, "#includedir\t")) {
 				rawLine = "@" + trimmed[1:] // sudo reads these as directives
 			}
-			line := strings.TrimSpace(strings.SplitN(rawLine, "#", 2)[0])
+			line := strings.TrimSpace(stripUnquotedHashComment(rawLine))
 			if line == "" {
 				continue
 			}
-			low := strings.ToLower(line)
 			fields := strings.Fields(line)
 			if len(fields) == 0 {
 				continue
@@ -112,19 +112,10 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 			}
 
 			if isSudo {
-				if !strings.HasPrefix(low, "defaults") {
+				if kw != "defaults" {
 					continue
 				}
-				for _, tok := range strings.Fields(low[len("defaults"):]) {
-					tok = strings.Trim(tok, ",")
-					if strings.HasPrefix(tok, "!") && len(tok) > 1 {
-						setDirective(out, strings.TrimPrefix(tok, "!"), "0", style)
-					} else if idx := strings.IndexByte(tok, '='); idx > 0 {
-						setDirective(out, tok[:idx], tok[idx+1:], style)
-					} else if tok != "" {
-						setDirective(out, tok, "1", style)
-					}
-				}
+				parseSudoDefaults(line[len(fields[0]):], out, style)
 				continue
 			}
 
@@ -184,6 +175,62 @@ func resolveEffectiveConfig(root linux.Reader, relPath string) (map[string]strin
 	}
 
 	return out, "/" + rel, nil
+}
+
+func parseSudoDefaults(rest string, out map[string]string, style effectiveConfigStyle) {
+	for _, tok := range splitSudoDefaultItems(rest) {
+		if strings.HasPrefix(tok, "!") && len(tok) > 1 {
+			setDirective(out, strings.ToLower(strings.TrimPrefix(tok, "!")), "0", style)
+		} else if idx := strings.IndexByte(tok, '='); idx > 0 {
+			k := strings.ToLower(tok[:idx])
+			if strings.HasSuffix(k, "+") || strings.HasSuffix(k, "-") {
+				continue
+			}
+			v := strings.Trim(tok[idx+1:], `"'`)
+			setDirective(out, k, v, style)
+		} else if tok != "" {
+			setDirective(out, strings.ToLower(tok), "1", style)
+		}
+	}
+}
+
+func splitSudoDefaultItems(rest string) []string {
+	var items []string
+	var cur strings.Builder
+	var quote byte
+	flush := func() {
+		if cur.Len() > 0 {
+			items = append(items, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(rest) {
+				cur.WriteByte(rest[i+1])
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			cur.WriteByte(ch)
+			continue
+		}
+		if ch == ',' || ch == ' ' || ch == '\t' {
+			flush()
+			continue
+		}
+		cur.WriteByte(ch)
+	}
+	flush()
+	return items
 }
 
 func setDirective(out map[string]string, key, val string, style effectiveConfigStyle) {
@@ -314,12 +361,26 @@ func (c V4Collector) loadAllModprobeText() cachedFile {
 	foundDir := false
 	var firstErr error
 	for _, d := range dirs {
-		names, _, err := c.Root.Names(d, 128)
-		if err != nil {
+		names, truncated, err := c.Root.Names(d, 128)
+		if errors.Is(err, os.ErrNotExist) {
 			if firstErr == nil {
 				firstErr = err
 			}
 			continue
+		}
+		// On merged-/usr Linux distros, /lib is a symlink to usr/lib, so
+		// openat2 with RESOLVE_NO_SYMLINKS returns ELOOP for lib/modprobe.d;
+		// usr/lib/modprobe.d is scanned directly next.
+		if d == "lib/modprobe.d" && errors.Is(err, syscall.ELOOP) {
+			if target, lerr := c.Root.Readlink("lib"); lerr == nil && (target == "usr/lib" || target == "/usr/lib") {
+				continue
+			}
+		}
+		if err != nil {
+			return cachedFile{err: err}
+		}
+		if truncated {
+			return cachedFile{err: workloads.ErrIncludeBudget}
 		}
 		foundDir = true
 		sort.Strings(names)
@@ -327,10 +388,17 @@ func (c V4Collector) loadAllModprobeText() cachedFile {
 			if !strings.HasSuffix(n, ".conf") {
 				continue
 			}
-			if raw, rerr := c.Root.Read(d + "/" + n); rerr == nil {
-				sb.Write(raw)
-				sb.WriteByte('\n')
+			child := d + "/" + n
+			raw, rerr := c.Root.Read(child)
+			if rerr != nil {
+				// A symlink to /dev/null masks a modprobe.d file.
+				if target, lerr := c.Root.Readlink(child); lerr == nil && target == os.DevNull {
+					continue
+				}
+				return cachedFile{err: rerr}
 			}
+			sb.Write(raw)
+			sb.WriteByte('\n')
 		}
 	}
 	if !foundDir {

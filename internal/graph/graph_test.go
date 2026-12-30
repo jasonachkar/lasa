@@ -67,3 +67,11 @@ func TestExecutableIdentityAndDeduplicatedProvenance(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildAuthzFileMetaIgnoresEmptyMountTarget(t *testing.T) {
+	f := domain.File{Path: "/etc/sudoers", Mode: 0o100640, ReadOnly: domain.NotObserved}
+	meta := buildAuthzFileMeta(f, []domain.Mount{{Target: "", Options: []string{"ro", "nosuid", "noexec"}}})
+	if meta.Mount != nil {
+		t.Fatalf("empty mount target must not match file path, got %+v", meta.Mount)
+	}
+}

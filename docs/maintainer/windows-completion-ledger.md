@@ -2,6 +2,12 @@
 
 [Maintainer index](README.md) · [Cross-platform architecture](cross-platform.md)
 
+Status on `features/complete-cross-platform-coverage` (PR #79, 29 December 2026). Latest additions:
+- Fixed an unnamed-return bug across **11 of 12** Windows collectors (`auth_accounts`, `defender_exec_audit`, `extended_hardening`, `hardening_storage_services`, `network_remote_tls`, `persistence_integrity_ssh`, `platform_boot`, `vulnerability`, `workloads_virt_accounts`, `workstation_policy_storage`, `writable_resources`) where `defer collector.Finish(&b)` mutated a discarded local copy instead of finalizing `Completed` and `Complete = false` (regression test: `internal/collector/windows/collect_finish_test.go`).
+- Noted that pure-Go Win32 DLL bindings (`wintrust.dll` `WinVerifyTrust`, `wevtapi.dll` `EvtQuery`, `netapi32.dll` `NetLocalGroupGetMembers`, `ole32.dll` WMI/BitLocker) are already implemented in `internal/platform/windows/native_apis_windows.go` under `CGO_ENABLED=0`.
+- Expanded `internal/controlspec/windows_defaults.go` with 20 additional Microsoft Learn defaults across UAC, TCP/IP, SMB, and Defender (all build-scoped with `MinBuild: build1607`, zero false `PASS`).
+- Added `offline_vuln_db` check to `lasa doctor` on Windows surfacing `lasa db update --platform windows` when the local MSRC advisory cache is absent.
+
 Status on `features/cross-platform-windows-macos` (20 December 2026). Latest additions across Rounds 1 & 2:
 - Fixed all 15 `gosec` G115 integer-overflow findings that blocked PR #65's `Linux verification / security` job (`internal/collector/windows/common.go`, `internal/platform/darwin/plist.go`, `internal/platform/darwin/macho.go`, `internal/collector/darwin/certs_logs_mdm_software.go`) with explicit bounds checks and zero `#nosec` suppressions; confirmed **15/15 CI checks green** on `396cc93`.
 - Expanded Windows collectors from 3 to **10 strictly read-only, zero-subprocess collectors** wired into `internal/application/collectors_windows.go`, covering **272 / 272 (100%)** canonical Windows catalog observation keys across all 20 domains:

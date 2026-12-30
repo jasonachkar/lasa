@@ -103,7 +103,143 @@ func TestParsePCBListN(t *testing.T) {
 	}
 
 	// IsLoopbackAddr checks.
-	if !IsLoopbackAddr("127.0.0.1") || !IsLoopbackAddr("::1") || IsLoopbackAddr("0.0.0.0") || IsLoopbackAddr("::") {
+	if !IsLoopbackAddr("127.0.0.1") || !IsLoopbackAddr("::1") || !IsLoopbackAddr("localhost") ||
+		IsLoopbackAddr("0.0.0.0") || IsLoopbackAddr("::") || IsLoopbackAddr("") || IsLoopbackAddr("not-an-ip") {
 		t.Fatal("IsLoopbackAddr returned unexpected results")
 	}
+}
+
+func TestParsePCBListNEdges(t *testing.T) {
+	// UDP LISTEN (remote port 0) and ESTABLISHED (remote port != 0), plus PID > MaxInt32.
+	udpRaw := buildTestPCBStream([]struct {
+		vflag  byte
+		laddr  net.IP
+		faddr  net.IP
+		lport  uint16
+		fport  uint16
+		pid    uint32
+		tstate uint32
+		isTCP  bool
+	}{
+		{vflag: inpIPv4, laddr: net.IPv4(0, 0, 0, 0), faddr: net.IPv4zero, lport: 5353, fport: 0, pid: 0x80000001},
+		{vflag: inpIPv6, laddr: net.IPv6loopback, faddr: net.IPv6loopback, lport: 50000, fport: 53, pid: 42},
+	})
+	udpSocks, trunc := ParsePCBListN(udpRaw, "udp", 10)
+	if trunc || len(udpSocks) != 2 {
+		t.Fatalf("expected 2 non-truncated UDP sockets, got len=%d trunc=%v", len(udpSocks), trunc)
+	}
+	if udpSocks[0].State != "LISTEN" || udpSocks[0].PID != 0 {
+		t.Errorf("unexpected UDP socket 0: %+v", udpSocks[0])
+	}
+	if udpSocks[1].Proto != "udp6" || udpSocks[1].State != "ESTABLISHED" || udpSocks[1].PID != 42 {
+		t.Errorf("unexpected UDP socket 1: %+v", udpSocks[1])
+	}
+
+	// Missing trailer must report truncated=true.
+	noTrailer := udpRaw[:len(udpRaw)-24]
+	if socks, trunc := ParsePCBListN(noTrailer, "udp", 10); !trunc || len(socks) != 2 {
+		t.Errorf("missing trailer: got len=%d trunc=%v, want len=2 trunc=true", len(socks), trunc)
+	}
+
+	// Truncated inpcb record (< minInPCBLen) must report truncated=true.
+	var truncInPCB []byte
+	hdr := make([]byte, 24)
+	binary.LittleEndian.PutUint32(hdr[0:4], 24)
+	truncInPCB = append(truncInPCB, hdr...)
+	shortRec := make([]byte, 16)
+	binary.LittleEndian.PutUint32(shortRec[0:4], 16)
+	binary.LittleEndian.PutUint32(shortRec[4:8], xsoInPCB)
+	truncInPCB = append(truncInPCB, shortRec...)
+	truncInPCB = append(truncInPCB, hdr...)
+	if _, trunc := ParsePCBListN(truncInPCB, "tcp", 10); !trunc {
+		t.Error("expected truncated=true for short inpcb record")
+	}
+
+	// TCP inpcb without xsoTCPCB must report truncated=true.
+	tcpNoState := buildTestPCBStream([]struct {
+		vflag  byte
+		laddr  net.IP
+		faddr  net.IP
+		lport  uint16
+		fport  uint16
+		pid    uint32
+		tstate uint32
+		isTCP  bool
+	}{
+		{vflag: inpIPv4, laddr: net.IPv4(127, 0, 0, 1), faddr: net.IPv4zero, lport: 9000, fport: 0, pid: 7, isTCP: false},
+	})
+	if _, trunc := ParsePCBListN(tcpNoState, "tcp", 10); !trunc {
+		t.Error("expected truncated=true for TCP entry missing xsoTCPCB")
+	}
+
+	// High-bit xigLen and recLen must not wrap negative or panic.
+	badXig := make([]byte, 32)
+	binary.LittleEndian.PutUint32(badXig[0:4], 0xffffffff)
+	if socks, trunc := ParsePCBListN(badXig, "tcp", 10); !trunc || len(socks) != 0 {
+		t.Errorf("bad xigLen: got len=%d trunc=%v, want 0, true", len(socks), trunc)
+	}
+
+	badRec := make([]byte, 40)
+	binary.LittleEndian.PutUint32(badRec[0:4], 24)
+	binary.LittleEndian.PutUint32(badRec[24:28], 0xffffffff)
+	binary.LittleEndian.PutUint32(badRec[28:32], xsoInPCB)
+	if socks, trunc := ParsePCBListN(badRec, "tcp", 10); !trunc || len(socks) != 0 {
+		t.Errorf("bad recLen: got len=%d trunc=%v, want 0, true", len(socks), trunc)
+	}
+
+	// All darwinTCPStateName mappings.
+	wantStates := map[uint32]string{
+		0:  "CLOSED",
+		1:  "LISTEN",
+		2:  "SYN_SENT",
+		3:  "SYN_RECV",
+		4:  "ESTABLISHED",
+		5:  "CLOSE_WAIT",
+		6:  "FIN_WAIT_1",
+		7:  "CLOSING",
+		8:  "LAST_ACK",
+		9:  "FIN_WAIT_2",
+		10: "TIME_WAIT",
+		99: "UNKNOWN",
+	}
+	for code, want := range wantStates {
+		if got := darwinTCPStateName(code); got != want {
+			t.Errorf("darwinTCPStateName(%d) = %q, want %q", code, got, want)
+		}
+	}
+}
+
+func FuzzParsePCBListN(f *testing.F) {
+	tcpValid := buildTestPCBStream([]struct {
+		vflag  byte
+		laddr  net.IP
+		faddr  net.IP
+		lport  uint16
+		fport  uint16
+		pid    uint32
+		tstate uint32
+		isTCP  bool
+	}{
+		{vflag: inpIPv4, laddr: net.IPv4(127, 0, 0, 1), faddr: net.IPv4zero, lport: 8080, fport: 0, pid: 100, tstate: 1, isTCP: true},
+	})
+	udpValid := buildTestPCBStream([]struct {
+		vflag  byte
+		laddr  net.IP
+		faddr  net.IP
+		lport  uint16
+		fport  uint16
+		pid    uint32
+		tstate uint32
+		isTCP  bool
+	}{
+		{vflag: inpIPv6, laddr: net.IPv6unspecified, faddr: net.IPv6unspecified, lport: 53, fport: 0, pid: 200, isTCP: false},
+	})
+	f.Add(tcpValid, "tcp")
+	f.Add(udpValid, "udp")
+	f.Add(tcpValid[:len(tcpValid)-12], "tcp")
+	f.Add([]byte{}, "tcp")
+
+	f.Fuzz(func(t *testing.T, data []byte, proto string) {
+		_, _ = ParsePCBListN(data, proto, 16)
+	})
 }

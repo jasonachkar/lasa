@@ -263,7 +263,7 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 			if idx := strings.IndexByte(line, '#'); idx >= 0 {
 				line = strings.TrimSpace(line[:idx])
 			}
-			if !strings.HasPrefix(line, "deb ") && !strings.HasPrefix(line, "deb-src ") {
+			if !strings.HasPrefix(line, "deb ") && !strings.HasPrefix(line, "deb\t") && !strings.HasPrefix(line, "deb-src ") && !strings.HasPrefix(line, "deb-src\t") {
 				continue
 			}
 			repoCount++
@@ -272,7 +272,7 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 				unsignedCount++
 				unsignedList = append(unsignedList, "/"+rel)
 			}
-			if strings.Contains(low, " http://") {
+			if strings.Contains(low, "http://") {
 				httpCount++
 			}
 		}
@@ -297,12 +297,12 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 			if rerr != nil {
 				continue
 			}
-			low := strings.ToLower(string(raw))
-			if strings.Contains(low, "allowunauthenticated") && strings.Contains(low, "true") {
+			allowUnauth, autoUpg := parseAPTConfFlags(string(raw))
+			if allowUnauth {
 				unsignedCount++
 				unsignedList = append(unsignedList, "/etc/apt/apt.conf.d/"+n)
 			}
-			if strings.Contains(low, "unattended-upgrade") && strings.Contains(low, `"1"`) {
+			if autoUpg {
 				autoUpdates = true
 			}
 		}
@@ -379,8 +379,7 @@ func (c Collector) auditRPMRepos(manager string, at time.Time, fact func(string,
 	autoUpdates := false
 	for _, p := range []string{"etc/dnf/automatic.conf", "etc/yum/yum-cron.conf", "etc/sysconfig/yast2-online-update-configuration"} {
 		if raw, err := c.Root.Read(p); err == nil {
-			low := strings.ToLower(string(raw))
-			if strings.Contains(low, "apply_updates = yes") || strings.Contains(low, "apply_updates=yes") {
+			if parseRPMAutoUpdates(string(raw)) {
 				autoUpdates = true
 			}
 		}
@@ -409,6 +408,7 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 	unsignedCount := 0
 	httpCount := 0
 	globalSigOK := true
+	pacmanDenied := false
 	if raw, err := c.Root.Read("etc/pacman.conf"); err == nil {
 		b.Coverage.Successful++
 		section := ""
@@ -428,24 +428,31 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 			if !ok {
 				continue
 			}
-			if k == "siglevel" {
-				low := strings.ToLower(v)
-				if strings.Contains(low, "never") || strings.Contains(low, "trustall") {
-					if section == "options" {
-						globalSigOK = false
-					}
-					unsignedCount++
+			if k == "siglevel" && isPacmanInsecureSigLevel(v) {
+				if section == "options" {
+					globalSigOK = false
 				}
+				unsignedCount++
 			}
 			if k == "server" && strings.HasPrefix(strings.ToLower(v), "http://") {
 				httpCount++
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
+		pacmanDenied = errors.Is(err, os.ErrPermission)
 	}
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/pacman.conf", domain.Observed)
-	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/pacman.conf", domain.Observed)
+	if pacmanDenied {
+		o := domain.Fact(c.HostID, "pkg.repo_unsigned_count", "", "/etc/pacman.conf", "packages", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		o.ReasonCode = domain.ReasonPermissionDenied
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/pacman.conf", domain.Observed)
+	}
 	fact("pkg.repo_insecure_http_count", strconv.Itoa(httpCount), "/etc/pacman.conf", domain.Observed)
 	fact("pkg.repo_gpgcheck_global", bool01(globalSigOK), "/etc/pacman.conf", domain.Observed)
 	fact("pkg.auto_updates_enabled", "0", "/etc/pacman.conf", domain.Observed)
@@ -456,6 +463,26 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 	}
 }
 
+func isPacmanInsecureSigLevel(val string) bool {
+	for _, tok := range strings.Fields(strings.ToLower(val)) {
+		switch tok {
+		case "never", "packagenever", "databasenever", "trustall", "packagetrustall", "databasetrustall":
+			return true
+		}
+	}
+	return false
+}
+
+func isAPKInsecureHTTPRepo(line string) bool {
+	s, _, _ := strings.Cut(line, "#")
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return false
+	}
+	urlField := fields[len(fields)-1]
+	return strings.HasPrefix(strings.ToLower(urlField), "http://")
+}
+
 func (c Collector) auditAPKRepos(at time.Time, fact func(string, string, string, domain.State), b *domain.Batch) {
 	b.Coverage.Attempted++
 	repoCount := 0
@@ -463,30 +490,50 @@ func (c Collector) auditAPKRepos(at time.Time, fact func(string, string, string,
 	if raw, err := c.Root.Read("etc/apk/repositories"); err == nil {
 		b.Coverage.Successful++
 		for _, line := range strings.Split(string(raw), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
+			s, _, _ := strings.Cut(line, "#")
+			s = strings.TrimSpace(s)
+			if s == "" {
 				continue
 			}
 			repoCount++
-			if strings.HasPrefix(strings.ToLower(line), "http://") {
+			if isAPKInsecureHTTPRepo(s) {
 				httpCount++
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 	keyCount := 0
+	keysDenied := false
 	if names, _, err := c.Root.Names("etc/apk/keys", 128); err == nil {
-		keyCount = len(names)
-	}
-	unsignedCount := 0
-	if keyCount == 0 && repoCount > 0 {
-		unsignedCount = repoCount
+		for _, n := range names {
+			if strings.HasPrefix(n, ".") {
+				continue
+			}
+			keyCount++
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		keysDenied = errors.Is(err, os.ErrPermission)
 	}
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/apk/repositories", domain.Observed)
-	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apk/keys", domain.Observed)
+	if keysDenied {
+		for _, k := range []string{"pkg.repo_unsigned_count", "pkg.repo_gpgcheck_global"} {
+			o := domain.Fact(c.HostID, k, "", "/etc/apk/keys", "packages", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+			b.Observations = append(b.Observations, o)
+		}
+	} else {
+		unsignedCount := 0
+		if keyCount == 0 && repoCount > 0 {
+			unsignedCount = repoCount
+		}
+		fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apk/keys", domain.Observed)
+		fact("pkg.repo_gpgcheck_global", bool01(keyCount > 0), "/etc/apk/keys", domain.Observed)
+	}
 	fact("pkg.repo_insecure_http_count", strconv.Itoa(httpCount), "/etc/apk/repositories", domain.Observed)
-	fact("pkg.repo_gpgcheck_global", bool01(keyCount > 0), "/etc/apk/keys", domain.Observed)
 	fact("pkg.auto_updates_enabled", "0", "/etc/apk/repositories", domain.Observed)
 	if age, ok := c.newestAgeHours(at, []string{"var/cache/apk", "lib/apk/db/installed"}); ok {
 		fact("pkg.cache_age_hours", strconv.Itoa(age), "/var/cache/apk", domain.Observed)
@@ -525,6 +572,8 @@ func parseDPKGStatus(raw, distro, release string) []domain.Package {
 		if installed && cur.Name != "" && cur.Version != "" {
 			if cur.Source == "" {
 				cur.Source = cur.Name
+			}
+			if cur.SourceVersion == "" {
 				cur.SourceVersion = cur.Version
 			}
 			cur.Manager = "apt"
@@ -560,7 +609,7 @@ func parseDPKGStatus(raw, distro, release string) []domain.Package {
 		case "Package":
 			cur.Name = v
 		case "Status":
-			installed = strings.Contains(v, "install ok installed")
+			installed = v == "install ok installed"
 		case "Version":
 			cur.Version = v
 		case "Architecture":
@@ -589,6 +638,8 @@ func parseAPKInstalled(raw, distro, release string) []domain.Package {
 		if cur.Name != "" && cur.Version != "" {
 			if cur.Source == "" {
 				cur.Source = cur.Name
+			}
+			if cur.SourceVersion == "" {
 				cur.SourceVersion = cur.Version
 			}
 			cur.Manager = "apk"
@@ -600,6 +651,7 @@ func parseAPKInstalled(raw, distro, release string) []domain.Package {
 		cur = domain.Package{}
 	}
 	sc := bufio.NewScanner(strings.NewReader(raw))
+	sc.Buffer(make([]byte, 64*1024), 512*1024)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.TrimSpace(line) == "" {
@@ -757,18 +809,28 @@ func detectRPMManager(root linux.Reader, distro string) string {
 }
 
 func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
-	stanzas := strings.Split(raw, "\n\n")
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	stanzas := strings.Split(norm, "\n\n")
 	for _, st := range stanzas {
 		enabled := true
 		hasURI := false
 		trusted := false
 		hasHTTP := false
-		for _, line := range strings.Split(st, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
+		inURIs := false
+		for _, rawLine := range strings.Split(st, "\n") {
+			trimmed := strings.TrimSpace(rawLine)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				inURIs = false
 				continue
 			}
-			k, v, ok := strings.Cut(line, ":")
+			if inURIs && (rawLine[0] == ' ' || rawLine[0] == '\t') {
+				if strings.Contains(strings.ToLower(trimmed), "http://") {
+					hasHTTP = true
+				}
+				continue
+			}
+			inURIs = false
+			k, v, ok := strings.Cut(trimmed, ":")
 			if !ok {
 				continue
 			}
@@ -776,16 +838,15 @@ func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
 			v = strings.ToLower(strings.TrimSpace(v))
 			switch k {
 			case "enabled":
-				if v == "no" || v == "false" {
-					enabled = false
-				}
+				enabled = v != "no" && v != "false" && v != "0"
 			case "uris":
 				hasURI = true
+				inURIs = true
 				if strings.Contains(v, "http://") {
 					hasHTTP = true
 				}
-			case "trusted":
-				if v == "yes" || v == "true" {
+			case "trusted", "allow-insecure", "allow-downgrade-to-insecure":
+				if v == "yes" || v == "true" || v == "1" {
 					trusted = true
 				}
 			}
@@ -806,7 +867,6 @@ func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
 func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP int) {
 	inSection := false
 	enabled := true
-	gpgSet := false
 	gpgOn := globalGPG
 	hasHTTP := false
 
@@ -831,7 +891,6 @@ func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP in
 			flush()
 			inSection = true
 			enabled = true
-			gpgSet = false
 			gpgOn = globalGPG
 			hasHTTP = false
 			continue
@@ -844,14 +903,15 @@ func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP in
 		case "enabled":
 			enabled = v != "0" && v != "false" && v != "no"
 		case "gpgcheck":
-			gpgSet = true
 			gpgOn = v == "1" || v == "true" || v == "yes"
 		case "baseurl", "mirrorlist", "metalink":
-			if strings.HasPrefix(v, "http://") {
-				hasHTTP = true
+			for _, tok := range strings.Fields(v) {
+				if strings.HasPrefix(tok, "http://") {
+					hasHTTP = true
+					break
+				}
 			}
 		}
-		_ = gpgSet
 	}
 	flush()
 	return repos, unsigned, insecureHTTP
@@ -882,8 +942,84 @@ func readOSRelease(root linux.Reader) (string, string) {
 	return "", ""
 }
 
+func parseAPTConfFlags(raw string) (allowUnauth, autoUpgrade bool) {
+	for _, line := range strings.Split(raw, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "//") || strings.HasPrefix(s, "#") {
+			continue
+		}
+		if idx := strings.Index(s, " //"); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+		if idx := strings.Index(s, " #"); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+		trimmed := strings.ToLower(strings.TrimRight(s, "; \t"))
+		var key, val string
+		if fields := strings.Fields(trimmed); len(fields) >= 2 {
+			key = fields[0]
+			val = strings.Trim(fields[len(fields)-1], `"' ;`)
+		} else if k, v, ok := strings.Cut(trimmed, "="); ok {
+			key = strings.TrimSpace(k)
+			val = strings.Trim(strings.TrimSpace(v), `"' ;`)
+		} else {
+			continue
+		}
+		if strings.Contains(key, "allowunauthenticated") {
+			switch val {
+			case "true", "1", "yes":
+				allowUnauth = true
+			case "false", "0", "no":
+				allowUnauth = false
+			}
+		}
+		if strings.Contains(key, "unattended-upgrade") {
+			switch val {
+			case "1", "true", "yes":
+				autoUpgrade = true
+			case "0", "false", "no":
+				autoUpgrade = false
+			}
+		}
+	}
+	return allowUnauth, autoUpgrade
+}
+
+func parseRPMAutoUpdates(raw string) bool {
+	enabled := false
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := splitKV(line)
+		if !ok || k != "apply_updates" {
+			continue
+		}
+		switch v {
+		case "yes", "true", "1":
+			enabled = true
+		case "no", "false", "0":
+			enabled = false
+		}
+	}
+	return enabled
+}
+
 func splitKV(line string) (string, string, bool) {
-	k, v, ok := strings.Cut(line, "=")
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+		return "", "", false
+	}
+	if idx := strings.Index(s, " #"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, "\t#"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, " ;"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, "\t;"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	k, v, ok := strings.Cut(s, "=")
 	if !ok {
 		return "", "", false
 	}

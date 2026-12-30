@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -338,6 +339,9 @@ func expectedHexLen(alg string) int {
 
 func isPrivilegedRelPath(rel string) bool {
 	rel = strings.TrimPrefix(rel, "/")
+	if slices.Contains(strings.Split(rel, "/"), "..") {
+		return false
+	}
 	prefixes := []string{
 		"usr/bin/", "usr/sbin/", "bin/", "sbin/",
 		"usr/lib/openssh/", "usr/libexec/", "usr/lib/systemd/",

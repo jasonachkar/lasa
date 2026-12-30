@@ -261,6 +261,14 @@ func TestManifestValidation(t *testing.T) {
 	if _, err := ParseManifest([]byte(`{"schema":"lasa.release/v1","unknown_field":1}`), now, DefaultAllowedHosts); err == nil {
 		t.Fatal("unknown JSON field was accepted")
 	}
+
+	// Duplicate (os, arch, format) artifact rejected.
+	dup := valid
+	dup.Artifacts = []ManifestArtifact{valid.Artifacts[0], valid.Artifacts[0]}
+	rawDup, _ := json.Marshal(dup)
+	if _, err := ParseManifest(rawDup, now, DefaultAllowedHosts); err == nil {
+		t.Fatal("duplicate (os, arch, format) artifact was accepted")
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -343,4 +351,18 @@ func FuzzOpenPGPVerify(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, sig string) {
 		_, _ = kr.VerifyDetached(data, sig, checkTime)
 	})
+}
+
+func TestValidateTrustedURLRejectsNonDefaultPorts(t *testing.T) {
+	if err := validateTrustedURL("https://lasa.secureobs.com:443/releases/stable.json", DefaultAllowedHosts); err != nil {
+		t.Errorf("explicit :443 should be allowed, got %v", err)
+	}
+	for _, raw := range []string{
+		"https://lasa.secureobs.com:8443/releases/stable.json",
+		"https://github.com:9999/jasonachkar/lasa",
+	} {
+		if err := validateTrustedURL(raw, DefaultAllowedHosts); err == nil {
+			t.Errorf("validateTrustedURL(%q) = nil, want error for non-443 port", raw)
+		}
+	}
 }

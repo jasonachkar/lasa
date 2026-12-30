@@ -16,7 +16,9 @@ func TestIncompleteDeviceResponsesCannotConclude(t *testing.T) {
 			`[{"name":"telnet","disabled":true},{"name":"telnet","disabled":false}]`, `[{"name":"www","disabled":2}]`}},
 		{"communities", mikrotikLegacySNMPDisabled, []string{`null`, `[{}]`}},
 		{"syslog", opnsenseRemoteLogging, []string{
-			`{}`, `{"status":{"hostname":"unrelated"}}`, `{"syslog":{"destinations":{"destination":[{"hostname":"logs.example"}]}}}`}},
+			`{}`, `{"status":{"hostname":"unrelated"}}`, `{"syslog":{"destinations":{"destination":[{"hostname":"logs.example"}]}}}`,
+			`{"syslog":{"destinations":{"destination":[{"enabled":"1","hostname":"localhost."}]}}}`,
+			`{"syslog":{"destinations":{"destination":[{"enabled":"1","hostname":"::ffff:127.0.0.1"}]}}}`}},
 		{"access-lists", opnsenseResolverRestricted, []string{
 			`{"networks":"invalid"}`, `{"unbound":{"acls":{"acl":[{"action":"allow","enabled":"1","networks":"public"}]}}}`,
 			`{"unbound":{"acls":{"acl":[{"action":"allow","enabled":"0","networks":"10.0.0.0/8"}]}}}`}},

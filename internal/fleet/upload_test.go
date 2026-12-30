@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -73,5 +74,37 @@ func TestUploadHonorsCancellation(t *testing.T) {
 	u.Backoff = func(int) time.Duration { cancel(); return time.Hour }
 	if err := u.Upload(ctx, []byte(`{}`), SyncSettings{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestFindSecureObsCLI(t *testing.T) {
+	if _, err := FindSecureObsCLI("relative/secureobs"); err == nil {
+		t.Fatal("expected relative explicit path to be rejected")
+	}
+	abs := filepath.Join(t.TempDir(), "secureobs")
+	if got, err := FindSecureObsCLI(abs); err != nil || got != abs {
+		t.Fatalf("FindSecureObsCLI(abs) = (%q, %v), want (%q, nil)", got, err, abs)
+	}
+	emptyDir := t.TempDir()
+	t.Setenv("PATH", emptyDir)
+	if _, err := FindSecureObsCLI(""); err == nil {
+		t.Fatal("expected error when secureobs is absent from PATH")
+	}
+}
+
+func TestUploadRejectsOptionLikeValues(t *testing.T) {
+	f := &fakeCLI{exits: []int{0}}
+	for _, s := range []SyncSettings{
+		{ProjectID: "--dry-run"},
+		{Environment: "--api-url=https://evil.example"},
+		{ProjectID: "proj\ninjected"},
+		{Environment: "prod\x00x"},
+	} {
+		if err := uploader(f).Upload(context.Background(), []byte(`{}`), s); err == nil {
+			t.Fatalf("expected error for %+v", s)
+		}
+		if len(f.calls) != 0 {
+			t.Fatalf("CLI must not be invoked for %+v", s)
+		}
 	}
 }

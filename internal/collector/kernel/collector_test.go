@@ -103,3 +103,61 @@ func TestOnlyExpectedAbsencesKeepKernelCoverageComplete(t *testing.T) {
 		t.Fatalf("an established absence must not make coverage incomplete: %+v", b.Coverage)
 	}
 }
+
+func TestParsePersistentSysctlsInlineCommentsAndDotfiles(t *testing.T) {
+	root := fake{
+		files: map[string]string{
+			"etc/sysctl.conf": strings.Join([]string{
+				"# full line comment",
+				"kernel.kptr_restrict = 2 # CIS 1.5.3",
+				"kernel.dmesg_restrict = 1 ; legacy comment",
+				"kernel.core_pattern = \"|/bin/cat #keep\"",
+				"kernel/yama/ptrace_scope = 1\t# tab comment",
+				"vm.mmap_min_addr = 65536#not-a-comment",
+				"-fs.protected_symlinks = 1 # ignore error prefix",
+			}, "\n"),
+			"etc/sysctl.d/.hidden.conf":  "kernel.kptr_restrict = 0\n",
+			"etc/sysctl.d/99-local.conf": "kernel.dmesg_restrict = 0 # override\n",
+		},
+		dirs: map[string][]string{
+			"etc/sysctl.d": {".hidden.conf", "99-local.conf"},
+		},
+	}
+	got := parsePersistentSysctls(root)
+	want := map[string]string{
+		"kernel.kptr_restrict":     "2",
+		"kernel.dmesg_restrict":    "0",
+		"kernel.core_pattern":      "\"|/bin/cat #keep\"",
+		"kernel.yama.ptrace_scope": "1",
+		"vm.mmap_min_addr":         "65536#not-a-comment",
+		"fs.protected_symlinks":    "1",
+	}
+	for k, w := range want {
+		if got[k] != w {
+			t.Errorf("parsePersistentSysctls[%q] = %q, want %q", k, got[k], w)
+		}
+	}
+}
+
+func TestCPUVulnerabilityCaseInsensitiveDetection(t *testing.T) {
+	sys := fake{
+		files: map[string]string{
+			"devices/system/cpu/vulnerabilities/meltdown": "Mitigation: PTI",
+			"devices/system/cpu/vulnerabilities/spectre":  "vulnerable: missing microcode",
+		},
+		dirs: map[string][]string{
+			"devices/system/cpu/vulnerabilities": {"meltdown", "spectre"},
+		},
+	}
+	b := (Collector{Proc: unavailable{}, Sys: sys, HostID: "h"}).Collect(context.Background())
+	got := map[string]string{}
+	for _, o := range b.Observations {
+		got[o.Key] = o.Value
+	}
+	if got["kernel.cpu_vulns_unmitigated"] != "1" {
+		t.Fatalf("cpu_vulns_unmitigated = %q, want 1", got["kernel.cpu_vulns_unmitigated"])
+	}
+	if got["kernel.cpu_vulns_mitigated"] != "1" {
+		t.Fatalf("cpu_vulns_mitigated = %q, want 1", got["kernel.cpu_vulns_mitigated"])
+	}
+}

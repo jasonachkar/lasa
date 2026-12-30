@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -309,12 +310,22 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		if base, query, hasQ := strings.Cut(rest, "?"); hasQ {
 			rest = base
 			for _, kv := range strings.Split(query, "&") {
-				if k, v, ok := strings.Cut(kv, "="); ok && k == "arch" {
-					arch = v
+				if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "arch") {
+					if dec, err := url.QueryUnescape(v); err == nil {
+						arch = dec
+					} else {
+						arch = v
+					}
 				}
 			}
 		}
 		pkg, ver, _ = strings.Cut(rest, "@")
+		if dec, err := url.PathUnescape(pkg); err == nil {
+			pkg = dec
+		}
+		if dec, err := url.PathUnescape(ver); err == nil {
+			ver = dec
+		}
 		return pkg, ver, arch
 	}
 	var walkBranch func(brs []csafBranch, curArch string)
@@ -546,23 +557,30 @@ func (ArchTrackerAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		case "not affected":
 			st = VendorNotAffected
 		}
-		id := it.Name
-		if len(it.Issues) > 0 {
-			id = it.Issues[0]
+		var ids []string
+		for _, issue := range it.Issues {
+			if trimmed := strings.TrimSpace(issue); trimmed != "" {
+				ids = append(ids, trimmed)
+			}
 		}
-		for _, pkg := range it.Packages {
-			out = append(out, VendorAdvisoryRecord{
-				ID:              id,
-				Distro:          "arch",
-				Release:         "rolling",
-				BinaryPackage:   pkg,
-				Status:          st,
-				AffectedVersion: it.Affected,
-				FixedVersion:    it.Fixed,
-				Severity:        normalizeVendorSeverity(it.Severity),
-				SourceName:      "arch-security-tracker",
-				Authenticity:    "local_integrity",
-			})
+		if len(ids) == 0 && strings.TrimSpace(it.Name) != "" {
+			ids = []string{strings.TrimSpace(it.Name)}
+		}
+		for _, id := range ids {
+			for _, pkg := range it.Packages {
+				out = append(out, VendorAdvisoryRecord{
+					ID:              id,
+					Distro:          "arch",
+					Release:         "rolling",
+					BinaryPackage:   pkg,
+					Status:          st,
+					AffectedVersion: it.Affected,
+					FixedVersion:    it.Fixed,
+					Severity:        normalizeVendorSeverity(it.Severity),
+					SourceName:      "arch-security-tracker",
+					Authenticity:    "local_integrity",
+				})
+			}
 		}
 	}
 	sortVendorRecords(out)
@@ -613,7 +631,7 @@ func MergeVendorPrecedence(osvAdvisories []Advisory, vendorRecords []VendorAdvis
 		// If vendor only had arch-scoped or under_investigation records, keep generic advisory as fallback.
 		hasConcreteVendor := false
 		for _, vr := range vrs {
-			if vr.Status == VendorFixed || vr.Status == VendorAffected {
+			if vr.Status == VendorFixed || vr.Status == VendorAffected || vr.Status == VendorWillNotFix {
 				hasConcreteVendor = true
 				break
 			}
@@ -653,9 +671,12 @@ func vendorRecordToAdvisory(vr VendorAdvisoryRecord) Advisory {
 	if pkg == "" {
 		pkg = vr.SourcePackage
 	}
-	eco := strings.ToUpper(vr.Distro[:1]) + vr.Distro[1:]
-	if vr.Release != "" {
-		eco += ":" + vr.Release
+	var eco string
+	if vr.Distro != "" {
+		eco = strings.ToUpper(vr.Distro[:1]) + vr.Distro[1:]
+		if vr.Release != "" {
+			eco += ":" + vr.Release
+		}
 	}
 	adv := Advisory{
 		ID:             vr.ID,

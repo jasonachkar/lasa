@@ -122,7 +122,7 @@ func RenderNetworkSARIF(env netsec.Environment, includeTopology bool) ([]byte, e
 			Text string `json:"text"`
 		} `json:"message"`
 	}
-	var results []result
+	results := make([]result, 0, len(exported.SegmentationFindings))
 	for _, f := range exported.SegmentationFindings {
 		r := result{RuleID: f.RuleID, Level: sarifLevel(f.Severity)}
 		r.Message.Text = domain.ScrubText(f.Title + ": " + f.Detail)
@@ -163,7 +163,7 @@ func RenderNetworkTerminal(lines []string, opt netsec.ExportOptions) []byte {
 func redactTerminalIdentifiers(s string) string {
 	fields := strings.Fields(s)
 	for i, f := range fields {
-		trim := strings.Trim(f, ".,;:()[]")
+		trim := strings.Trim(f, ".,;:()[]\"'<>")
 		switch {
 		case netsec.SensitiveShareableToken(trim):
 			fields[i] = strings.ReplaceAll(f, trim, "redacted-address")

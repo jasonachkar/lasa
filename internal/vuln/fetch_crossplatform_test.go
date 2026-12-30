@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -341,6 +342,32 @@ func TestCrossPlatformHTTPHelpers(t *testing.T) {
 	}
 	if u, _ := url.Parse("http://127.0.0.1/test"); !isAllowedFeedURL(u) {
 		t.Fatal("loopback HTTP should be allowed for local test harnesses")
+	}
+}
+
+func TestLoadWindowsAndAppleDBFailClosedOnUnreadableSidecar(t *testing.T) {
+	dir := t.TempDir()
+
+	winPath := filepath.Join(dir, "windows-vulndb.json")
+	if err := os.WriteFile(winPath, []byte(`{"DocumentTracking":{"Identification":{"ID":{"Value":"2026-Dec"}}},"Vulnerability":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(winPath+".sha256", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadWindowsAdvisoryDB(winPath); err == nil {
+		t.Fatal("LoadWindowsAdvisoryDB must fail closed when .sha256 sidecar is unreadable")
+	}
+
+	applePath := filepath.Join(dir, "apple-vulndb.json")
+	if err := os.WriteFile(applePath, []byte(`{"schema_version":"apple-advisories-v1","advisories":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(applePath+".sha256", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAppleAdvisoryDB(applePath); err == nil {
+		t.Fatal("LoadAppleAdvisoryDB must fail closed when .sha256 sidecar is unreadable")
 	}
 }
 

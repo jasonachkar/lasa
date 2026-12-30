@@ -5,7 +5,6 @@ package workloads
 import (
 	"fmt"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -141,6 +140,9 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 						if doc.Completeness.BudgetExceeded {
 							break
 						}
+						if skipIncludeDirEntry(style, n) {
+							continue
+						}
 						walk(path.Join(tgt, n), depth+1, opt)
 					}
 				} else if strings.ContainsAny(tgt, "*?[") {
@@ -165,7 +167,7 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 						if doc.Completeness.BudgetExceeded {
 							break
 						}
-						if ok, err := filepath.Match(pat, n); err != nil {
+						if ok, err := path.Match(pat, n); err != nil {
 							doc.Completeness.Complete = false
 							break
 						} else if ok {
@@ -243,17 +245,53 @@ func extractIncludeDirective(line, style, parentDir string) (targets []string, i
 	return nil, false, false
 }
 
+func skipIncludeDirEntry(style, name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch style {
+	case "mysql":
+		return !strings.HasSuffix(name, ".cnf")
+	case "postgres", "mosquitto":
+		return !strings.HasSuffix(name, ".conf")
+	default:
+		return false
+	}
+}
+
+func stripInlineINIComment(s, commentChars string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if strings.IndexByte(commentChars, ch) >= 0 && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
 // ParseINISections parses INI configuration files into section -> key -> lastValue
 // (preserving section boundaries and last-assignment precedence, ignoring comments).
 func ParseINISections(lines []string, commentChars string) map[string]map[string]string {
 	out := map[string]map[string]string{"": {}}
 	section := ""
 	for _, raw := range lines {
-		s := strings.TrimSpace(raw)
+		s := stripInlineINIComment(strings.TrimSpace(raw), commentChars)
 		if s == "" {
-			continue
-		}
-		if strings.ContainsRune(commentChars, rune(s[0])) {
 			continue
 		}
 		if strings.HasPrefix(s, "[") && strings.Contains(s, "]") {
@@ -278,32 +316,67 @@ func ParseINISections(lines []string, commentChars string) map[string]map[string
 }
 
 // ParseNginxDirectives extracts directive -> all token lists across nginx config
-// lines (ignoring comments and honoring block-embedded directives).
+// lines (ignoring unquoted comments and honoring block-embedded directives).
 func ParseNginxDirectives(lines []string) map[string][][]string {
 	out := map[string][][]string{}
-	var cleanBuf strings.Builder
+	var stmt []string
+	var tok strings.Builder
+	hasTok := false
+	var quote byte
+
+	flushTok := func() {
+		if hasTok {
+			stmt = append(stmt, strings.ToLower(tok.String()))
+			tok.Reset()
+			hasTok = false
+		}
+	}
+	flushStmt := func() {
+		flushTok()
+		if len(stmt) >= 2 {
+			out[stmt[0]] = append(out[stmt[0]], stmt[1:])
+		}
+		stmt = nil
+	}
+
 	for _, raw := range lines {
-		line := raw
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = line[:idx]
+		for i := 0; i < len(raw); i++ {
+			ch := raw[i]
+			if quote != 0 {
+				if ch == '\\' && quote == '"' && i+1 < len(raw) {
+					tok.WriteByte(raw[i+1])
+					i++
+					continue
+				}
+				if ch == quote {
+					quote = 0
+					continue
+				}
+				tok.WriteByte(ch)
+				continue
+			}
+			switch ch {
+			case '#':
+				i = len(raw)
+			case '"', '\'':
+				quote = ch
+				hasTok = true
+			case '{', '}', ';':
+				flushStmt()
+			case ' ', '\t', '\r':
+				flushTok()
+			default:
+				tok.WriteByte(ch)
+				hasTok = true
+			}
 		}
-		cleanBuf.WriteString(line)
-		cleanBuf.WriteByte(' ')
+		if quote == 0 {
+			flushTok()
+		} else {
+			tok.WriteByte(' ')
+		}
 	}
-	// Replace braces with statement separators so `server { autoindex on; }` parses cleanly.
-	flat := strings.NewReplacer("{", ";", "}", ";").Replace(cleanBuf.String())
-	for _, stmt := range strings.Split(flat, ";") {
-		fields := strings.Fields(stmt)
-		if len(fields) < 2 {
-			continue
-		}
-		kw := strings.ToLower(fields[0])
-		args := make([]string, len(fields)-1)
-		for i, a := range fields[1:] {
-			args[i] = strings.ToLower(strings.Trim(a, `"'`))
-		}
-		out[kw] = append(out[kw], args)
-	}
+	flushStmt()
 	return out
 }
 
@@ -340,4 +413,199 @@ func yamlGet(doc map[string]any, dotted string) (any, bool) {
 		cur = nxt
 	}
 	return cur, true
+}
+
+// stripBINDComments removes //, #, and /* ... */ comments outside quoted strings.
+func stripBINDComments(raw string) string {
+	var out strings.Builder
+	var quote byte
+	for i := 0; i < len(raw); i++ {
+		ch := raw[i]
+		if quote != 0 {
+			if ch == '\\' && i+1 < len(raw) {
+				out.WriteByte(ch)
+				i++
+				out.WriteByte(raw[i])
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			out.WriteByte(ch)
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			out.WriteByte(ch)
+			continue
+		}
+		if ch == '/' && i+1 < len(raw) && raw[i+1] == '/' {
+			for i < len(raw) && raw[i] != '\n' {
+				i++
+			}
+			if i < len(raw) {
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		if ch == '#' {
+			for i < len(raw) && raw[i] != '\n' {
+				i++
+			}
+			if i < len(raw) {
+				out.WriteByte('\n')
+			}
+			continue
+		}
+		if ch == '/' && i+1 < len(raw) && raw[i+1] == '*' {
+			i += 2
+			for i+1 < len(raw) && !(raw[i] == '*' && raw[i+1] == '/') {
+				if raw[i] == '\n' {
+					out.WriteByte('\n')
+				}
+				i++
+			}
+			i++
+			continue
+		}
+		out.WriteByte(ch)
+	}
+	return out.String()
+}
+
+// bindOptionHasAny reports whether any `directive { ... }` block contains the
+// standalone ACL token `any` (ignoring other directives such as allow-query).
+func bindOptionHasAny(raw, directive string) bool {
+	cleaned := strings.ToLower(stripBINDComments(raw))
+	dir := strings.ToLower(directive)
+	search := 0
+	for search < len(cleaned) {
+		idx := strings.Index(cleaned[search:], dir)
+		if idx < 0 {
+			return false
+		}
+		pos := search + idx
+		end := pos + len(dir)
+		search = end
+		if pos > 0 {
+			prev := cleaned[pos-1]
+			if (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9') || prev == '-' || prev == '_' {
+				continue
+			}
+		}
+		i := end
+		for i < len(cleaned) && (cleaned[i] == ' ' || cleaned[i] == '\t' || cleaned[i] == '\r' || cleaned[i] == '\n') {
+			i++
+		}
+		if i >= len(cleaned) || cleaned[i] != '{' {
+			continue
+		}
+		braceClose := strings.IndexByte(cleaned[i+1:], '}')
+		if braceClose < 0 {
+			continue
+		}
+		body := cleaned[i+1 : i+1+braceClose]
+		for _, tok := range strings.FieldsFunc(body, func(r rune) bool {
+			return r == ' ' || r == '\t' || r == '\r' || r == '\n' || r == ';'
+		}) {
+			if tok == "any" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// parseSambaPosture evaluates Samba INI sections without substring false positives
+// (e.g., share names like [account1] or paths containing "lanman").
+func parseSambaPosture(raw string) (guestOK, legacySMB1 bool) {
+	secs := ParseINISections(strings.Split(raw, "\n"), "#;")
+	isYes := func(v string) bool {
+		lv := strings.ToLower(strings.TrimSpace(v))
+		return lv == "yes" || lv == "true" || lv == "1"
+	}
+	for _, sec := range secs {
+		if isYes(sec["guest ok"]) || isYes(sec["public"]) {
+			guestOK = true
+		}
+		if isYes(sec["lanman auth"]) || isYes(sec["client lanman auth"]) {
+			legacySMB1 = true
+		}
+		for k, v := range sec {
+			if !strings.Contains(k, "protocol") {
+				continue
+			}
+			for _, tok := range strings.Fields(strings.ToLower(v)) {
+				if tok == "nt1" || tok == "lanman1" || tok == "lanman2" {
+					legacySMB1 = true
+				}
+			}
+		}
+	}
+	return guestOK, legacySMB1
+}
+
+// parsePostfixPosture evaluates Postfix main.cf directives (full-line # comments,
+// last assignment wins per parameter).
+func parsePostfixPosture(raw string) (tlsDisabled, openRelay bool) {
+	kv := map[string]string{}
+	for _, line := range strings.Split(stripComments(raw, "#"), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		kv[strings.ToLower(strings.TrimSpace(k))] = strings.ToLower(strings.TrimSpace(v))
+	}
+	tlsDisabled = kv["smtpd_tls_security_level"] == "none"
+	for _, tok := range strings.FieldsFunc(kv["mynetworks"], func(r rune) bool {
+		return r == ' ' || r == '\t' || r == ','
+	}) {
+		if tok == "0.0.0.0/0" {
+			openRelay = true
+			break
+		}
+	}
+	return tlsDisabled, openRelay
+}
+
+// hasWildcardRWExport reports whether any NFS export grants read-write access
+// to the wildcard host `*` (regardless of option ordering inside parentheses).
+func hasWildcardRWExport(raw string) bool {
+	for _, line := range strings.Split(stripComments(raw, "#"), "\n") {
+		fields := strings.Fields(strings.ToLower(line))
+		if len(fields) < 2 {
+			continue
+		}
+		for _, spec := range fields[1:] {
+			if !strings.HasPrefix(spec, "*(") {
+				continue
+			}
+			opts := strings.TrimSuffix(spec[2:], ")")
+			for _, opt := range strings.Split(opts, ",") {
+				if strings.TrimSpace(opt) == "rw" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// kvAnyEquals reports whether any `key = value` line matches key/value
+// case-insensitively regardless of whitespace around `=`.
+func kvAnyEquals(raw, commentChars, key, want string) bool {
+	wantKey := strings.ToLower(key)
+	wantVal := strings.ToLower(want)
+	for _, line := range strings.Split(raw, "\n") {
+		s := stripInlineINIComment(strings.TrimSpace(line), commentChars)
+		k, v, ok := strings.Cut(s, "=")
+		if !ok {
+			continue
+		}
+		if strings.ToLower(strings.TrimSpace(k)) == wantKey &&
+			strings.ToLower(strings.Trim(strings.TrimSpace(v), `"'`)) == wantVal {
+			return true
+		}
+	}
+	return false
 }

@@ -204,6 +204,11 @@ func evidenceCommand() *cobra.Command {
 				if rerr != nil {
 					return failure("EVIDENCE_VERIFY_FAILED", "trusted_key", trustedKey, rerr)
 				}
+				for _, existing := range ts.Keys {
+					if existing.KeyID == rec.KeyID && existing.Revoked {
+						return failure("EVIDENCE_UNTRUSTED", "trusted_key", trustedKey, fmt.Errorf("trusted key %q is revoked in trust store and cannot be re-trusted via --trusted-key", rec.KeyID))
+					}
+				}
 				ts.Keys = append(ts.Keys, rec)
 			}
 			if len(ts.Keys) == 0 {

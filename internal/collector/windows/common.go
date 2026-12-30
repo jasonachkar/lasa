@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -211,12 +212,21 @@ func readRegDWORD(p winplat.SystemProvider, candidates [][3]string) (uint32, str
 			}
 			return uint32(v.QWORD), src, nil
 		case winplat.RegSZ, winplat.RegExpandSZ:
-			if n, perr := strconv.ParseUint(strings.TrimSpace(v.StringVal), 10, 32); perr == nil {
-				return uint32(n), src, nil
+			n, perr := strconv.ParseUint(strings.TrimSpace(v.StringVal), 10, 32)
+			if perr != nil {
+				if lastErr == nil || !isAccessDenied(lastErr) {
+					lastErr = fmt.Errorf("registry string value %q is not a uint32: %w", v.StringVal, perr)
+					lastSrc = src
+				}
+				continue
 			}
-			return v.DWORD, src, nil
+			return uint32(n), src, nil
 		default:
-			return v.DWORD, src, nil
+			if lastErr == nil || !isAccessDenied(lastErr) {
+				lastErr = fmt.Errorf("registry value has unsupported numeric type %d", v.Type)
+				lastSrc = src
+			}
+			continue
 		}
 	}
 	if lastErr == nil {
@@ -261,7 +271,13 @@ func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]
 		return nil, src, err
 	}
 	if len(v.MultiString) > 0 {
-		return v.MultiString, src, nil
+		var out []string
+		for _, item := range v.MultiString {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out, src, nil
 	}
 	if strings.TrimSpace(v.StringVal) != "" {
 		fields := strings.FieldsFunc(v.StringVal, func(r rune) bool {
@@ -458,8 +474,9 @@ func isStandardWindowsBinaryDir(binPath string) bool {
 }
 
 func isLoopbackAddr(addr string) bool {
-	a := strings.TrimSpace(addr)
-	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")
+	a := strings.Trim(strings.TrimSpace(addr), "[]")
+	ip := net.ParseIP(a)
+	return ip != nil && ip.IsLoopback()
 }
 
 // asciiLower lowercases only ASCII A-Z, leaving every other byte (including

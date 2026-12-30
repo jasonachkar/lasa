@@ -154,6 +154,9 @@ func parseAPKIntegrityEntries(raw string) ([]FileExpectation, []string) {
 			})
 		}
 	}
+	if err := sc.Err(); err != nil {
+		invalid = append(invalid, "/lib/apk/db/installed:"+err.Error())
+	}
 	return out, invalid
 }
 

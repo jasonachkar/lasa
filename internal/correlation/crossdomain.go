@@ -33,11 +33,11 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 	var exposedProcs []domain.Process
 	seenProc := map[string]bool{}
 	for _, sock := range s.Sockets {
-		st := strings.ToLower(sock.State)
-		if st != "listening" && st != "listen" && st != "bound" {
+		st := strings.ToLower(strings.TrimSpace(sock.State))
+		if st != "listening" && st != "listen" && st != "0a" && st != "bound" {
 			continue
 		}
-		if sock.Address == "127.0.0.1" || sock.Address == "::1" || strings.HasPrefix(sock.Address, "127.") {
+		if domain.IsLoopbackAddr(sock.Address) {
 			continue
 		}
 		for _, owner := range sock.Owners {
@@ -51,7 +51,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 	// Cross-domain 1: Non-loopback listening service either without an active live firewall
 	// OR explicitly allowed by observed local firewall rules.
 	fwObs, hasFW := obs["firewall.active"]
-	fwInactive := hasFW && fwObs.State == domain.Observed && (fwObs.Value == "false" || fwObs.Value == "0")
+	fwVal := strings.TrimSpace(fwObs.Value)
+	fwInactive := hasFW && fwObs.State == domain.Observed && (strings.EqualFold(fwVal, "false") || fwVal == "0")
 	allowedObs, hasAllowed := obs["firewall.listeners_allowed_count"]
 	allowedCount := 0
 	if hasAllowed && allowedObs.State == domain.Observed {
@@ -73,12 +74,6 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		for _, p := range exposedProcs {
 			names = append(names, fmt.Sprintf("%s(pid=%d)", p.Name, p.PID))
 			entities = append(entities, p.ID)
-			s.Graph.Edges = append(s.Graph.Edges, domain.Edge{
-				From:     s.Host.ID,
-				To:       p.ID,
-				Type:     edgeType,
-				Evidence: []string{evID},
-			})
 		}
 		var desc string
 		if fwInactive {
@@ -92,6 +87,14 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		}
 		id := domain.Hash("lasa.finding/v1", s.Host.ID, "LASA-XDOM-001", "1", "host:unfirewalled-listeners")
 		if !existing[id] {
+			for _, p := range exposedProcs {
+				s.Graph.Edges = append(s.Graph.Edges, domain.Edge{
+					From:     s.Host.ID,
+					To:       p.ID,
+					Type:     edgeType,
+					Evidence: []string{evID},
+				})
+			}
 			score, factors := scoring.Score("high", domain.Potential, false)
 			s.Findings = append(s.Findings, domain.Finding{
 				ID:            id,
@@ -130,7 +133,8 @@ func EvaluateCrossDomain(s *domain.Snapshot) {
 		if n, err := strconv.Atoi(macObs.Value); err == nil && n > 0 && len(s.Vulnerabilities) > 0 {
 			critHigh := 0
 			for _, v := range s.Vulnerabilities {
-				if v.Severity == "critical" || v.Severity == "high" {
+				sev := strings.ToLower(strings.TrimSpace(v.Severity))
+				if sev == "critical" || sev == "high" {
 					critHigh++
 				}
 			}

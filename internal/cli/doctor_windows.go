@@ -4,9 +4,11 @@ package cli
 
 import (
 	"fmt"
+	"os"
 	"runtime"
 
 	"github.com/jasonachkar/lasa/internal/domain"
+	"github.com/jasonachkar/lasa/internal/vuln"
 	"golang.org/x/sys/windows"
 )
 
@@ -37,6 +39,11 @@ func collectPlatformDoctorChecks() ([]DoctorCheck, string) {
 		} else {
 			checks = append(checks, DoctorCheck{Name: dll.check, Required: false, State: domain.Observed, Detail: dll.name + " loaded (offline read-only inspection)"})
 		}
+	}
+	if _, err := os.Stat(vuln.WindowsDefaultDBPath()); err != nil {
+		checks = append(checks, DoctorCheck{Name: "offline_vuln_db", Required: false, State: domain.Unknown, Detail: "offline MSRC advisory database not populated (run 'lasa db update --platform windows' to evaluate CVE controls)"})
+	} else {
+		checks = append(checks, DoctorCheck{Name: "offline_vuln_db", Required: false, State: domain.Observed, Detail: "offline MSRC advisory database present at " + vuln.WindowsDefaultDBPath()})
 	}
 	return checks, "Unprivileged scans assess readable registry, filesystem, and service metadata. Elevated read-only privileges (SeSecurityPrivilege/Administrators) unlock BitLocker WMI, Security Event Log 1102/104, and restricted service DACLs; otherwise those controls remain explicitly unknown."
 }

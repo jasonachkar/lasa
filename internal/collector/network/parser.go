@@ -103,6 +103,9 @@ func ParseUnix(b []byte, ns string) ([]domain.Socket, error) {
 	}
 	var out []domain.Socket
 	for i, s := range lines[1:] {
+		if strings.TrimSpace(s) == "" {
+			continue
+		}
 		f := strings.Fields(s)
 		if len(f) < 7 {
 			return nil, fmt.Errorf("unix row %d: truncated", i+2)
@@ -116,6 +119,9 @@ func ParseUnix(b []byte, ns string) ([]domain.Socket, error) {
 			path = strings.Join(f[7:], " ")
 		}
 		out = append(out, domain.Socket{ID: domain.Hash(ns, "unix", f[6]), Protocol: "unix", Family: "unix", Address: path, State: f[5], Inode: inode, Namespace: ns, Exposure: domain.Local})
+		if len(out) > 32768 {
+			return nil, fmt.Errorf("socket count exceeds budget")
+		}
 	}
 	return out, nil
 }

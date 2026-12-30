@@ -188,6 +188,38 @@ func TestVulnDBFutureTimestampRollbackZipBombAndPartialFeed(t *testing.T) {
 	if CompareSemVer("1.2.3-alpha.1", "1.2.3") >= 0 || CompareSemVer("1.2.3-beta", "1.2.3-alpha.9") <= 0 || CompareSemVer("1.2.3+build1", "1.2.3+build2") != 0 {
 		t.Fatal("CompareSemVer precedence failed")
 	}
+	if CompareSemVer("1.2.3-alpha.01", "1.2.3-alpha.1") != 0 || CompareSemVer("1.2.3-alpha.1", "1.2.3-alpha.01") != 0 {
+		t.Fatal("CompareSemVer numeric pre-release equality violated antisymmetry")
+	}
+	if v, r := splitAPKRev("1.2.3-r+1"); v != "1.2.3-r+1" || r != 0 {
+		t.Fatalf("splitAPKRev accepted signed revision: (%q, %d)", v, r)
+	}
+	if e, u, _ := splitDPKG("+1:2.0-1"); e != 0 || u != "+1:2.0" {
+		t.Fatalf("splitDPKG accepted signed epoch: (%d, %q)", e, u)
+	}
+	if e, u, _ := splitRPM("+2:1.0-1"); e != 0 || u != "+2:1.0" {
+		t.Fatalf("splitRPM accepted signed epoch: (%d, %q)", e, u)
+	}
+}
+
+func TestAdvisoryMatchesDistroUsesEcosystemReleaseFallback(t *testing.T) {
+	adv := Advisory{ID: "CVE-2026-9100", Distro: "ubuntu", Ecosystem: "Ubuntu:22.04", Package: "curl"}
+	advNoDistro := Advisory{ID: "CVE-2026-9101", Ecosystem: "Ubuntu:22.04", Package: "curl"}
+	for _, a := range []Advisory{adv, advNoDistro} {
+		if advisoryMatchesDistro(a, "ubuntu", "24.04") {
+			t.Errorf("advisory %+v must not match ubuntu 24.04", a)
+		}
+		if !advisoryMatchesDistro(a, "ubuntu", "22.04") {
+			t.Errorf("advisory %+v should match ubuntu 22.04", a)
+		}
+		if !advisoryMatchesDistro(a, "ubuntu", "") {
+			t.Errorf("advisory %+v should match ubuntu with empty host release", a)
+		}
+	}
+	advNoRel := Advisory{ID: "CVE-2026-9102", Distro: "ubuntu", Ecosystem: "Ubuntu", Package: "curl"}
+	if !advisoryMatchesDistro(advNoRel, "ubuntu", "24.04") {
+		t.Errorf("advisory without release should still match ubuntu 24.04")
+	}
 }
 
 func FuzzParseOSVRecord(f *testing.F) {

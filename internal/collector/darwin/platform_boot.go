@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -55,7 +56,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	// 1. Sysctl & SystemVersion.plist -> OS support, architecture, PlatformInfo.
@@ -140,6 +141,8 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 
 	if v, ok := plistBoolAny(suDict, "AutomaticCheckEnabled"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticCheckEnabled"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.check_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else if suDict != nil {
 		// On modern macOS (Sequoia/Tahoe), AutomaticCheckEnabled is omitted when left
 		// at its default enabled state while LastFullSuccessfulDate / LastBackgroundSuccessfulDate
@@ -158,11 +161,15 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	if v, ok := plistBoolAny(suDict, "AutomaticDownload"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.download_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticDownload"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.download_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.autoupdate.download_enabled", suSrc, cid, "AutomaticDownload key not observed in SoftwareUpdate preferences", suErr, now))
 	}
 	if v, ok := plistBoolAny(suDict, "AutomaticallyInstallMacOSUpdates"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, suSrc, cid, now))
+	} else if v, ok := readPrefBool(c.Host, "com.apple.SoftwareUpdate", "AutomaticallyInstallMacOSUpdates"); ok {
+		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, "cfprefs:com.apple.SoftwareUpdate", cid, now))
 	} else if v, ok := plistBoolAny(commDict, "AutoUpdateRestartRequired"); ok {
 		emit(obsBool(hostID, "macos.platform.autoupdate.os_install_enabled", v, "/Library/Preferences/com.apple.commerce.plist", cid, now))
 	} else {
@@ -170,7 +177,13 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	critVal, critOK := plistBoolAny(suDict, "CriticalUpdateInstall")
+	if !critOK {
+		critVal, critOK = readPrefBool(c.Host, "com.apple.SoftwareUpdate", "CriticalUpdateInstall")
+	}
 	cfgVal, cfgOK := plistBoolAny(suDict, "ConfigDataInstall")
+	if !cfgOK {
+		cfgVal, cfgOK = readPrefBool(c.Host, "com.apple.SoftwareUpdate", "ConfigDataInstall")
+	}
 	switch {
 	case critOK && cfgOK:
 		emit(obsBool(hostID, "macos.platform.autoupdate.critical_install_enabled", critVal && cfgVal, suSrc, cid, now))
@@ -186,8 +199,17 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	// Runtime NVRAM/bputil/firmware-password state cannot be read via unprivileged
 	// zero-subprocess syscalls; emit NA where architecture does not apply and
 	// honest Unknown where runtime privileged telemetry is unavailable.
+	ni, hasNative := nativeInspector(c.Host)
 	if arch == "arm64" {
-		emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", nil, now))
+		if hasNative {
+			if bs, berr := ni.BootSecurity(); berr == nil && bs.PolicyKnown {
+				emit(obsObserved(hostID, "macos.platform.secure_boot.policy", bs.Policy, "iokit:local-policy", cid, now))
+			} else {
+				emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", berr, now))
+			}
+		} else {
+			emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", nil, now))
+		}
 		emit(obsNA(hostID, "macos.platform.t2.secure_boot", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
 		emit(obsNA(hostID, "macos.platform.t2.external_boot_allowed", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
 		emit(obsNA(hostID, "macos.platform.efi.firmware_password_enabled", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
@@ -219,6 +241,24 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsBool(hostID, "macos.platform.sip.kext_signing", kextSign, "syscall:csrctl", cid, now))
 		emit(obsBool(hostID, "macos.platform.sip.debug_restrictions", dbgRestrict, "syscall:csrctl", cid, now))
 		emit(obsBool(hostID, "macos.platform.sip.dtrace_nvram_protected", dtraceNVRAM, "syscall:csrctl", cid, now))
+	} else if hasNative {
+		if sip, serr := ni.SIPStatus(); serr == nil {
+			emit(obsBool(hostID, "macos.platform.sip.enabled", sip.Enabled, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.fs_protection", sip.FSProtection, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.kext_signing", sip.KextSigning, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.debug_restrictions", sip.DebugRestrictions, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.dtrace_nvram_protected", sip.DTraceNVRAMProtected, "libsystem:csr_get_active_config", cid, now))
+		} else {
+			for _, k := range []string{
+				"macos.platform.sip.enabled",
+				"macos.platform.sip.fs_protection",
+				"macos.platform.sip.kext_signing",
+				"macos.platform.sip.debug_restrictions",
+				"macos.platform.sip.dtrace_nvram_protected",
+			} {
+				emit(obsUnknown(hostID, k, "xnu:csr_config", cid, "SIP csr_config could not be queried from XNU", serr, now))
+			}
+		}
 	} else {
 		for _, k := range []string{
 			"macos.platform.sip.enabled",
@@ -234,6 +274,12 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	if sysErr == nil && sys.BootArgsKnown {
 		unsafeCount := countUnsafeBootArgs(sys.BootArgs)
 		emit(obsInt(hostID, "macos.platform.boot_args.unsafe_count", unsafeCount, "sysctl:kern.bootargs", cid, now))
+	} else if hasNative {
+		if bs, berr := ni.BootSecurity(); berr == nil && bs.BootArgsObserved {
+			emit(obsInt(hostID, "macos.platform.boot_args.unsafe_count", bs.UnsafeBootArgs, "iokit:boot-args", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", berr, now))
+		}
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", sysErr, now))
 	}
@@ -285,7 +331,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 		emit(obsInt(hostID, "macos.platform.kext.third_party_count", kextCount, "/Library/Extensions", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.platform.kext.third_party_count", 0, "/Library/Extensions", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.kext.third_party_count", "/Library/Extensions", cid, "unable to inspect /Library/Extensions", err, now))
@@ -296,7 +342,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	if sysextDict, err := c.Host.ReadPlist("/Library/SystemExtensions/db.plist"); err == nil {
 		unverified := countUnverifiedSystemExtensions(sysextDict)
 		emit(obsInt(hostID, "macos.platform.sysext.unverified_count", unverified, "/Library/SystemExtensions/db.plist", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		// Directory exists with no db.plist -> no system extensions registered.
 		if _, dirErr := c.Host.Stat("/Library/SystemExtensions"); dirErr == nil {
 			emit(obsInt(hostID, "macos.platform.sysext.unverified_count", 0, "/Library/SystemExtensions", cid, now))
@@ -338,12 +384,22 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	lsDict, lsSrc, lsErr := readPlistHierarchy(c.Host, "com.apple.LaunchServices")
 	if qv, ok := plistBoolAny(lsDict, "LSQuarantine"); ok {
 		emit(obsBool(hostID, "macos.gatekeeper.quarantine_enforced", qv, lsSrc, cid, now))
+	} else if qv, ok := readPrefBool(c.Host, "com.apple.LaunchServices", "LSQuarantine"); ok {
+		emit(obsBool(hostID, "macos.gatekeeper.quarantine_enforced", qv, "cfprefs:com.apple.LaunchServices", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.gatekeeper.quarantine_enforced", lsSrc, cid, "LSQuarantine preference not explicitly observed", lsErr, now))
 	}
 
 	// Gatekeeper per-app overrides live in root-only /var/db/SystemPolicy SQLite DB.
-	emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", nil, now))
+	if hasNative {
+		if gk, gerr := ni.InspectGatekeeperDB(); gerr == nil {
+			emit(obsInt(hostID, "macos.gatekeeper.override_bypass_count", gk.Overrides, "/var/db/SystemPolicy", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", gerr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", nil, now))
+	}
 
 	resetGaps(c.Host)
 	// 9. XProtect, XProtect Remediator, Behavioral Service, and MRT.
@@ -368,7 +424,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	xpAppPath := "/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/Info.plist"
 	if _, err := c.Host.ReadPlist(xpAppPath); err == nil {
 		emit(obsBool(hostID, "macos.gatekeeper.xprotect_remediator.present", true, xpAppPath, cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsBool(hostID, "macos.gatekeeper.xprotect_remediator.present", false, xpAppPath, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.gatekeeper.xprotect_remediator.present", xpAppPath, cid, "XProtect.app Info.plist unreadable", err, now))
@@ -504,27 +560,7 @@ func parseGatekeeperPolicy(dict map[string]any, enabled bool) string {
 }
 
 func countUnsafeBootArgs(raw string) int {
-	unsafeTokens := []string{
-		"amfi_get_out_of_my_way",
-		"cs_enforcement_disable",
-		"amfi_allow_any_signature",
-		"amfi_unrestrict_task_for_pid",
-		"kext-dev-mode",
-		"rootless=0",
-		"debug=",
-		"ipc_control_port_options=0",
-		"cs_debug=",
-	}
-	count := 0
-	for _, tok := range strings.Fields(strings.ToLower(raw)) {
-		for _, bad := range unsafeTokens {
-			if strings.HasPrefix(tok, bad) || strings.Contains(tok, bad) {
-				count++
-				break
-			}
-		}
-	}
-	return count
+	return darwinplat.CountUnsafeBootArgs(raw)
 }
 
 // formatOSLabel builds a clean human-readable macOS distribution label.

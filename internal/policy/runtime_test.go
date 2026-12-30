@@ -47,4 +47,33 @@ rules:
 	if rep.Mode != "observe_only" || rep.WouldDenyCount != 1 || !rep.CoverageGap || rep.LostEvents != 3 {
 		t.Fatalf("unexpected runtime simulation report: %+v", rep)
 	}
+
+	// Blank and trimmed-duplicate runtime rule IDs must be rejected.
+	blankID := []byte(`apiVersion: lasa.runtime-policy/v1
+name: blank-id
+version: "1"
+mode: observe_only
+rules:
+  - id: "   "
+    title: empty
+    event_kind: exec
+`)
+	if _, err := ParseRuntimePolicy(blankID); err == nil {
+		t.Fatal("expected blank runtime policy rule id to be rejected")
+	}
+	dupID := []byte(`apiVersion: lasa.runtime-policy/v1
+name: dup-id
+version: "1"
+mode: observe_only
+rules:
+  - id: "RT-1"
+    title: first
+    event_kind: exec
+  - id: " RT-1 "
+    title: second
+    event_kind: exec
+`)
+	if _, err := ParseRuntimePolicy(dupID); err == nil {
+		t.Fatal("expected trimmed-duplicate runtime policy rule id to be rejected")
+	}
 }

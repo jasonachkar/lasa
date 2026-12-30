@@ -81,19 +81,19 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	auditPerm := false
 	if _, err := c.stat("etc/audit/auditd.conf"); err == nil {
 		auditdInstalled = true
-	} else if os.IsPermission(err) {
+	} else if errors.Is(err, os.ErrPermission) {
 		auditUnknown = true
 		auditPerm = true
 	} else if c.Root != nil {
 		if _, rerr := c.Root.Read("etc/audit/auditd.conf"); rerr == nil {
 			auditdInstalled = true
-		} else if os.IsPermission(rerr) {
+		} else if errors.Is(rerr, os.ErrPermission) {
 			auditUnknown = true
 			auditPerm = true
-		} else if !os.IsNotExist(rerr) {
+		} else if !errors.Is(rerr, os.ErrNotExist) {
 			auditUnknown = true
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		auditUnknown = true
 	}
 	if auditdInstalled {
@@ -168,7 +168,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		hasModules := false
 		for _, l := range ruleLines {
 			low := strings.ToLower(l)
-			if strings.HasPrefix(low, "-e 2") || low == "-e2" {
+			fields := strings.Fields(low)
+			if (len(fields) >= 2 && fields[0] == "-e" && fields[1] == "2") || (len(fields) >= 1 && fields[0] == "-e2") {
 				immutable = true
 			}
 			if strings.Contains(low, "/etc/passwd") || strings.Contains(low, "/etc/shadow") || strings.Contains(low, "identity") {
@@ -307,20 +308,20 @@ func (c Collector) emitChronyPresence(b *domain.Batch, at time.Time) {
 		if _, err := c.stat(p); err == nil {
 			present = true
 			break
-		} else if os.IsPermission(err) {
+		} else if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			unknown = true
 		}
 		if c.Root != nil {
 			if _, err := c.Root.Read(p); err == nil {
 				present = true
 				break
-			} else if os.IsPermission(err) {
+			} else if errors.Is(err, os.ErrPermission) {
 				unknown = true
 				perm = true
-			} else if !os.IsNotExist(err) {
+			} else if !errors.Is(err, os.ErrNotExist) {
 				unknown = true
 			}
 		}
@@ -368,11 +369,11 @@ func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) 
 	for _, p := range []string{"etc/systemd/journald.conf", "usr/lib/systemd/systemd-journald"} {
 		if _, err := c.stat(p); err == nil {
 			return true, false, false
-		} else if os.IsPermission(err) {
+		} else if errors.Is(err, os.ErrPermission) {
 			unknown = true
 			perm = true
 			continue
-		} else if os.IsNotExist(err) {
+		} else if errors.Is(err, os.ErrNotExist) {
 			continue
 		} else {
 			unknown = true
@@ -380,12 +381,12 @@ func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) 
 		if c.Root != nil {
 			if _, err := c.Root.Read(p); err == nil {
 				return true, false, false
-			} else if os.IsPermission(err) {
+			} else if errors.Is(err, os.ErrPermission) {
 				unknown = true
 				perm = true
 			} else if strings.Contains(err.Error(), "input must be a regular file") {
 				return true, false, false
-			} else if !os.IsNotExist(err) {
+			} else if !errors.Is(err, os.ErrNotExist) {
 				unknown = true
 			}
 		}
@@ -393,11 +394,36 @@ func (c Collector) journaldPresence(running bool) (present, unknown, perm bool) 
 	return false, unknown, perm
 }
 
+func stripInlineComment(raw string, semi bool) string {
+	inQuote := byte(0)
+	for i := 0; i < len(raw); i++ {
+		c := raw[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(raw) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if (c == '#' || (semi && c == ';')) && (i == 0 || raw[i-1] == ' ' || raw[i-1] == '\t') {
+			return raw[:i]
+		}
+	}
+	return raw
+}
+
 func parseKeyVal(raw string) map[string]string {
 	out := map[string]string{}
 	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") || strings.HasPrefix(line, "[") {
+		line = strings.TrimSpace(stripInlineComment(line, true))
+		if line == "" || strings.HasPrefix(line, "[") {
 			continue
 		}
 		k, v, ok := strings.Cut(line, "=")
@@ -412,8 +438,8 @@ func parseKeyVal(raw string) map[string]string {
 func activeLines(raw string) []string {
 	var out []string
 	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "#") {
+		line = strings.TrimSpace(stripInlineComment(line, false))
+		if line != "" {
 			out = append(out, line)
 		}
 	}

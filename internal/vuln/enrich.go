@@ -155,7 +155,7 @@ func PrioritizeWithContext(snap *domain.Snapshot, intel *ThreatIntelCatalog) []P
 			continue
 		}
 		ep := fmt.Sprintf("%s:%s:%d", s.Protocol, s.Address, s.Port)
-		isLoop := s.Address == "127.0.0.1" || s.Address == "::1" || strings.HasPrefix(s.Address, "127.")
+		isLoop := domain.IsLoopbackAddr(s.Address)
 		for _, ow := range s.Owners {
 			listeningByOwner[ow] = append(listeningByOwner[ow], ep)
 			if !isLoop {
@@ -369,7 +369,7 @@ func packageMatchesProcess(pkgLow, procName string) bool {
 	if procName == "" || pkgLow == "" {
 		return false
 	}
-	if procName == pkgLow || strings.HasPrefix(pkgLow, procName) {
+	if procName == pkgLow || hasPackageNamePrefix(pkgLow, procName) {
 		return true
 	}
 	aliases := map[string]string{
@@ -386,6 +386,14 @@ func packageMatchesProcess(pkgLow, procName string) bool {
 		return true
 	}
 	return false
+}
+
+func hasPackageNamePrefix(pkgLow, procName string) bool {
+	if len(procName) < 3 || len(pkgLow) <= len(procName) || !strings.HasPrefix(pkgLow, procName) {
+		return false
+	}
+	next := pkgLow[len(procName)]
+	return next == '-' || next == '_' || next == '.' || next == '+' || (next >= '0' && next <= '9')
 }
 
 func baseSeverityScore(sev string) int {

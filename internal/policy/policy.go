@@ -98,13 +98,14 @@ func Parse(raw []byte) (*Document, error) {
 	}
 	seen := map[string]bool{}
 	for _, r := range doc.Rules {
-		if strings.TrimSpace(r.ID) == "" || strings.TrimSpace(r.Type) == "" {
+		id := strings.TrimSpace(r.ID)
+		if id == "" || strings.TrimSpace(r.Type) == "" {
 			return nil, fmt.Errorf("policy rule requires non-empty id and type")
 		}
-		if seen[r.ID] {
-			return nil, fmt.Errorf("duplicate policy rule id %q", r.ID)
+		if seen[id] {
+			return nil, fmt.Errorf("duplicate policy rule id %q", id)
 		}
-		seen[r.ID] = true
+		seen[id] = true
 	}
 	return &doc, nil
 }
@@ -112,6 +113,9 @@ func Parse(raw []byte) (*Document, error) {
 // Evaluate checks all rules in doc against snap. Missing evidence produces
 // INCONCLUSIVE (which prevents Passed=true), never a false PASS.
 func Evaluate(doc *Document, snap *domain.Snapshot) EvaluationResult {
+	if doc == nil {
+		return EvaluationResult{Passed: false}
+	}
 	res := EvaluationResult{PolicyName: doc.Name, Passed: true}
 	if snap == nil {
 		res.Passed = false
@@ -228,18 +232,35 @@ func evalRule(r Rule, snap *domain.Snapshot, ctrls map[string]domain.ControlResu
 
 	case "no_findings_at_or_above":
 		thresh := sevRank(r.Expected)
+		if thresh < 0 {
+			out.Status = "INCONCLUSIVE"
+			out.Detail = fmt.Sprintf("invalid severity threshold %q", r.Expected)
+			return out
+		}
 		var hits []string
+		var unknownSev []string
 		for _, f := range snap.Findings {
-			if !f.Suppressed && sevRank(f.Severity) >= thresh {
+			if f.Suppressed {
+				continue
+			}
+			rank := sevRank(f.Severity)
+			if rank < 0 {
+				unknownSev = append(unknownSev, fmt.Sprintf("%s(%q)", f.RuleID, f.Severity))
+				continue
+			}
+			if rank >= thresh {
 				hits = append(hits, f.RuleID)
 			}
 		}
-		if len(hits) == 0 {
-			out.Status = "PASS"
-			out.Detail = "zero unsuppressed findings at or above " + r.Expected
-		} else {
+		if len(hits) > 0 {
 			out.Status = "FAIL"
 			out.Detail = fmt.Sprintf("%d unsuppressed finding(s) at or above %s", len(hits), r.Expected)
+		} else if len(unknownSev) > 0 {
+			out.Status = "INCONCLUSIVE"
+			out.Detail = fmt.Sprintf("unsuppressed finding(s) with unrecognized severity: %s", strings.Join(unknownSev, ", "))
+		} else {
+			out.Status = "PASS"
+			out.Detail = "zero unsuppressed findings at or above " + r.Expected
 		}
 
 	case "min_completeness_percent":
@@ -283,7 +304,9 @@ func sevRank(s string) int {
 		return 2
 	case "low":
 		return 1
-	default:
+	case "informational", "info":
 		return 0
+	default:
+		return -1
 	}
 }

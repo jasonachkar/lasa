@@ -38,9 +38,9 @@ func (c DefenderExecAuditCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c DefenderExecAuditCollector) Collect(ctx context.Context) domain.Batch {
+func (c DefenderExecAuditCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-defender-exec-audit"
-	b := collector.Begin(cid, "Windows Defender, ASR, execution controls, PowerShell logging, and Event Log posture")
+	b = collector.Begin(cid, "Windows Defender, ASR, execution controls, PowerShell logging, and Event Log posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -294,16 +294,29 @@ func asrActionString(v uint32) string {
 }
 
 func isBroadDefenderExclusion(raw string) bool {
-	s := strings.ToLower(strings.TrimSpace(raw))
+	s := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"'`))
 	if s == "" {
 		return false
 	}
-	s = strings.TrimRight(s, `\`)
-	switch s {
-	case "*", `c:`, `d:`, `c:\windows`, `c:\windows\system32`, `c:\users`, `c:\programdata`, `c:\temp`, `c:\windows\temp`:
+	s = strings.ReplaceAll(s, "/", `\`)
+	if s == "*" || s == "**" {
 		return true
 	}
-	return strings.HasPrefix(s, "*") && len(s) <= 4
+	s = strings.TrimRight(s, `\`)
+	for strings.HasSuffix(s, `\*`) || strings.HasSuffix(s, `\**`) {
+		s = strings.TrimSuffix(s, `\**`)
+		s = strings.TrimSuffix(s, `\*`)
+	}
+	s = strings.TrimRight(s, `\`)
+	if len(s) == 2 && s[0] >= 'a' && s[0] <= 'z' && s[1] == ':' {
+		return true
+	}
+	switch s {
+	case `c:\windows`, `c:\windows\system32`, `c:\users`, `c:\programdata`, `c:\temp`, `c:\windows\temp`,
+		`%systemroot%`, `%windir%`, `%userprofile%`, `%temp%`, `%tmp%`, `%programdata%`, `%public%`:
+		return true
+	}
+	return strings.HasPrefix(s, "*") && len(s) <= 6
 }
 
 func (c DefenderExecAuditCollector) collectExec(_ context.Context, b *domain.Batch, hostID, cid string, at time.Time) {

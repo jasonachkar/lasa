@@ -835,7 +835,7 @@ func (p *NativeProvider) ReadDir(path string, limit int) ([]FileEntry, error) {
 	cleaned := CleanWinPath(path)
 	dirEntries, err := os.ReadDir(cleaned)
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound
 		}
 		return nil, err
@@ -869,7 +869,7 @@ func (p *NativeProvider) ReadFileBounded(path string, maxBytes int64) ([]byte, e
 	cleaned := CleanWinPath(path)
 	f, err := os.Open(cleaned) // #nosec G304 -- collectors read operator-selected host paths, read-only and size-bounded
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return nil, ErrNotFound
 		}
 		return nil, err

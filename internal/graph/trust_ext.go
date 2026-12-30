@@ -2,6 +2,7 @@ package graph
 
 import (
 	"context"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -165,15 +166,22 @@ func buildAuthzFileMeta(f domain.File, mounts []domain.Mount) authz.FileMeta {
 		})
 	}
 	// Match longest mount target prefix within the same mount namespace (if known).
+	cleanF := path.Clean(f.Path)
 	var best *domain.Mount
+	bestLen := -1
 	for i := range mounts {
 		m := &mounts[i]
 		if f.MountNamespace != "" && m.Namespace != "" && f.MountNamespace != m.Namespace {
 			continue
 		}
-		if m.Target == "/" || f.Path == m.Target || strings.HasPrefix(f.Path, strings.TrimRight(m.Target, "/")+"/") {
-			if best == nil || len(m.Target) > len(best.Target) {
+		if m.Target == "" {
+			continue
+		}
+		cleanT := path.Clean(m.Target)
+		if cleanT == "/" || cleanF == cleanT || strings.HasPrefix(cleanF, cleanT+"/") {
+			if len(cleanT) > bestLen {
 				best = m
+				bestLen = len(cleanT)
 			}
 		}
 	}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -43,11 +44,8 @@ func (in networkInputs) policy(output string) (*netsec.ImportPolicy, error) {
 	if err != nil {
 		return nil, errors.New("invalid network trust directory")
 	}
-	if output != "" {
-		out, err := filepath.Abs(output)
-		if err != nil || strings.EqualFold(dir, filepath.Dir(out)) {
-			return nil, errors.New("keep network exports outside the trust directory")
-		}
+	if output != "" && pathWithinDir(dir, output) {
+		return nil, errors.New("keep network exports outside the trust directory")
 	}
 	st, err := storage.OpenExistingState(dir)
 	if err != nil {
@@ -63,6 +61,55 @@ func (in networkInputs) policy(output string) (*netsec.ImportPolicy, error) {
 		return nil, errors.New("cannot load trusted network keys")
 	}
 	return netsec.ParseImportPolicy(raw, keys)
+}
+
+func pathWithinDir(dir, target string) bool {
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return true
+	}
+	absTarget, err := filepath.Abs(target)
+	if err != nil {
+		return true
+	}
+	inside := func(a, b string) bool {
+		if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+			a = strings.ToLower(a)
+			b = strings.ToLower(b)
+		}
+		rel, rerr := filepath.Rel(a, b)
+		if rerr != nil {
+			return true
+		}
+		return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)))
+	}
+	if inside(absDir, absTarget) {
+		return true
+	}
+	realDir, err := filepath.EvalSymlinks(absDir)
+	if err != nil {
+		return false
+	}
+	// Resolve the nearest existing ancestor of target so symlinked aliases into
+	// trust-dir are detected even when the output file or subdirectories do not yet exist.
+	cur := absTarget
+	var tail []string
+	for {
+		if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
+			full := resolved
+			for i := len(tail) - 1; i >= 0; i-- {
+				full = filepath.Join(full, tail[i])
+			}
+			return inside(realDir, full)
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+	}
+	return false
 }
 
 func (in networkInputs) load(ctx context.Context, output string, remaining int64) (netsec.Environment, error) {

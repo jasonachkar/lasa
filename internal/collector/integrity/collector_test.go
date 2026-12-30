@@ -268,6 +268,8 @@ func TestCustomBaselineValidationHardening(t *testing.T) {
 		{"relative-path", `{"files":{"usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}}`, "invalid"},
 		{"traversal-path", `{"files":{"/usr/../etc/passwd":"` + strings.Repeat("a", 64) + `"}}`, "invalid"},
 		{"bad-hex", `{"files":{"/usr/bin/sudo":"not-a-valid-sha256"}}`, "invalid"},
+		{"trailing-json", `{"files":{"/usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}} {"extra":1}`, "trailing"},
+		{"trailing-bracket", `{"files":{"/usr/bin/sudo":"` + strings.Repeat("a", 64) + `"}} ]`, "trailing"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -432,4 +434,23 @@ func FuzzExtractRPMSQLite(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		_, _ = rpmdb.ExtractSQLiteHeaderBlobs(context.Background(), data)
 	})
+}
+
+func TestIntegrityProviderMtreeEscapesAndScannerErrorsFailClosed(t *testing.T) {
+	if got := unescapeMtreePath(`usr/bin/my\040tool\043v1\134x\011y`); got != "usr/bin/my tool#v1\\x\ty" {
+		t.Errorf("unescapeMtreePath = %q, want %q", got, "usr/bin/my tool#v1\\x\ty")
+	}
+
+	oversized := strings.Repeat("a", 600*1024)
+	validHash := strings.Repeat("b", 64)
+
+	_, pacInv := parsePacmanMtree("sudo", "#mtree\n./usr/bin/sudo type=file sha256digest="+validHash+"\n#"+oversized+"\n", map[string]bool{})
+	if len(pacInv) == 0 {
+		t.Error("expected oversized pacman mtree line to record invalid entry (fail closed)")
+	}
+
+	_, apkInv := parseAPKIntegrityEntries("P:busybox\nF:bin\nR:busybox\nZ:Q1" + base64.StdEncoding.EncodeToString(make([]byte, 20)) + "\n" + oversized + "\n")
+	if len(apkInv) == 0 {
+		t.Error("expected oversized APK db line to record invalid entry (fail closed)")
+	}
 }

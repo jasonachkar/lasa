@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jasonachkar/lasa/internal/domain"
 	linux "github.com/jasonachkar/lasa/internal/platform/linux"
 )
 
@@ -79,5 +80,31 @@ func TestZeroSecretLeakageAndUnsafePermDetection(t *testing.T) {
 	}
 	if got["cred.world_readable_coredumps"] != "1" {
 		t.Errorf("expected 1 world-readable coredump, got %q", got["cred.world_readable_coredumps"])
+	}
+}
+
+type deniedCredReader struct{}
+
+func (deniedCredReader) Read(string) ([]byte, error)     { return nil, os.ErrPermission }
+func (deniedCredReader) Readlink(string) (string, error) { return "", os.ErrPermission }
+func (deniedCredReader) Names(string, int) ([]string, bool, error) {
+	return nil, false, os.ErrPermission
+}
+
+func TestPermissionDeniedDirsStayUnknown(t *testing.T) {
+	c := Collector{
+		Root:   deniedCredReader{},
+		Stat:   func(string) (os.FileInfo, error) { return nil, os.ErrPermission },
+		HostID: "h-denied",
+	}
+	b := c.Collect(context.Background())
+	byKey := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		byKey[o.Key] = o
+	}
+	for _, k := range []string{"cred.unsafe_tls_private_keys", "cred.unsafe_secret_file_perms", "cred.world_readable_coredumps"} {
+		if o := byKey[k]; o.State != domain.Unknown || o.ErrorCode != "PERMISSION_DENIED" {
+			t.Errorf("%s = (%s, code=%q), want (unknown, PERMISSION_DENIED)", k, o.State, o.ErrorCode)
+		}
 	}
 }

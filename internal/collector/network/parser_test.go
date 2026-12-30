@@ -32,6 +32,11 @@ func TestTables(t *testing.T) {
 	if _, e := ParseTable([]byte("header\nbad"), "tcp", false, "ns"); e == nil {
 		t.Fatal("bad table accepted")
 	}
+	unixData := []byte("Num RefCount Protocol Flags Type St Inode Path\n\n1: 2 0 00010000 0001 01 456 /run/app.sock\n\n")
+	us, ue := ParseUnix(unixData, "ns")
+	if ue != nil || len(us) != 1 || us[0].Inode != 456 || us[0].Address != "/run/app.sock" {
+		t.Fatalf("ParseUnix with blank lines = %+v %v", us, ue)
+	}
 }
 func FuzzSocket(f *testing.F) {
 	f.Add("0100007F:0016", false)

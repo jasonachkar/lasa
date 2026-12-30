@@ -118,15 +118,6 @@
       "expires": "2027-06-30"
     },
     {
-      "path": "internal/elfsec/elfsec.go",
-      "tool": "gosec",
-      "rule": "G304",
-      "count": 1,
-      "reason": "caller validates path scope and Lstat verified regular file",
-      "owner": "jasonachkar",
-      "expires": "2027-06-30"
-    },
-    {
       "path": "internal/evidence/keys_common.go",
       "tool": "gosec",
       "rule": "G304",
@@ -202,7 +193,7 @@
       "path": "internal/platform/darwin/codesign_verify.go",
       "tool": "gosec",
       "rule": "G304",
-      "count": 5,
+      "count": 3,
       "reason": "read-only offline Mach-O binary and app bundle signature/seal verification paths",
       "owner": "jasonachkar",
       "expires": "2027-06-30"

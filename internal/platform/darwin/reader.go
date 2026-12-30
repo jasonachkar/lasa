@@ -305,22 +305,33 @@ func HashHostID(parts ...string) string {
 // MemoryHost is an in-memory HostReader fixture provider enabling deterministic
 // cross-OS testing of macOS collectors on Linux, macOS, and Windows.
 type MemoryHost struct {
-	SysctlData   SysctlInfo
-	MountList    []MountInfo
-	Files        map[string][]byte
-	Stats        map[string]FileStat
-	Dirs         map[string][]string
-	Xattrs       map[string]map[string][]byte
-	MachOInfo    map[string]MachOSecurityInfo
-	ProcessList  []ProcessEntry
-	HostIDValue  string
-	AppBundles   []AppBundleInfo
-	LaunchItems  []LaunchItemInfo
-	Accounts     []AccountInfo
-	Sockets      []SocketEntry
-	HomebrewPkgs []HomebrewPkg
-	ReceiptPkgs  []ReceiptPkg
-	StatErrors   map[string]error
+	SysctlData     SysctlInfo
+	MountList      []MountInfo
+	Files          map[string][]byte
+	Stats          map[string]FileStat
+	Dirs           map[string][]string
+	Xattrs         map[string]map[string][]byte
+	MachOInfo      map[string]MachOSecurityInfo
+	ProcessList    []ProcessEntry
+	HostIDValue    string
+	AppBundles     []AppBundleInfo
+	LaunchItems    []LaunchItemInfo
+	Accounts       []AccountInfo
+	Sockets        []SocketEntry
+	HomebrewPkgs   []HomebrewPkg
+	ReceiptPkgs    []ReceiptPkg
+	StatErrors     map[string]error
+	SIPData        *SIPInfo
+	BootSecData    *BootSecurityInfo
+	FileVaultData  *FileVaultInfo
+	PFData         *PFInfo
+	SocketsSet     bool
+	CodeSeals      map[string]CodeSealInfo
+	TrustStoreData *TrustStoreInfo
+	GatekeeperDB   *GatekeeperDBInfo
+	AuthDB         *AuthDBInfo
+	TCCDB          *TCCAuditInfo
+	Prefs          map[string]map[string]string
 }
 
 // NewMemoryHost initializes an empty MemoryHost with allocated maps.

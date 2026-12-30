@@ -10,7 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -185,6 +185,31 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	return b
 }
 
+func stripUnquotedSSHComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
 func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited map[string]bool, opts map[string]string, matchCount *int) {
 	if depth > 4 || visited[relPath] {
 		return
@@ -192,18 +217,25 @@ func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited
 	visited[relPath] = true
 	inMatch := false
 	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripUnquotedSSHComment(rawLine))
+		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		sep := strings.IndexAny(line, " \t=")
+		if sep <= 0 {
 			continue
 		}
-		key := strings.ToLower(fields[0])
-		val := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
-		val = strings.TrimLeft(val, " \t=")
-		val = strings.Trim(val, `"`)
+		key := strings.ToLower(strings.TrimSpace(line[:sep]))
+		val := strings.TrimSpace(line[sep:])
+		if strings.HasPrefix(val, "=") {
+			val = strings.TrimSpace(val[1:])
+		}
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		if key == "" || val == "" {
+			continue
+		}
 
 		if key == "match" {
 			inMatch = true
@@ -228,12 +260,21 @@ func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited
 }
 
 func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[string]bool, opts map[string]string, matchCount *int) {
-	clean := strings.TrimPrefix(pattern, "/")
-	if !strings.HasPrefix(clean, "etc/ssh/") {
-		clean = filepath.ToSlash(filepath.Join("etc/ssh", clean))
+	p := strings.TrimSpace(pattern)
+	if p == "" {
+		return
 	}
-	dir := filepath.Dir(clean)
-	base := filepath.Base(clean)
+	var clean string
+	if strings.HasPrefix(p, "/") {
+		clean = strings.TrimPrefix(path.Clean(p), "/")
+	} else {
+		clean = path.Clean(path.Join("etc/ssh", p))
+	}
+	if !strings.HasPrefix(clean, "etc/ssh/") {
+		return
+	}
+	dir := path.Dir(clean)
+	base := path.Base(clean)
 	if !strings.ContainsAny(base, "*?[") {
 		if raw, err := root.Read(clean); err == nil {
 			parseSSHDConfig(root, clean, string(raw), depth, visited, opts, matchCount)
@@ -246,8 +287,8 @@ func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if matched, _ := filepath.Match(base, name); matched {
-			target := filepath.ToSlash(filepath.Join(dir, name))
+		if matched, _ := path.Match(base, name); matched {
+			target := path.Join(dir, name)
 			if raw, err := root.Read(target); err == nil {
 				parseSSHDConfig(root, target, string(raw), depth, visited, opts, matchCount)
 			}
@@ -257,36 +298,64 @@ func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[
 
 func parseSSHSeconds(v string) string {
 	s := strings.ToLower(strings.TrimSpace(v))
+	if s == "" {
+		return ""
+	}
 	if n, err := strconv.Atoi(s); err == nil {
 		return strconv.Itoa(n)
 	}
-	if strings.HasSuffix(s, "m") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "m")); err == nil {
-			return strconv.Itoa(n * 60)
+	total := 0
+	i := 0
+	for i < len(s) {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
 		}
-	}
-	if strings.HasSuffix(s, "h") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "h")); err == nil {
-			return strconv.Itoa(n * 3600)
+		if i == start {
+			return s
 		}
-	}
-	if strings.HasSuffix(s, "s") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "s")); err == nil {
-			return strconv.Itoa(n)
+		n, err := strconv.Atoi(s[start:i])
+		if err != nil {
+			return s
 		}
+		mult := 1
+		if i < len(s) {
+			switch s[i] {
+			case 's':
+				mult = 1
+			case 'm':
+				mult = 60
+			case 'h':
+				mult = 3600
+			case 'd':
+				mult = 86400
+			case 'w':
+				mult = 604800
+			default:
+				return s
+			}
+			i++
+		}
+		total += n * mult
 	}
-	return s
+	return strconv.Itoa(total)
 }
 
 func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 	var weak []string
 	check := func(kind, list string, bad []string) {
-		if list == "" {
+		trimmed := strings.TrimSpace(list)
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
 			return
 		}
-		for _, tok := range strings.Split(strings.ToLower(list), ",") {
+		for _, tok := range strings.Split(strings.ToLower(trimmed), ",") {
 			tok = strings.TrimSpace(tok)
-			if strings.HasPrefix(tok, "-") {
+			if tok == "" || strings.HasPrefix(tok, "-") {
+				continue
+			}
+			tok = strings.TrimLeft(tok, "+^")
+			if tok == "none" {
+				weak = append(weak, kind+":"+tok)
 				continue
 			}
 			for _, b := range bad {
@@ -297,8 +366,8 @@ func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 			}
 		}
 	}
-	check("cipher", ciphers, []string{"cbc", "arcfour", "3des", "blowfish", "cast128", "none"})
-	check("mac", macs, []string{"hmac-md5", "hmac-sha1", "umac-64", "hmac-ripemd160", "none"})
+	check("cipher", ciphers, []string{"cbc", "arcfour", "3des", "blowfish", "cast128"})
+	check("mac", macs, []string{"hmac-md5", "hmac-sha1", "umac-64", "hmac-ripemd160"})
 	check("kex", kex, []string{"diffie-hellman-group1-sha1", "diffie-hellman-group14-sha1", "diffie-hellman-group-exchange-sha1", "gss-group1-sha1"})
 	sort.Strings(weak)
 	return weak

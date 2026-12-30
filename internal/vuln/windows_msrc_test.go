@@ -683,3 +683,52 @@ func TestWindowsEdgeCasesAndCoverage(t *testing.T) {
 		t.Fatal("expected entry cap error for CSAF vulnerability list")
 	}
 }
+
+func TestMSRCCSAFExploitedWhitespaceAndHighestSeverity(t *testing.T) {
+	payload := []byte(`{
+		"document": {
+			"title": "CSAF Test",
+			"tracking": {"id": "MSRC-TEST", "current_release_date": "2026-12-08T08:00:00Z"}
+		},
+		"product_tree": {
+			"full_product_names": [{"product_id": "P1", "name": "Windows 11 Version 23H2 for x64-based Systems"}]
+		},
+		"vulnerabilities": [
+			{
+				"cve": "CVE-2026-61001",
+				"scores": [
+					{"cvss_v3": {"baseScore": 9.8, "baseSeverity": "CRITICAL"}},
+					{"cvss_v3": {"baseScore": 3.1, "baseSeverity": "LOW"}}
+				],
+				"threats": [
+					{"category": "exploit_status", "details": "Publicly Disclosed: No; Exploited: Yes"}
+				],
+				"remediations": [
+					{"category": "vendor_fix", "details": "Install KB5048685", "fixed_build": "10.0.22631.4602", "product_ids": ["P1"]}
+				]
+			},
+			{
+				"cve": "CVE-2026-61002",
+				"threats": [
+					{"category": "exploit_status", "details": "NotExploited:Yes; Exploited:No"}
+				],
+				"remediations": [
+					{"category": "vendor_fix", "details": "Install KB5048685", "fixed_build": "10.0.22631.4602", "product_ids": ["P1"]}
+				]
+			}
+		]
+	}`)
+	db, err := ParseMSRCAdvisories(payload)
+	if err != nil {
+		t.Fatalf("ParseMSRCAdvisories failed: %v", err)
+	}
+	if len(db.Advisories) != 2 {
+		t.Fatalf("Advisories=%d, want 2", len(db.Advisories))
+	}
+	if !db.Advisories[0].Exploited || db.Advisories[0].Severity != "critical" {
+		t.Fatalf("advisory 0 got exploited=%v severity=%q, want true / critical", db.Advisories[0].Exploited, db.Advisories[0].Severity)
+	}
+	if db.Advisories[1].Exploited {
+		t.Fatalf("advisory 1 must not match NotExploited:Yes as exploited")
+	}
+}

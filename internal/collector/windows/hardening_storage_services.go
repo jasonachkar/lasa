@@ -2,6 +2,7 @@ package windows
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -39,9 +40,9 @@ func (c HardeningStorageServicesCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c HardeningStorageServicesCollector) Collect(ctx context.Context) domain.Batch {
+func (c HardeningStorageServicesCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-hardening-storage-services"
-	b := collector.Begin(cid, "Windows services, persistence hygiene, filesystem/storage, software policy, and WSL posture")
+	b = collector.Begin(cid, "Windows services, persistence hygiene, filesystem/storage, software policy, and WSL posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -139,14 +140,17 @@ func (c HardeningStorageServicesCollector) collectPersistence(ctx context.Contex
 		speKey      = `SOFTWARE\Microsoft\Windows NT\CurrentVersion\SilentProcessExit`
 	)
 
-	// AppInit_DLLs disabled (LoadAppInit_DLLs == 0 AND AppInit_DLLs empty).
+	// AppInit_DLLs disabled (LoadAppInit_DLLs == 0 AND AppInit_DLLs absent/empty).
 	loadVal, lSrc, lErr := readRegDWORD(p, [][3]string{{winplat.HKLM, win32Key, "LoadAppInit_DLLs"}})
 	dllsVal, dSrc, dErr := readRegString(p, [][3]string{{winplat.HKLM, win32Key, "AppInit_DLLs"}})
-	if lErr == nil {
-		clean := loadVal == 0 && (dErr != nil || strings.TrimSpace(dllsVal) == "")
-		recordObs(b, obsBool(hostID, "win.pers.appinit_dlls_disabled", clean, lSrc, cid, at))
+	if lErr == nil && loadVal != 0 {
+		recordObs(b, obsBool(hostID, "win.pers.appinit_dlls_disabled", false, lSrc, cid, at))
 	} else if dErr == nil && strings.TrimSpace(dllsVal) != "" {
 		recordObs(b, obsBool(hostID, "win.pers.appinit_dlls_disabled", false, dSrc, cid, at))
+	} else if lErr == nil && (isNotExistError(dErr) || (dErr == nil && strings.TrimSpace(dllsVal) == "")) {
+		recordObs(b, obsBool(hostID, "win.pers.appinit_dlls_disabled", true, lSrc, cid, at))
+	} else if lErr == nil {
+		recordObs(b, obsUnknown(hostID, "win.pers.appinit_dlls_disabled", dSrc, cid, "AppInit_DLLs not readable", dErr, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.pers.appinit_dlls_disabled", lSrc, cid, "LoadAppInit_DLLs not observed", lErr, at))
 	}
@@ -283,7 +287,7 @@ func (c HardeningStorageServicesCollector) collectFSStorageSoftwarePolicy(_ cont
 
 	if _, err := p.EnumValues(winplat.HKLM, rebootKey); err == nil {
 		recordObs(b, obsBool(hostID, "win.pkg.pending_security_reboot", true, regSource(winplat.HKLM, rebootKey, ""), cid, at))
-	} else if err == winplat.ErrNotFound {
+	} else if errors.Is(err, winplat.ErrNotFound) {
 		recordObs(b, obsBool(hostID, "win.pkg.pending_security_reboot", false, regSource(winplat.HKLM, rebootKey, ""), cid, at))
 	} else {
 		recordObs(b, obsUnknown(hostID, "win.pkg.pending_security_reboot", regSource(winplat.HKLM, rebootKey, ""), cid, "RebootRequired key unreadable", err, at))

@@ -27,6 +27,9 @@ func TestV4InstalledOfficeAppStaysApplicable(t *testing.T) {
 		"app path": func(p *winplat.MemoryProvider) {
 			p.SetRegValue("HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\winword.exe`, "Path", winplat.RegValue{Type: winplat.RegSZ, StringVal: `C:\Office\`})
 		},
+		"app path default value": func(p *winplat.MemoryProvider) {
+			p.SetRegValue("HKLM", `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\winword.exe`, "", winplat.RegValue{Type: winplat.RegSZ, StringVal: `C:\Office\WINWORD.EXE`})
+		},
 		"32-bit install root": func(p *winplat.MemoryProvider) {
 			p.SetRegValue32("HKLM", `SOFTWARE\Microsoft\Office\16.0\Word\InstallRoot`, "Path", winplat.RegValue{Type: winplat.RegSZ, StringVal: `C:\Office\`})
 		},

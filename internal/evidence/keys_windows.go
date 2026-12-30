@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -260,7 +261,7 @@ func LoadTrustStore(dir string) (TrustStore, error) {
 		RequireOwnerEUID: true,
 	})
 	if err != nil {
-		if os.IsNotExist(err) {
+		if errors.Is(err, os.ErrNotExist) {
 			return TrustStore{Schema: "lasa.evidence-trust-store/v1"}, nil
 		}
 		return TrustStore{}, err

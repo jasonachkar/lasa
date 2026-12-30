@@ -126,13 +126,13 @@ func (c Collector) collectHardeningExtensions(b *domain.Batch, at time.Time) {
 }
 
 func (c Collector) readKernelBuildConfig() (string, string) {
-	// Try /proc/config.gz first (strictly bounded decompression)
+	// Try /proc/config.gz first (strictly bounded decompression; reject truncated/oversized payloads)
 	if c.Proc != nil {
 		if raw, err := c.Proc.Read("config.gz"); err == nil && len(raw) > 2 {
 			if gz, gerr := gzip.NewReader(bytes.NewReader(raw)); gerr == nil {
-				data, rerr := io.ReadAll(io.LimitReader(gz, maxKernelConfigBytes))
+				data, rerr := io.ReadAll(io.LimitReader(gz, maxKernelConfigBytes+1))
 				_ = gz.Close()
-				if rerr == nil && len(data) > 0 {
+				if rerr == nil && len(data) > 0 && len(data) <= maxKernelConfigBytes {
 					return string(data), linux.Source(c.Proc, "config.gz")
 				}
 			}

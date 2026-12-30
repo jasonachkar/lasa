@@ -334,8 +334,8 @@ func parseDylibLoadName(raw []byte, bo binary.ByteOrder) string {
 	if len(raw) < 24 {
 		return ""
 	}
-	nameOff := int(bo.Uint32(raw[8:12]))
-	if nameOff < 24 || nameOff >= len(raw) {
+	nameOff := bo.Uint32(raw[8:12])
+	if nameOff < 24 || uint64(nameOff) >= uint64(len(raw)) {
 		return ""
 	}
 	return readCString(raw[nameOff:])
@@ -458,13 +458,13 @@ func parseCodeDirectory(cd []byte) (CodeSignatureInfo, bool) {
 		HardenedRuntime: (flags & CSFlagRuntime) != 0,
 		LinkerSigned:    (flags & CSFlagLinkerSigned) != 0,
 	}
-	if identOff > 0 && int(identOff) < len(cd) {
+	if identOff > 0 && uint64(identOff) < uint64(len(cd)) {
 		info.SigningID = readCString(cd[identOff:])
 	}
 	// teamOffset was introduced in CodeDirectory version 0x20200 at byte offset 48.
 	if version >= 0x20200 && len(cd) >= 52 {
 		teamOff := binary.BigEndian.Uint32(cd[48:52])
-		if teamOff > 0 && int(teamOff) < len(cd) {
+		if teamOff > 0 && uint64(teamOff) < uint64(len(cd)) {
 			info.TeamID = readCString(cd[teamOff:])
 		}
 	}

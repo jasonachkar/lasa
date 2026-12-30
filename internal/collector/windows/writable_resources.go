@@ -73,9 +73,9 @@ func emitWinCount(b *domain.Batch, hostID, key, source, cid string, at time.Time
 	recordObs(b, obsInt(hostID, key, ec.matched, source, cid, at))
 }
 
-func (c WritableResourceCollector) Collect(ctx context.Context) domain.Batch {
+func (c WritableResourceCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-writable-resources"
-	b := collector.Begin(cid, "Windows per-resource writable-by-non-admin evaluation for services, PATH, system directories, and scheduled tasks")
+	b = collector.Begin(cid, "Windows per-resource writable-by-non-admin evaluation for services, PATH, system directories, and scheduled tasks")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
@@ -295,17 +295,23 @@ type taskAction struct {
 	} `xml:"Actions"`
 }
 
+func isPrivilegedPrincipal(s string) bool {
+	a := strings.ToLower(strings.TrimSpace(s))
+	if a == "" {
+		return false
+	}
+	return isLocalSystemAccount(a) ||
+		a == strings.ToLower(winacl.AdministratorsSID) ||
+		a == "administrators" ||
+		a == `builtin\administrators` ||
+		a == `nt authority\administrators`
+}
+
 func taskRunsPrivileged(t taskAction) bool {
 	for _, p := range t.Principals.Principal {
-		id := strings.ToLower(strings.TrimSpace(p.UserId))
-		gid := strings.ToLower(strings.TrimSpace(p.GroupId))
-		if isLocalSystemAccount(p.UserId) ||
-			id == strings.ToLower(winacl.LocalSystemSID) ||
-			strings.Contains(id, "s-1-5-18") ||
-			strings.Contains(id, "s-1-5-32-544") ||
-			strings.Contains(id, "administrators") ||
-			strings.Contains(gid, "administrators") ||
-			strings.EqualFold(p.RunLevel, "HighestAvailable") {
+		if isPrivilegedPrincipal(p.UserId) ||
+			isPrivilegedPrincipal(p.GroupId) ||
+			strings.EqualFold(strings.TrimSpace(p.RunLevel), "HighestAvailable") {
 			return true
 		}
 	}

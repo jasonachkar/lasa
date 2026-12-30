@@ -43,3 +43,47 @@ func TestAnomaliesPreloadAndVolatileExecs(t *testing.T) {
 		t.Fatalf("expected 2 volatile path processes, got %q", got["anomaly.volatile_path_processes"])
 	}
 }
+
+type deniedPreloadFS struct{}
+
+func (deniedPreloadFS) Read(string) ([]byte, error)     { return nil, os.ErrPermission }
+func (deniedPreloadFS) Readlink(string) (string, error) { return "", os.ErrPermission }
+func (deniedPreloadFS) Names(string, int) ([]string, bool, error) {
+	return nil, false, os.ErrPermission
+}
+
+func TestAnomaliesDeniedPreloadStaysUnknown(t *testing.T) {
+	b := (Collector{Root: deniedPreloadFS{}, HostID: "h-den"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "anomaly.ld_so_preload_entries" {
+			if o.State != domain.Unknown || o.ErrorCode != "PERMISSION_DENIED" {
+				t.Fatalf("denied ld.so.preload = (%s, code=%q), want (unknown, PERMISSION_DENIED)", o.State, o.ErrorCode)
+			}
+			return
+		}
+	}
+	t.Fatal("missing anomaly.ld_so_preload_entries")
+}
+
+func TestIsVolatileExecPath(t *testing.T) {
+	cases := []struct {
+		exe  string
+		want bool
+	}{
+		{"/tmp/dropper", true},
+		{"/var/tmp/stage", true},
+		{"/dev/shm/run", true},
+		{"/run/shm/run", true},
+		{"/memfd:stage (deleted)", true},
+		{"memfd:stage", true},
+		{"/tmp/../usr/bin/sshd", false},
+		{"/opt/app/memfd:notes", false},
+		{"/usr/sbin/sshd", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if _, got := isVolatileExecPath(tc.exe); got != tc.want {
+			t.Errorf("isVolatileExecPath(%q) = %v, want %v", tc.exe, got, tc.want)
+		}
+	}
+}
