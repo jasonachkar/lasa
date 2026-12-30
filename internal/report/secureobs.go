@@ -14,7 +14,7 @@ const SecureObsExportSchema = "lasa.secureobs-host/v1"
 
 // secretRedactRE serves as defense-in-depth redaction on top of LASA's
 // dedicated field-allowlisted export structs (never the primary privacy boundary).
-var secretRedactRE = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._\-]{16,}|\$(?:1|2[aby]|5|6|y)\$[A-Za-z0-9./$=_+-]{16,})`)
+var secretRedactRE = regexp.MustCompile(`(?i)(-----BEGIN [A-Z0-9 ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]+PRIVATE KEY-----|ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_\-]{20,}|xox[baprs]-[A-Za-z0-9\-]{10,}|(?:AKIA|ASIA)[0-9A-Z]{16}|Bearer\s+[A-Za-z0-9._\-]{16,}|\$(?:1|2[aby]|5|6|y)\$[A-Za-z0-9./$=_+-]{16,})`)
 
 // SecureObsHostExport is LASA's local, standalone, explicitly invoked,
 // field-allowlisted JSON export renderer for future SecureObs ingestion.
@@ -301,7 +301,7 @@ func BuildSecureObsExport(s domain.Snapshot) SecureObsHostExport {
 		}
 		if s.Assessment.AssuranceMetrics != nil {
 			exp.PostureSummary.CompletenessPercent = s.Assessment.AssuranceMetrics.CompletenessPercent
-			exp.PostureSummary.PrivilegeScope = s.Assessment.AssuranceMetrics.PrivilegeScope
+			exp.PostureSummary.PrivilegeScope = sanitizeExportText(s.Assessment.AssuranceMetrics.PrivilegeScope)
 			exp.PostureSummary.VulnDBFresh = s.Assessment.AssuranceMetrics.VulnDBFresh
 			exp.PostureSummary.UnassessedNetNS = s.Assessment.AssuranceMetrics.UnassessedNamespaces
 		}
