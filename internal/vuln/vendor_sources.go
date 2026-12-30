@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -309,12 +310,22 @@ func (a CSAFVEXAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		if base, query, hasQ := strings.Cut(rest, "?"); hasQ {
 			rest = base
 			for _, kv := range strings.Split(query, "&") {
-				if k, v, ok := strings.Cut(kv, "="); ok && k == "arch" {
-					arch = v
+				if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "arch") {
+					if dec, err := url.QueryUnescape(v); err == nil {
+						arch = dec
+					} else {
+						arch = v
+					}
 				}
 			}
 		}
 		pkg, ver, _ = strings.Cut(rest, "@")
+		if dec, err := url.PathUnescape(pkg); err == nil {
+			pkg = dec
+		}
+		if dec, err := url.PathUnescape(ver); err == nil {
+			ver = dec
+		}
 		return pkg, ver, arch
 	}
 	var walkBranch func(brs []csafBranch, curArch string)

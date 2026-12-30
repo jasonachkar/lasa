@@ -181,6 +181,23 @@ func TestCSAFProductTreeMultiArchPrecedenceSecondaryEcoAndOfflineKEV(t *testing.
 		t.Fatalf("pip package must NEVER match native Ubuntu OS advisory, got %+v", matched)
 	}
 
+	// 3b. CSAF PURL percent-decoding and case-insensitive arch query parameter.
+	csafEscaped := []byte(`{
+	  "document": {"title": "RHSA-2026:1111", "tracking": {"id": "RHSA-2026:1111"}, "aggregate_severity": {"text": "High"}},
+	  "product_tree": {
+	    "full_product_names": [{
+	      "name": "gcc-c++",
+	      "product_id": "PROD-GCCPP",
+	      "product_identification_helper": {"purl": "pkg:rpm/redhat/gcc-c%2B%2B@11.4.1-3.el9?ARCH=x86_64"}
+	    }]
+	  },
+	  "vulnerabilities": [{"cve": "CVE-2026-4445", "product_status": {"fixed": ["PROD-GCCPP"]}}]
+	}`)
+	escRecs, err := (CSAFVEXAdapter{DistroID: "rhel"}).Parse(csafEscaped)
+	if err != nil || len(escRecs) != 1 || escRecs[0].BinaryPackage != "gcc-c++" || escRecs[0].Arch != "x86_64" {
+		t.Fatalf("CSAF percent-encoded PURL failed: err=%v recs=%+v", err, escRecs)
+	}
+
 	// 4. Offline KEV/EPSS sidecars load cleanly without network calls; seccomp does NOT reduce priority; unpatched deleted bin != fix_installed_runtime_stale!
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "vulndb.json")
