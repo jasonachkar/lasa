@@ -7,6 +7,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -308,7 +309,7 @@ func (c Collector) auditPersistence(fact func(string, string, string, domain.Sta
 		if len(entries) > 0 {
 			fact("persist.ld_so_preload_entries", strings.Join(capList(entries, 8), ","), "/etc/ld.so.preload", domain.Observed)
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 		fact("persist.ld_so_preload_present", "0", "/etc/ld.so.preload", domain.Observed)
 	} else {
@@ -394,20 +395,37 @@ func parseUnitINI(raw string, u *unitSpec) {
 				u.ExecStarts = nil
 				continue
 			}
-			fields := strings.Fields(v)
-			if len(fields) > 0 {
-				bin := strings.TrimLeft(fields[0], "-+@!:")
-				if strings.HasPrefix(bin, "/") {
-					u.ExecStarts = append(u.ExecStarts, bin)
-				}
+			bin := firstSystemdToken(v, "-+@!:")
+			if strings.HasPrefix(bin, "/") {
+				u.ExecStarts = append(u.ExecStarts, bin)
 			}
 		case "EnvironmentFile":
-			ef := strings.TrimLeft(v, "-")
+			if v == "" {
+				u.EnvironmentFiles = nil
+				continue
+			}
+			ef := firstSystemdToken(v, "-")
 			if strings.HasPrefix(ef, "/") {
 				u.EnvironmentFiles = append(u.EnvironmentFiles, ef)
 			}
 		}
 	}
+}
+
+func firstSystemdToken(raw, prefixes string) string {
+	s := strings.TrimLeft(strings.TrimSpace(raw), prefixes)
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') {
+		quote := s[0]
+		if end := strings.IndexByte(s[1:], quote); end >= 0 {
+			return s[1 : 1+end]
+		}
+		return s[1:]
+	}
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
 }
 
 func isTruthy(v string) bool {

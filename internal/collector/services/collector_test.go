@@ -144,3 +144,14 @@ func TestServicesIgnoresSymlinksAndPreservesDeniedDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUnitINIQuotedExecStartAndEnvFileReset(t *testing.T) {
+	u := &unitSpec{}
+	parseUnitINI("[Service]\nExecStart=+\"/usr/local/bin/my app\" --serve\nEnvironmentFile=-/etc/old.env\nEnvironmentFile=\nEnvironmentFile=-\"/etc/my app.env\"\n", u)
+	if len(u.ExecStarts) != 1 || u.ExecStarts[0] != "/usr/local/bin/my app" {
+		t.Errorf("ExecStarts = %q, want [\"/usr/local/bin/my app\"]", u.ExecStarts)
+	}
+	if len(u.EnvironmentFiles) != 1 || u.EnvironmentFiles[0] != "/etc/my app.env" {
+		t.Errorf("EnvironmentFiles = %q, want [\"/etc/my app.env\"]", u.EnvironmentFiles)
+	}
+}
