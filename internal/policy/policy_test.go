@@ -111,4 +111,25 @@ rules:
 	if _, err := Parse(dupDoc); err == nil {
 		t.Fatal("expected trimmed-duplicate policy rule id to be rejected")
 	}
+
+	// Unknown/malformed finding severity must fail closed to INCONCLUSIVE, never silently PASS.
+	noHighDoc, err := Parse([]byte(`
+apiVersion: lasa.policy/v1
+name: no-high
+rules:
+  - id: POL-HIGH
+    title: No high or critical findings
+    severity: high
+    type: no_findings_at_or_above
+    expected: high
+`))
+	if err != nil {
+		t.Fatalf("Parse no-high failed: %v", err)
+	}
+	unkSevRes := Evaluate(noHighDoc, &domain.Snapshot{
+		Findings: []domain.Finding{{RuleID: "CUSTOM-1", Severity: "hgih"}},
+	})
+	if unkSevRes.Passed || unkSevRes.Inconclusive != 1 || unkSevRes.FailedCount != 0 {
+		t.Fatalf("expected INCONCLUSIVE for unknown finding severity, got %+v", unkSevRes)
+	}
 }

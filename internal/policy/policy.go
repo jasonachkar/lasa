@@ -238,17 +238,29 @@ func evalRule(r Rule, snap *domain.Snapshot, ctrls map[string]domain.ControlResu
 			return out
 		}
 		var hits []string
+		var unknownSev []string
 		for _, f := range snap.Findings {
-			if !f.Suppressed && sevRank(f.Severity) >= thresh {
+			if f.Suppressed {
+				continue
+			}
+			rank := sevRank(f.Severity)
+			if rank < 0 {
+				unknownSev = append(unknownSev, fmt.Sprintf("%s(%q)", f.RuleID, f.Severity))
+				continue
+			}
+			if rank >= thresh {
 				hits = append(hits, f.RuleID)
 			}
 		}
-		if len(hits) == 0 {
-			out.Status = "PASS"
-			out.Detail = "zero unsuppressed findings at or above " + r.Expected
-		} else {
+		if len(hits) > 0 {
 			out.Status = "FAIL"
 			out.Detail = fmt.Sprintf("%d unsuppressed finding(s) at or above %s", len(hits), r.Expected)
+		} else if len(unknownSev) > 0 {
+			out.Status = "INCONCLUSIVE"
+			out.Detail = fmt.Sprintf("unsuppressed finding(s) with unrecognized severity: %s", strings.Join(unknownSev, ", "))
+		} else {
+			out.Status = "PASS"
+			out.Detail = "zero unsuppressed findings at or above " + r.Expected
 		}
 
 	case "min_completeness_percent":
