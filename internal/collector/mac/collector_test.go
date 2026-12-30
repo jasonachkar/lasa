@@ -46,3 +46,24 @@ func TestMACCollectorAppArmorAndUnconfinedListener(t *testing.T) {
 		t.Fatalf("expected 1 unconfined listener, got %+v", obs["mac.unconfined_listeners"])
 	}
 }
+
+func TestIsUnconfinedMACLabel(t *testing.T) {
+	cases := []struct {
+		label string
+		want  bool
+	}{
+		{"", true},
+		{"unconfined\n", true},
+		{"/usr/sbin/nginx (unconfined)", true},
+		{"unconfined_u:unconfined_r:unconfined_t:s0", true},
+		{"unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023", true},
+		{"system_u:system_r:httpd_t:s0", false},
+		{"system_u:system_r:my_unconfined_test_t:s0", false},
+		{"/usr/sbin/sshd (enforce)", false},
+	}
+	for _, tc := range cases {
+		if got := isUnconfinedMACLabel(tc.label); got != tc.want {
+			t.Errorf("isUnconfinedMACLabel(%q) = %v, want %v", tc.label, got, tc.want)
+		}
+	}
+}

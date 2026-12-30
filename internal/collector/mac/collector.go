@@ -52,14 +52,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		b.Coverage.Successful++
 		lsmList = strings.TrimSpace(string(raw))
 		fact("mac.lsm", lsmList, "/sys/kernel/security/lsm", domain.Observed)
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 
 	// 1. AppArmor
 	aaActive := false
 	aaEnforce := 0
 	aaComplain := 0
+	var aaProfilesErr error
 	b.Coverage.Attempted++
 	if raw, err := c.Root.Read("sys/module/apparmor/parameters/enabled"); err == nil {
 		b.Coverage.Successful++
@@ -82,8 +85,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				fact("mac.apparmor_profiles_enforce", strconv.Itoa(aaEnforce), "/sys/kernel/security/apparmor/profiles", domain.Observed)
 				fact("mac.apparmor_profiles_complain", strconv.Itoa(aaComplain), "/sys/kernel/security/apparmor/profiles", domain.Observed)
 			} else {
+				aaProfilesErr = perr
 				obs := domain.Fact(c.HostID, "mac.apparmor_profiles_enforce", "unknown", "/sys/kernel/security/apparmor/profiles", "mac", domain.Unknown, at)
-				obs.ErrorCode = "PERMISSION_DENIED"
+				if errors.Is(perr, os.ErrPermission) {
+					obs.ErrorCode = "PERMISSION_DENIED"
+				}
 				b.Observations = append(b.Observations, obs)
 			}
 		}
@@ -134,11 +140,11 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 	macEnforcing := (aaActive && aaEnforce > 0) || seEnforcing
 	if aaActive && aaEnforce == 0 && !seEnforcing {
-		// If AppArmor is enabled in kernel but we lacked permissions to read profiles,
-		// check whether at least one process has a non-unconfined label.
-		if _, err := c.Root.Read("sys/kernel/security/apparmor/profiles"); err != nil {
+		if aaProfilesErr != nil {
 			obs := domain.Fact(c.HostID, "mac.enforcing", "unknown", "/sys/kernel/security", "mac", domain.Unknown, at)
-			obs.ErrorCode = "PERMISSION_DENIED"
+			if errors.Is(aaProfilesErr, os.ErrPermission) {
+				obs.ErrorCode = "PERMISSION_DENIED"
+			}
 			b.Observations = append(b.Observations, obs)
 		} else {
 			fact("mac.enforcing", "0", "/sys/kernel/security", domain.Observed)
@@ -169,7 +175,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 		checkedListeners++
 		label := strings.TrimSpace(strings.TrimRight(string(raw), "\x00"))
-		if label == "" || label == "unconfined" || strings.Contains(label, "unconfined_t") {
+		if isUnconfinedMACLabel(label) {
 			unconfinedListeners = append(unconfinedListeners, p.Name)
 		}
 	}
@@ -191,6 +197,17 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 
 func isLoopback(addr string) bool {
 	return domain.IsLoopbackAddr(addr)
+}
+
+// isUnconfinedMACLabel reports whether a /proc/<pid>/attr/current label
+// indicates an unconfined AppArmor profile or SELinux unconfined_t domain.
+func isUnconfinedMACLabel(label string) bool {
+	s := strings.TrimSpace(strings.TrimRight(label, "\x00"))
+	if s == "" || s == "unconfined" || strings.HasSuffix(s, " (unconfined)") {
+		return true
+	}
+	parts := strings.Split(s, ":")
+	return len(parts) >= 3 && parts[2] == "unconfined_t"
 }
 
 func bool01(v bool) string {
