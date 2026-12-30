@@ -132,6 +132,33 @@ func TestFleetSyncWritesRedactedExportAndReportsCredentialState(t *testing.T) {
 	if strings.Contains(string(raw), "fixture-enroll-token") {
 		t.Fatal("enrollment token leaked into fleet sync export")
 	}
+
+	stateDir := filepath.Dir(state)
+	beforeState, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "fleet-alias")
+	if err := os.Symlink(stateDir, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, badOut := range []string{
+		state,
+		filepath.Join(stateDir, "out.json"),
+		filepath.Join(stateDir, "nested", "out.json"),
+		filepath.Join(alias, "out.json"),
+	} {
+		if _, _, err := runFleetCLI(t, "fleet", "sync", "--state", state, "--output", badOut); err == nil {
+			t.Errorf("expected fleet sync --output %q inside state dir subtree to be rejected", badOut)
+		}
+	}
+	afterState, err := os.ReadFile(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(beforeState, afterState) {
+		t.Fatal("fleet state file was modified by rejected sync export")
+	}
 }
 
 func TestNetworkDiscoverIsPassiveAndRejectsUnsupportedFormat(t *testing.T) {
