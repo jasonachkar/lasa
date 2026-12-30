@@ -557,23 +557,30 @@ func (ArchTrackerAdapter) Parse(raw []byte) ([]VendorAdvisoryRecord, error) {
 		case "not affected":
 			st = VendorNotAffected
 		}
-		id := it.Name
-		if len(it.Issues) > 0 {
-			id = it.Issues[0]
+		var ids []string
+		for _, issue := range it.Issues {
+			if trimmed := strings.TrimSpace(issue); trimmed != "" {
+				ids = append(ids, trimmed)
+			}
 		}
-		for _, pkg := range it.Packages {
-			out = append(out, VendorAdvisoryRecord{
-				ID:              id,
-				Distro:          "arch",
-				Release:         "rolling",
-				BinaryPackage:   pkg,
-				Status:          st,
-				AffectedVersion: it.Affected,
-				FixedVersion:    it.Fixed,
-				Severity:        normalizeVendorSeverity(it.Severity),
-				SourceName:      "arch-security-tracker",
-				Authenticity:    "local_integrity",
-			})
+		if len(ids) == 0 && strings.TrimSpace(it.Name) != "" {
+			ids = []string{strings.TrimSpace(it.Name)}
+		}
+		for _, id := range ids {
+			for _, pkg := range it.Packages {
+				out = append(out, VendorAdvisoryRecord{
+					ID:              id,
+					Distro:          "arch",
+					Release:         "rolling",
+					BinaryPackage:   pkg,
+					Status:          st,
+					AffectedVersion: it.Affected,
+					FixedVersion:    it.Fixed,
+					Severity:        normalizeVendorSeverity(it.Severity),
+					SourceName:      "arch-security-tracker",
+					Authenticity:    "local_integrity",
+				})
+			}
 		}
 	}
 	sortVendorRecords(out)

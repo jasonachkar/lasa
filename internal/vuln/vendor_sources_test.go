@@ -93,10 +93,10 @@ func TestVendorAdaptersAndPrecedence(t *testing.T) {
 	}
 
 	// 5. Arch Security Tracker
-	archJSON := []byte(`[{"name":"AVG-9001","packages":["zlib"],"status":"Fixed","severity":"High","affected":"1.3.0-1","fixed":"1.3.1-1","issues":["CVE-2026-8888"]}]`)
+	archJSON := []byte(`[{"name":"AVG-9001","packages":["zlib"],"status":"Fixed","severity":"High","affected":"1.3.0-1","fixed":"1.3.1-1","issues":["CVE-2026-8888","CVE-2026-8889","  "]}]`)
 	archRecs, err := (ArchTrackerAdapter{}).Parse(archJSON)
-	if err != nil || len(archRecs) != 1 || archRecs[0].ID != "CVE-2026-8888" {
-		t.Fatalf("ArchTrackerAdapter failed: %v %+v", err, archRecs)
+	if err != nil || len(archRecs) != 2 || archRecs[0].ID != "CVE-2026-8888" || archRecs[1].ID != "CVE-2026-8889" {
+		t.Fatalf("ArchTrackerAdapter multi-issue failed: %v %+v", err, archRecs)
 	}
 }
 
