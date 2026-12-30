@@ -6,6 +6,7 @@ import (
 	"context"
 	"io/fs"
 	"testing"
+	"time"
 
 	"github.com/jasonachkar/lasa/internal/domain"
 )
@@ -75,5 +76,28 @@ func TestSSHCollectorNotInstalled(t *testing.T) {
 		if o.Key == "ssh.installed" && o.Value != "false" {
 			t.Fatalf("expected ssh.installed=false, got %+v", o)
 		}
+	}
+}
+
+func TestCollectDeepExtensionsBlankAuthorizedKeysCommand(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/ssh/ssh_config": "StrictHostKeyChecking no\n",
+		},
+	}
+	var b domain.Batch
+	(Collector{Root: root, HostID: "h1"}).collectDeepExtensions(&b, map[string]string{
+		"authorizedkeyscommand": "   ",
+	}, func(string) (uint32, uint32, uint32, error) {
+		return 0o600, 0, 0, nil
+	}, "/etc/ssh/sshd_config", time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC))
+	foundClient := false
+	for _, o := range b.Observations {
+		if o.Key == "ssh.client_weak_trust_count" && o.Value == "1" {
+			foundClient = true
+		}
+	}
+	if !foundClient {
+		t.Fatalf("expected ssh.client_weak_trust_count=1 after blank AuthorizedKeysCommand, got %+v", b.Observations)
 	}
 }
