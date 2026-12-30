@@ -162,6 +162,55 @@ var dangerousEnvVars = map[string]bool{
 	"LD_PRELOAD": true, "LD_LIBRARY_PATH": true, "PYTHONPATH": true, "PERL5LIB": true, "RUBYLIB": true, "BASH_ENV": true, "ENV": true,
 }
 
+func stripInlineSudoComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' && i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+func isSudoNumericUIDPrefix(line string) bool {
+	if len(line) < 2 || line[0] != '#' {
+		return false
+	}
+	for i := 1; i < len(line); i++ {
+		c := line[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		return i > 1 && (c == ' ' || c == '\t')
+	}
+	return false
+}
+
+func cutDirectiveArg(line, name string) (string, bool) {
+	if !strings.HasPrefix(line, name) || len(line) <= len(name) {
+		return "", false
+	}
+	if line[len(name)] != ' ' && line[len(name)] != '\t' {
+		return "", false
+	}
+	return strings.TrimSpace(line[len(name):]), true
+}
+
 func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPolicyState) {
 	if depth > 4 || st.visited[relPath] {
 		return
@@ -173,9 +222,9 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 		if line == "" {
 			continue
 		}
-		// Directives: #include, @include, #includedir, @includedir
-		if strings.HasPrefix(line, "#includedir ") || strings.HasPrefix(line, "@includedir ") {
-			dir := strings.TrimPrefix(strings.TrimSpace(line[len("#includedir "):]), "/")
+		// Directives: #include, @include, #includedir, @includedir (space or tab).
+		if arg, ok := cutDirectiveArg(line, "#includedir"); ok {
+			dir := strings.TrimPrefix(arg, "/")
 			if names, _, err := root.Names(dir, 128); err == nil {
 				sort.Strings(names)
 				for _, n := range names {
@@ -190,20 +239,41 @@ func parseSudoers(root linux.Reader, relPath, text string, depth int, st *sudoPo
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "#include ") || strings.HasPrefix(line, "@include ") {
-			target := strings.TrimPrefix(strings.TrimSpace(line[len("#include "):]), "/")
+		if arg, ok := cutDirectiveArg(line, "@includedir"); ok {
+			dir := strings.TrimPrefix(arg, "/")
+			if names, _, err := root.Names(dir, 128); err == nil {
+				sort.Strings(names)
+				for _, n := range names {
+					if strings.Contains(n, ".") || strings.HasSuffix(n, "~") {
+						continue // sudo ignores filenames containing '.' or ending with '~'
+					}
+					target := filepath.ToSlash(filepath.Join(dir, n))
+					if sub, err := root.Read(target); err == nil {
+						parseSudoers(root, target, string(sub), depth+1, st)
+					}
+				}
+			}
+			continue
+		}
+		if arg, ok := cutDirectiveArg(line, "#include"); ok {
+			target := strings.TrimPrefix(arg, "/")
 			if sub, err := root.Read(target); err == nil {
 				parseSudoers(root, target, string(sub), depth+1, st)
 			}
 			continue
 		}
-		if strings.HasPrefix(line, "#") {
+		if arg, ok := cutDirectiveArg(line, "@include"); ok {
+			target := strings.TrimPrefix(arg, "/")
+			if sub, err := root.Read(target); err == nil {
+				parseSudoers(root, target, string(sub), depth+1, st)
+			}
 			continue
 		}
-		// Strip trailing inline comments
-		if idx := strings.Index(line, "#"); idx >= 0 {
-			line = strings.TrimSpace(line[:idx])
+		if strings.HasPrefix(line, "#") && !isSudoNumericUIDPrefix(line) {
+			continue
 		}
+		// Strip trailing inline comments outside quotes (preserving #UID specs).
+		line = strings.TrimSpace(stripInlineSudoComment(line))
 		fields := strings.Fields(line)
 		if len(fields) == 0 {
 			continue
@@ -312,8 +382,8 @@ func parseSudoDefaults(line string, st *sudoPolicyState) {
 				st.timestampTimeout = n
 			}
 		case strings.HasPrefix(lower, "env_keep"):
-			_, rhs, ok := strings.Cut(tok, "=")
-			if ok {
+			lhs, rhs, ok := strings.Cut(tok, "=")
+			if ok && !strings.HasSuffix(strings.TrimSpace(lhs), "-") {
 				for _, envName := range strings.Fields(strings.Trim(strings.TrimSpace(rhs), `"`)) {
 					if dangerousEnvVars[strings.ToUpper(envName)] {
 						st.unsafeEnvKeep = append(st.unsafeEnvKeep, strings.ToUpper(envName))

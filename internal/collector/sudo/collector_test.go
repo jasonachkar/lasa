@@ -5,6 +5,7 @@ package sudo
 import (
 	"context"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -120,5 +121,41 @@ func TestIsUnrestrictedDoasPermit(t *testing.T) {
 		if got := isUnrestrictedDoasPermit(tc.line); got != tc.want {
 			t.Errorf("isUnrestrictedDoasPermit(%q) = %v, want %v", tc.line, got, tc.want)
 		}
+	}
+}
+
+func TestSudoersQuoteAwareCommentsTabIncludesAndEnvKeepRemoval(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"etc/sudoers": strings.Join([]string{
+				`Defaults logfile="/var/log/#sudo.log", timestamp_timeout=0`,
+				`Defaults env_keep -= "LD_PRELOAD"`,
+				`#1000 ALL=(ALL) NOPASSWD: ALL`,
+				"@includedir\t/etc/sudoers.d",
+			}, "\n") + "\n",
+			"etc/sudoers.d/10-tab": "Defaults use_pty # enabled\n",
+		},
+		dirs: map[string][]string{"etc/sudoers.d": {"10-tab"}},
+	}
+	st := &sudoPolicyState{
+		envReset:         true,
+		timestampTimeout: 15,
+		visited:          map[string]bool{},
+	}
+	parseSudoers(root, "etc/sudoers", root.files["etc/sudoers"], 0, st)
+	if st.logfile != "/var/log/#sudo.log" {
+		t.Errorf("logfile = %q, want \"/var/log/#sudo.log\"", st.logfile)
+	}
+	if st.timestampTimeout != 0 {
+		t.Errorf("timestampTimeout = %d, want 0", st.timestampTimeout)
+	}
+	if len(st.unsafeEnvKeep) != 0 {
+		t.Errorf("env_keep -= LD_PRELOAD reported unsafe: %v", st.unsafeEnvKeep)
+	}
+	if len(st.unrestrictedAll) != 1 {
+		t.Errorf("#1000 NOPASSWD: ALL missed: %v", st.unrestrictedAll)
+	}
+	if !st.usePTY {
+		t.Errorf("tab-delimited @includedir not parsed: usePTY=%v", st.usePTY)
 	}
 }
