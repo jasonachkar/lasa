@@ -104,11 +104,18 @@ func mikrotikRemoteLogging(actionsRaw, rulesRaw []byte) (bool, bool) {
 			continue
 		}
 		topics, _ := row["topics"].(string)
-		switch strings.TrimSpace(topics) {
-		case "account":
+		hasAccount := false
+		negatedAccount := false
+		for _, tok := range strings.Split(topics, ",") {
+			switch strings.TrimSpace(tok) {
+			case "account":
+				hasAccount = true
+			case "!account":
+				negatedAccount = true
+			}
+		}
+		if hasAccount && !negatedAccount {
 			enabled = true
-		default:
-			return false, false
 		}
 	}
 	return enabled, true
