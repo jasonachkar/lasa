@@ -3,6 +3,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"sort"
 	"strconv"
@@ -102,14 +103,7 @@ func (c Collector) collectStorageAndHardwareExtensions(b *domain.Batch, at time.
 	}
 	for _, loader := range []string{"boot/efi/loader/loader.conf", "efi/loader/loader.conf", "boot/loader/loader.conf"} {
 		if raw, err := c.Root.Read(loader); err == nil {
-			editorDisabled := false
-			for _, line := range strings.Split(string(raw), "\n") {
-				fields := strings.Fields(strings.ToLower(strings.TrimSpace(line)))
-				if len(fields) >= 2 && fields[0] == "editor" && (fields[1] == "no" || fields[1] == "0" || fields[1] == "false") {
-					editorDisabled = true
-				}
-			}
-			fact("boot.systemd_boot_editor_disabled", bool01(editorDisabled), "/"+loader, domain.Observed)
+			fact("boot.systemd_boot_editor_disabled", bool01(parseSystemdBootEditorDisabled(string(raw))), "/"+loader, domain.Observed)
 			break
 		}
 	}
@@ -135,7 +129,18 @@ func (c Collector) collectStorageAndHardwareExtensions(b *domain.Batch, at time.
 	fact("boot.tpm_present", bool01(tpmPresent), "/sys/class/tpm/tpm0", domain.Observed)
 	if tpmPresent {
 		_, logErr := c.stat("sys/kernel/security/tpm0/binary_bios_measurements")
-		fact("boot.tpm_eventlog_present", bool01(logErr == nil), "/sys/kernel/security/tpm0/binary_bios_measurements", domain.Observed)
+		switch {
+		case logErr == nil:
+			fact("boot.tpm_eventlog_present", "1", "/sys/kernel/security/tpm0/binary_bios_measurements", domain.Observed)
+		case errors.Is(logErr, os.ErrNotExist):
+			fact("boot.tpm_eventlog_present", "0", "/sys/kernel/security/tpm0/binary_bios_measurements", domain.Observed)
+		default:
+			o := domain.Fact(c.HostID, "boot.tpm_eventlog_present", "unknown", "/sys/kernel/security/tpm0/binary_bios_measurements", "storage", domain.Unknown, at)
+			if errors.Is(logErr, os.ErrPermission) {
+				o.ErrorCode = "PERMISSION_DENIED"
+			}
+			b.Observations = append(b.Observations, o)
+		}
 	}
 
 	// 6. Thunderbolt DMA security mode & USB authorized_default
@@ -163,5 +168,29 @@ func (c Collector) collectStorageAndHardwareExtensions(b *domain.Batch, at time.
 			fact("hw.usb_auto_authorize_buses", strconv.Itoa(unrestrictedUSB), "/sys/bus/usb/devices", domain.Observed)
 		}
 	}
-	_ = os.ErrNotExist
+}
+
+func parseSystemdBootEditorDisabled(text string) bool {
+	editorDisabled := false
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if idx := strings.Index(line, " #"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		} else if idx := strings.Index(line, "\t#"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		fields := strings.Fields(strings.ToLower(line))
+		if len(fields) >= 2 && fields[0] == "editor" {
+			switch fields[1] {
+			case "no", "0", "false":
+				editorDisabled = true
+			case "yes", "1", "true":
+				editorDisabled = false
+			}
+		}
+	}
+	return editorDisabled
 }

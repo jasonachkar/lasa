@@ -120,3 +120,36 @@ func TestGRUBPasswordCommentsAndSecureBootDenied(t *testing.T) {
 	}
 	t.Fatal("missing boot.secure_boot observation")
 }
+
+func TestSystemdBootEditorLastWinsAndTPMEventLogDenied(t *testing.T) {
+	if parseSystemdBootEditorDisabled("editor no\neditor yes\n") {
+		t.Fatal("later editor=yes must override earlier editor=no")
+	}
+	if !parseSystemdBootEditorDisabled("editor yes\neditor no # lock boot params\n") {
+		t.Fatal("later editor=no with comment must disable editor")
+	}
+	if parseSystemdBootEditorDisabled("# editor no\n") {
+		t.Fatal("commented editor=no must not count")
+	}
+
+	stat := func(rel string) (os.FileInfo, error) {
+		switch rel {
+		case "sys/class/tpm/tpm0":
+			return fakeFI{mode: 0o755}, nil
+		case "sys/kernel/security/tpm0/binary_bios_measurements":
+			return nil, os.ErrPermission
+		default:
+			return nil, fs.ErrNotExist
+		}
+	}
+	b := (Collector{Root: memReader{}, Stat: stat, HostID: "h1"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "boot.tpm_eventlog_present" {
+			if o.State != domain.Unknown || o.ErrorCode != "PERMISSION_DENIED" {
+				t.Fatalf("expected Unknown(PERMISSION_DENIED) for denied TPM event log, got %+v", o)
+			}
+			return
+		}
+	}
+	t.Fatal("missing boot.tpm_eventlog_present observation")
+}
