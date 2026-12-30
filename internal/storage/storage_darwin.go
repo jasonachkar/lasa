@@ -443,7 +443,7 @@ func (s *State) ReadPrivateFile(base string, limit int64, pol PrivateFilePolicy)
 	if st.Nlink != 1 {
 		return nil, fmt.Errorf("private state requires a single file link")
 	}
-	if pol.RequireOwnerEUID && int(st.Uid) != os.Geteuid() {
+	if pol.RequireOwnerEUID && int64(st.Uid) != int64(os.Geteuid()) {
 		return nil, fmt.Errorf("state file %q must be owned by the calling user", base)
 	}
 	if st.Size > limit {
