@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -142,5 +143,45 @@ func TestExtendedHardeningCommentAndDirectiveParsingAccuracy(t *testing.T) {
 		if got := parseDurationSec(tc.in); got != tc.want {
 			t.Errorf("parseDurationSec(%q) = %d, want %d", tc.in, got, tc.want)
 		}
+	}
+}
+
+func TestExtendedHardeningCUPSListenAndXProtectPermissionDenied(t *testing.T) {
+	mhBad := darwinplat.NewMemoryHost()
+	mhBad.Files["/etc/cups/cupsd.conf"] = []byte("Listen localhost.evil.example:631\n")
+	mhBad.StatErrors = map[string]error{"/Library/Apple/System/Library/CoreServices/XProtect.app": os.ErrPermission}
+	bBad := (ExtendedHardeningCollector{Host: mhBad, HostID: "mac-cups-bad"}).Collect(context.Background())
+	byBad := map[string]domain.Observation{}
+	for _, o := range bBad.Observations {
+		byBad[o.Key] = o
+	}
+	if o := byBad["macos.sharing.cups_localhost_only"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("cups localhost lookalike got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+	}
+	if o := byBad["macos.software.xprotect_daemon_present"]; o.State != domain.Unknown {
+		t.Errorf("permission-denied XProtect.app stat got (%s, %q), want unknown", o.State, o.Value)
+	}
+
+	mhBadIP := darwinplat.NewMemoryHost()
+	mhBadIP.Files["/etc/cups/cupsd.conf"] = []byte("Listen 127.0.0.1.nip.io:631\n")
+	bBadIP := (ExtendedHardeningCollector{Host: mhBadIP, HostID: "mac-cups-badip"}).Collect(context.Background())
+	for _, o := range bBadIP.Observations {
+		if o.Key == "macos.sharing.cups_localhost_only" && (o.State != domain.Observed || o.Value != "false") {
+			t.Errorf("cups 127.0.0.1 lookalike got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+		}
+	}
+
+	mhOK := darwinplat.NewMemoryHost()
+	mhOK.Files["/etc/cups/cupsd.conf"] = []byte("Listen localhost:631\nListen 127.0.0.1:631\nListen [::1]:631\nListen /private/var/run/cupsd\n")
+	bOK := (ExtendedHardeningCollector{Host: mhOK, HostID: "mac-cups-ok"}).Collect(context.Background())
+	byOK := map[string]domain.Observation{}
+	for _, o := range bOK.Observations {
+		byOK[o.Key] = o
+	}
+	if o := byOK["macos.sharing.cups_localhost_only"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("cups loopback listeners got (%s, %q), want (observed, \"true\")", o.State, o.Value)
+	}
+	if o := byOK["macos.software.xprotect_daemon_present"]; o.State != domain.Observed || o.Value != "false" {
+		t.Errorf("missing XProtect.app stat got (%s, %q), want (observed, \"false\")", o.State, o.Value)
 	}
 }

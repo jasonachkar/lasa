@@ -3,6 +3,7 @@ package darwin
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path"
 	"sort"
@@ -348,6 +349,18 @@ func stripInlineHashComment(line string) string {
 		}
 	}
 	return line
+}
+
+func isLoopbackCUPSListen(addr string) bool {
+	if strings.HasPrefix(addr, "/") {
+		return true
+	}
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	host = strings.ToLower(strings.Trim(strings.TrimSpace(host), "[]"))
+	return host == "localhost" || domain.IsLoopbackAddr(host)
 }
 
 func isSudoDefaultsLine(l string) bool {
@@ -709,8 +722,8 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 		webOn := false
 		nonLocalListen := false
 		for _, raw := range strings.Split(string(cupsRaw), "\n") {
-			l := strings.TrimSpace(raw)
-			if l == "" || strings.HasPrefix(l, "#") {
+			l := strings.TrimSpace(stripInlineHashComment(raw))
+			if l == "" {
 				continue
 			}
 			f := strings.Fields(l)
@@ -720,8 +733,7 @@ func (c ExtendedHardeningCollector) collectSharingDeep(hostID, cid string, now t
 				}
 			}
 			if len(f) >= 2 && strings.EqualFold(f[0], "Listen") {
-				addr := strings.ToLower(f[1])
-				if !strings.HasPrefix(addr, "localhost") && !strings.HasPrefix(addr, "127.0.0.1") && !strings.HasPrefix(addr, "[::1]") && !strings.HasPrefix(addr, "/") {
+				if !isLoopbackCUPSListen(f[1]) {
 					nonLocalListen = true
 				}
 			}
@@ -853,7 +865,14 @@ func (c ExtendedHardeningCollector) collectSoftwareDeep(hostID, cid string, now 
 	}
 
 	_, xpErr := c.Host.Stat("/Library/Apple/System/Library/CoreServices/XProtect.app")
-	emit(obsBool(hostID, "macos.software.xprotect_daemon_present", xpErr == nil, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	switch {
+	case xpErr == nil:
+		emit(obsBool(hostID, "macos.software.xprotect_daemon_present", true, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	case errors.Is(xpErr, os.ErrNotExist):
+		emit(obsBool(hostID, "macos.software.xprotect_daemon_present", false, "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, now))
+	default:
+		emit(obsUnknown(hostID, "macos.software.xprotect_daemon_present", "/Library/Apple/System/Library/CoreServices/XProtect.app", cid, "XProtect.app stat unavailable", xpErr, now))
+	}
 
 	if st, err := c.Host.Stat("/Library/Apple/usr/libexec/oah/libRosettaRuntime"); err == nil {
 		emit(obsBool(hostID, "macos.software.rosetta_runtime_perm_valid", st.UID == 0 && (st.Mode&0o022) == 0, "/Library/Apple/usr/libexec/oah/libRosettaRuntime", cid, now))
