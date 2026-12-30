@@ -178,13 +178,35 @@ func AnalyzeSegmentation(env *Environment) []SegmentationFinding {
 			continue
 		}
 		if conn.IsAdminPlane {
+			type segEnd struct {
+				id    string
+				asset string
+			}
+			var ends []segEnd
 			for _, sid := range src.Segments {
-				if seg, ok := segByID[sid]; ok && (seg.Guest || seg.Untrusted) {
+				ends = append(ends, segEnd{id: sid, asset: src.ID})
+			}
+			if conn.Direction == "bidirectional" {
+				for _, sid := range dst.Segments {
+					ends = append(ends, segEnd{id: sid, asset: dst.ID})
+				}
+			}
+			seenSeg := map[string]bool{}
+			for _, end := range ends {
+				if seenSeg[end.id] {
+					continue
+				}
+				seenSeg[end.id] = true
+				if seg, ok := segByID[end.id]; ok && (seg.Guest || seg.Untrusted) {
+					detail := fmt.Sprintf("%s in %s has %s admin-plane connection to %s", src.ID, seg.ID, conn.State, dst.ID)
+					if end.asset == dst.ID {
+						detail = fmt.Sprintf("bidirectional admin-plane connection %s <-> %s touches untrusted segment %s", src.ID, dst.ID, seg.ID)
+					}
 					findings = append(findings, SegmentationFinding{
 						RuleID:      "LASA-XNET-SEG-0002",
 						Severity:    "critical",
 						Title:       "Management interface appears reachable from untrusted/guest segment",
-						Detail:      fmt.Sprintf("%s in %s has %s admin-plane connection to %s", src.ID, seg.ID, conn.State, dst.ID),
+						Detail:      detail,
 						AssetIDs:    []string{src.ID, dst.ID},
 						SegmentIDs:  []string{seg.ID},
 						Remediation: "Restrict management interfaces strictly to an authenticated management VLAN/VPN.",
