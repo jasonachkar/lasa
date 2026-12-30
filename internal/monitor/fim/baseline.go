@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -392,7 +393,7 @@ func hasDirPrefix(clean, dir string) bool {
 // MapPathToControls maps a changed filesystem path to the affected security
 // domains and specific LASA control IDs for targeted event-driven reassessment.
 func MapPathToControls(p string) (domains []string, controls []string) {
-	clean := filepath.Clean(p)
+	clean := path.Clean(strings.ReplaceAll(p, `\`, "/"))
 	if hasDirPrefix(clean, "/private/etc") {
 		clean = strings.TrimPrefix(clean, "/private")
 	}

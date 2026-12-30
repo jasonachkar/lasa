@@ -47,6 +47,7 @@ func TestMapPathToControlsBoundariesAndDarwinPrivate(t *testing.T) {
 		domain string
 	}{
 		{"/etc/ssh/sshd_config", "ssh"},
+		{`\etc\ssh\sshd_config`, "ssh"},
 		{"/etc/ssh", "ssh"},
 		{"/private/etc/ssh/sshd_config", "ssh"},
 		{"/etc/sudoers", "sudo"},
