@@ -856,6 +856,10 @@ func verifyCMSSignature(cms, primaryCD []byte, opt cmsVerifyOptions) cmsVerifyRe
 		res.errDetail = "unsupported CMS digest algorithm"
 		return res
 	}
+	if sigHash, hasSigHash := cmsDigestCryptoHash(si.SignatureAlgorithm.Algorithm); hasSigHash && !si.SignatureAlgorithm.Algorithm.Equal(oidRSAEncryption) && sigHash != hashAlgo {
+		res.errDetail = "CMS signature algorithm digest mismatches DigestAlgorithm"
+		return res
+	}
 
 	signedData := primaryCD
 	if len(si.SignedAttrs.FullBytes) > 0 {
@@ -866,23 +870,24 @@ func verifyCMSSignature(cms, primaryCD []byte, opt cmsVerifyOptions) cmsVerifyRe
 			var attr asn1Attribute
 			next, aerr := asn1.Unmarshal(rest, &attr)
 			if aerr != nil {
-				break
+				res.errDetail = "malformed CMS signed attribute"
+				return res
 			}
 			rest = next
 			attrs = append(attrs, attr)
 		}
+		wantDigest := computeHash(hashAlgo, primaryCD)
 		for _, a := range attrs {
 			if a.Type.Equal(oidMessageDigest) {
 				var md []byte
-				if _, merr := asn1.Unmarshal(a.Values.Bytes, &md); merr == nil {
-					if bytes.Equal(md, computeHash(hashAlgo, primaryCD)) {
-						digestMatch = true
-					}
+				if _, merr := asn1.Unmarshal(a.Values.Bytes, &md); merr != nil || !bytes.Equal(md, wantDigest) {
+					res.errDetail = "CMS messageDigest does not match CodeDirectory"
+					return res
 				}
+				digestMatch = true
 			}
 			if a.Type.Equal(oidAppleCDHashAttr) {
-				cdDigest := computeHash(hashAlgo, primaryCD)
-				if len(cdDigest) >= 20 && bytes.Contains(a.Values.Bytes, cdDigest[:20]) {
+				if len(wantDigest) >= 20 && bytes.Contains(a.Values.Bytes, wantDigest[:20]) {
 					digestMatch = true
 				}
 			}

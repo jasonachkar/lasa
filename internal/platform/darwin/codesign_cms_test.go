@@ -410,3 +410,83 @@ func readASN1Header(der []byte) (headerLen int, rest []byte, err error) {
 	}
 	return off, der[off : off+n], nil
 }
+
+func TestCMSRejectsMismatchedMessageDigestWithCDHashFallback(t *testing.T) {
+	fx := mustCMSFixture(t, cmsFixtureOpts{
+		cn:        "LASA Conflicting Digest Signer",
+		eku:       []x509.ExtKeyUsage{x509.ExtKeyUsageCodeSigning},
+		notBefore: time.Now().Add(-time.Hour),
+		notAfter:  time.Now().Add(24 * time.Hour),
+	})
+	digest := sha256.Sum256(fx.content)
+	badDigest := sha256.Sum256([]byte("other-code-directory"))
+
+	contentTypeAttr, err := marshalAttribute(oidContentType, mustMarshal(oidPKCS7Data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badMDAttr, err := marshalAttribute(oidMessageDigest, mustMarshal(badDigest[:]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cdHashAttr, err := marshalAttribute(oidAppleCDHashAttr, mustMarshal(digest[:20]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attrsSET, err := asn1.Marshal(asn1.RawValue{
+		Class:      asn1.ClassUniversal,
+		Tag:        asn1.TagSet,
+		IsCompound: true,
+		Bytes:      concat(contentTypeAttr, badMDAttr, cdHashAttr),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hashed := sha256.Sum256(attrsSET)
+	sig, err := ecdsa.SignASN1(rand.Reader, fx.leafKey, hashed[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	serialDER := mustMarshal(fx.leaf.SerialNumber)
+	sid := mustMarshal(struct {
+		Issuer       asn1.RawValue
+		SerialNumber asn1.RawValue
+	}{
+		Issuer:       asn1.RawValue{FullBytes: fx.leaf.RawIssuer},
+		SerialNumber: asn1.RawValue{FullBytes: serialDER},
+	})
+	digestAlg := mustMarshal(asn1AlgorithmIdentifier{Algorithm: oidSHA256Alg})
+	sigAlg := mustMarshal(asn1AlgorithmIdentifier{Algorithm: oidECDSAWithSHA256Alg})
+	_, rest, err := readASN1Header(attrsSET)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signedAttrsDER := mustMarshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: rest})
+	signerInfo := mustMarshal(asn1.RawValue{
+		Class:      asn1.ClassUniversal,
+		Tag:        asn1.TagSequence,
+		IsCompound: true,
+		Bytes:      concat(mustMarshal(1), sid, digestAlg, signedAttrsDER, sigAlg, mustMarshal(sig)),
+	})
+	certsField := mustMarshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: concat(fx.leaf.Raw, fx.ca.Raw)})
+	digestAlgs := mustMarshal(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSet, IsCompound: true, Bytes: digestAlg})
+	encap := mustMarshal(struct{ ContentType asn1.ObjectIdentifier }{ContentType: oidPKCS7Data})
+	signerInfos := mustMarshal(asn1.RawValue{Class: asn1.ClassUniversal, Tag: asn1.TagSet, IsCompound: true, Bytes: signerInfo})
+	signedData := mustMarshal(asn1.RawValue{
+		Class:      asn1.ClassUniversal,
+		Tag:        asn1.TagSequence,
+		IsCompound: true,
+		Bytes:      concat(mustMarshal(1), digestAlgs, encap, certsField, signerInfos),
+	})
+	cms := mustMarshal(asn1.RawValue{
+		Class:      asn1.ClassUniversal,
+		Tag:        asn1.TagSequence,
+		IsCompound: true,
+		Bytes:      concat(mustMarshal(oidPKCS7SignedData), mustMarshal(asn1.RawValue{Class: asn1.ClassContextSpecific, Tag: 0, IsCompound: true, Bytes: signedData})),
+	})
+
+	res := verifyCMSSignature(cms, fx.content, cmsVerifyOptions{Roots: fx.caPool, Now: time.Now()})
+	if res.sigVerified {
+		t.Fatalf("conflicting/mismatched messageDigest must fail closed even when cdhash attr matches: %+v", res)
+	}
+}
