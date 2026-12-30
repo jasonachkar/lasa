@@ -81,3 +81,29 @@ func TestPAMCommentedNullokAndMultiDomainSSSD(t *testing.T) {
 		t.Errorf("insecure first SSSD domain must set auth.sssd_ldap_tls_weak=1, got %q", got["auth.sssd_ldap_tls_weak"])
 	}
 }
+
+func TestPAMBracketedControlFlags(t *testing.T) {
+	fs := fakeAuthFS{
+		"etc/pam.d/common-auth": []byte(
+			"auth [success=1 default=ignore] pam_u2f.so nouserok\n" +
+				"auth [default=1 ignore=ignore success=ok] pam_unix.so nullok\n",
+		),
+		"etc/pam.d/su": []byte("auth [default=bad success=ok] pam_wheel.so use_uid\n"),
+	}
+	statFn := func(string) (uint32, uint32, uint32, error) { return 0, 0, 0, os.ErrNotExist }
+	b := (Collector{Root: fs, Stat: statFn, HostID: "h-pam-brk"}).Collect(context.Background())
+	got := map[string]string{}
+	for _, o := range b.Observations {
+		got[o.Key] = o.Value
+	}
+	for k, w := range map[string]string{
+		"auth.pam_mfa_configured":      "1",
+		"auth.pam_mfa_modules":         "pam_u2f.so",
+		"auth.pam_nullok_present":      "1",
+		"auth.pam_su_wheel_restricted": "1",
+	} {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
+	}
+}

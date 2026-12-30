@@ -76,13 +76,10 @@ func (c Collector) collectPAMAndDirectoryExtensions(b *domain.Batch, statFn func
 				walkPAM("etc/pam.d/"+path.Base(fields[1]), depth+1)
 				continue
 			}
-			if len(fields) < 3 {
+			mtype, ctrl, mod, args, ok := parsePAMRule(s)
+			if !ok {
 				continue
 			}
-			mtype := strings.ToLower(strings.TrimPrefix(fields[0], "-"))
-			ctrl := strings.ToLower(fields[1])
-			mod := fields[2]
-			args := fields[3:]
 			if ctrl == "include" || ctrl == "substack" {
 				walkPAM("etc/pam.d/"+path.Base(mod), depth+1)
 				continue
@@ -241,6 +238,31 @@ func (c Collector) emitPathPresence(b *domain.Batch, at time.Time, key string, r
 		return
 	}
 	b.Observations = append(b.Observations, domain.Fact(c.HostID, key, "0", "config", "auth", domain.Observed, at))
+}
+
+func parsePAMRule(s string) (mtype, ctrl, mod string, args []string, ok bool) {
+	fields := strings.Fields(s)
+	if len(fields) < 3 {
+		return "", "", "", nil, false
+	}
+	mtype = strings.ToLower(strings.TrimPrefix(fields[0], "-"))
+	if strings.HasPrefix(fields[1], "[") {
+		endIdx := -1
+		for i := 1; i < len(fields); i++ {
+			if strings.HasSuffix(fields[i], "]") {
+				endIdx = i
+				break
+			}
+		}
+		if endIdx < 0 || endIdx+1 >= len(fields) {
+			return "", "", "", nil, false
+		}
+		ctrl = strings.ToLower(strings.Join(fields[1:endIdx+1], " "))
+		mod = fields[endIdx+1]
+		args = fields[endIdx+2:]
+		return mtype, ctrl, mod, args, true
+	}
+	return mtype, strings.ToLower(fields[1]), fields[2], fields[3:], true
 }
 
 func bool01(v bool) string {
