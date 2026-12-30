@@ -191,6 +191,15 @@ func TestVulnDBFutureTimestampRollbackZipBombAndPartialFeed(t *testing.T) {
 	if CompareSemVer("1.2.3-alpha.01", "1.2.3-alpha.1") != 0 || CompareSemVer("1.2.3-alpha.1", "1.2.3-alpha.01") != 0 {
 		t.Fatal("CompareSemVer numeric pre-release equality violated antisymmetry")
 	}
+	if v, r := splitAPKRev("1.2.3-r+1"); v != "1.2.3-r+1" || r != 0 {
+		t.Fatalf("splitAPKRev accepted signed revision: (%q, %d)", v, r)
+	}
+	if e, u, _ := splitDPKG("+1:2.0-1"); e != 0 || u != "+1:2.0" {
+		t.Fatalf("splitDPKG accepted signed epoch: (%d, %q)", e, u)
+	}
+	if e, u, _ := splitRPM("+2:1.0-1"); e != 0 || u != "+2:1.0" {
+		t.Fatalf("splitRPM accepted signed epoch: (%d, %q)", e, u)
+	}
 }
 
 func FuzzParseOSVRecord(f *testing.F) {

@@ -121,8 +121,8 @@ func CompareDPKG(a, b string) int {
 
 func splitDPKG(v string) (epoch int, upstream, revision string) {
 	v = strings.TrimSpace(v)
-	if idx := strings.IndexByte(v, ':'); idx > 0 {
-		if e, err := strconv.Atoi(v[:idx]); err == nil && e >= 0 {
+	if idx := strings.IndexByte(v, ':'); idx > 0 && isDigits(v[:idx]) {
+		if e, err := strconv.Atoi(v[:idx]); err == nil {
 			epoch = e
 			v = v[idx+1:]
 		}
@@ -134,6 +134,18 @@ func splitDPKG(v string) (epoch int, upstream, revision string) {
 		upstream = v
 	}
 	return epoch, upstream, revision
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func compareDPKGPart(a, b string) int {
@@ -220,8 +232,8 @@ func CompareRPM(a, b string) int {
 
 func splitRPM(v string) (epoch int, ver, rel string) {
 	v = strings.TrimSpace(v)
-	if idx := strings.IndexByte(v, ':'); idx > 0 {
-		if e, err := strconv.Atoi(v[:idx]); err == nil && e >= 0 {
+	if idx := strings.IndexByte(v, ':'); idx > 0 && isDigits(v[:idx]) {
+		if e, err := strconv.Atoi(v[:idx]); err == nil {
 			epoch = e
 			v = v[idx+1:]
 		}
@@ -358,8 +370,8 @@ func CompareAPK(a, b string) int {
 
 func splitAPKRev(v string) (string, int) {
 	v = strings.TrimSpace(v)
-	if idx := strings.LastIndex(v, "-r"); idx >= 0 {
-		if rev, err := strconv.Atoi(v[idx+2:]); err == nil && rev >= 0 {
+	if idx := strings.LastIndex(v, "-r"); idx >= 0 && isDigits(v[idx+2:]) {
+		if rev, err := strconv.Atoi(v[idx+2:]); err == nil {
 			return v[:idx], rev
 		}
 	}
