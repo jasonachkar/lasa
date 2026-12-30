@@ -3,6 +3,7 @@ package vuln
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -59,6 +60,8 @@ func LoadWindowsAdvisoryDB(path string) (WindowsAdvisoryDB, error) {
 		if !strings.EqualFold(want[0], got) {
 			return WindowsAdvisoryDB{}, fmt.Errorf("windows vulnerability database checksum mismatch: expected %s, got %s", want[0], got)
 		}
+	} else if !errors.Is(serr, os.ErrNotExist) {
+		return WindowsAdvisoryDB{}, fmt.Errorf("read windows vulnerability database checksum sidecar: %w", serr)
 	}
 
 	return ParseMSRCAdvisories(raw)
