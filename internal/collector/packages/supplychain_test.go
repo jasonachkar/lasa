@@ -129,3 +129,18 @@ func TestAPKHTTPReposAndPacmanSigLevelTokens(t *testing.T) {
 		t.Fatal("Required DatabaseOptional must not be flagged as insecure")
 	}
 }
+
+func TestParseDeb822SourcesCRLFMultilineAndAllowInsecure(t *testing.T) {
+	raw := "Types: deb\r\n" +
+		"URIs: https://deb.example.com\r\n" +
+		"Enabled: no\r\n" +
+		"\r\n" +
+		"Types: deb\r\n" +
+		"URIs:\r\n" +
+		" http://insecure.example.com/ubuntu\r\n" +
+		"Allow-Insecure: yes\r\n"
+	repos, unsigned, http := parseDeb822Sources(raw)
+	if repos != 1 || unsigned != 1 || http != 1 {
+		t.Fatalf("parseDeb822Sources = (repos=%d, unsigned=%d, http=%d), want (1, 1, 1)", repos, unsigned, http)
+	}
+}

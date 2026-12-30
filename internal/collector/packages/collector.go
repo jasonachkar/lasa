@@ -804,18 +804,28 @@ func detectRPMManager(root linux.Reader, distro string) string {
 }
 
 func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
-	stanzas := strings.Split(raw, "\n\n")
+	norm := strings.ReplaceAll(raw, "\r\n", "\n")
+	stanzas := strings.Split(norm, "\n\n")
 	for _, st := range stanzas {
 		enabled := true
 		hasURI := false
 		trusted := false
 		hasHTTP := false
-		for _, line := range strings.Split(st, "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
+		inURIs := false
+		for _, rawLine := range strings.Split(st, "\n") {
+			trimmed := strings.TrimSpace(rawLine)
+			if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+				inURIs = false
 				continue
 			}
-			k, v, ok := strings.Cut(line, ":")
+			if inURIs && (rawLine[0] == ' ' || rawLine[0] == '\t') {
+				if strings.Contains(strings.ToLower(trimmed), "http://") {
+					hasHTTP = true
+				}
+				continue
+			}
+			inURIs = false
+			k, v, ok := strings.Cut(trimmed, ":")
 			if !ok {
 				continue
 			}
@@ -823,16 +833,15 @@ func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
 			v = strings.ToLower(strings.TrimSpace(v))
 			switch k {
 			case "enabled":
-				if v == "no" || v == "false" {
-					enabled = false
-				}
+				enabled = v != "no" && v != "false" && v != "0"
 			case "uris":
 				hasURI = true
+				inURIs = true
 				if strings.Contains(v, "http://") {
 					hasHTTP = true
 				}
-			case "trusted":
-				if v == "yes" || v == "true" {
+			case "trusted", "allow-insecure", "allow-downgrade-to-insecure":
+				if v == "yes" || v == "true" || v == "1" {
 					trusted = true
 				}
 			}
@@ -853,7 +862,6 @@ func parseDeb822Sources(raw string) (repos, unsigned, insecureHTTP int) {
 func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP int) {
 	inSection := false
 	enabled := true
-	gpgSet := false
 	gpgOn := globalGPG
 	hasHTTP := false
 
@@ -878,7 +886,6 @@ func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP in
 			flush()
 			inSection = true
 			enabled = true
-			gpgSet = false
 			gpgOn = globalGPG
 			hasHTTP = false
 			continue
@@ -891,14 +898,12 @@ func parseINIRepos(raw string, globalGPG bool) (repos, unsigned, insecureHTTP in
 		case "enabled":
 			enabled = v != "0" && v != "false" && v != "no"
 		case "gpgcheck":
-			gpgSet = true
 			gpgOn = v == "1" || v == "true" || v == "yes"
 		case "baseurl", "mirrorlist", "metalink":
 			if strings.HasPrefix(v, "http://") {
 				hasHTTP = true
 			}
 		}
-		_ = gpgSet
 	}
 	flush()
 	return repos, unsigned, insecureHTTP
