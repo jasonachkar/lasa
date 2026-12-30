@@ -135,10 +135,10 @@ func opnsenseRemoteLogging(raw []byte) (bool, bool) {
 			continue
 		}
 		host, _ := m["hostname"].(string)
-		if host == "" || strings.ContainsAny(host, " \r\n\t/:@") || strings.EqualFold(host, "localhost") {
+		if host == "" || strings.ContainsAny(host, " \r\n\t/:@") || strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
 			return false, false
 		}
-		if ip, err := netip.ParseAddr(host); err == nil && !ip.IsGlobalUnicast() {
+		if ip, err := netip.ParseAddr(host); err == nil && !ip.Unmap().IsGlobalUnicast() {
 			return false, false
 		}
 		remote = true
