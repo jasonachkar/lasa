@@ -40,7 +40,7 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 		maxEntries = DefaultMaxSockets
 	}
 	xigLenU := binary.LittleEndian.Uint32(raw[0:4])
-	if xigLenU < 24 || int(xigLenU) > len(raw) {
+	if xigLenU < 24 || uint64(xigLenU) > uint64(len(raw)) {
 		return nil, true
 	}
 	off := roundup64(int(xigLenU))
@@ -92,7 +92,7 @@ func ParsePCBListN(raw []byte, proto string, maxEntries int) ([]SocketEntry, boo
 			flush()
 			return out, truncated
 		}
-		if recLenU < 8 || int(recLenU) > len(raw)-off {
+		if recLenU < 8 || int64(recLenU) > int64(len(raw))-int64(off) {
 			break
 		}
 		recLen := int(recLenU)

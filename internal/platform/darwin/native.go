@@ -228,15 +228,39 @@ func (m *MemoryHost) InspectTCCDB() (TCCAuditInfo, error) {
 	return *m.TCCDB, nil
 }
 
+// isPrivacyBlockedPreferenceDomain reports whether a CFPreferences / plist domain
+// belongs to a privacy-sensitive category that LASA must never read.
+func isPrivacyBlockedPreferenceDomain(domain string) bool {
+	lower := strings.ToLower(domain)
+	for _, blocked := range []string{
+		"keychain", "mail", "messages", "ichat", "mobilechat",
+		"notes", "reminders", "cookies", "webpasswords", "credentials",
+		"addressbook", "contacts", "tcc", "finance", "health",
+	} {
+		if strings.Contains(lower, blocked) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *MemoryHost) ReadPreference(domain, key string) (string, bool, error) {
+	dom := strings.TrimSpace(domain)
+	k := strings.TrimSpace(key)
+	if dom == "" || k == "" {
+		return "", false, nil
+	}
+	if isPrivacyBlockedPreferenceDomain(dom) {
+		return "", false, ErrPrivacyBlocked
+	}
 	if m.Prefs == nil {
 		return "", false, ErrNativeUnavailable
 	}
-	d, ok := m.Prefs[domain]
+	d, ok := m.Prefs[dom]
 	if !ok {
 		return "", false, nil
 	}
-	v, ok := d[key]
+	v, ok := d[k]
 	if !ok {
 		return "", false, nil
 	}

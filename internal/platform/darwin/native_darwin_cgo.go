@@ -677,10 +677,12 @@ func (h *LiveHost) TrustStoreAudit() (TrustStoreInfo, error) {
 			maxTrustCerts   = 4096
 			maxCertDERBytes = 1 << 20
 		)
-		if count > maxTrustCerts {
-			count = maxTrustCerts
+		totalCount := count
+		limit := count
+		if limit > maxTrustCerts {
+			limit = maxTrustCerts
 		}
-		slice := unsafe.Slice(entries, count)
+		slice := unsafe.Slice(entries, limit)
 		for _, e := range slice {
 			if e.der == nil || e.der_len == 0 || e.der_len > maxCertDERBytes {
 				continue
@@ -720,7 +722,7 @@ func (h *LiveHost) TrustStoreAudit() (TrustStoreInfo, error) {
 				}
 			}
 		}
-		C.lasa_free_trust_certs(entries, count)
+		C.lasa_free_trust_certs(entries, totalCount)
 	}
 	return audit, nil
 }
@@ -820,15 +822,8 @@ func (h *LiveHost) ReadPreference(domain, key string) (string, bool, error) {
 	if dom == "" || k == "" {
 		return "", false, nil
 	}
-	lower := strings.ToLower(dom)
-	for _, blocked := range []string{
-		"keychain", "mail", "messages", "ichat", "mobilechat",
-		"notes", "reminders", "cookies", "webpasswords", "credentials",
-		"addressbook", "contacts", "tcc", "finance", "health",
-	} {
-		if strings.Contains(lower, blocked) {
-			return "", false, ErrPrivacyBlocked
-		}
+	if isPrivacyBlockedPreferenceDomain(dom) {
+		return "", false, ErrPrivacyBlocked
 	}
 	cDom := C.CString(dom)
 	defer C.free(unsafe.Pointer(cDom))
