@@ -212,3 +212,38 @@ func TestPersistenceSSHDMatchWinRMRunningAndCryptoRemoval(t *testing.T) {
 		t.Errorf("winrm_http_disabled with running disabled WinRM + HTTP listener = (%s, %q), want (observed, \"false\")", o.State, o.Value)
 	}
 }
+
+func TestBroadInboundFirewallRuleAndAuditCSVBOM(t *testing.T) {
+	broad := []string{
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|LPort=0-65535|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|LPort=1-65535|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|RA4=0.0.0.0/0|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|RA6=::/0|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|App=any|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|App=*|`,
+	}
+	for _, r := range broad {
+		if !isBroadInboundFirewallRule(r) {
+			t.Errorf("isBroadInboundFirewallRule(%q) = false, want true", r)
+		}
+	}
+	scoped := []string{
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=443|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|RA4=10.0.0.0/8|`,
+		`v2.31|Action=Allow|Active=TRUE|Dir=In|App=C:\Windows\System32\svchost.exe|`,
+		`v2.31|Action=Block|Active=TRUE|Dir=In|`,
+	}
+	for _, r := range scoped {
+		if isBroadInboundFirewallRule(r) {
+			t.Errorf("isBroadInboundFirewallRule(%q) = true, want false", r)
+		}
+	}
+
+	got := parseAuditCSV("\ufeffMachine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value\r\n,System,Logon,{0CCE9215},Success and Failure,,3\r\n")
+	if _, leaked := got["subcategory"]; leaked {
+		t.Errorf("BOM-prefixed header leaked into parsed subcategories: %+v", got)
+	}
+	if got["logon"] != 3 {
+		t.Errorf("parsed logon = %d, want 3", got["logon"])
+	}
+}

@@ -182,15 +182,15 @@ func isBroadInboundFirewallRule(raw string) bool {
 		case "action":
 			allow = v == "allow"
 		case "lport":
-			if v != "" && v != "*" && v != "any" {
+			if v != "" && v != "*" && v != "any" && v != "0-65535" && v != "1-65535" {
 				hasPort = true
 			}
 		case "ra4", "ra6":
-			if v != "" && v != "*" && v != "any" {
+			if v != "" && v != "*" && v != "any" && v != "0.0.0.0/0" && v != "::/0" {
 				hasRemoteAddr = true
 			}
 		case "app":
-			if v != "" {
+			if v != "" && v != "*" && v != "any" {
 				hasApp = true
 			}
 		}
@@ -330,6 +330,7 @@ func (c WorkloadsVirtAccountsCollector) collectAuditSubcategories(b *domain.Batc
 
 // parseAuditCSV parses Windows GPO audit.csv rows into subcategory -> Setting Value (0..3).
 func parseAuditCSV(content string) map[string]int {
+	content = strings.TrimPrefix(content, "\ufeff")
 	out := map[string]int{}
 	for i, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
