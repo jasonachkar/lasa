@@ -153,3 +153,41 @@ func TestSystemdBootEditorLastWinsAndTPMEventLogDenied(t *testing.T) {
 	}
 	t.Fatal("missing boot.tpm_eventlog_present observation")
 }
+
+func TestStorageCmdlineLastWinsAndDMCryptUUIDDetection(t *testing.T) {
+	root := memReader{
+		files: map[string]string{
+			"proc/cmdline":           "audit=1 audit=0 apparmor=0 apparmor=1 selinux=0 selinux=1 enforcing=0 enforcing=1 mitigations=off mitigations=auto,nosmt\n",
+			"sys/block/dm-0/dm/uuid": "CRYPT-LUKS2-1234567890-root\n",
+			"sys/block/dm-0/dm/name": "root\n",
+		},
+		dirs: map[string][]string{
+			"sys/block": {"dm-0"},
+		},
+	}
+	b := (Collector{
+		Root:   root,
+		Stat:   func(string) (os.FileInfo, error) { return nil, fs.ErrNotExist },
+		HostID: "h1",
+	}).Collect(context.Background())
+
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if obs["boot.cmdline_audit_enabled"].Value != "0" {
+		t.Errorf("audit=0 must override earlier audit=1, got %+v", obs["boot.cmdline_audit_enabled"])
+	}
+	if obs["boot.cmdline_mac_disabled"].Value != "0" {
+		t.Errorf("later apparmor=1/selinux=1/enforcing=1 must override earlier disables, got %+v", obs["boot.cmdline_mac_disabled"])
+	}
+	if obs["boot.cmdline_mitigations_off"].Value != "0" {
+		t.Errorf("later mitigations=auto,nosmt must override earlier mitigations=off, got %+v", obs["boot.cmdline_mitigations_off"])
+	}
+	if obs["storage.dm_crypt_active"].Value != "1" {
+		t.Errorf("expected storage.dm_crypt_active=1, got %+v", obs["storage.dm_crypt_active"])
+	}
+	if obs["storage.disk_encryption_detected"].Value != "1" {
+		t.Errorf("CRYPT-* dm/uuid with custom mapper name 'root' must set storage.disk_encryption_detected=1, got %+v", obs["storage.disk_encryption_detected"])
+	}
+}

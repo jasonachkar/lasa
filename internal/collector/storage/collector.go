@@ -252,30 +252,46 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		}
 	}
 
-	// 5. Allowlisted non-secret kernel boot parameters from /proc/cmdline
+	// 5. Allowlisted non-secret kernel boot parameters from /proc/cmdline (last value wins)
 	b.Coverage.Attempted++
 	if raw, err := c.Root.Read("proc/cmdline"); err == nil {
 		b.Coverage.Successful++
-		mitigationsOff := false
+		mitigationsParamOff := false
+		specificMitigationOff := false
 		auditBoot := false
 		apparmorDisabled := false
 		selinuxDisabled := false
+		selinuxEnforcingOff := false
 		for _, tok := range strings.Fields(string(raw)) {
 			low := strings.ToLower(tok)
 			switch low {
-			case "mitigations=off", "nopti", "nospectre_v1", "nospectre_v2", "spectre_v2=off":
-				mitigationsOff = true
+			case "mitigations=off":
+				mitigationsParamOff = true
+			case "mitigations=auto", "mitigations=auto,nosmt":
+				mitigationsParamOff = false
+			case "nopti", "nospectre_v1", "nospectre_v2", "spectre_v2=off":
+				specificMitigationOff = true
 			case "audit=1":
 				auditBoot = true
+			case "audit=0":
+				auditBoot = false
 			case "apparmor=0":
 				apparmorDisabled = true
-			case "selinux=0", "enforcing=0":
+			case "apparmor=1":
+				apparmorDisabled = false
+			case "selinux=0":
 				selinuxDisabled = true
+			case "selinux=1":
+				selinuxDisabled = false
+			case "enforcing=0":
+				selinuxEnforcingOff = true
+			case "enforcing=1":
+				selinuxEnforcingOff = false
 			}
 		}
-		fact("boot.cmdline_mitigations_off", bool01(mitigationsOff), "/proc/cmdline", domain.Observed)
+		fact("boot.cmdline_mitigations_off", bool01(mitigationsParamOff || specificMitigationOff), "/proc/cmdline", domain.Observed)
 		fact("boot.cmdline_audit_enabled", bool01(auditBoot), "/proc/cmdline", domain.Observed)
-		fact("boot.cmdline_mac_disabled", bool01(apparmorDisabled || selinuxDisabled), "/proc/cmdline", domain.Observed)
+		fact("boot.cmdline_mac_disabled", bool01(apparmorDisabled || selinuxDisabled || selinuxEnforcingOff), "/proc/cmdline", domain.Observed)
 	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
 	} else {
@@ -283,6 +299,28 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	c.collectStorageAndHardwareExtensions(&b, at)
+
+	// Reconcile storage.disk_encryption_detected with authoritative dm-crypt UUIDs
+	// discovered in /sys/block/*/dm/uuid (handles custom mapper names without crypttab).
+	dmCryptActive := false
+	for _, o := range b.Observations {
+		if o.Key == "storage.dm_crypt_active" && o.State == domain.Observed && o.Value == "1" {
+			dmCryptActive = true
+			break
+		}
+	}
+	if dmCryptActive {
+		for i := range b.Observations {
+			if b.Observations[i].Key == "storage.disk_encryption_detected" &&
+				(b.Observations[i].State != domain.Observed || b.Observations[i].Value != "1") {
+				b.Observations[i].Value = "1"
+				b.Observations[i].State = domain.Observed
+				b.Observations[i].ErrorCode = ""
+				b.Observations[i].Source = "/sys/block"
+				break
+			}
+		}
+	}
 
 	return b
 }
