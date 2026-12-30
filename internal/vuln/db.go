@@ -532,16 +532,23 @@ func distroCovered(db *AdvisoryDB, distro, release string) bool {
 
 func advisoryMatchesDistro(adv Advisory, distro, release string) bool {
 	ad := normalizeDistro(adv.Distro)
-	if ad == "" {
-		ad, _ = parseEcosystem(adv.Ecosystem)
+	advRel := adv.Release
+	if ad == "" || advRel == "" {
+		ecoDistro, ecoRel := parseEcosystem(adv.Ecosystem)
+		if ad == "" {
+			ad = ecoDistro
+		}
+		if advRel == "" {
+			advRel = ecoRel
+		}
 	}
 	if ad != distro {
 		return false
 	}
-	if adv.Release == "" || release == "" {
+	if advRel == "" || release == "" {
 		return true
 	}
-	return normalizeRelease(ad, adv.Release) == release
+	return normalizeRelease(ad, advRel) == release
 }
 
 func normalizeDistro(d string) string {

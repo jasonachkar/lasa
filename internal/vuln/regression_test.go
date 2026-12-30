@@ -202,6 +202,26 @@ func TestVulnDBFutureTimestampRollbackZipBombAndPartialFeed(t *testing.T) {
 	}
 }
 
+func TestAdvisoryMatchesDistroUsesEcosystemReleaseFallback(t *testing.T) {
+	adv := Advisory{ID: "CVE-2026-9100", Distro: "ubuntu", Ecosystem: "Ubuntu:22.04", Package: "curl"}
+	advNoDistro := Advisory{ID: "CVE-2026-9101", Ecosystem: "Ubuntu:22.04", Package: "curl"}
+	for _, a := range []Advisory{adv, advNoDistro} {
+		if advisoryMatchesDistro(a, "ubuntu", "24.04") {
+			t.Errorf("advisory %+v must not match ubuntu 24.04", a)
+		}
+		if !advisoryMatchesDistro(a, "ubuntu", "22.04") {
+			t.Errorf("advisory %+v should match ubuntu 22.04", a)
+		}
+		if !advisoryMatchesDistro(a, "ubuntu", "") {
+			t.Errorf("advisory %+v should match ubuntu with empty host release", a)
+		}
+	}
+	advNoRel := Advisory{ID: "CVE-2026-9102", Distro: "ubuntu", Ecosystem: "Ubuntu", Package: "curl"}
+	if !advisoryMatchesDistro(advNoRel, "ubuntu", "24.04") {
+		t.Errorf("advisory without release should still match ubuntu 24.04")
+	}
+}
+
 func FuzzParseOSVRecord(f *testing.F) {
 	f.Add([]byte(`{"id":"CVE-2025-1","affected":[{"package":{"name":"openssl","ecosystem":"Ubuntu:24.04"},"ranges":[{"type":"ECOSYSTEM","events":[{"introduced":"0"},{"fixed":"3.0.2"}]}]}]}`))
 	f.Add([]byte(`{"id":"OSV-2025-2","withdrawn":"2025-01-01T00:00:00Z"}`))
