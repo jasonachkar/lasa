@@ -313,7 +313,7 @@ func (d *bplistDecoder) decodeObject(idx uint64, depth int) (any, error) {
 		if whole > 1e12 || whole < -1e12 {
 			return nil, errors.New("bplist date out of range")
 		}
-		return appleEpoch.Add(time.Duration(whole)*time.Second + time.Duration(frac*1e9)*time.Nanosecond).UTC(), nil
+		return time.Unix(appleEpoch.Unix()+int64(whole), int64(frac*1e9)).UTC(), nil
 
 	case 0x40:
 		n, next, err := d.readLength(info, pos, limit)
