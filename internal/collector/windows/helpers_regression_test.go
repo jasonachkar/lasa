@@ -1,6 +1,7 @@
 package windows
 
 import (
+	"context"
 	"errors"
 	"math"
 	"os"
@@ -245,4 +246,82 @@ func TestExploitProtectionDeniedSEHOPStaysUnknown(t *testing.T) {
 		}
 	}
 	t.Fatal("missing win.exec.exploit_protection_hardened observation")
+}
+
+func TestIsLoopbackAddrAndDockerConfigExposure(t *testing.T) {
+	// isLoopbackAddr must validate real IP addresses, not "127." string prefixes.
+	for _, tc := range []struct {
+		addr string
+		want bool
+	}{
+		{"127.0.0.1", true},
+		{"127.0.0.2", true},
+		{"::1", true},
+		{"[::1]", true},
+		{"::ffff:127.0.0.1", true},
+		{"0.0.0.0", false},
+		{"127.evil.example.com", false},
+		{"127.0.0.999", false},
+		{"", false},
+	} {
+		if got := isLoopbackAddr(tc.addr); got != tc.want {
+			t.Errorf("isLoopbackAddr(%q) = %v, want %v", tc.addr, got, tc.want)
+		}
+	}
+
+	// Collect through WorkloadsVirtAccountsCollector to exercise daemon.json parsing end-to-end.
+	const dockerCfgPath = `C:\ProgramData\docker\config\daemon.json`
+	cases := []struct {
+		name string
+		cfg  string
+		want string
+	}{
+		{
+			name: "loopback and wildcard together must detect exposure",
+			cfg:  `{"hosts": ["tcp://127.0.0.1:2375", "tcp://0.0.0.0:2375"]}`,
+			want: "true",
+		},
+		{
+			name: "ipv6 loopback only is not exposed",
+			cfg:  `{"hosts": ["tcp://[::1]:2375"]}`,
+			want: "false",
+		},
+		{
+			name: "localhost only is not exposed",
+			cfg:  `{"hosts": ["tcp://localhost:2375"]}`,
+			want: "false",
+		},
+		{
+			name: "empty host wildcard tcp://:2375 is exposed",
+			cfg:  `{"hosts": ["tcp://:2375"]}`,
+			want: "true",
+		},
+		{
+			name: "named pipe and loopback only is not exposed",
+			cfg:  `{"hosts": ["npipe:////./pipe/docker_engine", "tcp://127.0.0.1:2375"]}`,
+			want: "false",
+		},
+		{
+			name: "malformed json referencing :2375 fails conservative",
+			cfg:  `{ "hosts": [ "tcp://0.0.0.0:2375" `,
+			want: "true",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mp := winplat.NewMemoryProvider()
+			mp.Services = []winplat.ServiceInfo{{Name: "docker", CurrentState: 4}}
+			mp.SetFileContent(dockerCfgPath, []byte(tc.cfg))
+			b := WorkloadsVirtAccountsCollector{Provider: mp, HostID: "h", Now: func() time.Time { return time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC) }}.Collect(context.Background())
+			for _, o := range b.Observations {
+				if o.Key == "win.wkl.docker.unauth_tcp_exposed" {
+					if o.State != domain.Observed || o.Value != tc.want {
+						t.Fatalf("unauth_tcp_exposed = (%s, %q), want (observed, %q)", o.State, o.Value, tc.want)
+					}
+					return
+				}
+			}
+			t.Fatal("missing win.wkl.docker.unauth_tcp_exposed")
+		})
+	}
 }

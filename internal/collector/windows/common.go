@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -467,8 +468,9 @@ func isStandardWindowsBinaryDir(binPath string) bool {
 }
 
 func isLoopbackAddr(addr string) bool {
-	a := strings.TrimSpace(addr)
-	return a == "127.0.0.1" || a == "::1" || strings.HasPrefix(a, "127.")
+	a := strings.Trim(strings.TrimSpace(addr), "[]")
+	ip := net.ParseIP(a)
+	return ip != nil && ip.IsLoopback()
 }
 
 // asciiLower lowercases only ASCII A-Z, leaving every other byte (including

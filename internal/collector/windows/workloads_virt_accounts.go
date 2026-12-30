@@ -3,8 +3,10 @@ package windows
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -84,6 +86,36 @@ func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) (b domain.B
 	c.collectWorkloads(ctx, &b, host, sysRoot, svcByName, svcErr, now)
 	c.collectVirtualization(&b, host, sysRoot, svcByName, svcErr, now)
 	return b
+}
+
+// dockerConfigExposesUnauthTCP reports whether a Docker daemon.json configures
+// an unauthenticated TCP listener on port 2375 bound beyond loopback.
+func dockerConfigExposesUnauthTCP(raw []byte) bool {
+	var cfg struct {
+		Hosts []string `json:"hosts"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return strings.Contains(strings.ToLower(string(raw)), ":2375")
+	}
+	for _, entry := range cfg.Hosts {
+		h := strings.ToLower(strings.TrimSpace(entry))
+		if strings.HasPrefix(h, "tcp://") {
+			h = strings.TrimPrefix(h, "tcp://")
+		} else if strings.Contains(h, "://") {
+			continue
+		}
+		host, port, err := net.SplitHostPort(h)
+		if err != nil {
+			if strings.HasSuffix(h, ":2375") {
+				return true
+			}
+			continue
+		}
+		if port == "2375" && (host == "" || (!isLoopbackAddr(host) && !strings.EqualFold(host, "localhost"))) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c WorkloadsVirtAccountsCollector) collectFirewallBroadAllow(ctx context.Context, b *domain.Batch, host string, now time.Time) {
@@ -691,7 +723,7 @@ func (c WorkloadsVirtAccountsCollector) collectWorkloads(ctx context.Context, b 
 				}
 			}
 		}
-		if dockerCfgErr == nil && strings.Contains(strings.ToLower(string(dockerCfgRaw)), ":2375") && !strings.Contains(strings.ToLower(string(dockerCfgRaw)), "127.0.0.1:2375") {
+		if dockerCfgErr == nil && dockerConfigExposesUnauthTCP(dockerCfgRaw) {
 			exposed = true
 		}
 		if sockErr == nil || dockerCfgErr == nil {
