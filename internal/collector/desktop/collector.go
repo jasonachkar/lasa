@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -48,6 +49,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	dmDetected := false
 	autoLogin := false
 	dmUnreadable := false
+	dmPermDenied := false
 	if c.Root != nil {
 		paths := []string{
 			"etc/gdm3/custom.conf",
@@ -65,6 +67,9 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 				}
 				b.Coverage.Inconclusive++
 				dmUnreadable = true
+				if errors.Is(err, os.ErrPermission) {
+					dmPermDenied = true
+				}
 				continue
 			}
 			b.Coverage.Successful++
@@ -80,7 +85,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("desktop.autologin_enabled", bool01(autoLogin), "/etc", domain.Observed)
 	case c.Root == nil || dmUnreadable:
 		o := domain.Fact(c.HostID, "desktop.display_manager_present", "", "/etc", "desktop", domain.Unknown, at)
-		if dmUnreadable {
+		if dmPermDenied {
 			o.ErrorCode = "PERMISSION_DENIED"
 			o.ReasonCode = domain.ReasonPermissionDenied
 		} else {
@@ -116,24 +121,23 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		fact("desktop.remote_desktop_daemons_list", strings.Join(remoteDesktopDaemons, ","), "/proc", domain.Observed)
 	}
 	if c.Root != nil {
-		// Check local GNOME dconf lock-screen policy if present.
+		// Check local GNOME dconf lock-screen policy if present (lexicographical drop-in order, last assignment wins).
 		if names, _, err := c.Root.Names("etc/dconf/db/local.d", 32); err == nil && len(names) > 0 {
-			lockEnabled := false
-			automountOff := false
-			automountOpenOff := false
-			for _, n := range names {
+			sorted := append([]string(nil), names...)
+			sort.Strings(sorted)
+			effective := map[string]bool{}
+			for _, n := range sorted {
 				if strings.HasPrefix(n, ".") {
 					continue
 				}
 				if raw, rerr := c.Root.Read("etc/dconf/db/local.d/" + n); rerr == nil {
-					lk, am, amo := parseDconfPolicyFlags(string(raw))
-					lockEnabled = lockEnabled || lk
-					automountOff = automountOff || am
-					automountOpenOff = automountOpenOff || amo
+					for k, v := range parseDconfPolicyUpdates(string(raw)) {
+						effective[k] = v
+					}
 				}
 			}
-			fact("desktop.screen_lock_configured", bool01(lockEnabled), "/etc/dconf/db/local.d", domain.Observed)
-			fact("desktop.automount_disabled", bool01(automountOff && automountOpenOff), "/etc/dconf/db/local.d", domain.Observed)
+			fact("desktop.screen_lock_configured", bool01(effective["lock-enabled"]), "/etc/dconf/db/local.d", domain.Observed)
+			fact("desktop.automount_disabled", bool01(effective["automount"] && effective["automount-open"]), "/etc/dconf/db/local.d", domain.Observed)
 		}
 		// Check USBGuard policy presence for removable media protection.
 		if _, err := c.Root.Read("etc/usbguard/usbguard-daemon.conf"); err == nil {
@@ -181,7 +185,7 @@ func parseDisplayManagerAutoLogin(path, text string) bool {
 				enabled = strings.EqualFold(val, "true")
 			}
 		case "etc/lightdm/lightdm.conf":
-			if key == "autologin-user" {
+			if (section == "" || strings.HasPrefix(section, "seat")) && key == "autologin-user" {
 				enabled = val != ""
 			}
 		case "etc/sddm.conf":
@@ -194,6 +198,12 @@ func parseDisplayManagerAutoLogin(path, text string) bool {
 }
 
 func parseDconfPolicyFlags(text string) (lockEnabled, automountOff, automountOpenOff bool) {
+	u := parseDconfPolicyUpdates(text)
+	return u["lock-enabled"], u["automount"], u["automount-open"]
+}
+
+func parseDconfPolicyUpdates(text string) map[string]bool {
+	out := map[string]bool{}
 	for _, raw := range strings.Split(text, "\n") {
 		s := stripDesktopInlineComment(raw)
 		if s == "" || strings.HasPrefix(s, "[") {
@@ -207,20 +217,16 @@ func parseDconfPolicyFlags(text string) (lockEnabled, automountOff, automountOpe
 		val := strings.ToLower(strings.TrimSpace(v))
 		switch key {
 		case "lock-enabled":
-			if val == "true" {
-				lockEnabled = true
+			if val == "true" || val == "false" {
+				out[key] = val == "true"
 			}
-		case "automount":
-			if val == "false" {
-				automountOff = true
-			}
-		case "automount-open":
-			if val == "false" {
-				automountOpenOff = true
+		case "automount", "automount-open":
+			if val == "true" || val == "false" {
+				out[key] = val == "false"
 			}
 		}
 	}
-	return lockEnabled, automountOff, automountOpenOff
+	return out
 }
 
 func bool01(v bool) string {
