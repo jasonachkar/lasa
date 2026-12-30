@@ -5,7 +5,6 @@ package workloads
 import (
 	"fmt"
 	"path"
-	"path/filepath"
 	"sort"
 	"strings"
 
@@ -141,6 +140,9 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 						if doc.Completeness.BudgetExceeded {
 							break
 						}
+						if skipIncludeDirEntry(style, n) {
+							continue
+						}
 						walk(path.Join(tgt, n), depth+1, opt)
 					}
 				} else if strings.ContainsAny(tgt, "*?[") {
@@ -165,7 +167,7 @@ func ResolveIncludes(root linux.Reader, primaryRel string, style string) (Config
 						if doc.Completeness.BudgetExceeded {
 							break
 						}
-						if ok, err := filepath.Match(pat, n); err != nil {
+						if ok, err := path.Match(pat, n); err != nil {
 							doc.Completeness.Complete = false
 							break
 						} else if ok {
@@ -243,17 +245,53 @@ func extractIncludeDirective(line, style, parentDir string) (targets []string, i
 	return nil, false, false
 }
 
+func skipIncludeDirEntry(style, name string) bool {
+	if strings.HasPrefix(name, ".") {
+		return true
+	}
+	switch style {
+	case "mysql":
+		return !strings.HasSuffix(name, ".cnf")
+	case "postgres", "mosquitto":
+		return !strings.HasSuffix(name, ".conf")
+	default:
+		return false
+	}
+}
+
+func stripInlineINIComment(s, commentChars string) string {
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if quote != 0 {
+			if ch == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				continue
+			}
+			if ch == quote {
+				quote = 0
+			}
+			continue
+		}
+		if ch == '"' || ch == '\'' {
+			quote = ch
+			continue
+		}
+		if strings.IndexByte(commentChars, ch) >= 0 && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
 // ParseINISections parses INI configuration files into section -> key -> lastValue
 // (preserving section boundaries and last-assignment precedence, ignoring comments).
 func ParseINISections(lines []string, commentChars string) map[string]map[string]string {
 	out := map[string]map[string]string{"": {}}
 	section := ""
 	for _, raw := range lines {
-		s := strings.TrimSpace(raw)
+		s := stripInlineINIComment(strings.TrimSpace(raw), commentChars)
 		if s == "" {
-			continue
-		}
-		if strings.ContainsRune(commentChars, rune(s[0])) {
 			continue
 		}
 		if strings.HasPrefix(s, "[") && strings.Contains(s, "]") {
@@ -278,32 +316,67 @@ func ParseINISections(lines []string, commentChars string) map[string]map[string
 }
 
 // ParseNginxDirectives extracts directive -> all token lists across nginx config
-// lines (ignoring comments and honoring block-embedded directives).
+// lines (ignoring unquoted comments and honoring block-embedded directives).
 func ParseNginxDirectives(lines []string) map[string][][]string {
 	out := map[string][][]string{}
-	var cleanBuf strings.Builder
+	var stmt []string
+	var tok strings.Builder
+	hasTok := false
+	var quote byte
+
+	flushTok := func() {
+		if hasTok {
+			stmt = append(stmt, strings.ToLower(tok.String()))
+			tok.Reset()
+			hasTok = false
+		}
+	}
+	flushStmt := func() {
+		flushTok()
+		if len(stmt) >= 2 {
+			out[stmt[0]] = append(out[stmt[0]], stmt[1:])
+		}
+		stmt = nil
+	}
+
 	for _, raw := range lines {
-		line := raw
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = line[:idx]
+		for i := 0; i < len(raw); i++ {
+			ch := raw[i]
+			if quote != 0 {
+				if ch == '\\' && quote == '"' && i+1 < len(raw) {
+					tok.WriteByte(raw[i+1])
+					i++
+					continue
+				}
+				if ch == quote {
+					quote = 0
+					continue
+				}
+				tok.WriteByte(ch)
+				continue
+			}
+			switch ch {
+			case '#':
+				i = len(raw)
+			case '"', '\'':
+				quote = ch
+				hasTok = true
+			case '{', '}', ';':
+				flushStmt()
+			case ' ', '\t', '\r':
+				flushTok()
+			default:
+				tok.WriteByte(ch)
+				hasTok = true
+			}
 		}
-		cleanBuf.WriteString(line)
-		cleanBuf.WriteByte(' ')
+		if quote == 0 {
+			flushTok()
+		} else {
+			tok.WriteByte(' ')
+		}
 	}
-	// Replace braces with statement separators so `server { autoindex on; }` parses cleanly.
-	flat := strings.NewReplacer("{", ";", "}", ";").Replace(cleanBuf.String())
-	for _, stmt := range strings.Split(flat, ";") {
-		fields := strings.Fields(stmt)
-		if len(fields) < 2 {
-			continue
-		}
-		kw := strings.ToLower(fields[0])
-		args := make([]string, len(fields)-1)
-		for i, a := range fields[1:] {
-			args[i] = strings.ToLower(strings.Trim(a, `"'`))
-		}
-		out[kw] = append(out[kw], args)
-	}
+	flushStmt()
 	return out
 }
 
