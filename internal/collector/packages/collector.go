@@ -297,12 +297,12 @@ func (c Collector) auditAPTRepos(at time.Time, fact func(string, string, string,
 			if rerr != nil {
 				continue
 			}
-			low := strings.ToLower(string(raw))
-			if strings.Contains(low, "allowunauthenticated") && strings.Contains(low, "true") {
+			allowUnauth, autoUpg := parseAPTConfFlags(string(raw))
+			if allowUnauth {
 				unsignedCount++
 				unsignedList = append(unsignedList, "/etc/apt/apt.conf.d/"+n)
 			}
-			if strings.Contains(low, "unattended-upgrade") && strings.Contains(low, `"1"`) {
+			if autoUpg {
 				autoUpdates = true
 			}
 		}
@@ -379,8 +379,7 @@ func (c Collector) auditRPMRepos(manager string, at time.Time, fact func(string,
 	autoUpdates := false
 	for _, p := range []string{"etc/dnf/automatic.conf", "etc/yum/yum-cron.conf", "etc/sysconfig/yast2-online-update-configuration"} {
 		if raw, err := c.Root.Read(p); err == nil {
-			low := strings.ToLower(string(raw))
-			if strings.Contains(low, "apply_updates = yes") || strings.Contains(low, "apply_updates=yes") {
+			if parseRPMAutoUpdates(string(raw)) {
 				autoUpdates = true
 			}
 		}
@@ -882,8 +881,79 @@ func readOSRelease(root linux.Reader) (string, string) {
 	return "", ""
 }
 
+func parseAPTConfFlags(raw string) (allowUnauth, autoUpgrade bool) {
+	for _, line := range strings.Split(raw, "\n") {
+		s := strings.TrimSpace(line)
+		if s == "" || strings.HasPrefix(s, "//") || strings.HasPrefix(s, "#") {
+			continue
+		}
+		if idx := strings.Index(s, " //"); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+		if idx := strings.Index(s, " #"); idx >= 0 {
+			s = strings.TrimSpace(s[:idx])
+		}
+		fields := strings.Fields(strings.ToLower(strings.TrimRight(s, "; \t")))
+		if len(fields) < 2 {
+			continue
+		}
+		key := fields[0]
+		val := strings.Trim(fields[len(fields)-1], `"' ;`)
+		if strings.Contains(key, "allowunauthenticated") {
+			switch val {
+			case "true", "1", "yes":
+				allowUnauth = true
+			case "false", "0", "no":
+				allowUnauth = false
+			}
+		}
+		if strings.Contains(key, "unattended-upgrade") {
+			switch val {
+			case "1", "true", "yes":
+				autoUpgrade = true
+			case "0", "false", "no":
+				autoUpgrade = false
+			}
+		}
+	}
+	return allowUnauth, autoUpgrade
+}
+
+func parseRPMAutoUpdates(raw string) bool {
+	enabled := false
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := splitKV(line)
+		if !ok || k != "apply_updates" {
+			continue
+		}
+		switch v {
+		case "yes", "true", "1":
+			enabled = true
+		case "no", "false", "0":
+			enabled = false
+		}
+	}
+	return enabled
+}
+
 func splitKV(line string) (string, string, bool) {
-	k, v, ok := strings.Cut(line, "=")
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+		return "", "", false
+	}
+	if idx := strings.Index(s, " #"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, "\t#"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, " ;"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	if idx := strings.Index(s, "\t;"); idx >= 0 {
+		s = strings.TrimSpace(s[:idx])
+	}
+	k, v, ok := strings.Cut(s, "=")
 	if !ok {
 		return "", "", false
 	}

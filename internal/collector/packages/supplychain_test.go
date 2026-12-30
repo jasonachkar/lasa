@@ -71,3 +71,33 @@ func TestLDSOPathBoundariesAndCRLFDistInfo(t *testing.T) {
 		t.Fatalf("parsePythonDistInfoMetadata CRLF = (%q, %q), want (urllib3, 2.2.3)", name, ver)
 	}
 }
+
+func TestAPTAndRPMConfCommentAndLineParsing(t *testing.T) {
+	unauth, auto := parseAPTConfFlags(`
+// APT::Get::AllowUnauthenticated "true";
+# APT::Periodic::Unattended-Upgrade "1";
+APT::Get::AllowUnauthenticated "false";
+APT::Get::Assume-Yes "true";
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "0";
+`)
+	if unauth || auto {
+		t.Fatalf("expected (false, false) for commented/disabled directives, got (%v, %v)", unauth, auto)
+	}
+	unauth, auto = parseAPTConfFlags(`
+APT::Get::AllowUnauthenticated "true"; // insecure
+APT::Periodic::Unattended-Upgrade "1"; # enabled
+`)
+	if !unauth || !auto {
+		t.Fatalf("expected (true, true) for enabled directives, got (%v, %v)", unauth, auto)
+	}
+	if parseRPMAutoUpdates("# apply_updates = yes\napply_updates = no # off\n") {
+		t.Fatal("commented or disabled apply_updates should be false")
+	}
+	if !parseRPMAutoUpdates("apply_updates = yes # on\n") {
+		t.Fatal("enabled apply_updates with inline comment should be true")
+	}
+	if k, v, ok := splitKV("gpgcheck = 0 # disabled"); !ok || k != "gpgcheck" || v != "0" {
+		t.Fatalf("splitKV inline comment = (%q, %q, %v)", k, v, ok)
+	}
+}
