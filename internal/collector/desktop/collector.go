@@ -49,18 +49,15 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	autoLogin := false
 	dmUnreadable := false
 	if c.Root != nil {
-		checks := []struct {
-			path    string
-			pattern string
-		}{
-			{"etc/gdm3/custom.conf", "automaticloginenable=true"},
-			{"etc/gdm/custom.conf", "automaticloginenable=true"},
-			{"etc/lightdm/lightdm.conf", "autologin-user="},
-			{"etc/sddm.conf", "[autologin]"},
+		paths := []string{
+			"etc/gdm3/custom.conf",
+			"etc/gdm/custom.conf",
+			"etc/lightdm/lightdm.conf",
+			"etc/sddm.conf",
 		}
-		for _, ch := range checks {
+		for _, p := range paths {
 			b.Coverage.Attempted++
-			raw, err := c.Root.Read(ch.path)
+			raw, err := c.Root.Read(p)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					b.Coverage.Successful++
@@ -72,18 +69,8 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 			b.Coverage.Successful++
 			dmDetected = true
-			for _, line := range strings.Split(string(raw), "\n") {
-				s := strings.TrimSpace(line)
-				if s == "" || strings.HasPrefix(s, "#") {
-					continue
-				}
-				compact := strings.ReplaceAll(strings.ToLower(s), " ", "")
-				if strings.HasPrefix(compact, ch.pattern) {
-					if ch.pattern == "autologin-user=" && len(compact) == len(ch.pattern) {
-						continue
-					}
-					autoLogin = true
-				}
+			if parseDisplayManagerAutoLogin(p, string(raw)) {
+				autoLogin = true
 			}
 		}
 	}
@@ -132,20 +119,21 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		// Check local GNOME dconf lock-screen policy if present.
 		if names, _, err := c.Root.Names("etc/dconf/db/local.d", 32); err == nil && len(names) > 0 {
 			lockEnabled := false
-			automountDisabled := false
+			automountOff := false
+			automountOpenOff := false
 			for _, n := range names {
+				if strings.HasPrefix(n, ".") {
+					continue
+				}
 				if raw, rerr := c.Root.Read("etc/dconf/db/local.d/" + n); rerr == nil {
-					low := strings.ToLower(string(raw))
-					if strings.Contains(low, "lock-enabled=true") {
-						lockEnabled = true
-					}
-					if strings.Contains(low, "automount=false") && strings.Contains(low, "automount-open=false") {
-						automountDisabled = true
-					}
+					lk, am, amo := parseDconfPolicyFlags(string(raw))
+					lockEnabled = lockEnabled || lk
+					automountOff = automountOff || am
+					automountOpenOff = automountOpenOff || amo
 				}
 			}
 			fact("desktop.screen_lock_configured", bool01(lockEnabled), "/etc/dconf/db/local.d", domain.Observed)
-			fact("desktop.automount_disabled", bool01(automountDisabled), "/etc/dconf/db/local.d", domain.Observed)
+			fact("desktop.automount_disabled", bool01(automountOff && automountOpenOff), "/etc/dconf/db/local.d", domain.Observed)
 		}
 		// Check USBGuard policy presence for removable media protection.
 		if _, err := c.Root.Read("etc/usbguard/usbguard-daemon.conf"); err == nil {
@@ -154,6 +142,85 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	return b
+}
+
+func stripDesktopInlineComment(line string) string {
+	s := strings.TrimSpace(line)
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, ";") {
+		return ""
+	}
+	for i := 1; i < len(s); i++ {
+		if (s[i] == '#' || s[i] == ';') && (s[i-1] == ' ' || s[i-1] == '\t') {
+			return strings.TrimSpace(s[:i])
+		}
+	}
+	return s
+}
+
+func parseDisplayManagerAutoLogin(path, text string) bool {
+	section := ""
+	enabled := false
+	for _, raw := range strings.Split(text, "\n") {
+		s := stripDesktopInlineComment(raw)
+		if s == "" {
+			continue
+		}
+		if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+			section = strings.ToLower(strings.TrimSpace(s[1 : len(s)-1]))
+			continue
+		}
+		k, v, ok := strings.Cut(s, "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.TrimSpace(v)
+		switch path {
+		case "etc/gdm3/custom.conf", "etc/gdm/custom.conf":
+			if (section == "" || section == "daemon") && key == "automaticloginenable" {
+				enabled = strings.EqualFold(val, "true")
+			}
+		case "etc/lightdm/lightdm.conf":
+			if key == "autologin-user" {
+				enabled = val != ""
+			}
+		case "etc/sddm.conf":
+			if section == "autologin" && key == "user" {
+				enabled = val != ""
+			}
+		}
+	}
+	return enabled
+}
+
+func parseDconfPolicyFlags(text string) (lockEnabled, automountOff, automountOpenOff bool) {
+	for _, raw := range strings.Split(text, "\n") {
+		s := stripDesktopInlineComment(raw)
+		if s == "" || strings.HasPrefix(s, "[") {
+			continue
+		}
+		k, v, ok := strings.Cut(s, "=")
+		if !ok {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSpace(k))
+		val := strings.ToLower(strings.TrimSpace(v))
+		switch key {
+		case "lock-enabled":
+			if val == "true" {
+				lockEnabled = true
+			}
+		case "automount":
+			if val == "false" {
+				automountOff = true
+			}
+		case "automount-open":
+			if val == "false" {
+				automountOpenOff = true
+			}
+		}
+	}
+	return lockEnabled, automountOff, automountOpenOff
 }
 
 func bool01(v bool) string {
