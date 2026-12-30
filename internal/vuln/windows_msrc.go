@@ -535,7 +535,7 @@ func parseMSRCCSAF(db *WindowsAdvisoryDB, doc *msrcCSAFDocument, tree *msrcCSAFP
 				if sc.CVSSV3.BaseScore > cvss {
 					cvss = sc.CVSSV3.BaseScore
 				}
-				if s := normalizeVendorSeverity(sc.CVSSV3.BaseSeverity); s != "unknown" {
+				if s := normalizeVendorSeverity(sc.CVSSV3.BaseSeverity); cvrfSeverityRank(s) > cvrfSeverityRank(sev) {
 					sev = s
 				}
 			}
@@ -543,12 +543,12 @@ func parseMSRCCSAF(db *WindowsAdvisoryDB, doc *msrcCSAFDocument, tree *msrcCSAFP
 		exploited := false
 		for _, th := range v.Threats {
 			lowCat := strings.ToLower(strings.TrimSpace(th.Category))
-			lowDet := strings.ToLower(strings.TrimSpace(th.Details + " " + th.Description))
-			if lowCat == "exploit_status" && strings.Contains(lowDet, "exploited:yes") {
+			det := strings.TrimSpace(th.Details + " " + th.Description)
+			if lowCat == "exploit_status" && isCVRFExploited(det) {
 				exploited = true
 			}
 			if lowCat == "impact" && sev == "unknown" {
-				if s := normalizeVendorSeverity(lowDet); s != "unknown" {
+				if s := normalizeVendorSeverity(det); s != "unknown" {
 					sev = s
 				}
 			}
