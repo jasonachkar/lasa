@@ -357,7 +357,7 @@ func kind(path string, mode uint32) string {
 		return "authorized_keys"
 	case regular && isUnitConfiguration(path):
 		return "service_config"
-	case regular && (strings.HasPrefix(path, "/etc/cron") || strings.Contains(path, "/etc/cron")):
+	case regular && isCronPath(path):
 		return "cron"
 	case regular && (strings.HasPrefix(path, "/etc/pam.d/") || strings.Contains(path, "/etc/pam.d/")):
 		return "pam"
@@ -369,6 +369,21 @@ func kind(path string, mode uint32) string {
 		return "executable"
 	}
 	return "other"
+}
+
+func isCronPath(path string) bool {
+	for _, exact := range []string{"/etc/crontab", "/etc/anacrontab"} {
+		if path == exact || strings.HasSuffix(path, exact) {
+			return true
+		}
+	}
+	dir := filepath.Dir(path)
+	for _, cronDir := range []string{"/etc/cron.d", "/etc/cron.daily", "/etc/cron.hourly", "/etc/cron.weekly", "/etc/cron.monthly"} {
+		if dir == cronDir || strings.HasSuffix(dir, cronDir) {
+			return true
+		}
+	}
+	return false
 }
 
 func isSudoers(path string) bool {

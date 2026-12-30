@@ -136,6 +136,14 @@ func TestKindUsesCanonicalLocations(t *testing.T) {
 		"/srv/rootfs/lib/systemd/system/x.service":                  "service_config",
 		"/home/alice/systemd/evil.service":                          "other",
 		"/etc/systemd/journald.conf":                                "other",
+		"/etc/crontab":                                              "cron",
+		"/etc/anacrontab":                                           "cron",
+		"/etc/cron.d/nightly":                                       "cron",
+		"/mnt/image/etc/cron.daily/logrotate":                       "cron",
+		"/etc/cron-backup/notes.txt":                                "other",
+		"/etc/crontest":                                             "other",
+		"/tmp/x/cron.d/evil":                                        "other",
+		"/etc/cron.d/nested/file":                                   "other",
 	} {
 		if got := kind(path, file); got != want {
 			t.Errorf("kind(%q) = %q, want %q", path, got, want)
