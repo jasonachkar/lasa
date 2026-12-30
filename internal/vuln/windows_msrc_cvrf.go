@@ -119,10 +119,9 @@ func parseMSRCCVRF(db *WindowsAdvisoryDB, tracking *msrcCVRFTracking, tree *msrc
 		defaultSev := ""
 		for _, th := range v.Threats {
 			desc := strings.TrimSpace(th.Description.Value)
-			low := strings.ToLower(desc)
 			switch th.Type {
 			case 1:
-				if strings.Contains(low, "exploited:yes") {
+				if isCVRFExploited(desc) {
 					exploited = true
 				}
 			case 3:
@@ -130,11 +129,11 @@ func parseMSRCCVRF(db *WindowsAdvisoryDB, tracking *msrcCVRFTracking, tree *msrc
 				if s == "" {
 					continue
 				}
-				if len(th.ProductID) == 0 && defaultSev == "" {
+				if len(th.ProductID) == 0 && cvrfSeverityRank(s) > cvrfSeverityRank(defaultSev) {
 					defaultSev = s
 				}
 				for _, pid := range th.ProductID {
-					if _, exists := sevByProd[pid]; !exists {
+					if cvrfSeverityRank(s) > cvrfSeverityRank(sevByProd[pid]) {
 						sevByProd[pid] = s
 					}
 				}
@@ -148,11 +147,11 @@ func parseMSRCCVRF(db *WindowsAdvisoryDB, tracking *msrcCVRFTracking, tree *msrc
 			if s == "" {
 				continue
 			}
-			if defaultSev == "" {
+			if cvrfSeverityRank(s) > cvrfSeverityRank(defaultSev) {
 				defaultSev = s
 			}
 			for _, pid := range sc.ProductID {
-				if _, exists := cvssByProd[pid]; !exists {
+				if cvrfSeverityRank(s) > cvrfSeverityRank(cvssByProd[pid]) {
 					cvssByProd[pid] = s
 				}
 			}
@@ -278,5 +277,33 @@ func cvssBaseToSeverity(score float64) string {
 		return "low"
 	default:
 		return ""
+	}
+}
+
+func isCVRFExploited(desc string) bool {
+	for _, field := range strings.Split(desc, ";") {
+		k, v, ok := strings.Cut(field, ":")
+		if !ok {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(k), "exploited") && strings.EqualFold(strings.TrimSpace(v), "yes") {
+			return true
+		}
+	}
+	return false
+}
+
+func cvrfSeverityRank(s string) int {
+	switch s {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
 	}
 }
