@@ -66,6 +66,16 @@ var suppressionLabels = []string{"All", "Active", "Suppressed"}
 
 var severityFilters = []string{"", "critical", "high", "medium", "low"}
 
+var unknownReasonFilters = []string{
+	"",
+	string(domain.ReasonPermissionDenied),
+	string(domain.ReasonNotConfigured),
+	string(domain.ReasonMissingEvidence),
+	string(domain.ReasonUnsupportedPlatform),
+}
+
+var unknownReasonLabels = []string{"All", "Permission Denied", "Not Configured", "Missing Evidence", "Unsupported"}
+
 // ExplorerModel is the Bubble Tea model for inspecting a LASA snapshot.
 type ExplorerModel struct {
 	snapshot domain.Snapshot
@@ -77,11 +87,12 @@ type ExplorerModel struct {
 	detailFocus bool // in narrow mode, Enter zooms into finding detail; in wide mode, toggles scroll focus
 	showHelp    bool
 
-	searchActive bool
-	searchQuery  string
-	sevIdx       int
-	sortIdx      sortMode
-	suppIdx      suppressionFilter
+	searchActive     bool
+	searchQuery      string
+	sevIdx           int
+	unknownReasonIdx int
+	sortIdx          sortMode
+	suppIdx          suppressionFilter
 
 	filtered     []domain.Finding
 	selected     int
@@ -272,6 +283,12 @@ func (m ExplorerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "u":
 			m.suppIdx = suppressionFilter((int(m.suppIdx) + 1) % len(suppressionLabels))
 			m.applyFilters()
+		case "c":
+			if m.tab == tabUnknowns {
+				m.unknownReasonIdx = (m.unknownReasonIdx + 1) % len(unknownReasonFilters)
+				m.unknownSel = 0
+				m.applyFilters()
+			}
 		case "enter":
 			if m.tab == tabFindings && len(m.filtered) > 0 {
 				m.detailFocus = !m.detailFocus
@@ -616,6 +633,9 @@ func (m ExplorerModel) renderTabs(p tuiPalette) string {
 	}
 	if m.suppIdx != filterAllFindings {
 		filterParts = append(filterParts, suppressionLabels[m.suppIdx])
+	}
+	if m.tab == tabUnknowns && m.unknownReasonIdx != 0 {
+		filterParts = append(filterParts, "reason:"+unknownReasonLabels[m.unknownReasonIdx])
 	}
 	filterParts = append(filterParts, "sort:"+sortLabels[m.sortIdx])
 	if m.searchActive {

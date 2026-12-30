@@ -310,7 +310,30 @@ func remediateCommand() *cobra.Command {
 	rbCmd.Flags().StringVar(&rbOut, "output", "", "private atomic JSON destination")
 	_ = rbCmd.MarkFlagRequired("bundle")
 
-	c.AddCommand(planCmd, simCmd, applyCmd, verifyCmd, rbCmd)
+	// Subcommand: lasa remediate export
+	var exportIn, exportTarget, exportOut string
+	exportCmd := &cobra.Command{
+		Use:   "export",
+		Short: "Export failing declarative controls as review-only OS hardening config drafts (read-only)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			snap, err := readReport(c, exportIn)
+			if err != nil {
+				return err
+			}
+			art, err := remediation.ExportConfig(snap, exportTarget)
+			if err != nil {
+				return failure("CONFIG_INVALID", "export", "--target", err)
+			}
+			return write(c, []byte(art.Content), exportOut)
+		},
+	}
+	exportCmd.Flags().StringVar(&exportIn, "input", "", "saved JSON report, or - for standard input")
+	exportCmd.Flags().StringVar(&exportTarget, "target", "auto", "auto, linux-dropins, macos-mobileconfig, or windows-reg")
+	exportCmd.Flags().StringVar(&exportOut, "output", "", "private atomic destination")
+	_ = exportCmd.MarkFlagRequired("input")
+
+	c.AddCommand(planCmd, simCmd, applyCmd, verifyCmd, rbCmd, exportCmd)
 	return c
 }
 
