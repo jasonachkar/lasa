@@ -261,6 +261,14 @@ func TestManifestValidation(t *testing.T) {
 	if _, err := ParseManifest([]byte(`{"schema":"lasa.release/v1","unknown_field":1}`), now, DefaultAllowedHosts); err == nil {
 		t.Fatal("unknown JSON field was accepted")
 	}
+
+	// Duplicate (os, arch, format) artifact rejected.
+	dup := valid
+	dup.Artifacts = []ManifestArtifact{valid.Artifacts[0], valid.Artifacts[0]}
+	rawDup, _ := json.Marshal(dup)
+	if _, err := ParseManifest(rawDup, now, DefaultAllowedHosts); err == nil {
+		t.Fatal("duplicate (os, arch, format) artifact was accepted")
+	}
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
