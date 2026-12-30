@@ -55,6 +55,8 @@ func addressHost(s string) string {
 	}
 	if host, _, err := net.SplitHostPort(s); err == nil {
 		s = host
+	} else if len(s) >= 2 && s[0] == '[' && s[len(s)-1] == ']' {
+		s = s[1 : len(s)-1]
 	}
 	if i := strings.IndexByte(s, '%'); i >= 0 {
 		s = s[:i]
@@ -76,14 +78,7 @@ func identifierSensitive(id string) bool {
 	if sensitiveAddress(id) || looksLikeMAC(id) || colonlessMAC(id) || containsIPv4(id) {
 		return true
 	}
-	body := id
-	if strings.HasPrefix(strings.ToLower(id), "neigh:") {
-		body = id[len("neigh:"):]
-	}
-	if sensitiveAddress(body) || looksLikeMAC(body) || colonlessMAC(body) {
-		return true
-	}
-	restored := strings.ReplaceAll(body, "-", ":")
+	restored := strings.ReplaceAll(id, "-", ":")
 	host, _, _ := strings.Cut(restored, "%")
 	return sensitiveAddress(host) || sensitiveAddress(restored)
 }
@@ -114,15 +109,15 @@ func containsIPv4(s string) bool {
 			continue
 		}
 		j := i
-		dots := 0
 		for j < len(s) && ((s[j] >= '0' && s[j] <= '9') || s[j] == '.') {
-			if s[j] == '.' {
-				dots++
-			}
 			j++
 		}
-		if dots == 3 && sensitiveAddress(s[i:j]) {
-			return true
+		parts := strings.Split(strings.Trim(s[i:j], "."), ".")
+		for k := 0; k+3 < len(parts); k++ {
+			cand := parts[k] + "." + parts[k+1] + "." + parts[k+2] + "." + parts[k+3]
+			if sensitiveAddress(cand) {
+				return true
+			}
 		}
 		i = j
 	}
