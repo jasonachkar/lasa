@@ -67,3 +67,52 @@ func TestCrossPlatformBaselinesValidation(t *testing.T) {
 		t.Fatal("expected unknown baseline to fail validation")
 	}
 }
+
+func TestConfigValidateBoundariesAndTraversal(t *testing.T) {
+	if def := Default(); def.Profile != "standard" {
+		t.Fatalf("expected Default() to return standard profile, got %q", def.Profile)
+	}
+
+	cases := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{"bad profile", func(c *Config) { c.Profile = "turbo" }},
+		{"negative depth", func(c *Config) { c.MaxDepth = -1 }},
+		{"depth too high", func(c *Config) { c.MaxDepth = 7 }},
+		{"sensor duration low", func(c *Config) { c.SensorDuration = 0 }},
+		{"sensor duration high", func(c *Config) { c.SensorDuration = 11 * time.Minute }},
+		{"timeout low", func(c *Config) { c.Timeout = 0 }},
+		{"timeout high", func(c *Config) { c.Timeout = 25 * time.Hour }},
+		{"workers low", func(c *Config) { c.Workers = 0 }},
+		{"workers high", func(c *Config) { c.Workers = 33 }},
+		{"max processes low", func(c *Config) { c.MaxProcesses = 0 }},
+		{"max processes high", func(c *Config) { c.MaxProcesses = 65537 }},
+		{"max fds low", func(c *Config) { c.MaxFDs = 0 }},
+		{"max files high", func(c *Config) { c.MaxFiles = 100001 }},
+		{"max read low", func(c *Config) { c.MaxRead = 512 }},
+		{"max read high", func(c *Config) { c.MaxRead = 17 << 20 }},
+		{"proc relative", func(c *Config) { c.Proc = "proc" }},
+		{"proc traversal", func(c *Config) { c.Proc = "/proc/../etc" }},
+		{"too many roots", func(c *Config) {
+			c.Roots = make([]string, 129)
+			for i := range c.Roots {
+				c.Roots[i] = "/etc/ssh"
+			}
+		}},
+		{"root bare slash", func(c *Config) { c.Roots = []string{"/"} }},
+		{"root relative", func(c *Config) { c.Roots = []string{"etc/ssh"} }},
+		{"root traversal", func(c *Config) { c.Roots = []string{"/etc/../root"} }},
+		{"offline root relative", func(c *Config) { c.OfflineRoot = "relative/rootfs" }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Default()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected validation failure for %s", tc.name)
+			}
+		})
+	}
+}

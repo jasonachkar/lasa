@@ -147,8 +147,8 @@ func (c Config) Validate() error {
 	// not filepath.IsAbs, which rejects "/proc" on windows (no drive letter)
 	// and made config.Default() fail its own Validate() on every real
 	// Windows run, confirmed failing by an actual windows-latest CI run.
-	if !strings.HasPrefix(c.Proc, "/") {
-		return fmt.Errorf("proc root must be absolute")
+	if !path.IsAbs(c.Proc) || path.Clean(c.Proc) != c.Proc {
+		return fmt.Errorf("proc root must be an absolute, normalized path (for example /proc)")
 	}
 	if len(c.Roots) > 128 {
 		return fmt.Errorf("--roots accepts at most 128 paths, got %d", len(c.Roots))
