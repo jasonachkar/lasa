@@ -486,9 +486,8 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 		}
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/rabbitmq/rabbitmq.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.rabbitmq.present", "1", src)
-		fact("workload.rabbitmq.remote_guest", b01(strings.Contains(low, "loopback_users.guest = false") || strings.Contains(low, "loopback_users = none")), src)
+		fact("workload.rabbitmq.remote_guest", b01(kvAnyEquals(txt, "#", "loopback_users.guest", "false") || kvAnyEquals(txt, "#", "loopback_users", "none")), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/kafka/server.properties", "opt/kafka/config/server.properties"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -503,26 +502,24 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 
 	// Samba, NFS, vsftpd
 	if txt, src, ok := readWithIncludes([]string{"etc/samba/smb.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
+		guestOK, legacySMB1 := parseSambaPosture(txt)
 		fact("workload.samba.present", "1", src)
-		fact("workload.samba.guest_or_smb1", b01(strings.Contains(low, "guest ok = yes") || strings.Contains(low, "public = yes") || strings.Contains(low, "nt1") || strings.Contains(low, "lanman")), src)
+		fact("workload.samba.guest_or_smb1", b01(guestOK || legacySMB1), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/exports"}, []string{"etc/exports.d"}); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.nfs.present", "1", src)
-		fact("workload.nfs.insecure_export", b01(strings.Contains(low, "no_root_squash") || strings.Contains(low, "*(rw")), src)
+		fact("workload.nfs.insecure_export", b01(strings.Contains(low, "no_root_squash") || hasWildcardRWExport(txt)), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/vsftpd.conf", "etc/vsftpd/vsftpd.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.vsftpd.present", "1", src)
-		fact("workload.vsftpd.insecure", b01(strings.Contains(low, "anonymous_enable=yes") || strings.Contains(low, "ssl_enable=no")), src)
+		fact("workload.vsftpd.insecure", b01(kvAnyEquals(txt, "#", "anonymous_enable", "yes") || kvAnyEquals(txt, "#", "ssl_enable", "no")), src)
 	}
 
 	// DNS: BIND, Unbound, dnsmasq
 	if txt, src, ok := readWithIncludes([]string{"etc/bind/named.conf.options", "etc/named.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "//"))
 		fact("workload.bind.present", "1", src)
-		fact("workload.bind.open_recursion_or_transfer", b01((strings.Contains(low, "allow-recursion") && strings.Contains(low, "any")) || (strings.Contains(low, "allow-transfer") && strings.Contains(low, "any"))), src)
+		fact("workload.bind.open_recursion_or_transfer", b01(bindOptionHasAny(txt, "allow-recursion") || bindOptionHasAny(txt, "allow-transfer")), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/unbound/unbound.conf"}, []string{"etc/unbound/unbound.conf.d"}); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -537,14 +534,13 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 
 	// Mail: Postfix, Dovecot, Exim
 	if txt, src, ok := readWithIncludes([]string{"etc/postfix/main.cf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
+		tlsDisabled, openRelay := parsePostfixPosture(txt)
 		fact("workload.postfix.present", "1", src)
-		fact("workload.postfix.tls_off_or_open_relay", b01(strings.Contains(low, "smtpd_tls_security_level = none") || strings.Contains(low, "smtpd_tls_security_level=none") || (strings.Contains(low, "0.0.0.0/0") && strings.Contains(low, "mynetworks"))), src)
+		fact("workload.postfix.tls_off_or_open_relay", b01(tlsDisabled || openRelay), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/dovecot/dovecot.conf", "etc/dovecot/conf.d/10-ssl.conf", "etc/dovecot/conf.d/10-auth.conf"}, nil); ok {
-		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.dovecot.present", "1", src)
-		fact("workload.dovecot.insecure_ssl_or_plaintext_auth", b01(strings.Contains(low, "ssl = no") || strings.Contains(low, "ssl=no") || strings.Contains(low, "disable_plaintext_auth = no")), src)
+		fact("workload.dovecot.insecure_ssl_or_plaintext_auth", b01(kvAnyEquals(txt, "#", "ssl", "no") || kvAnyEquals(txt, "#", "disable_plaintext_auth", "no")), src)
 	}
 	if txt, src, ok := readWithIncludes([]string{"etc/exim4/update-exim4.conf.conf", "etc/exim/exim.conf"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
@@ -574,7 +570,7 @@ func (c Collector) collectDeepWorkloadAdapters(b *domain.Batch, at time.Time) {
 	if txt, src, ok := readWithIncludes([]string{"etc/gitlab-runner/config.toml"}, nil); ok {
 		low := strings.ToLower(stripComments(txt, "#"))
 		fact("workload.gitlab_runner.present", "1", src)
-		fact("workload.gitlab_runner.privileged_or_sock", b01(strings.Contains(low, "privileged = true") || strings.Contains(low, "/var/run/docker.sock")), src)
+		fact("workload.gitlab_runner.privileged_or_sock", b01(kvAnyEquals(txt, "#", "privileged", "true") || strings.Contains(low, "/var/run/docker.sock")), src)
 	}
 	ghRunnerPresent := isRunning("Runner.Listener", "Runner.Worker")
 	if !ghRunnerPresent {

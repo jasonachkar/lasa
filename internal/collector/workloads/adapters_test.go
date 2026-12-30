@@ -123,6 +123,96 @@ func TestStructuredWorkloadParsersSectionIsolationMalformedYAMLAndCycleSafety(t 
 	}
 }
 
+func TestWorkloadAdapterPrecisionAndCommentHandling(t *testing.T) {
+	t.Run("hardened configs avoid substring false positives", func(t *testing.T) {
+		tmp := t.TempDir()
+		write := func(rel, content string) {
+			full := filepath.Join(tmp, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		write("etc/bind/named.conf.options", "options {\n  # allow-transfer { any; };\n  /* allow-recursion { any; }; */\n  allow-query { any; };\n  allow-recursion { localnets; !any; localhost; };\n  allow-transfer { none; };\n};\n")
+		write("etc/samba/smb.conf", "[account1]\n  path = /srv/lanman_backup\n  guest ok = yes\n  guest ok = no\n  server min protocol = SMB2\n")
+		write("etc/postfix/main.cf", "mynetworks = 127.0.0.0/8 [::1]/128\n# 0.0.0.0/0\nsmtpd_tls_security_level = none\nsmtpd_tls_security_level = encrypt\nmyorigin = 0.0.0.0/0.example\n")
+		write("etc/grafana/grafana.ini", "[auth.anonymous]\nenabled = false\n[metrics]\nenabled = true\n")
+		write("etc/exports", "/srv/ro *(ro,root_squash)\n")
+
+		batch := (Collector{Root: linux.FS{Root: tmp, Limit: 1 << 20}, HostID: "h-hardened"}).Collect(context.Background())
+		got := map[string]string{}
+		for _, o := range batch.Observations {
+			got[o.Key] = o.Value
+		}
+
+		for _, key := range []string{
+			"workload.bind.open_recursion_or_transfer",
+			"workload.samba.guest_or_smb1",
+			"workload.postfix.tls_off_or_open_relay",
+			"workload.nfs.insecure_export",
+		} {
+			if got[key] != "0" {
+				t.Errorf("%s = %q, want \"0\" (false positive)", key, got[key])
+			}
+		}
+		for _, cat := range []string{
+			"workload.dns_mail_issues_count",
+			"workload.fileshare_issues_count",
+			"workload.obs_cicd_issues_count",
+		} {
+			if got[cat] != "0" {
+				t.Errorf("%s = %q, want \"0\" (detail: %q)", cat, got[cat], got[cat[:len(cat)-5]+"detail"])
+			}
+		}
+	})
+
+	t.Run("vulnerable configs with varied whitespace still match", func(t *testing.T) {
+		tmp := t.TempDir()
+		write := func(rel, content string) {
+			full := filepath.Join(tmp, filepath.FromSlash(rel))
+			if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		write("etc/bind/named.conf.options", "options {\n  allow-recursion { localnets; any; };\n  allow-transfer { any; };\n};\n")
+		write("etc/samba/smb.conf", "[pub]\n  guest ok=yes\n  server min protocol=NT1\n")
+		write("etc/postfix/main.cf", "mynetworks = 127.0.0.0/8, 0.0.0.0/0\n")
+		write("etc/exports", "/srv/share *(async,rw,root_squash)\n")
+		write("etc/rabbitmq/rabbitmq.conf", "loopback_users.guest=false\n")
+		write("etc/vsftpd.conf", "anonymous_enable = YES\nssl_enable = NO\n")
+		write("etc/dovecot/conf.d/10-auth.conf", "disable_plaintext_auth=no\n")
+		write("etc/gitlab-runner/config.toml", "[[runners]]\n  [runners.docker]\n    privileged=true\n")
+
+		batch := (Collector{Root: linux.FS{Root: tmp, Limit: 1 << 20}, HostID: "h-vuln"}).Collect(context.Background())
+		got := map[string]string{}
+		for _, o := range batch.Observations {
+			got[o.Key] = o.Value
+		}
+
+		for _, key := range []string{
+			"workload.bind.open_recursion_or_transfer",
+			"workload.samba.guest_or_smb1",
+			"workload.postfix.tls_off_or_open_relay",
+			"workload.nfs.insecure_export",
+			"workload.rabbitmq.remote_guest",
+			"workload.vsftpd.insecure",
+			"workload.dovecot.insecure_ssl_or_plaintext_auth",
+			"workload.gitlab_runner.privileged_or_sock",
+		} {
+			if got[key] != "1" {
+				t.Errorf("%s = %q, want \"1\" (missed vulnerable config)", key, got[key])
+			}
+		}
+	})
+}
+
 func FuzzWorkloadConfigParsers(f *testing.F) {
 	f.Add([]byte("server { ssl_protocols TLSv1.2; autoindex off; }\n"))
 	f.Add([]byte("[auth.anonymous]\nenabled = false\n"))
