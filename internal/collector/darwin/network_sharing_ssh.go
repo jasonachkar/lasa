@@ -58,7 +58,7 @@ func (c NetworkSharingSSHCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	procs, partial, procErr := c.Host.Processes(MaxProcesses)
@@ -156,8 +156,16 @@ func (c NetworkSharingSSHCollector) collectFirewall(b *domain.Batch, ctx context
 
 	resetGaps(c.Host)
 	// 2. Packet Filter (PF): /etc/pf.conf & /etc/pf.anchors.
-	// Runtime PF enablement requires /dev/pf ioctl (root-only), so stay honest Unknown.
-	emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
+	// Runtime PF enablement via optional NativeInspector (/dev/pf probe reports accurate EACCES).
+	if ni, ok := nativeInspector(c.Host); ok {
+		if pf, perr := ni.PFStatus(); perr == nil {
+			emit(obsBool(hostID, "macos.firewall.pf.enabled", pf.Enabled, "/dev/pf", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires root access to /dev/pf", perr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.firewall.pf.enabled", "/dev/pf", cid, "runtime PF enablement requires privileged /dev/pf ioctl", nil, now))
+	}
 
 	if pfRaw, err := c.Host.ReadFile("/etc/pf.conf", MaxConfigBytes); err == nil {
 		valid, defaultBlock := parsePFConf(string(pfRaw))

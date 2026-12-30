@@ -58,7 +58,7 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	// Collect processes via native KERN_PROC_ALL sysctl and populate domain.Process
@@ -149,17 +149,39 @@ func (c CertsLogsMDMSoftwareCollector) Collect(ctx context.Context) (b domain.Ba
 
 func (c CertsLogsMDMSoftwareCollector) collectCerts(hostID, cid string, now time.Time, emit func(domain.Observation)) {
 	resetGaps(c.Host)
-	// LASA NEVER reads Keychain secret contents or runs security(1).
-	// Cert store content checks remain honest Unknown offline.
-	for _, k := range []string{
-		"macos.certs.unexpected_custom_roots_count",
-		"macos.certs.expired_trusted_count",
-		"macos.certs.weak_sig_alg_count",
-		"macos.certs.weak_key_size_count",
-		"macos.certs.unmanaged_mitm_roots_count",
-		"macos.certs.codesign_trust_override_count",
-	} {
-		emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection is restricted by privacy policy and requires Security framework APIs", nil, now))
+	// Public X.509 trust settings only (never Keychain secrets/private keys).
+	if ni, ok := nativeInspector(c.Host); ok {
+		if ts, terr := ni.TrustStoreAudit(); terr == nil {
+			const src = "security:trust-settings"
+			emit(obsInt(hostID, "macos.certs.unexpected_custom_roots_count", ts.UnexpectedCustomRoots, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.expired_trusted_count", ts.ExpiredTrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.weak_sig_alg_count", ts.WeakSigAlg, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.weak_key_size_count", ts.WeakKeySize, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.unmanaged_mitm_roots_count", ts.UnmanagedMITMRoots, src, cid, now))
+			emit(obsInt(hostID, "macos.certs.codesign_trust_override_count", ts.CodeSignTrustOverrides, src, cid, now))
+		} else {
+			for _, k := range []string{
+				"macos.certs.unexpected_custom_roots_count",
+				"macos.certs.expired_trusted_count",
+				"macos.certs.weak_sig_alg_count",
+				"macos.certs.weak_key_size_count",
+				"macos.certs.unmanaged_mitm_roots_count",
+				"macos.certs.codesign_trust_override_count",
+			} {
+				emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection failed via Security framework APIs", terr, now))
+			}
+		}
+	} else {
+		for _, k := range []string{
+			"macos.certs.unexpected_custom_roots_count",
+			"macos.certs.expired_trusted_count",
+			"macos.certs.weak_sig_alg_count",
+			"macos.certs.weak_key_size_count",
+			"macos.certs.unmanaged_mitm_roots_count",
+			"macos.certs.codesign_trust_override_count",
+		} {
+			emit(obsUnknown(hostID, k, "keychain:trust-settings", cid, "Keychain trust store inspection is restricted by privacy policy and requires Security framework APIs", nil, now))
+		}
 	}
 
 	resetGaps(c.Host)
@@ -1098,8 +1120,10 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 
 		if awsIssues > 0 || (awsDirChecked && !awsBlocked) {
 			emit(obsInt(hostID, "macos.workloads.cloud_cli.cred_perm_issues", awsIssues, "~/.aws", cid, now))
+		} else if awsBlocked {
+			emit(obsUnknown(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "~/.aws", cid, "cloud CLI credential metadata protected by privacy blocklist", darwinplat.ErrPrivacyBlocked, now))
 		} else {
-			emit(obsUnknown(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "~/.aws", cid, "cloud CLI credential metadata protected by privacy blocklist or ~/.aws not present", nil, now))
+			emit(obsNA(hostID, "macos.workloads.cloud_cli.cred_perm_issues", "no_aws_dir", "~/.aws", cid, now))
 		}
 
 		emit(obsBool(hostID, "macos.workloads.kubeconfig.present", kubePresent, "~/.kube/config", cid, now))

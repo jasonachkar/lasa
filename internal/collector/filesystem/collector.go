@@ -46,6 +46,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 		root  string
 	}
 	var queue []item
+	rootSet := make(map[string]bool, len(c.Config.Roots))
 	perRootLimit := c.Config.MaxFiles
 	if len(c.Config.Roots) > 1 {
 		// Prevent one large directory tree (e.g. /usr/bin) from starving critical config roots.
@@ -53,6 +54,7 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 	rootCount := map[string]int{}
 	for _, r := range c.Config.Roots {
+		rootSet[filepath.Clean(r)] = true
 		queue = append(queue, item{path: r, depth: 0, root: r})
 	}
 	seen := map[string]bool{}
@@ -126,6 +128,16 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 					"No action is needed unless the path is expected to exist; check the spelling of explicit --roots."))
 				b.Coverage.Unsupported++
 			case errors.Is(e, unix.ELOOP):
+				if it.depth == 0 {
+					if resolved, rerr := filepath.EvalSymlinks(it.path); rerr == nil && rootSet[filepath.Clean(resolved)] {
+						b.Diagnostics = append(b.Diagnostics, diagnostics.Expected(diagnostics.CodeSymlinkNotFollowed, "filesystem", "open_metadata", it.path,
+							fmt.Sprintf("path traverses a symbolic link to %s, which is already included as a canonical root", resolved),
+							"The canonical target is inspected directly; this alias is excluded.",
+							"No action is needed."))
+						b.Coverage.Unsupported++
+						continue
+					}
+				}
 				d := diagnostics.New("filesystem", "open_metadata", it.path, e)
 				d.Cause = "path traverses a symbolic link; LASA never follows symbolic links"
 				d.Remediation = "Use the canonical path (for example the output of realpath) as an explicit root."

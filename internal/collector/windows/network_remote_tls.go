@@ -36,9 +36,9 @@ func (c NetworkRemoteTLSCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c NetworkRemoteTLSCollector) Collect(ctx context.Context) domain.Batch {
+func (c NetworkRemoteTLSCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-network-remote-tls"
-	b := collector.Begin(cid, "Windows Firewall, listening ports, SMB, Schannel TLS, RDP, and WinRM posture")
+	b = collector.Begin(cid, "Windows Firewall, listening ports, SMB, Schannel TLS, RDP, and WinRM posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

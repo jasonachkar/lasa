@@ -55,7 +55,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	// 1. Sysctl & SystemVersion.plist -> OS support, architecture, PlatformInfo.
@@ -186,8 +186,17 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	// Runtime NVRAM/bputil/firmware-password state cannot be read via unprivileged
 	// zero-subprocess syscalls; emit NA where architecture does not apply and
 	// honest Unknown where runtime privileged telemetry is unavailable.
+	ni, hasNative := nativeInspector(c.Host)
 	if arch == "arm64" {
-		emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", nil, now))
+		if hasNative {
+			if bs, berr := ni.BootSecurity(); berr == nil && bs.PolicyKnown {
+				emit(obsObserved(hostID, "macos.platform.secure_boot.policy", bs.Policy, "iokit:local-policy", cid, now))
+			} else {
+				emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", berr, now))
+			}
+		} else {
+			emit(obsUnknown(hostID, "macos.platform.secure_boot.policy", "iokit:local-policy", cid, "Apple Silicon Startup Security Policy requires privileged LocalPolicy/bputil inspection", nil, now))
+		}
 		emit(obsNA(hostID, "macos.platform.t2.secure_boot", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
 		emit(obsNA(hostID, "macos.platform.t2.external_boot_allowed", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
 		emit(obsNA(hostID, "macos.platform.efi.firmware_password_enabled", "arm64_not_applicable", "sysctl:hw.machine", cid, now))
@@ -219,6 +228,24 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 		emit(obsBool(hostID, "macos.platform.sip.kext_signing", kextSign, "syscall:csrctl", cid, now))
 		emit(obsBool(hostID, "macos.platform.sip.debug_restrictions", dbgRestrict, "syscall:csrctl", cid, now))
 		emit(obsBool(hostID, "macos.platform.sip.dtrace_nvram_protected", dtraceNVRAM, "syscall:csrctl", cid, now))
+	} else if hasNative {
+		if sip, serr := ni.SIPStatus(); serr == nil {
+			emit(obsBool(hostID, "macos.platform.sip.enabled", sip.Enabled, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.fs_protection", sip.FSProtection, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.kext_signing", sip.KextSigning, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.debug_restrictions", sip.DebugRestrictions, "libsystem:csr_get_active_config", cid, now))
+			emit(obsBool(hostID, "macos.platform.sip.dtrace_nvram_protected", sip.DTraceNVRAMProtected, "libsystem:csr_get_active_config", cid, now))
+		} else {
+			for _, k := range []string{
+				"macos.platform.sip.enabled",
+				"macos.platform.sip.fs_protection",
+				"macos.platform.sip.kext_signing",
+				"macos.platform.sip.debug_restrictions",
+				"macos.platform.sip.dtrace_nvram_protected",
+			} {
+				emit(obsUnknown(hostID, k, "xnu:csr_config", cid, "SIP csr_config could not be queried from XNU", serr, now))
+			}
+		}
 	} else {
 		for _, k := range []string{
 			"macos.platform.sip.enabled",
@@ -234,6 +261,12 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	if sysErr == nil && sys.BootArgsKnown {
 		unsafeCount := countUnsafeBootArgs(sys.BootArgs)
 		emit(obsInt(hostID, "macos.platform.boot_args.unsafe_count", unsafeCount, "sysctl:kern.bootargs", cid, now))
+	} else if hasNative {
+		if bs, berr := ni.BootSecurity(); berr == nil && bs.BootArgsObserved {
+			emit(obsInt(hostID, "macos.platform.boot_args.unsafe_count", bs.UnsafeBootArgs, "iokit:boot-args", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", berr, now))
+		}
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.boot_args.unsafe_count", "sysctl:kern.bootargs", cid, "kern.bootargs sysctl unavailable", sysErr, now))
 	}
@@ -343,7 +376,15 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	}
 
 	// Gatekeeper per-app overrides live in root-only /var/db/SystemPolicy SQLite DB.
-	emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", nil, now))
+	if hasNative {
+		if gk, gerr := ni.InspectGatekeeperDB(); gerr == nil {
+			emit(obsInt(hostID, "macos.gatekeeper.override_bypass_count", gk.Overrides, "/var/db/SystemPolicy", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", gerr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.gatekeeper.override_bypass_count", "/var/db/SystemPolicy", cid, "SystemPolicy override database requires privileged SQLite inspection", nil, now))
+	}
 
 	resetGaps(c.Host)
 	// 9. XProtect, XProtect Remediator, Behavioral Service, and MRT.

@@ -49,8 +49,8 @@ func (c WorkstationPolicyStorageCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c WorkstationPolicyStorageCollector) Collect(ctx context.Context) domain.Batch {
-	b := collector.Begin(c.ID(), "Windows desktop, policy, storage, TLS, and runtime posture")
+func (c WorkstationPolicyStorageCollector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin(c.ID(), "Windows desktop, policy, storage, TLS, and runtime posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

@@ -58,7 +58,7 @@ func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	sys, sysErr := c.Host.Sysctl()

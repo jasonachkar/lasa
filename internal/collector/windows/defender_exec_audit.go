@@ -38,9 +38,9 @@ func (c DefenderExecAuditCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c DefenderExecAuditCollector) Collect(ctx context.Context) domain.Batch {
+func (c DefenderExecAuditCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-defender-exec-audit"
-	b := collector.Begin(cid, "Windows Defender, ASR, execution controls, PowerShell logging, and Event Log posture")
+	b = collector.Begin(cid, "Windows Defender, ASR, execution controls, PowerShell logging, and Event Log posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

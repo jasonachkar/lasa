@@ -52,7 +52,7 @@ func (c AccountsStoragePrivacyCollector) Collect(ctx context.Context) (b domain.
 
 	emit := func(o domain.Observation) {
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	// --- Domain 3: macos-accounts ---
@@ -356,11 +356,31 @@ func (c AccountsStoragePrivacyCollector) collectSudo(hostID, cid string, now tim
 }
 
 func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	// FileVault live encryption state requires privileged APFS/IOKit/CoreStorage APIs
-	// (no subprocesses allowed). Never claim FileVault is enabled from MDM policy alone!
-	emit(obsUnknown(hostID, "macos.storage.filevault.enabled", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection unavailable without subprocesses", nil, now))
-	emit(obsUnknown(hostID, "macos.storage.filevault.state", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection", nil, now))
-	emit(obsUnknown(hostID, "macos.storage.apfs.unencrypted_data_volumes", "apfs:volumes", cid, "APFS volume encryption flags require privileged IOKit/DiskArbitration inspection", nil, now))
+	// FileVault live encryption state via optional NativeInspector (IOKit/APFS).
+	// Never claim FileVault is enabled from MDM policy alone!
+	if ni, ok := nativeInspector(c.Host); ok {
+		if fv, ferr := ni.FileVaultStatus(); ferr == nil {
+			emit(obsBool(hostID, "macos.storage.filevault.enabled", fv.Enabled, "iokit:filevault", cid, now))
+			if fv.State != "" {
+				emit(obsObserved(hostID, "macos.storage.filevault.state", fv.State, "iokit:filevault", cid, now))
+			} else {
+				emit(obsUnknown(hostID, "macos.storage.filevault.state", "iokit:filevault", cid, "FileVault encryption state string unavailable", nil, now))
+			}
+			if fv.DataVolumesChecked > 0 {
+				emit(obsInt(hostID, "macos.storage.apfs.unencrypted_data_volumes", fv.UnencryptedDataVolumes, "iokit:apfs-volumes", cid, now))
+			} else {
+				emit(obsUnknown(hostID, "macos.storage.apfs.unencrypted_data_volumes", "iokit:apfs-volumes", cid, "APFS volume encryption flags unavailable", nil, now))
+			}
+		} else {
+			emit(obsUnknown(hostID, "macos.storage.filevault.enabled", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection unavailable without subprocesses", ferr, now))
+			emit(obsUnknown(hostID, "macos.storage.filevault.state", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection", ferr, now))
+			emit(obsUnknown(hostID, "macos.storage.apfs.unencrypted_data_volumes", "apfs:volumes", cid, "APFS volume encryption flags require privileged IOKit/DiskArbitration inspection", ferr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.storage.filevault.enabled", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection unavailable without subprocesses", nil, now))
+		emit(obsUnknown(hostID, "macos.storage.filevault.state", "apfs:filevault", cid, "FileVault encryption state requires privileged APFS/IOKit inspection", nil, now))
+		emit(obsUnknown(hostID, "macos.storage.apfs.unencrypted_data_volumes", "apfs:volumes", cid, "APFS volume encryption flags require privileged IOKit/DiskArbitration inspection", nil, now))
+	}
 	emit(obsUnknown(hostID, "macos.storage.apfs.stale_snapshot_count", "apfs:snapshots", cid, "APFS local snapshot enumeration requires privileged APFS/fs_snapshot inspection", nil, now))
 
 	// Check MDM FileVault escrow policy if managed.
@@ -514,17 +534,40 @@ func (c AccountsStoragePrivacyCollector) collectStorage(ctx context.Context, hos
 }
 
 func (c AccountsStoragePrivacyCollector) collectPrivacy(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	// TCC databases are SIP/FDA protected and contain privacy-sensitive records;
-	// LASA never reads user personal files or bypasses TCC. Emit honest Unknown.
-	for _, k := range []string{
-		"macos.privacy.tcc.fda_untrusted_count",
-		"macos.privacy.tcc.accessibility_untrusted_count",
-		"macos.privacy.tcc.screen_recording_untrusted_count",
-		"macos.privacy.tcc.input_monitoring_untrusted_count",
-		"macos.privacy.tcc.automation_untrusted_count",
-		"macos.privacy.tcc.av_untrusted_count",
-	} {
-		emit(obsUnknown(hostID, k, "/Library/Application Support/com.apple.TCC/TCC.db", cid, "TCC database is protected by SIP/Full Disk Access and not directly readable", nil, now))
+	// TCC databases are SIP/FDA protected; read only via optional NativeInspector
+	// when running with Full Disk Access, otherwise emit honest Unknown.
+	if ni, ok := nativeInspector(c.Host); ok {
+		if tcc, terr := ni.InspectTCCDB(); terr == nil {
+			const src = "/Library/Application Support/com.apple.TCC/TCC.db"
+			emit(obsInt(hostID, "macos.privacy.tcc.fda_untrusted_count", tcc.FDAUntrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.privacy.tcc.accessibility_untrusted_count", tcc.AccessibilityUntrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.privacy.tcc.screen_recording_untrusted_count", tcc.ScreenRecordingUntrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.privacy.tcc.input_monitoring_untrusted_count", tcc.InputMonitoringUntrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.privacy.tcc.automation_untrusted_count", tcc.AutomationUntrusted, src, cid, now))
+			emit(obsInt(hostID, "macos.privacy.tcc.av_untrusted_count", tcc.AVUntrusted, src, cid, now))
+		} else {
+			for _, k := range []string{
+				"macos.privacy.tcc.fda_untrusted_count",
+				"macos.privacy.tcc.accessibility_untrusted_count",
+				"macos.privacy.tcc.screen_recording_untrusted_count",
+				"macos.privacy.tcc.input_monitoring_untrusted_count",
+				"macos.privacy.tcc.automation_untrusted_count",
+				"macos.privacy.tcc.av_untrusted_count",
+			} {
+				emit(obsUnknown(hostID, k, "/Library/Application Support/com.apple.TCC/TCC.db", cid, "TCC database requires Full Disk Access", terr, now))
+			}
+		}
+	} else {
+		for _, k := range []string{
+			"macos.privacy.tcc.fda_untrusted_count",
+			"macos.privacy.tcc.accessibility_untrusted_count",
+			"macos.privacy.tcc.screen_recording_untrusted_count",
+			"macos.privacy.tcc.input_monitoring_untrusted_count",
+			"macos.privacy.tcc.automation_untrusted_count",
+			"macos.privacy.tcc.av_untrusted_count",
+		} {
+			emit(obsUnknown(hostID, k, "/Library/Application Support/com.apple.TCC/TCC.db", cid, "TCC database is protected by SIP/Full Disk Access and not directly readable", nil, now))
+		}
 	}
 
 	// Location Services policy.

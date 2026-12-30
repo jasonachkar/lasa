@@ -73,9 +73,9 @@ func emitWinCount(b *domain.Batch, hostID, key, source, cid string, at time.Time
 	recordObs(b, obsInt(hostID, key, ec.matched, source, cid, at))
 }
 
-func (c WritableResourceCollector) Collect(ctx context.Context) domain.Batch {
+func (c WritableResourceCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-writable-resources"
-	b := collector.Begin(cid, "Windows per-resource writable-by-non-admin evaluation for services, PATH, system directories, and scheduled tasks")
+	b = collector.Begin(cid, "Windows per-resource writable-by-non-admin evaluation for services, PATH, system directories, and scheduled tasks")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

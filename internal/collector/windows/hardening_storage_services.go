@@ -39,9 +39,9 @@ func (c HardeningStorageServicesCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c HardeningStorageServicesCollector) Collect(ctx context.Context) domain.Batch {
+func (c HardeningStorageServicesCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-hardening-storage-services"
-	b := collector.Begin(cid, "Windows services, persistence hygiene, filesystem/storage, software policy, and WSL posture")
+	b = collector.Begin(cid, "Windows services, persistence hygiene, filesystem/storage, software policy, and WSL posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

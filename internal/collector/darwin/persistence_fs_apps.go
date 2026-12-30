@@ -67,7 +67,7 @@ func (c PersistenceFSAppsCollector) Collect(ctx context.Context) (b domain.Batch
 	emit := func(o domain.Observation) {
 		o = gaps.guard(o)
 		b.Observations = append(b.Observations, o)
-		recordCoverage(&b.Coverage, o.State)
+		recordCoverage(&b.Coverage, o)
 	}
 
 	sys, _ := c.Host.Sysctl()
@@ -371,9 +371,17 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 }
 
 func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, cid string, now time.Time, emit func(domain.Observation)) {
-	// BTM & AuthorizationDB are root/protected databases -> honest Unknown.
+	// BTM & AuthorizationDB are root/protected databases.
 	emit(obsUnknown(hostID, "macos.startup.btm.unverified_count", "/var/db/com.apple.backgroundtaskmanagement", cid, "Background Task Management database requires privileged inspection", nil, now))
-	emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires privileged SQLite inspection", nil, now))
+	if ni, ok := nativeInspector(c.Host); ok {
+		if auth, aerr := ni.InspectAuthDB(); aerr == nil {
+			emit(obsInt(hostID, "macos.startup.authdb.unexpected_hooks_count", auth.UnexpectedHooks, "/var/db/auth.db", cid, now))
+		} else {
+			emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires root privileges", aerr, now))
+		}
+	} else {
+		emit(obsUnknown(hostID, "macos.startup.authdb.unexpected_hooks_count", "/var/db/auth.db", cid, "AuthorizationDB requires privileged SQLite inspection", nil, now))
+	}
 
 	resetGaps(c.Host)
 	// SecurityAgentPlugins.

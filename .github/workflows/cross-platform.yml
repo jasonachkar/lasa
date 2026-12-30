@@ -62,6 +62,13 @@ jobs:
           fi
       - name: Unit and integration tests
         run: go test ./...
+      - name: Pure-Go macOS fallback build and tests
+        if: runner.os == 'macOS'
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          go build -trimpath -buildvcs=false ./...
+          go test ./internal/platform/darwin/... ./internal/collector/darwin/...
       - name: Race detection
         env:
           CGO_ENABLED: '1'

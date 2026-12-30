@@ -34,9 +34,9 @@ func (c PlatformBootCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c PlatformBootCollector) Collect(ctx context.Context) domain.Batch {
+func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-platform-boot"
-	b := collector.Begin(cid, "Windows platform identity, firmware boot security, VBS/HVCI, and servicing posture")
+	b = collector.Begin(cid, "Windows platform identity, firmware boot security, VBS/HVCI, and servicing posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

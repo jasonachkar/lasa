@@ -39,9 +39,9 @@ func (c ExtendedHardeningCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c ExtendedHardeningCollector) Collect(ctx context.Context) domain.Batch {
+func (c ExtendedHardeningCollector) Collect(ctx context.Context) (b domain.Batch) {
 	const cid = "win-extended-hardening"
-	b := collector.Begin(cid, "Windows extended Defender ASR, UAC, Netlogon, TCP/IP, Firewall logging, RDP, PrintNightmare, BitLocker, Schannel, and policy hardening")
+	b = collector.Begin(cid, "Windows extended Defender ASR, UAC, Netlogon, TCP/IP, Firewall logging, RDP, PrintNightmare, BitLocker, Schannel, and policy hardening")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

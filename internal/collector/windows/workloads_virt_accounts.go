@@ -45,8 +45,8 @@ func (c WorkloadsVirtAccountsCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) domain.Batch {
-	b := collector.Begin(c.ID(), "Windows workloads, virtualization, accounts, audit, and shares")
+func (c WorkloadsVirtAccountsCollector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin(c.ID(), "Windows workloads, virtualization, accounts, audit, and shares")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {

@@ -404,14 +404,39 @@ func cancelled(ctx context.Context) bool {
 	return ctx != nil && ctx.Err() != nil
 }
 
-// recordCoverage updates coverage counters based on observation state.
-func recordCoverage(cov *domain.Coverage, st domain.State) {
+// nativeInspector unwraps collector wrapper hosts (*gapHost, *readSet) and
+// returns the optional darwinplat.NativeInspector interface when implemented.
+func nativeInspector(host darwinplat.HostReader) (darwinplat.NativeInspector, bool) {
+	for host != nil {
+		if ni, ok := host.(darwinplat.NativeInspector); ok {
+			return ni, true
+		}
+		switch h := host.(type) {
+		case *gapHost:
+			host = h.HostReader
+		case *readSet:
+			host = h.HostReader
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
+// recordCoverage updates coverage counters based on observation state and reason code.
+func recordCoverage(cov *domain.Coverage, o domain.Observation) {
 	cov.Attempted++
-	switch st {
+	switch o.State {
 	case domain.Observed:
 		cov.Successful++
 	case domain.NotApplicable:
 		cov.Unsupported++
+	case domain.Unknown:
+		if o.ReasonCode == domain.ReasonExcludedPolicy || o.ReasonCode == domain.ReasonUnsupportedKernel {
+			cov.Unsupported++
+		} else {
+			cov.Inconclusive++
+		}
 	default:
 		cov.Inconclusive++
 	}

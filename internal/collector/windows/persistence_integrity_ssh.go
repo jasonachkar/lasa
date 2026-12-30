@@ -38,8 +38,8 @@ func (c PersistenceIntegritySSHCollector) now() time.Time {
 	return time.Now().UTC()
 }
 
-func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) domain.Batch {
-	b := collector.Begin(c.ID(), "Windows persistence, integrity, and OpenSSH/WinRM posture")
+func (c PersistenceIntegritySSHCollector) Collect(ctx context.Context) (b domain.Batch) {
+	b = collector.Begin(c.ID(), "Windows persistence, integrity, and OpenSSH/WinRM posture")
 	defer collector.Finish(&b)
 
 	if c.Provider == nil {
