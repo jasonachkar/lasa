@@ -3,6 +3,7 @@
 package logging
 
 import (
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,18 +42,12 @@ func (c Collector) collectAuditNetlinkAndTelemetryExtensions(b *domain.Batch, at
 	remoteForward := false
 	remoteTLS := false
 	checkSyslog := func(raw []byte) {
-		for _, line := range strings.Split(string(raw), "\n") {
-			s := strings.TrimSpace(line)
-			if s == "" || strings.HasPrefix(s, "#") {
-				continue
-			}
-			low := strings.ToLower(s)
-			if strings.Contains(s, "@@") || strings.Contains(s, " @") || strings.Contains(low, "omfwd") {
-				remoteForward = true
-			}
-			if strings.Contains(low, "gtls") || strings.Contains(low, "ossl") || strings.Contains(low, `streamdriver="gtls"`) || strings.Contains(low, "streamdrivermode") {
-				remoteTLS = true
-			}
+		f, t := parseRsyslogForwarding(raw)
+		if f {
+			remoteForward = true
+		}
+		if t {
+			remoteTLS = true
 		}
 	}
 	if raw, err := c.Root.Read("etc/rsyslog.conf"); err == nil {
@@ -75,18 +70,7 @@ func (c Collector) collectAuditNetlinkAndTelemetryExtensions(b *domain.Batch, at
 	ntsEnabled := false
 	for _, p := range []string{"etc/chrony/chrony.conf", "etc/chrony.conf"} {
 		if raw, err := c.Root.Read(p); err == nil {
-			for _, line := range strings.Split(string(raw), "\n") {
-				s := strings.TrimSpace(line)
-				if s == "" || strings.HasPrefix(s, "#") {
-					continue
-				}
-				fields := strings.Fields(strings.ToLower(s))
-				for _, f := range fields {
-					if f == "nts" {
-						ntsEnabled = true
-					}
-				}
-			}
+			ntsEnabled = parseChronyNTS(raw)
 			break
 		}
 	}
@@ -103,4 +87,72 @@ func (c Collector) collectAuditNetlinkAndTelemetryExtensions(b *domain.Batch, at
 	if len(agents) > 0 {
 		fact("log.security_agents_active", strings.Join(agents, ","), "/proc", domain.Observed)
 	}
+}
+
+// parseRsyslogForwarding inspects rsyslog config lines for remote forwarding
+// and active TLS stream-driver configuration (ignoring StreamDriverMode=0 and
+// comment-only references).
+func parseRsyslogForwarding(raw []byte) (remoteForward, remoteTLS bool) {
+	for _, line := range strings.Split(string(raw), "\n") {
+		clean, _, _ := strings.Cut(line, "#")
+		s := strings.TrimSpace(clean)
+		if s == "" {
+			continue
+		}
+		low := strings.ToLower(s)
+		if strings.Contains(s, "@@") || strings.Contains(s, " @") || strings.Contains(low, "omfwd") {
+			remoteForward = true
+		}
+		fields := strings.Fields(low)
+		if len(fields) >= 2 {
+			switch fields[0] {
+			case "$actionsendstreamdrivermode":
+				if fields[1] == "1" {
+					remoteTLS = true
+				}
+			case "$actionsendstreamdriver":
+				if fields[1] == "gtls" || fields[1] == "ossl" {
+					remoteTLS = true
+				}
+			}
+		}
+		for _, tok := range fields {
+			k, v, ok := strings.Cut(strings.Trim(tok, "()"), "=")
+			if !ok {
+				continue
+			}
+			key := strings.TrimSpace(k)
+			val := strings.Trim(strings.TrimSpace(v), `"'`)
+			switch key {
+			case "streamdrivermode":
+				if val == "1" {
+					remoteTLS = true
+				}
+			case "streamdriver", "defaultnetstreamdriver":
+				if val == "gtls" || val == "ossl" {
+					remoteTLS = true
+				}
+			}
+		}
+	}
+	return remoteForward, remoteTLS
+}
+
+// parseChronyNTS reports whether a chrony config enables NTS on a server, pool,
+// or peer directive outside comments.
+func parseChronyNTS(raw []byte) bool {
+	for _, line := range strings.Split(string(raw), "\n") {
+		clean, _, _ := strings.Cut(line, "#")
+		fields := strings.Fields(strings.ToLower(clean))
+		if len(fields) < 3 {
+			continue
+		}
+		switch fields[0] {
+		case "server", "pool", "peer":
+			if slices.Contains(fields[2:], "nts") {
+				return true
+			}
+		}
+	}
+	return false
 }
