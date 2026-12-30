@@ -350,7 +350,7 @@ func (c NetworkSharingSSHCollector) collectSharing(
 	ardFlag := "/Library/Application Support/Apple/Remote Desktop/RemoteManagement.launchd"
 	if _, err := c.Host.Stat(ardFlag); err == nil {
 		recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, ardFlag, "macos.sharing.remote_management_enabled")
-	} else if os.IsNotExist(err) && completeProcesses {
+	} else if errors.Is(err, os.ErrNotExist) && completeProcesses {
 		if procSet["ardagent"] {
 			recordSharingSvc("Remote Management (ARD)", "com.apple.RemoteManagement", true, "sysctl:kern.proc.all", "macos.sharing.remote_management_enabled")
 		} else {
@@ -652,7 +652,7 @@ func (c NetworkSharingSSHCollector) collectSSH(
 			ak := path.Join(h, ".ssh", "authorized_keys")
 			st, serr := c.Host.Stat(ak)
 			if serr != nil {
-				if os.IsPermission(serr) {
+				if errors.Is(serr, os.ErrPermission) {
 					inaccessible++
 				}
 				continue
@@ -719,8 +719,7 @@ func inspectALFExceptions(host darwinplat.HostReader, alfDict map[string]any) (u
 func parseNSMBSigningRequired(content string) (required bool, found bool) {
 	inGlobal := true
 	for _, raw := range strings.Split(content, "\n") {
-		line, _, _ := strings.Cut(raw, "#")
-		line = strings.TrimSpace(line)
+		line := strings.TrimSpace(stripInlineHashComment(raw))
 		if line == "" {
 			continue
 		}
@@ -743,7 +742,7 @@ func parseNSMBSigningRequired(content string) (required bool, found bool) {
 }
 
 func pfRuleTokens(raw string) []string {
-	line, _, _ := strings.Cut(raw, "#")
+	line := stripInlineHashComment(raw)
 	return strings.Fields(strings.ToLower(line))
 }
 
@@ -817,17 +816,19 @@ func hasUnsafePFRule(content string) bool {
 }
 
 func parseCUPSBrowsing(content string) bool {
+	browsing := false
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripInlineHashComment(raw))
+		if line == "" {
 			continue
 		}
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && strings.EqualFold(fields[0], "Browsing") {
-			return strings.EqualFold(fields[1], "On") || strings.EqualFold(fields[1], "Yes")
+			val, _, _ := strings.Cut(fields[1], "#")
+			browsing = strings.EqualFold(val, "On") || strings.EqualFold(val, "Yes")
 		}
 	}
-	return false
+	return browsing
 }
 
 func normalizeAirDropMode(raw string) string {
@@ -846,18 +847,22 @@ func normalizeAirDropMode(raw string) string {
 func parseSSHDConfig(content string, opts map[string]string) {
 	inMatch := false
 	for _, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripInlineHashComment(raw))
+		if line == "" {
 			continue
 		}
-		if idx := strings.IndexByte(line, '#'); idx > 0 {
-			line = strings.TrimSpace(line[:idx])
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		sep := strings.IndexAny(line, " \t=")
+		if sep <= 0 {
 			continue
 		}
-		key := strings.ToLower(fields[0])
+		key := strings.ToLower(strings.TrimSpace(line[:sep]))
+		val := strings.TrimSpace(line[sep:])
+		if strings.HasPrefix(val, "=") {
+			val = strings.TrimSpace(val[1:])
+		}
+		if key == "" || val == "" {
+			continue
+		}
 		if key == "match" {
 			inMatch = true
 			continue
@@ -866,7 +871,7 @@ func parseSSHDConfig(content string, opts map[string]string) {
 			continue
 		}
 		if _, exists := opts[key]; !exists {
-			opts[key] = strings.Join(fields[1:], " ")
+			opts[key] = strings.Join(strings.Fields(val), " ")
 		}
 	}
 }

@@ -71,3 +71,33 @@ func TestParseNSMBConfSigningRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestParseCUPSBrowsingAndSSHDConfigEdgeCases(t *testing.T) {
+	if !parseCUPSBrowsing("Browsing On#legacy\n") {
+		t.Error("expected Browsing On#legacy to parse as true")
+	}
+	if parseCUPSBrowsing("Browsing Off # On\n") {
+		t.Error("expected Browsing Off # On to parse as false")
+	}
+	if parseCUPSBrowsing("# Browsing On\n") {
+		t.Error("expected commented Browsing On to parse as false")
+	}
+	if !parseCUPSBrowsing("Browsing Off\nBrowsing On\n") {
+		t.Error("expected last-directive-wins Browsing On to parse as true")
+	}
+	if parseCUPSBrowsing("Browsing On\nBrowsing Off\n") {
+		t.Error("expected last-directive-wins Browsing Off to parse as false")
+	}
+
+	opts := map[string]string{}
+	parseSSHDConfig("Banner \"/etc/#banner\"\nPermitRootLogin=no # strict\nPasswordAuthentication = no\n", opts)
+	if opts["banner"] != "\"/etc/#banner\"" {
+		t.Errorf("quoted # in Banner truncated: got %q", opts["banner"])
+	}
+	if opts["permitrootlogin"] != "no" {
+		t.Errorf("PermitRootLogin=no not parsed: got %q", opts["permitrootlogin"])
+	}
+	if opts["passwordauthentication"] != "no" {
+		t.Errorf("PasswordAuthentication = no not parsed: got %q", opts["passwordauthentication"])
+	}
+}
