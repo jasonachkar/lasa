@@ -93,6 +93,17 @@ func TestNetworkJSONExportKeepsEmptySegmentationFindings(t *testing.T) {
 	if len(arr) != 0 {
 		t.Fatalf("segmentation_findings = %#v, want empty array", arr)
 	}
+	sarifRaw, err := RenderNetworkSARIF(env, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(sarifRaw), `"results": null`) {
+		t.Fatalf("SARIF export emitted null results instead of empty array: %s", string(sarifRaw))
+	}
+	term := string(RenderNetworkTerminal([]string{`quoted "192.168.1.10" angle <10.0.0.5>`}, netsec.ExportOptions{}))
+	if strings.Contains(term, "192.168.1.10") || strings.Contains(term, "10.0.0.5") {
+		t.Fatalf("shareable terminal leaked quoted/bracketed IPs: %q", term)
+	}
 }
 
 func TestNetworkJSONExportIncludesScopeAndGeneratedAt(t *testing.T) {
