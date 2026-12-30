@@ -40,3 +40,39 @@ func TestPrioritizeWithContextRunningListenerAndKEV(t *testing.T) {
 		t.Fatalf("expected active listening KEV CVE (%d) to rank above dormant package CVE (%d)", got[0].ContextScore, got[1].ContextScore)
 	}
 }
+
+func TestPackageMatchesProcessAvoidsShortPrefixFalsePositives(t *testing.T) {
+	shouldMatch := [][2]string{
+		{"curl", "curl"},
+		{"curl-minimal", "curl"},
+		{"python3-requests", "python3"},
+		{"python3.12", "python"},
+		{"openssl-libs", "openssl"},
+		{"openssl3", "openssl"},
+		{"nginx-core", "nginx"},
+		{"openssh-server", "sshd"},
+		{"postgresql-16", "postgres"},
+		{"ip", "ip"},
+	}
+	for _, tc := range shouldMatch {
+		if !packageMatchesProcess(tc[0], tc[1]) {
+			t.Errorf("expected packageMatchesProcess(%q, %q) = true", tc[0], tc[1])
+		}
+	}
+
+	shouldNotMatch := [][2]string{
+		{"shadow", "sh"},
+		{"sudo", "su"},
+		{"openssh", "ss"},
+		{"gobject-introspection", "go"},
+		{"iproute2", "ip"},
+		{"curling-utils", "curl"},
+		{"", "sshd"},
+		{"curl", ""},
+	}
+	for _, tc := range shouldNotMatch {
+		if packageMatchesProcess(tc[0], tc[1]) {
+			t.Errorf("expected packageMatchesProcess(%q, %q) = false", tc[0], tc[1])
+		}
+	}
+}
