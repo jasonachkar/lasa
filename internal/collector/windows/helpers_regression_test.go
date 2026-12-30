@@ -325,3 +325,54 @@ func TestIsLoopbackAddrAndDockerConfigExposure(t *testing.T) {
 		})
 	}
 }
+
+func TestDockerHyperVIsolationAppCertAndWinRMSubkey(t *testing.T) {
+	now := time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
+
+	// 1. docker daemon.json Hyper-V isolation must inspect exec-opts, not raw text.
+	const dockerCfgPath = `C:\ProgramData\docker\config\daemon.json`
+	mp1 := winplat.NewMemoryProvider()
+	mp1.Services = []winplat.ServiceInfo{{Name: "docker", CurrentState: 4}}
+	mp1.SetFileContent(dockerCfgPath, []byte(`{"debug": false, "labels": ["note=isolation=hyperv"]}`))
+	b1 := WorkloadsVirtAccountsCollector{Provider: mp1, HostID: "h", Now: func() time.Time { return now }}.Collect(context.Background())
+	for _, o := range b1.Observations {
+		if o.Key == "win.virt.container_hyperv_isolation" {
+			if o.State != domain.Observed || o.Value != "false" {
+				t.Errorf("label text mentioning isolation=hyperv gave (%s, %q), want (observed, \"false\")", o.State, o.Value)
+			}
+		}
+	}
+
+	mp1b := winplat.NewMemoryProvider()
+	mp1b.Services = []winplat.ServiceInfo{{Name: "docker", CurrentState: 4}}
+	mp1b.SetFileContent(dockerCfgPath, []byte(`{"exec-opts": ["isolation = HyperV"]}`))
+	b1b := WorkloadsVirtAccountsCollector{Provider: mp1b, HostID: "h", Now: func() time.Time { return now }}.Collect(context.Background())
+	for _, o := range b1b.Observations {
+		if o.Key == "win.virt.container_hyperv_isolation" {
+			if o.State != domain.Observed || o.Value != "true" {
+				t.Errorf("exec-opts isolation=HyperV gave (%s, %q), want (observed, \"true\")", o.State, o.Value)
+			}
+		}
+	}
+
+	// 2. AppCertDlls REG_MULTI_SZ value must be counted as tampered.
+	const appCertKey = `SYSTEM\CurrentControlSet\Control\Session Manager\AppCertDlls`
+	mp2 := winplat.NewMemoryProvider()
+	mp2.SetRegValue(winplat.HKLM, appCertKey, "EvilMulti", winplat.RegValue{Type: winplat.RegMultiSZ, MultiString: []string{`C:\temp\evil.dll`}})
+	var b2 domain.Batch
+	PersistenceIntegritySSHCollector{Provider: mp2, HostID: "h"}.collectKnownAndAppCertDLLs(&b2, "h", now)
+	if len(b2.Observations) != 1 || b2.Observations[0].Value != "1" {
+		t.Errorf("AppCertDlls REG_MULTI_SZ gave %+v, want count \"1\"", b2.Observations)
+	}
+
+	// 3. WinRM listener subkey token parsing.
+	if !isWinRMHTTPListenerSubkey("Address=*,Transport=HTTP") {
+		t.Error("expected Address=*,Transport=HTTP to be detected as HTTP listener")
+	}
+	if !isWinRMHTTPListenerSubkey("Address=*,Transport=HTTP,Transport=HTTPS") {
+		t.Error("expected combined HTTP+HTTPS listener subkey to be detected as HTTP listener")
+	}
+	if isWinRMHTTPListenerSubkey("Address=*,Transport=HTTPS") {
+		t.Error("expected Address=*,Transport=HTTPS not to be flagged as HTTP listener")
+	}
+}

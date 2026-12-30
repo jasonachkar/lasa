@@ -118,6 +118,25 @@ func dockerConfigExposesUnauthTCP(raw []byte) bool {
 	return false
 }
 
+// dockerConfigUsesHyperVIsolation reports whether daemon.json configures
+// Hyper-V container isolation inside its exec-opts array rather than matching
+// arbitrary substrings in unrelated fields.
+func dockerConfigUsesHyperVIsolation(raw []byte) bool {
+	var cfg struct {
+		ExecOpts []string `json:"exec-opts"`
+	}
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return false
+	}
+	for _, opt := range cfg.ExecOpts {
+		k, v, ok := strings.Cut(opt, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "isolation") && strings.EqualFold(strings.TrimSpace(v), "hyperv") {
+			return true
+		}
+	}
+	return false
+}
+
 func (c WorkloadsVirtAccountsCollector) collectFirewallBroadAllow(ctx context.Context, b *domain.Batch, host string, now time.Time) {
 	const fwRulesKey = `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`
 	vals, err := c.Provider.EnumValues(winplat.HKLM, fwRulesKey)
@@ -846,8 +865,7 @@ func (c WorkloadsVirtAccountsCollector) collectVirtualization(b *domain.Batch, h
 		recordObs(b, obsBool(host, "win.virt.container_host_present", true, `SCM\cexecsvc`, c.ID(), now))
 		const dockerCfg = `C:\ProgramData\docker\config\daemon.json`
 		if raw, err := c.Provider.ReadFileBounded(dockerCfg, MaxConfigFileBytes); err == nil {
-			txt := strings.ToLower(string(raw))
-			recordObs(b, obsBool(host, "win.virt.container_hyperv_isolation", strings.Contains(txt, "isolation=hyperv"), dockerCfg, c.ID(), now))
+			recordObs(b, obsBool(host, "win.virt.container_hyperv_isolation", dockerConfigUsesHyperVIsolation(raw), dockerCfg, c.ID(), now))
 		} else {
 			recordObs(b, obsUnknown(host, "win.virt.container_hyperv_isolation", dockerCfg, c.ID(), "container daemon.json unreadable", err, now))
 		}

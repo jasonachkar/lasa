@@ -474,7 +474,14 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 	if vals, err := c.Provider.EnumValues(winplat.HKLM, appCertKey); err == nil {
 		readable = true
 		for _, v := range vals {
-			if strings.TrimSpace(v.StringVal) != "" || len(v.Bytes) > 0 {
+			hasMulti := false
+			for _, s := range v.MultiString {
+				if strings.TrimSpace(s) != "" {
+					hasMulti = true
+					break
+				}
+			}
+			if strings.TrimSpace(v.StringVal) != "" || len(v.Bytes) > 0 || hasMulti {
 				tampered++
 			}
 		}
@@ -502,6 +509,18 @@ func (c PersistenceIntegritySSHCollector) collectKnownAndAppCertDLLs(b *domain.B
 		return
 	}
 	recordObs(b, obsInt(host, "win.int.known_appcert_dlls_tampered_count", tampered, src, c.ID(), now))
+}
+
+// isWinRMHTTPListenerSubkey reports whether a WSMAN listener subkey name
+// specifies an unencrypted HTTP transport token.
+func isWinRMHTTPListenerSubkey(sub string) bool {
+	for _, tok := range strings.Split(sub, ",") {
+		k, v, ok := strings.Cut(tok, "=")
+		if ok && strings.EqualFold(strings.TrimSpace(k), "transport") && strings.EqualFold(strings.TrimSpace(v), "http") {
+			return true
+		}
+	}
+	return false
 }
 
 func (c PersistenceIntegritySSHCollector) collectHonestNativeIntegrityGaps(b *domain.Batch, host, sysRoot string, now time.Time) {
@@ -652,7 +671,7 @@ func (c PersistenceIntegritySSHCollector) collectWinRMAndOpenSSH(ctx context.Con
 				if cancelled(ctx) {
 					break
 				}
-				if strings.Contains(strings.ToLower(sub), "transport=http") && !strings.Contains(strings.ToLower(sub), "transport=https") {
+				if isWinRMHTTPListenerSubkey(sub) {
 					httpListener = true
 					break
 				}
