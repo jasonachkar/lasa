@@ -295,17 +295,23 @@ type taskAction struct {
 	} `xml:"Actions"`
 }
 
+func isPrivilegedPrincipal(s string) bool {
+	a := strings.ToLower(strings.TrimSpace(s))
+	if a == "" {
+		return false
+	}
+	return isLocalSystemAccount(a) ||
+		a == strings.ToLower(winacl.AdministratorsSID) ||
+		a == "administrators" ||
+		a == `builtin\administrators` ||
+		a == `nt authority\administrators`
+}
+
 func taskRunsPrivileged(t taskAction) bool {
 	for _, p := range t.Principals.Principal {
-		id := strings.ToLower(strings.TrimSpace(p.UserId))
-		gid := strings.ToLower(strings.TrimSpace(p.GroupId))
-		if isLocalSystemAccount(p.UserId) ||
-			id == strings.ToLower(winacl.LocalSystemSID) ||
-			strings.Contains(id, "s-1-5-18") ||
-			strings.Contains(id, "s-1-5-32-544") ||
-			strings.Contains(id, "administrators") ||
-			strings.Contains(gid, "administrators") ||
-			strings.EqualFold(p.RunLevel, "HighestAvailable") {
+		if isPrivilegedPrincipal(p.UserId) ||
+			isPrivilegedPrincipal(p.GroupId) ||
+			strings.EqualFold(strings.TrimSpace(p.RunLevel), "HighestAvailable") {
 			return true
 		}
 	}
