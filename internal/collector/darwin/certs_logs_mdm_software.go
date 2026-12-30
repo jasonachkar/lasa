@@ -1000,25 +1000,35 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 		}
 		sshCfgChecked = true
 		inWildcardHost := true
-		for _, line := range strings.Split(string(raw), "\n") {
-			l := strings.TrimSpace(line)
-			if l == "" || strings.HasPrefix(l, "#") {
+		for _, rawLine := range strings.Split(string(raw), "\n") {
+			l := strings.TrimSpace(stripInlineHashComment(rawLine))
+			if l == "" {
 				continue
 			}
-			fields := strings.Fields(l)
-			if len(fields) < 2 {
+			sep := strings.IndexAny(l, " \t=")
+			if sep <= 0 {
 				continue
 			}
-			switch strings.ToLower(fields[0]) {
+			key := strings.ToLower(strings.TrimSpace(l[:sep]))
+			val := strings.TrimSpace(l[sep:])
+			if strings.HasPrefix(val, "=") {
+				val = strings.TrimSpace(val[1:])
+			}
+			if key == "" || val == "" {
+				continue
+			}
+			switch key {
 			case "host":
 				inWildcardHost = false
-				for _, pat := range fields[1:] {
+				for _, pat := range strings.Fields(val) {
 					if pat == "*" {
 						inWildcardHost = true
 					}
 				}
+			case "match":
+				inWildcardHost = strings.EqualFold(val, "all")
 			case "forwardagent":
-				if inWildcardHost && strings.EqualFold(fields[1], "yes") {
+				if inWildcardHost && strings.EqualFold(val, "yes") {
 					fwdAgentGlobal = true
 				}
 			}

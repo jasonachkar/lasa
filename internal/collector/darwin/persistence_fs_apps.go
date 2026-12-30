@@ -1193,11 +1193,24 @@ func hasDYLDEnv(dict map[string]any) bool {
 	return false
 }
 
+func matchesCleanedPrefix(raw string, prefixes ...string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	cleaned := path.Clean(strings.TrimSpace(raw))
+	for _, pref := range prefixes {
+		if cleaned == pref || strings.HasPrefix(cleaned, pref+"/") {
+			return true
+		}
+	}
+	return false
+}
+
 func hasSuspiciousLaunchTrigger(dict map[string]any) bool {
 	for _, key := range []string{"WatchPaths", "QueueDirectories"} {
 		if paths, ok := darwinplat.PlistStringSlice(dict, key); ok {
 			for _, p := range paths {
-				if strings.HasPrefix(p, "/tmp") || strings.HasPrefix(p, "/var/tmp") || strings.HasPrefix(p, "/Users/Shared") {
+				if matchesCleanedPrefix(p, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp", "/Users/Shared") {
 					return true
 				}
 			}
@@ -1292,7 +1305,8 @@ func hasUnrestrictedFSException(ent map[string]any) bool {
 	}
 	if paths, ok := darwinplat.PlistStringSlice(ent, "com.apple.security.temporary-exception.files.absolute-path.read-write"); ok {
 		for _, p := range paths {
-			if p == "/" || p == "/Users" || p == "/Users/" || p == "/Library" || p == "/etc" {
+			switch path.Clean(strings.TrimSpace(p)) {
+			case "/", "/Users", "/Library", "/etc", "/private/etc", "/System":
 				return true
 			}
 		}
@@ -1306,7 +1320,7 @@ func hasSensitiveROException(ent map[string]any) bool {
 	}
 	if paths, ok := darwinplat.PlistStringSlice(ent, "com.apple.security.temporary-exception.files.absolute-path.read-only"); ok {
 		for _, p := range paths {
-			if strings.HasPrefix(p, "/etc") || strings.HasPrefix(p, "/var/db") || strings.HasPrefix(p, "/Library/Keychains") {
+			if matchesCleanedPrefix(p, "/etc", "/private/etc", "/var/db", "/private/var/db", "/Library/Keychains") {
 				return true
 			}
 		}

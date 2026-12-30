@@ -740,3 +740,41 @@ func TestCertsLogsHostsAuditAndHomebrewParserAccuracy(t *testing.T) {
 		t.Errorf("parseHomebrewAnalytics with inline comment = (disabled=%v, known=%v), want (true, true)", disabled, known)
 	}
 }
+
+func TestPersistenceEntitlementsTriggersAndSSHClientConfig(t *testing.T) {
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/etc/"}}) {
+		t.Error("expected /etc/ read-write exception to be flagged")
+	}
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/Library/"}}) {
+		t.Error("expected /Library/ read-write exception to be flagged")
+	}
+	if !hasUnrestrictedFSException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-write": []any{"/private/etc"}}) {
+		t.Error("expected /private/etc read-write exception to be flagged")
+	}
+	if hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/etcfoo"}}) {
+		t.Error("expected /etcfoo not to match /etc sensitive RO prefix")
+	}
+	if hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/var/dbg"}}) {
+		t.Error("expected /var/dbg not to match /var/db sensitive RO prefix")
+	}
+	if !hasSensitiveROException(map[string]any{"com.apple.security.temporary-exception.files.absolute-path.read-only": []any{"/private/var/db/auth.db"}}) {
+		t.Error("expected /private/var/db/auth.db to match sensitive RO exception")
+	}
+	if hasSuspiciousLaunchTrigger(map[string]any{"WatchPaths": []any{"/tmpx/watch"}}) {
+		t.Error("expected /tmpx/watch not to trigger /tmp launch check")
+	}
+	if !hasSuspiciousLaunchTrigger(map[string]any{"WatchPaths": []any{"/private/tmp/drop"}}) {
+		t.Error("expected /private/tmp/drop to trigger suspicious launch check")
+	}
+
+	h := darwinplat.NewMemoryHost()
+	h.Files["/etc/ssh/ssh_config"] = []byte("Host *\n  ForwardAgent no\nMatch host internal.example\n  ForwardAgent yes\n")
+	b := (CertsLogsMDMSoftwareCollector{Host: h, HostID: "mac-ssh-cli"}).Collect(context.Background())
+	for _, o := range b.Observations {
+		if o.Key == "macos.workloads.ssh.global_forward_agent_enabled" {
+			if o.State != domain.Observed || o.Value != "false" {
+				t.Errorf("Match-scoped ForwardAgent leaked into global: got (%s, %q), want (observed, \"false\")", o.State, o.Value)
+			}
+		}
+	}
+}
