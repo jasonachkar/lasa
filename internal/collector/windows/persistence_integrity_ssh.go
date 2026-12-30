@@ -207,6 +207,10 @@ func isStandardSystemDLLRef(dll string) bool {
 	if s == "" {
 		return true
 	}
+	if strings.Contains(s, `\..\`) || strings.Contains(s, `/../`) ||
+		strings.HasSuffix(s, `\..`) || strings.HasSuffix(s, `/..`) {
+		return false
+	}
 	if !strings.Contains(s, `\`) && !strings.Contains(s, `/`) && strings.HasSuffix(s, ".dll") {
 		return true
 	}

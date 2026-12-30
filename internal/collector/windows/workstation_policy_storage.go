@@ -394,10 +394,20 @@ func extractServiceExecutablePath(raw string) string {
 		if end := strings.Index(s[1:], `"`); end > 0 {
 			return s[1 : 1+end]
 		}
+		s = strings.TrimPrefix(s, `"`)
 	}
 	low := strings.ToLower(s)
-	if idx := strings.Index(low, ".exe"); idx > 0 {
-		return s[:idx+4]
+	for off := 0; off < len(low); {
+		rel := strings.Index(low[off:], ".exe")
+		if rel < 0 {
+			break
+		}
+		idx := off + rel
+		end := idx + 4
+		if idx > 0 && (end == len(low) || low[end] == ' ' || low[end] == '\t') {
+			return s[:end]
+		}
+		off = idx + 4
 	}
 	if idx := strings.IndexByte(s, ' '); idx > 0 {
 		return s[:idx]

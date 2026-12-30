@@ -211,12 +211,21 @@ func readRegDWORD(p winplat.SystemProvider, candidates [][3]string) (uint32, str
 			}
 			return uint32(v.QWORD), src, nil
 		case winplat.RegSZ, winplat.RegExpandSZ:
-			if n, perr := strconv.ParseUint(strings.TrimSpace(v.StringVal), 10, 32); perr == nil {
-				return uint32(n), src, nil
+			n, perr := strconv.ParseUint(strings.TrimSpace(v.StringVal), 10, 32)
+			if perr != nil {
+				if lastErr == nil || !isAccessDenied(lastErr) {
+					lastErr = fmt.Errorf("registry string value %q is not a uint32: %w", v.StringVal, perr)
+					lastSrc = src
+				}
+				continue
 			}
-			return v.DWORD, src, nil
+			return uint32(n), src, nil
 		default:
-			return v.DWORD, src, nil
+			if lastErr == nil || !isAccessDenied(lastErr) {
+				lastErr = fmt.Errorf("registry value has unsupported numeric type %d", v.Type)
+				lastSrc = src
+			}
+			continue
 		}
 	}
 	if lastErr == nil {
