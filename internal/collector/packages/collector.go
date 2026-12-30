@@ -408,6 +408,7 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 	unsignedCount := 0
 	httpCount := 0
 	globalSigOK := true
+	pacmanDenied := false
 	if raw, err := c.Root.Read("etc/pacman.conf"); err == nil {
 		b.Coverage.Successful++
 		section := ""
@@ -427,24 +428,31 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 			if !ok {
 				continue
 			}
-			if k == "siglevel" {
-				low := strings.ToLower(v)
-				if strings.Contains(low, "never") || strings.Contains(low, "trustall") {
-					if section == "options" {
-						globalSigOK = false
-					}
-					unsignedCount++
+			if k == "siglevel" && isPacmanInsecureSigLevel(v) {
+				if section == "options" {
+					globalSigOK = false
 				}
+				unsignedCount++
 			}
 			if k == "server" && strings.HasPrefix(strings.ToLower(v), "http://") {
 				httpCount++
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
+		pacmanDenied = errors.Is(err, os.ErrPermission)
 	}
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/pacman.conf", domain.Observed)
-	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/pacman.conf", domain.Observed)
+	if pacmanDenied {
+		o := domain.Fact(c.HostID, "pkg.repo_unsigned_count", "", "/etc/pacman.conf", "packages", domain.Unknown, at)
+		o.ErrorCode = "PERMISSION_DENIED"
+		o.ReasonCode = domain.ReasonPermissionDenied
+		b.Observations = append(b.Observations, o)
+	} else {
+		fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/pacman.conf", domain.Observed)
+	}
 	fact("pkg.repo_insecure_http_count", strconv.Itoa(httpCount), "/etc/pacman.conf", domain.Observed)
 	fact("pkg.repo_gpgcheck_global", bool01(globalSigOK), "/etc/pacman.conf", domain.Observed)
 	fact("pkg.auto_updates_enabled", "0", "/etc/pacman.conf", domain.Observed)
@@ -455,6 +463,26 @@ func (c Collector) auditPacmanRepos(at time.Time, fact func(string, string, stri
 	}
 }
 
+func isPacmanInsecureSigLevel(val string) bool {
+	for _, tok := range strings.Fields(strings.ToLower(val)) {
+		switch tok {
+		case "never", "packagenever", "databasenever", "trustall", "packagetrustall", "databasetrustall":
+			return true
+		}
+	}
+	return false
+}
+
+func isAPKInsecureHTTPRepo(line string) bool {
+	s, _, _ := strings.Cut(line, "#")
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return false
+	}
+	urlField := fields[len(fields)-1]
+	return strings.HasPrefix(strings.ToLower(urlField), "http://")
+}
+
 func (c Collector) auditAPKRepos(at time.Time, fact func(string, string, string, domain.State), b *domain.Batch) {
 	b.Coverage.Attempted++
 	repoCount := 0
@@ -462,30 +490,50 @@ func (c Collector) auditAPKRepos(at time.Time, fact func(string, string, string,
 	if raw, err := c.Root.Read("etc/apk/repositories"); err == nil {
 		b.Coverage.Successful++
 		for _, line := range strings.Split(string(raw), "\n") {
-			line = strings.TrimSpace(line)
-			if line == "" || strings.HasPrefix(line, "#") {
+			s, _, _ := strings.Cut(line, "#")
+			s = strings.TrimSpace(s)
+			if s == "" {
 				continue
 			}
 			repoCount++
-			if strings.HasPrefix(strings.ToLower(line), "http://") {
+			if isAPKInsecureHTTPRepo(s) {
 				httpCount++
 			}
 		}
-	} else {
+	} else if errors.Is(err, os.ErrNotExist) {
 		b.Coverage.Successful++
+	} else {
+		b.Coverage.Inconclusive++
 	}
 	keyCount := 0
+	keysDenied := false
 	if names, _, err := c.Root.Names("etc/apk/keys", 128); err == nil {
-		keyCount = len(names)
-	}
-	unsignedCount := 0
-	if keyCount == 0 && repoCount > 0 {
-		unsignedCount = repoCount
+		for _, n := range names {
+			if strings.HasPrefix(n, ".") {
+				continue
+			}
+			keyCount++
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		keysDenied = errors.Is(err, os.ErrPermission)
 	}
 	fact("pkg.repo_count", strconv.Itoa(repoCount), "/etc/apk/repositories", domain.Observed)
-	fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apk/keys", domain.Observed)
+	if keysDenied {
+		for _, k := range []string{"pkg.repo_unsigned_count", "pkg.repo_gpgcheck_global"} {
+			o := domain.Fact(c.HostID, k, "", "/etc/apk/keys", "packages", domain.Unknown, at)
+			o.ErrorCode = "PERMISSION_DENIED"
+			o.ReasonCode = domain.ReasonPermissionDenied
+			b.Observations = append(b.Observations, o)
+		}
+	} else {
+		unsignedCount := 0
+		if keyCount == 0 && repoCount > 0 {
+			unsignedCount = repoCount
+		}
+		fact("pkg.repo_unsigned_count", strconv.Itoa(unsignedCount), "/etc/apk/keys", domain.Observed)
+		fact("pkg.repo_gpgcheck_global", bool01(keyCount > 0), "/etc/apk/keys", domain.Observed)
+	}
 	fact("pkg.repo_insecure_http_count", strconv.Itoa(httpCount), "/etc/apk/repositories", domain.Observed)
-	fact("pkg.repo_gpgcheck_global", bool01(keyCount > 0), "/etc/apk/keys", domain.Observed)
 	fact("pkg.auto_updates_enabled", "0", "/etc/apk/repositories", domain.Observed)
 	if age, ok := c.newestAgeHours(at, []string{"var/cache/apk", "lib/apk/db/installed"}); ok {
 		fact("pkg.cache_age_hours", strconv.Itoa(age), "/var/cache/apk", domain.Observed)

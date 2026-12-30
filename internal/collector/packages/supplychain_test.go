@@ -101,3 +101,31 @@ APT::Periodic::Unattended-Upgrade "1"; # enabled
 		t.Fatalf("splitKV inline comment = (%q, %q, %v)", k, v, ok)
 	}
 }
+
+func TestAPKHTTPReposAndPacmanSigLevelTokens(t *testing.T) {
+	for _, bad := range []string{
+		"http://dl-cdn.alpinelinux.org/alpine/v3.20/main",
+		"@edge http://dl-cdn.alpinelinux.org/alpine/edge/main",
+	} {
+		if !isAPKInsecureHTTPRepo(bad) {
+			t.Fatalf("expected insecure HTTP APK repo for %q", bad)
+		}
+	}
+	for _, ok := range []string{
+		"https://dl-cdn.alpinelinux.org/alpine/v3.20/main",
+		"@edge https://dl-cdn.alpinelinux.org/alpine/edge/main",
+		"# http://dl-cdn.alpinelinux.org/alpine/v3.20/main",
+	} {
+		if isAPKInsecureHTTPRepo(ok) {
+			t.Fatalf("unexpected insecure HTTP APK repo for %q", ok)
+		}
+	}
+	for _, bad := range []string{"Never", "PackageTrustAll", "Optional TrustAll", "DatabaseNever"} {
+		if !isPacmanInsecureSigLevel(bad) {
+			t.Fatalf("expected insecure Pacman SigLevel for %q", bad)
+		}
+	}
+	if isPacmanInsecureSigLevel("Required DatabaseOptional") {
+		t.Fatal("Required DatabaseOptional must not be flagged as insecure")
+	}
+}
