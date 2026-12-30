@@ -60,10 +60,33 @@ func TestCompactSeverityFilterDoesNotChangeSnapshot(t *testing.T) {
 		{"low", "informational", true},
 		{"informational", "low", false},
 		{"low", "", true},
+		{"CRITICAL", "high", true},
+		{"High", "HIGH", true},
+		{" critical ", " high ", true},
+		{"medium", "HIGH", false},
 	} {
 		if got := meetsMinimum(tc.severity, tc.minimum); got != tc.want {
 			t.Errorf("%s >= %s: got %t", tc.severity, tc.minimum, got)
 		}
+	}
+}
+
+func TestCompactSeverityNormalizationInSummaryAndTable(t *testing.T) {
+	s := terminalFixture()
+	s.Findings[0].Severity = "CRITICAL"
+	s.Findings[1].Severity = " Medium "
+
+	totals := summarizeFindings(s.Findings)
+	if totals.bySeverity["critical"] != 1 || totals.bySeverity["medium"] != 1 {
+		t.Fatalf("expected normalized severity counts, got %+v", totals.bySeverity)
+	}
+
+	out := string(RenderTerminal(s, TerminalOptions{Width: 140, Compact: true, MinimumSeverity: "HIGH"}))
+	if !strings.Contains(out, "1 of 2 findings match") {
+		t.Fatalf("expected case-insensitive --min-severity match:\n%s", out)
+	}
+	if !strings.Contains(out, "│ CRIT") {
+		t.Fatalf("expected compact CRIT label for uppercase severity:\n%s", out)
 	}
 }
 
