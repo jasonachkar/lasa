@@ -5,6 +5,7 @@ package platform
 import (
 	"context"
 	"io/fs"
+	"strings"
 	"testing"
 
 	"github.com/jasonachkar/lasa/internal/domain"
@@ -142,5 +143,47 @@ func TestPlatformWSLMissingMountinfoAndPendingRestartDrift(t *testing.T) {
 	}
 	if o2["wsl.config_runtime_drift_count"].Value != "3" {
 		t.Fatalf("expected 3 drift items (interop, systemd, automount), got %+v (%s)", o2["wsl.config_runtime_drift_count"], o2["wsl.config_runtime_drift_detail"].Value)
+	}
+}
+
+func TestPlatformWSLCommentsMetadataTokensAndCgroupSegments(t *testing.T) {
+	cfg := parseWSLConf(strings.Join([]string{
+		"[interop]",
+		"enabled = true # explicit enable",
+		"appendWindowsPath = false ; disable",
+		"[automount]",
+		`options = "metadata,umask=22" # preserve perms`,
+		"options = umask=22 # override removes metadata",
+		"[boot]",
+		"systemd = true # enable systemd",
+	}, "\n"))
+	if !cfg.interopEnabled || cfg.appendWindowsPath || cfg.automountMetadata || !cfg.systemdEnabled {
+		t.Fatalf("unexpected WSL config parsed with comments: %+v", cfg)
+	}
+
+	mountinfo := strings.Join([]string{
+		"42 29 0:38 / /mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;metadata_custom;umask=22",
+		"43 29 0:39 / /mnt/d rw,noatime - 9p drvfs rw,aname=drvfs;metadata;umask=22",
+	}, "\n")
+	total, noMeta := countWSLDrvFsMountinfo(mountinfo)
+	if total != 2 || noMeta != 1 {
+		t.Fatalf("expected total=2 noMeta=1 for exact metadata token match, got total=%d noMeta=%d", total, noMeta)
+	}
+
+	for _, tc := range []struct {
+		cg   string
+		want bool
+	}{
+		{"0::/system.slice/docker.service\n", false},
+		{"0::/system.slice/containerd.service\n", false},
+		{"0::/system.slice/podman.service\n", false},
+		{"0::/system.slice/docker-abcdef012345.scope\n", true},
+		{"0::/kubepods.slice/kubepods-burstable.slice\n", true},
+		{"0::/docker/abcdef\n", true},
+		{"0::/user.slice/podman-1234.scope\n", true},
+	} {
+		if got := isContainerCgroup(tc.cg); got != tc.want {
+			t.Errorf("isContainerCgroup(%q) = %v, want %v", tc.cg, got, tc.want)
+		}
 	}
 }
