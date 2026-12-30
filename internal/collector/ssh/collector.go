@@ -185,6 +185,31 @@ func (c Collector) Collect(ctx context.Context) (b domain.Batch) {
 	return b
 }
 
+func stripUnquotedSSHComment(line string) string {
+	inQuote := byte(0)
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if inQuote != 0 {
+			if c == '\\' && inQuote == '"' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if c == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if c == '"' || c == '\'' {
+			inQuote = c
+			continue
+		}
+		if c == '#' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
 func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited map[string]bool, opts map[string]string, matchCount *int) {
 	if depth > 4 || visited[relPath] {
 		return
@@ -192,18 +217,25 @@ func parseSSHDConfig(root linux.Reader, relPath, text string, depth int, visited
 	visited[relPath] = true
 	inMatch := false
 	for _, rawLine := range strings.Split(text, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
+		line := strings.TrimSpace(stripUnquotedSSHComment(rawLine))
+		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
+		sep := strings.IndexAny(line, " \t=")
+		if sep <= 0 {
 			continue
 		}
-		key := strings.ToLower(fields[0])
-		val := strings.TrimSpace(strings.TrimPrefix(line, fields[0]))
-		val = strings.TrimLeft(val, " \t=")
-		val = strings.Trim(val, `"`)
+		key := strings.ToLower(strings.TrimSpace(line[:sep]))
+		val := strings.TrimSpace(line[sep:])
+		if strings.HasPrefix(val, "=") {
+			val = strings.TrimSpace(val[1:])
+		}
+		if len(val) >= 2 && val[0] == '"' && val[len(val)-1] == '"' {
+			val = val[1 : len(val)-1]
+		}
+		if key == "" || val == "" {
+			continue
+		}
 
 		if key == "match" {
 			inMatch = true
@@ -266,34 +298,57 @@ func expandSSHInclude(root linux.Reader, pattern string, depth int, visited map[
 
 func parseSSHSeconds(v string) string {
 	s := strings.ToLower(strings.TrimSpace(v))
+	if s == "" {
+		return ""
+	}
 	if n, err := strconv.Atoi(s); err == nil {
 		return strconv.Itoa(n)
 	}
-	if strings.HasSuffix(s, "m") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "m")); err == nil {
-			return strconv.Itoa(n * 60)
+	total := 0
+	i := 0
+	for i < len(s) {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
 		}
-	}
-	if strings.HasSuffix(s, "h") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "h")); err == nil {
-			return strconv.Itoa(n * 3600)
+		if i == start {
+			return s
 		}
-	}
-	if strings.HasSuffix(s, "s") {
-		if n, err := strconv.Atoi(strings.TrimSuffix(s, "s")); err == nil {
-			return strconv.Itoa(n)
+		n, err := strconv.Atoi(s[start:i])
+		if err != nil {
+			return s
 		}
+		mult := 1
+		if i < len(s) {
+			switch s[i] {
+			case 's':
+				mult = 1
+			case 'm':
+				mult = 60
+			case 'h':
+				mult = 3600
+			case 'd':
+				mult = 86400
+			case 'w':
+				mult = 604800
+			default:
+				return s
+			}
+			i++
+		}
+		total += n * mult
 	}
-	return s
+	return strconv.Itoa(total)
 }
 
 func detectWeakSSHCrypto(ciphers, macs, kex string) []string {
 	var weak []string
 	check := func(kind, list string, bad []string) {
-		if list == "" {
+		trimmed := strings.TrimSpace(list)
+		if trimmed == "" || strings.HasPrefix(trimmed, "-") {
 			return
 		}
-		for _, tok := range strings.Split(strings.ToLower(list), ",") {
+		for _, tok := range strings.Split(strings.ToLower(trimmed), ",") {
 			tok = strings.TrimSpace(tok)
 			if tok == "" || strings.HasPrefix(tok, "-") {
 				continue
