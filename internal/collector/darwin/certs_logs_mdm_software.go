@@ -314,7 +314,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 					emit(obsUnknown(hostID, k, "/etc/security/audit_control", cid, "/etc/security/audit_control unreadable without elevated privileges", rerr, now))
 				}
 			}
-		} else if os.IsNotExist(err) && !procSet["auditd"] {
+		} else if errors.Is(err, os.ErrNotExist) && !procSet["auditd"] {
 			// On macOS 14+ (Sonoma/Sequoia/Tahoe), OpenBSM auditd is deprecated and
 			// /etc/security/audit_control is absent by default until explicitly enabled.
 			for _, k := range []string{
@@ -351,7 +351,7 @@ func (c CertsLogsMDMSoftwareCollector) collectLogging(b *domain.Batch, hostID, c
 				}
 			}
 			emit(obsInt(hostID, "macos.logging.audit_files.perm_issues", issues, "/var/audit", cid, now))
-		} else if !procSet["auditd"] && os.IsNotExist(err) {
+		} else if !procSet["auditd"] && errors.Is(err, os.ErrNotExist) {
 			emit(obsNA(hostID, "macos.logging.audit_files.perm_issues", "auditd_not_configured", "/var/audit", cid, now))
 		} else {
 			emit(obsUnknown(hostID, "macos.logging.audit_files.perm_issues", "/var/audit", cid, "/var/audit unreadable without root privileges", err, now))
@@ -424,7 +424,7 @@ func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
 			managedPlists[name] = true
 		}
 	}
-	if os.IsNotExist(err) {
+	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	} else if err == nil && truncated {
 		err = errEnumerationLimit
@@ -434,7 +434,7 @@ func mdmEnrollment(host darwinplat.HostReader) (map[string]bool, bool, error) {
 	_, serr := host.Stat("/var/db/ConfigurationProfiles/Settings/.cloudConfigHasActivationRecord")
 	if serr == nil {
 		enrolled = true
-	} else if !os.IsNotExist(serr) && err == nil {
+	} else if !errors.Is(serr, os.ErrNotExist) && err == nil {
 		err = serr
 	}
 	return managedPlists, enrolled, err
@@ -874,7 +874,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 			} else {
 				inventoryErr = errors.New("unverified application location")
 			}
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, os.ErrNotExist) {
 			inventoryErr = err
 		}
 	}
@@ -883,7 +883,7 @@ func (c CertsLogsMDMSoftwareCollector) collectWorkloads(
 	for _, sp := range candidateSockets {
 		st, err := c.Host.Stat(sp)
 		if err != nil {
-			if !os.IsNotExist(err) {
+			if !errors.Is(err, os.ErrNotExist) {
 				inventoryErr = err
 			}
 			continue
@@ -1272,7 +1272,7 @@ func (c CertsLogsMDMSoftwareCollector) collectIntegrity(hostID, cid string, now 
 				continue
 			}
 			checkedExecs++
-			if _, serr := c.Host.Stat(p.Executable); os.IsNotExist(serr) {
+			if _, serr := c.Host.Stat(p.Executable); errors.Is(serr, os.ErrNotExist) {
 				deletedExecs++
 			}
 		}

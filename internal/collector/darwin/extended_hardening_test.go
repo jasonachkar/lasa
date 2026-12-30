@@ -256,3 +256,38 @@ func TestExtendedHardeningAppSymlinkEscapeAndWrappedNotExist(t *testing.T) {
 		}
 	}
 }
+
+func TestDarwinCollectorsWrappedNotExist(t *testing.T) {
+	mh := darwinplat.NewMemoryHost()
+	host := wrappedNotExistHost{
+		MemoryHost: mh,
+		dirErrs: map[string]error{
+			"/Library/Extensions":                    fmt.Errorf("wrap: %w", os.ErrNotExist),
+			"/Library/Security/SecurityAgentPlugins": fmt.Errorf("wrap: %w", os.ErrNotExist),
+			"/Library/Managed Preferences":           fmt.Errorf("wrap: %w", os.ErrNotExist),
+		},
+	}
+
+	pb := (PlatformBootCollector{Host: host, HostID: "mac-wrap"}).Collect(context.Background())
+	pbObs := map[string]domain.Observation{}
+	for _, o := range pb.Observations {
+		pbObs[o.Key] = o
+	}
+	if o := pbObs["macos.platform.kext.third_party_count"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("kext count with wrapped ErrNotExist got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+
+	pf := (PersistenceFSAppsCollector{Host: host, HostID: "mac-wrap"}).Collect(context.Background())
+	pfObs := map[string]domain.Observation{}
+	for _, o := range pf.Observations {
+		pfObs[o.Key] = o
+	}
+	if o := pfObs["macos.startup.auth_plugins.unsafe_count"]; o.State != domain.Observed || o.Value != "0" {
+		t.Errorf("auth_plugins unsafe_count with wrapped ErrNotExist got (%s, %q), want (observed, \"0\")", o.State, o.Value)
+	}
+
+	_, enrolled, err := mdmEnrollment(host)
+	if err != nil || enrolled {
+		t.Errorf("mdmEnrollment with wrapped ErrNotExist got (enrolled=%v, err=%v), want (false, nil)", enrolled, err)
+	}
+}

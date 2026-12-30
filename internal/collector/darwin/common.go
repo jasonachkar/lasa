@@ -238,7 +238,7 @@ func readPlistHierarchy(host darwinplat.HostReader, domainName string, extraSyst
 				merged[k] = v
 			}
 			src = p
-		} else if err != nil && !os.IsNotExist(err) {
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			lastErr = err
 		} else if lastErr == nil {
 			lastErr = err

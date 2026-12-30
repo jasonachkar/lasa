@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -330,7 +331,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 			}
 		}
 		emit(obsInt(hostID, "macos.platform.kext.third_party_count", kextCount, "/Library/Extensions", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.platform.kext.third_party_count", 0, "/Library/Extensions", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.platform.kext.third_party_count", "/Library/Extensions", cid, "unable to inspect /Library/Extensions", err, now))
@@ -341,7 +342,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	if sysextDict, err := c.Host.ReadPlist("/Library/SystemExtensions/db.plist"); err == nil {
 		unverified := countUnverifiedSystemExtensions(sysextDict)
 		emit(obsInt(hostID, "macos.platform.sysext.unverified_count", unverified, "/Library/SystemExtensions/db.plist", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		// Directory exists with no db.plist -> no system extensions registered.
 		if _, dirErr := c.Host.Stat("/Library/SystemExtensions"); dirErr == nil {
 			emit(obsInt(hostID, "macos.platform.sysext.unverified_count", 0, "/Library/SystemExtensions", cid, now))
@@ -423,7 +424,7 @@ func (c PlatformBootCollector) Collect(ctx context.Context) (b domain.Batch) {
 	xpAppPath := "/Library/Apple/System/Library/CoreServices/XProtect.app/Contents/Info.plist"
 	if _, err := c.Host.ReadPlist(xpAppPath); err == nil {
 		emit(obsBool(hostID, "macos.gatekeeper.xprotect_remediator.present", true, xpAppPath, cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsBool(hostID, "macos.gatekeeper.xprotect_remediator.present", false, xpAppPath, cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.gatekeeper.xprotect_remediator.present", xpAppPath, cid, "XProtect.app Info.plist unreadable", err, now))

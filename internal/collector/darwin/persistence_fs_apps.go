@@ -2,6 +2,7 @@ package darwin
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path"
 	"strings"
@@ -145,7 +146,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 	inspectLaunchDir := func(dir, scope string) bool {
 		entries, _, err := c.Host.ReadDir(dir, MaxLaunchItems)
 		if err != nil {
-			return os.IsNotExist(err)
+			return errors.Is(err, os.ErrNotExist)
 		}
 		if dirSt, serr := c.Host.Stat(dir); serr == nil {
 			addFile("directory", dirSt)
@@ -312,7 +313,7 @@ func (c PersistenceFSAppsCollector) collectLaunchItems(
 				}
 			}
 		}
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		helpersOK = true
 	}
 
@@ -399,7 +400,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.auth_plugins.unsafe_count", unsafe, "/Library/Security/SecurityAgentPlugins", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.auth_plugins.unsafe_count", 0, "/Library/Security/SecurityAgentPlugins", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.auth_plugins.unsafe_count", "/Library/Security/SecurityAgentPlugins", cid, "SecurityAgentPlugins unreadable", err, now))
@@ -412,7 +413,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	if raw, err := c.Host.ReadFile("/etc/crontab", MaxConfigBytes); err == nil {
 		cronReadable = true
 		cronIssues += countSuspiciousCronLines(string(raw))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		cronReadable = true
 	}
 	if tabs, _, err := c.Host.ReadDir("/var/at/tabs", 128); err == nil {
@@ -427,7 +428,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 				cronReadable = false
 			}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if !errors.Is(err, os.ErrNotExist) {
 		cronReadable = false
 	}
 	if cronReadable || cronIssues > 0 {
@@ -459,7 +460,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 	}
 	if periodicChecked > 0 {
 		emit(obsInt(hostID, "macos.startup.periodic.perm_issues", periodicIssues, "/etc/periodic", cid, now))
-	} else if _, perr := c.Host.Stat("/etc/periodic"); os.IsNotExist(perr) {
+	} else if _, perr := c.Host.Stat("/etc/periodic"); errors.Is(perr, os.ErrNotExist) {
 		// Apple removed the legacy periodic(8) subsystem in macOS 15 Sequoia+.
 		emit(obsNA(hostID, "macos.startup.periodic.perm_issues", "periodic_removed_in_macos", "/etc/periodic", cid, now))
 	} else {
@@ -498,7 +499,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.emond.active_rules_count", active, "/etc/emond.d/rules", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.emond.active_rules_count", 0, "/etc/emond.d/rules", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.emond.active_rules_count", "/etc/emond.d/rules", cid, "/etc/emond.d/rules unreadable", err, now))
@@ -522,7 +523,7 @@ func (c PersistenceFSAppsCollector) collectStartup(ctx context.Context, hostID, 
 			}
 		}
 		emit(obsInt(hostID, "macos.startup.plugins.unsigned_count", unsigned, "/Library/Internet Plug-Ins", cid, now))
-	} else if os.IsNotExist(err) {
+	} else if errors.Is(err, os.ErrNotExist) {
 		emit(obsInt(hostID, "macos.startup.plugins.unsigned_count", 0, "/Library/Internet Plug-Ins", cid, now))
 	} else {
 		emit(obsUnknown(hostID, "macos.startup.plugins.unsigned_count", "/Library/Internet Plug-Ins", cid, "Internet Plug-Ins unreadable", err, now))
