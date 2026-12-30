@@ -271,7 +271,13 @@ func readRegMultiString(p winplat.SystemProvider, root, subkey, name string) ([]
 		return nil, src, err
 	}
 	if len(v.MultiString) > 0 {
-		return v.MultiString, src, nil
+		var out []string
+		for _, item := range v.MultiString {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out, src, nil
 	}
 	if strings.TrimSpace(v.StringVal) != "" {
 		fields := strings.FieldsFunc(v.StringVal, func(r rune) bool {

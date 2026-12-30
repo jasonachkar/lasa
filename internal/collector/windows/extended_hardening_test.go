@@ -126,3 +126,35 @@ func TestExtendedHardeningAccuracyRegressions(t *testing.T) {
 		t.Errorf("trimmed ScRemoveOption = %+v, want Observed=\"true\"", o)
 	}
 }
+
+func TestNetworkMultiStringTLSAndDefenderExclusionEdgeCases(t *testing.T) {
+	mp := winplat.NewMemoryProvider()
+	const (
+		lanSrv   = `SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters`
+		schannel = `SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols`
+	)
+	mp.SetRegValue(winplat.HKLM, lanSrv, "NullSessionPipes", winplat.RegValue{Type: winplat.RegMultiSZ, MultiString: []string{"", "   "}})
+	mp.SetRegValue(winplat.HKLM, lanSrv, "NullSessionShares", winplat.RegValue{Type: winplat.RegMultiSZ, MultiString: []string{"", "ipc$ ", " "}})
+	mp.SetRegValue(winplat.HKLM, schannel+`\TLS 1.2\Server`, "Enabled", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 0xFFFFFFFF})
+	mp.SetRegValue(winplat.HKLM, schannel+`\TLS 1.3\Server`, "Enabled", winplat.RegValue{Type: winplat.RegDWORD, DWORD: 0xFFFFFFFF})
+
+	b := (NetworkRemoteTLSCollector{Provider: mp, HostID: "win-edge"}).Collect(context.Background())
+	obs := map[string]domain.Observation{}
+	for _, o := range b.Observations {
+		obs[o.Key] = o
+	}
+	if o := obs["win.smb.anonymous_pipes_shares_count"]; o.State != domain.Observed || o.Value != "1" {
+		t.Errorf("anonymous_pipes_shares_count = (%s, %q), want (observed, \"1\")", o.State, o.Value)
+	}
+	if o := obs["win.tls.tls12_enabled"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("tls12_enabled with 0xFFFFFFFF = (%s, %q), want (observed, \"true\")", o.State, o.Value)
+	}
+	if o := obs["win.tls.tls13_enabled"]; o.State != domain.Observed || o.Value != "true" {
+		t.Errorf("tls13_enabled with 0xFFFFFFFF = (%s, %q), want (observed, \"true\")", o.State, o.Value)
+	}
+	for _, ex := range []string{`C:\Windows\**`, `"C:\"`, `C:\Users\**`} {
+		if !isBroadDefenderExclusion(ex) {
+			t.Errorf("isBroadDefenderExclusion(%q) = false, want true", ex)
+		}
+	}
+}

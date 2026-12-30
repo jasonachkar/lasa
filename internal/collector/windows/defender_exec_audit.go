@@ -294,7 +294,7 @@ func asrActionString(v uint32) string {
 }
 
 func isBroadDefenderExclusion(raw string) bool {
-	s := strings.ToLower(strings.TrimSpace(raw))
+	s := strings.ToLower(strings.Trim(strings.TrimSpace(raw), `"'`))
 	if s == "" {
 		return false
 	}
@@ -303,7 +303,8 @@ func isBroadDefenderExclusion(raw string) bool {
 		return true
 	}
 	s = strings.TrimRight(s, `\`)
-	for strings.HasSuffix(s, `\*`) {
+	for strings.HasSuffix(s, `\*`) || strings.HasSuffix(s, `\**`) {
+		s = strings.TrimSuffix(s, `\**`)
 		s = strings.TrimSuffix(s, `\*`)
 	}
 	s = strings.TrimRight(s, `\`)
