@@ -572,6 +572,8 @@ func parseDPKGStatus(raw, distro, release string) []domain.Package {
 		if installed && cur.Name != "" && cur.Version != "" {
 			if cur.Source == "" {
 				cur.Source = cur.Name
+			}
+			if cur.SourceVersion == "" {
 				cur.SourceVersion = cur.Version
 			}
 			cur.Manager = "apt"
@@ -607,7 +609,7 @@ func parseDPKGStatus(raw, distro, release string) []domain.Package {
 		case "Package":
 			cur.Name = v
 		case "Status":
-			installed = strings.Contains(v, "install ok installed")
+			installed = v == "install ok installed"
 		case "Version":
 			cur.Version = v
 		case "Architecture":
@@ -636,6 +638,8 @@ func parseAPKInstalled(raw, distro, release string) []domain.Package {
 		if cur.Name != "" && cur.Version != "" {
 			if cur.Source == "" {
 				cur.Source = cur.Name
+			}
+			if cur.SourceVersion == "" {
 				cur.SourceVersion = cur.Version
 			}
 			cur.Manager = "apk"
@@ -647,6 +651,7 @@ func parseAPKInstalled(raw, distro, release string) []domain.Package {
 		cur = domain.Package{}
 	}
 	sc := bufio.NewScanner(strings.NewReader(raw))
+	sc.Buffer(make([]byte, 64*1024), 512*1024)
 	for sc.Scan() {
 		line := sc.Text()
 		if strings.TrimSpace(line) == "" {

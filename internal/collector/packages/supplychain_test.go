@@ -144,3 +144,18 @@ func TestParseDeb822SourcesCRLFMultilineAndAllowInsecure(t *testing.T) {
 		t.Fatalf("parseDeb822Sources = (repos=%d, unsigned=%d, http=%d), want (1, 1, 1)", repos, unsigned, http)
 	}
 }
+
+func TestParseDPKGAndAPKSourceVersionDefaulting(t *testing.T) {
+	dpkgs := parseDPKGStatus("Package: libssl3\nStatus: install ok installed\nVersion: 3.0.13-0ubuntu3\nSource: openssl\n\n"+
+		"Package: fake-pkg\nStatus: deinstall ok installed\nVersion: 1.0\n\n", "ubuntu", "24.04")
+	if len(dpkgs) != 1 {
+		t.Fatalf("expected 1 installed dpkg package, got %+v", dpkgs)
+	}
+	if dpkgs[0].Source != "openssl" || dpkgs[0].SourceVersion != "3.0.13-0ubuntu3" {
+		t.Fatalf("expected SourceVersion defaulted from Version, got %+v", dpkgs[0])
+	}
+	apks := parseAPKInstalled("P:libssl3\nV:3.3.1-r3\nA:x86_64\no:openssl\n\n", "alpine", "3.20")
+	if len(apks) != 1 || apks[0].Source != "openssl" || apks[0].SourceVersion != "3.3.1-r3" {
+		t.Fatalf("expected APK SourceVersion defaulted from Version, got %+v", apks)
+	}
+}
