@@ -11,6 +11,8 @@ Ordinary scans are strictly read-only and zero-subprocess. LASA never exploits v
 
 See [compatibility and limits](docs/customer/compatibility.md) and the maintainer completion ledgers for exact verification tiers and intentional platform boundaries. This is not a claim of universal detection or completed production certification.
 
+[Documentation](docs/customer/) · [Project board](https://github.com/users/jasonachkar/projects/7) · [Roadmap](ROADMAP.md) · [Issues](https://github.com/jasonachkar/lasa/issues) · [Releases](https://github.com/jasonachkar/lasa/releases) · [Security](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
 ## Install LASA
 
 Full guides, signed repositories, and checksum verification are published at **https://lasa.secureobs.com**.
